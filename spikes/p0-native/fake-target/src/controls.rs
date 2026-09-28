@@ -547,20 +547,20 @@ fn set_text_of(hwnd: HWND, text: &str) -> Result<(), CmdError> {
         .map_err(|error| CmdError::new(E_INTERNAL, format!("SetWindowTextW failed: {error}")))
 }
 
-/// `EM_GETSEL` takes pointers to two `u32` values in `wParam` and `lParam`; both are
-/// documented as optional and both are supplied here.
+/// `EM_GETSEL` documents a single pointer to a two-DWORD array in `lParam`
+/// (start first, then end); `wParam` is unused. Passing one pointer per
+/// parameter would make the control write past the second variable.
 fn edit_selection(hwnd: HWND) -> (i32, i32) {
-    let mut start: u32 = 0;
-    let mut end: u32 = 0;
+    let mut selection: [u32; 2] = [0, 0];
     unsafe {
-        SendMessageW(
+        let _ = SendMessageW(
             hwnd,
             EM_GETSEL,
-            Some(WPARAM(&mut start as *mut u32 as usize)),
-            Some(LPARAM(&mut end as *mut u32 as isize)),
+            Some(WPARAM(0)),
+            Some(LPARAM(selection.as_mut_ptr() as isize)),
         );
     }
-    (start as i32, end as i32)
+    (selection[0] as i32, selection[1] as i32)
 }
 
 /// `EM_SETSEL`: `wParam` is the start and `lParam` the end character position; `-1` as the

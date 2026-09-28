@@ -10,7 +10,7 @@
 
 use core::ffi::c_void;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
     TOKEN_QUERY, TokenIntegrityLevel,
@@ -24,10 +24,14 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{
     IUIAutomation, IUIAutomationCondition, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationTextRange, SupportedTextSelection_None, TextPatternRangeEndpoint_End,
-    TextPatternRangeEndpoint_Start, TextUnit_Character, TreeScope_Children, UIA_TextPatternId,
+    IUIAutomationTextRange, IUIAutomationValuePattern, SupportedTextSelection_None,
+    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character,
+    TreeScope_Children, UIA_TextPatternId, UIA_ValuePatternId,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId, IsWindow};
+use windows::Win32::UI::Controls::EM_GETSEL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClassNameW, GetWindowThreadProcessId, IsWindow, SendMessageW,
+};
 
 use crate::outcomes::{self, ErrorCode, Outcome};
 use crate::proto::{
@@ -556,13 +560,334 @@ fn range_offsets(
     Ok((start, end))
 }
 
+/// Bounds a value control reports, resolved against its current value.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ValueRange {
+    /// A caret with no selection: §4's positively `empty`.
+    Empty(i32),
+    /// A forward range in UTF-16 code units.
+    Selected(i32, i32),
+    /// Bounds the value cannot account for. Never guessed into a read.
+    Ambiguous(String),
+}
+
+/// Pure: `EM_GETSEL` documents its second bound as -1 for "to the end of the
+/// text". Every other bound must fall inside the current value, otherwise the
+/// result is `ambiguous` — a shortened read is never reported as the selection.
+pub fn resolve_value_range(raw_start: i32, raw_end: i32, total: i32) -> ValueRange {
+    let end = if raw_end == -1 { total } else { raw_end };
+    if raw_start < 0 || end < raw_start || end > total {
+        return ValueRange::Ambiguous(format!(
+            "selection [{raw_start}, {raw_end}) does not fit a value of {total} UTF-16 units"
+        ));
+    }
+    if raw_start == end {
+        return ValueRange::Empty(raw_start);
+    }
+    ValueRange::Selected(raw_start, end)
+}
+
+/// Pure: slice a UTF-16 buffer by already-resolved bounds.
+pub fn slice_units(units: &[u16], start: i32, end: i32) -> String {
+    String::from_utf16_lossy(&units[start as usize..end as usize])
+}
+
+fn has_text_pattern(element: &IUIAutomationElement) -> bool {
+    unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }.is_ok()
+}
+
+fn value_pattern(element: &IUIAutomationElement) -> Option<IUIAutomationValuePattern> {
+    unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok()
+}
+
+fn native_window(element: &IUIAutomationElement) -> Option<HWND> {
+    let hwnd = unsafe { element.CurrentNativeWindowHandle() }.ok()?;
+    if hwnd.is_invalid() { None } else { Some(hwnd) }
+}
+
+/// `EM_GETSEL` writes the start and end of the selection as DWORDs into the
+/// message parameter; the end is (DWORD)-1 when the selection runs to the end
+/// of the text. UIA's ValuePattern exposes the value but no selection, so this
+/// documented control message is where a plain Win32 edit's range comes from.
+fn em_getsel(control: HWND) -> (i32, i32) {
+    let mut selection: [u32; 2] = [0, 0];
+    unsafe {
+        let _ = SendMessageW(
+            control,
+            EM_GETSEL,
+            Some(WPARAM(0)),
+            Some(LPARAM(selection.as_mut_ptr() as isize)),
+        );
+    }
+    (selection[0] as i32, selection[1] as i32)
+}
+
+/// Resolves the element that can actually report the selection. A top-level
+/// window normally exposes neither TextPattern nor ValuePattern — the control
+/// inside it does — so the focused element is preferred when it belongs to the
+/// requested process, with a bounded descendant search as the fallback. The
+/// window element is returned when nothing better exists, so the caller can
+/// still answer `unsupported` honestly instead of guessing a range.
+fn resolve_capture_element(
+    automation: &IUIAutomation,
+    hwnd: HWND,
+    pid: u32,
+) -> Result<IUIAutomationElement, Answer> {
+    let window = resolve_element(automation, hwnd, pid)?;
+    if let Ok(focused) = unsafe { automation.GetFocusedElement() }
+        && let Ok(focused_pid) = unsafe { focused.CurrentProcessId() }
+        && focused_pid as u32 == pid
+    {
+        return Ok(focused);
+    }
+    match find_pattern_element(automation, &window) {
+        Some(found) => Ok(found),
+        None => Ok(window),
+    }
+}
+
+/// Bounded breadth-first search for the first descendant that can report text:
+/// TextPattern first, then ValuePattern. Bounds keep a hostile tree cheap.
+fn find_pattern_element(
+    automation: &IUIAutomation,
+    window: &IUIAutomationElement,
+) -> Option<IUIAutomationElement> {
+    const MAX_SEARCH_DEPTH: u32 = 4;
+    const MAX_SEARCH_NODES: usize = 64;
+    let walker = unsafe { automation.RawViewWalker() }.ok()?;
+    let mut queue: std::collections::VecDeque<(IUIAutomationElement, u32)> =
+        std::collections::VecDeque::new();
+    queue.push_back((window.clone(), 0));
+    let mut visited = 0usize;
+    while let Some((element, depth)) = queue.pop_front() {
+        visited += 1;
+        if visited > MAX_SEARCH_NODES {
+            return None;
+        }
+        if depth > 0 {
+            if has_text_pattern(&element) {
+                return Some(element);
+            }
+            if value_pattern(&element).is_some() {
+                return Some(element);
+            }
+        }
+        if depth >= MAX_SEARCH_DEPTH {
+            continue;
+        }
+        let mut child = unsafe { walker.GetFirstChildElement(&element) }.ok();
+        while let Some(node) = child {
+            queue.push_back((node.clone(), depth + 1));
+            child = unsafe { walker.GetNextSiblingElement(&node) }.ok();
+        }
+    }
+    None
+}
+
+/// ValuePattern capture for a plain Win32 edit control: UIA reports the value,
+/// `EM_GETSEL` reports the selection. A control that exposes neither, or whose
+/// bounds the value cannot account for, is refused rather than approximated.
+fn value_capture(
+    element: &IUIAutomationElement,
+    hwnd: HWND,
+    pid: u32,
+    mut data: Vec<(&'static str, Json)>,
+) -> Answer {
+    let Some(pattern) = value_pattern(element) else {
+        return Answer::captured(
+            Outcome::Unsupported,
+            jobj(with_detail(
+                data,
+                "the element exposes neither TextPattern nor ValuePattern",
+            )),
+        );
+    };
+    let value = match unsafe { pattern.CurrentValue() } {
+        Ok(value) => bstr_text(value),
+        Err(error) => {
+            return answer_from_error(&error, hwnd, pid, "ValuePattern.CurrentValue failed");
+        }
+    };
+    let Some(control) = native_window(element) else {
+        return Answer::captured(
+            Outcome::Unsupported,
+            jobj(with_detail(
+                data,
+                "a ValuePattern element without a native window handle cannot report a selection",
+            )),
+        );
+    };
+    let (raw_start, raw_end) = em_getsel(control);
+    data.push(("selection_source", jstr("value_pattern")));
+    let units: Vec<u16> = value.encode_utf16().collect();
+    match resolve_value_range(raw_start, raw_end, units.len() as i32) {
+        ValueRange::Ambiguous(detail) => {
+            Answer::captured(Outcome::Ambiguous, jobj(with_detail(data, &detail)))
+        }
+        ValueRange::Empty(at) => {
+            data.push(("selection_ranges", jarr(vec![range_json(at, at)])));
+            data.push(("text", jstr("")));
+            data.push(("text_utf8_len", juint(0)));
+            Answer::captured(Outcome::Empty, jobj(data))
+        }
+        ValueRange::Selected(start, end) => {
+            data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
+            let selected = slice_units(&units, start, end);
+            let bytes = selected.len();
+            if outcomes::exceeds_capture_cap((end - start) as usize, bytes) {
+                data.push(("truncated", jbool(true)));
+                data.push(("limit_bytes", juint(outcomes::MAX_CAPTURE_BYTES as u64)));
+                data.push(("text_utf8_len", juint(bytes as u64)));
+                return Answer::captured(Outcome::Truncated, jobj(data));
+            }
+            data.push(("text", jstr(&selected)));
+            data.push(("text_utf8_len", juint(bytes as u64)));
+            data.push((
+                "text_sha256",
+                jstr(sha256::to_hex(sha256::digest(selected.as_bytes()))),
+            ));
+            data.push(("capture_method", jstr("uia")));
+            Answer::captured(Outcome::Selected, jobj(data))
+        }
+    }
+}
+
+/// ValuePattern counterpart of `read_range`: slices the current value by the
+/// requested UTF-16 indices so post-injection verification reads the same
+/// control the capture came from.
+fn value_read_range(
+    element: &IUIAutomationElement,
+    hwnd: HWND,
+    pid: u32,
+    args: &ReadRangeArgs,
+    mut data: Vec<(&'static str, Json)>,
+) -> Answer {
+    let Some(pattern) = value_pattern(element) else {
+        return Answer::captured(
+            Outcome::Unsupported,
+            jobj(with_detail(
+                data,
+                "the element exposes neither TextPattern nor ValuePattern",
+            )),
+        );
+    };
+    let value = match unsafe { pattern.CurrentValue() } {
+        Ok(value) => bstr_text(value),
+        Err(error) => {
+            return answer_from_error(&error, hwnd, pid, "ValuePattern.CurrentValue failed");
+        }
+    };
+    let units: Vec<u16> = value.encode_utf16().collect();
+    let total = units.len() as i64;
+    data.push(("selection_source", jstr("value_pattern")));
+    data.push((
+        "requested_range",
+        range_json(args.start as i32, args.end as i32),
+    ));
+    if args.start < 0 || args.end < args.start || args.end > total {
+        return Answer::captured(
+            Outcome::Ambiguous,
+            jobj(with_detail(
+                data,
+                &format!("the requested range does not exist in a value of {total} UTF-16 units"),
+            )),
+        );
+    }
+    data.push((
+        "resolved_range",
+        range_json(args.start as i32, args.end as i32),
+    ));
+    data.push((
+        "selection_ranges",
+        jarr(vec![range_json(args.start as i32, args.end as i32)]),
+    ));
+    let text = slice_units(&units, args.start as i32, args.end as i32);
+    let bytes = text.len();
+    if outcomes::exceeds_capture_cap((args.end - args.start) as usize, bytes) {
+        data.push(("truncated", jbool(true)));
+        data.push(("limit_bytes", juint(outcomes::MAX_CAPTURE_BYTES as u64)));
+        data.push(("text_utf8_len", juint(bytes as u64)));
+        return Answer::captured(Outcome::Truncated, jobj(data));
+    }
+    let digest = sha256::digest(text.as_bytes());
+    let matches = match (args.expected_sha256, args.expected_text.as_deref()) {
+        (Some(expected), _) => Some(expected == digest),
+        (None, Some(expected)) => Some(sha256::digest(expected.as_bytes()) == digest),
+        (None, None) => None,
+    };
+    data.push(("text", jstr(&text)));
+    data.push(("text_utf8_len", juint(bytes as u64)));
+    data.push(("text_sha256", jstr(sha256::to_hex(digest))));
+    if let Some(expected) = args.expected_sha256 {
+        data.push(("expected_sha256", jstr(sha256::to_hex(expected))));
+    }
+    if args.expected_sha256.is_none() && args.expected_text.is_some() {
+        data.push(("expected_from", jstr("expected_text")));
+    }
+    data.push(("matches_expected", matches.map(jbool).unwrap_or(Json::Null)));
+    data.push(("capture_method", jstr("uia")));
+    if args.start == args.end {
+        return Answer::captured(Outcome::Empty, jobj(data));
+    }
+    Answer::captured(Outcome::Selected, jobj(data))
+}
+
+#[cfg(test)]
+mod value_pattern_tests {
+    use super::*;
+
+    #[test]
+    fn a_caret_is_empty_not_a_range() {
+        assert_eq!(resolve_value_range(3, 3, 11), ValueRange::Empty(3));
+        assert_eq!(resolve_value_range(0, 0, 0), ValueRange::Empty(0));
+    }
+
+    #[test]
+    fn minus_one_end_runs_to_the_end_of_the_value() {
+        assert_eq!(resolve_value_range(6, -1, 11), ValueRange::Selected(6, 11));
+    }
+
+    #[test]
+    fn a_forward_range_is_selected() {
+        assert_eq!(resolve_value_range(0, 5, 11), ValueRange::Selected(0, 5));
+    }
+
+    #[test]
+    fn bounds_the_value_cannot_account_for_are_ambiguous() {
+        assert!(matches!(
+            resolve_value_range(0, 12, 11),
+            ValueRange::Ambiguous(_)
+        ));
+        assert!(matches!(
+            resolve_value_range(7, 3, 11),
+            ValueRange::Ambiguous(_)
+        ));
+        assert!(matches!(
+            resolve_value_range(-1, 3, 11),
+            ValueRange::Ambiguous(_)
+        ));
+    }
+
+    #[test]
+    fn slicing_is_by_utf16_units_not_bytes() {
+        // "naïve 😀" is 8 UTF-16 units: 5 for "naïve", one space, and the
+        // emoji is a surrogate pair — slicing must never assume one unit per
+        // character, or it would split the pair and corrupt the text.
+        let text = "naïve 😀";
+        let units: Vec<u16> = text.encode_utf16().collect();
+        assert_eq!(units.len(), 8);
+        assert_eq!(slice_units(&units, 0, 5), "naïve");
+        assert_eq!(slice_units(&units, 6, 8), "😀");
+    }
+}
+
 /// `capture` (P2-SCOPE §4, §9.1).
 pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
     let (hwnd, class_name) = match preflight_window(args.hwnd, args.pid, &args.deadline) {
         Ok(value) => value,
         Err(answer) => return answer,
     };
-    let element = match resolve_element(automation, hwnd, args.pid) {
+    let element = match resolve_capture_element(automation, hwnd, args.pid) {
         Ok(element) => element,
         Err(answer) => return answer,
     };
@@ -590,9 +915,17 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
     if args.deadline.expired() {
         return timeout_answer(args.hwnd, args.pid, &args.deadline, "before_text_pattern");
     }
+    // A control with no TextPattern may still expose ValuePattern (a plain
+    // Win32 edit does), so try that before answering: §4's `unsupported` is
+    // for a control that can report neither.
     let pattern = match text_pattern(&element, hwnd, args.pid) {
         Ok(pattern) => pattern,
-        Err(answer) => return answer,
+        Err(answer) => {
+            if value_pattern(&element).is_some() {
+                return value_capture(&element, hwnd, args.pid, data);
+            }
+            return answer;
+        }
     };
     let support = match unsafe { pattern.SupportedTextSelection() } {
         Ok(value) => value.0,
@@ -703,7 +1036,7 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
         Ok(value) => value,
         Err(answer) => return answer,
     };
-    let element = match resolve_element(automation, hwnd, args.pid) {
+    let element = match resolve_capture_element(automation, hwnd, args.pid) {
         Ok(element) => element,
         Err(answer) => return answer,
     };
@@ -740,9 +1073,16 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
     if args.deadline.expired() {
         return timeout_answer(args.hwnd, args.pid, &args.deadline, "before_text_pattern");
     }
+    // Verification must read the same control the capture came from, so the
+    // ValuePattern path is available here too.
     let pattern = match text_pattern(&element, hwnd, args.pid) {
         Ok(pattern) => pattern,
-        Err(answer) => return answer,
+        Err(answer) => {
+            if value_pattern(&element).is_some() {
+                return value_read_range(&element, hwnd, args.pid, args, data);
+            }
+            return answer;
+        }
     };
     let document = match unsafe { pattern.DocumentRange() } {
         Ok(document) => document,
