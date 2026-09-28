@@ -1,0 +1,6 @@
+Stet P2 scratch document for Notepad selection testing.
+This is a plain ASCII line intended for standard selection.
+Single-range selection target line: hello world from notepad scratch.
+مرحبا بالعالم — this line mixes Arabic script with English text and numbers 12345.
+Another short line for verifying cursor movement and caret offset.
+Final scratch line without trailing whitespace.

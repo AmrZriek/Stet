@@ -238,6 +238,21 @@ Owner-assisted (guided by `tools/p2-runbook.ps1`; recorded in the same evidence 
 | B5 | Elevated target (owner-run `runas`) | `refused(elevated)` |
 | B6 | New user copy during an active transaction (owner presses `Ctrl+C` elsewhere) | newer copy wins; published clipboard intact; transaction outcome honest |
 
+## 11a. Amendment 2026-09-29 (integration) — hotkey listening mode
+
+The issued CLI had no command that reacts to a **real** key press, so the owner-assisted rows
+B1–B8 (Notepad, Edge, Electron, IME, elevated, new copy, held modifiers, focus loss) had no way to
+be executed: they are driven by a human pressing F9 in a real application. `stet-p0-native listen
+[--live] [--evidence-dir <dir>] [--max-activations <n>] [--seconds <n>]` is therefore required and
+belongs to the same contract as the scenario runner: it registers the §3 hotkeys, runs one complete
+transaction per activation against the **current foreground** target (no fake target), prints one
+owner-readable line per activation (`act-<n> <binding> <observed> verdict=<v>`), and writes the §10
+artifacts per activation under `evidence/p2-<utc-stamp>-listen/act-<n>/`. `F9` = full transaction,
+`Shift+F9` = repeat only when a fresh capture equals the saved original, `F10` = cancel before
+injection. It must share one transaction implementation with the A1 arm, never a second copy, and it
+requires `--live`.
+
+
 ## 12. Boundaries
 
 No production app, no model, no config/profile access, no V1 edit, no owner documents, no OS setting

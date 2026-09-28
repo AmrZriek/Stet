@@ -1,6 +1,6 @@
 //! Package-2 host probe entry point (`stet-p0-native`).
 //!
-//! **Status: incomplete.** Installed and unit-tested so far:
+//! Installed modules:
 //!
 //! * `json` — strict wire/evidence JSON (no serde; the probe has only the
 //!   pinned `windows` dependency).
@@ -13,20 +13,45 @@
 //!   foreground/focused-control poll.
 //! * `hotkey` — the §3/§8 thread-scoped hotkey pump (F9, Shift+F9, F10 with
 //!   `MOD_NOREPEAT`, documented Ctrl+Alt+F8 fallback, self-ping latency).
+//! * `sidecar` — §9.1 client for the windowless MTA UIA sidecar.
+//! * `clip` — the §7 clipboard snapshot/publish/restore engine on its own
+//!   OLE STA thread (pure policy unit-tested without a clipboard).
+//! * `clip_materialize` — the `clip-materialize` helper-process entry for
+//!   delayed-render materialization (caller-enforced 1000 ms budget).
+//! * `inject` — `SendInput` Unicode injection, one commit attempt, event
+//!   accounting, `probe-transform v1`.
+//! * `verify` — post-injection read-back verification plus the single-use
+//!   in-memory undo token.
+//! * `scenario` — the automatable §11 rows A1–A23 with fake-target driving
+//!   over the §9.2 stdio protocol.
+//! * `report` — the five §10 evidence artifacts with never-upgraded
+//!   `pass|fail|unverified` verdicts.
+//! * `cli` — the §8 command line with the `--live` acknowledgement gate.
 //!
-//! Still missing, and therefore not wired to a CLI: the sidecar client,
-//! the clipboard engine and its materialization helper, injection and
-//! read-back verification, the A1–A23 scenario runner, evidence/report
-//! writers and `main`'s argument handling. This binary exits with a distinct
-//! code and an explicit message rather than pretending to be runnable.
+//! Argument handling lives in [`cli`]; any subcommand that creates windows,
+//! sends input, or mutates the real clipboard requires `--live`.
 
+/// The §8 CLI with the `--live` acknowledgement gate.
+pub mod cli;
+/// The §7 clipboard snapshot/publish/restore engine.
+pub mod clip;
+/// The `clip-materialize` helper-process entry (§7).
+pub mod clip_materialize;
 /// Focus/input epochs and the bounded foreground poll.
 pub mod focus;
 /// §3/§8 thread-scoped global hotkey pump.
 pub mod hotkey;
+/// `SendInput` Unicode injection (§6).
+pub mod inject;
 /// Strict JSON value, parser and serializer for the §9 protocols and §10
 /// evidence artifacts.
 pub mod json;
+/// Hotkey-listening probe entry (`listen`, owner cases B1–B8).
+pub mod listen;
+/// The five §10 evidence artifacts.
+pub mod report;
+/// The automatable §11 scenario rows A1–A23.
+pub mod scenario;
 /// SHA-256 (FIPS 180-4) and hex rendering.
 pub mod sha256;
 /// §9.1 client for the windowless MTA UIA sidecar.
@@ -35,12 +60,37 @@ pub mod sidecar;
 pub mod state;
 /// §5 target token plus the pure pre-injection verification decision.
 pub mod token;
+/// Post-injection verification and the single-use undo token.
+pub mod verify;
 
 fn main() {
-    eprintln!(
-        "stet-p0-native: host implementation incomplete; installed modules: \
-         json, sha256, state, token, focus, hotkey, sidecar. Missing: clipboard \
-         engine, injection/verification, scenario runner, CLI."
-    );
-    std::process::exit(2);
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.iter().any(|arg| arg == "-h" || arg == "--help")
+        && !matches!(
+            argv.first().map(String::as_str),
+            Some(
+                "scenarios"
+                    | "clip-seed"
+                    | "clip-dump"
+                    | "clip-publish"
+                    | "clip-restore"
+                    | "clip-materialize"
+                    | "target-launch"
+                    | "uia-ping"
+                    | "listen"
+            )
+        )
+    {
+        print!("{}", cli::USAGE);
+        return;
+    }
+    let invocation = match cli::parse(&argv) {
+        Ok(invocation) => invocation,
+        Err(detail) => {
+            eprintln!("stet-p0-native: {detail}");
+            eprintln!("{cli_usage}", cli_usage = cli::USAGE);
+            std::process::exit(2);
+        }
+    };
+    std::process::exit(cli::run(&invocation));
 }

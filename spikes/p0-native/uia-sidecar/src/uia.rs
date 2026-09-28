@@ -370,20 +370,20 @@ fn preflight_window(
     // Integrity comparison: the probe refuses when the target runs above its own level.
     match process_integrity(pid) {
         Integrity::Rid(target) => {
-            if let Integrity::Rid(own) = self_integrity() {
-                if outcomes::integrity_is_higher(target, own) {
-                    return Err(Answer::captured(
-                        Outcome::Elevated,
-                        jobj(vec![
-                            ("hwnd", juint(hwnd_to_u64(hwnd))),
-                            ("pid", juint(pid as u64)),
-                            ("target_integrity_rid", juint(target as u64)),
-                            ("target_integrity", jstr(outcomes::integrity_label(target))),
-                            ("probe_integrity_rid", juint(own as u64)),
-                            ("probe_integrity", jstr(outcomes::integrity_label(own))),
-                        ]),
-                    ));
-                }
+            if let Integrity::Rid(own) = self_integrity()
+                && outcomes::integrity_is_higher(target, own)
+            {
+                return Err(Answer::captured(
+                    Outcome::Elevated,
+                    jobj(vec![
+                        ("hwnd", juint(hwnd_to_u64(hwnd))),
+                        ("pid", juint(pid as u64)),
+                        ("target_integrity_rid", juint(target as u64)),
+                        ("target_integrity", jstr(outcomes::integrity_label(target))),
+                        ("probe_integrity_rid", juint(own as u64)),
+                        ("probe_integrity", jstr(outcomes::integrity_label(own))),
+                    ]),
+                ));
             }
         }
         Integrity::Denied => {
@@ -670,7 +670,6 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
             )),
         );
     }
-    let mut data = data;
     data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
     if start == end {
         data.push(("text", jstr("")));

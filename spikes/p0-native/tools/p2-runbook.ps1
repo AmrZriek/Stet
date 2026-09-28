@@ -1,0 +1,267 @@
+<#
+.SYNOPSIS
+    Print-only interactive runbook for owner-assisted Package 2 probe scenarios (B1-B8).
+
+.DESCRIPTION
+    Outputs precise step-by-step instructions for testing the owner-assisted cases
+    documented in docs/P2-SCOPE.md §11 (Notepad, Edge, Electron fixture, IME composition,
+    elevated target, external user copy, held modifiers, and focus lost mid-transaction).
+    
+    This script is print-only: it NEVER starts processes, NEVER touches the clipboard,
+    and NEVER sends synthetic input.
+
+.PARAMETER Case
+    The case identifier to display: B1, B2, B3, B4, B5, B6, B7, B8, or all (default).
+
+.EXAMPLE
+    .\p2-runbook.ps1 -Case B1
+    .\p2-runbook.ps1 -Case all
+#>
+#Requires -Version 5.1
+[CmdletBinding()]
+param(
+    [ValidateSet("B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "all")]
+    [string]$Case = "all"
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Show-Header {
+    Write-Host "================================================================================" -ForegroundColor Cyan
+    Write-Host " STET PACKAGE 2 — OWNER-ASSISTED RUNBOOK (CASES B1 - B8)" -ForegroundColor Cyan
+    Write-Host "================================================================================" -ForegroundColor Cyan
+    Write-Host "PREREQUISITES AND SAFETY RULES:" -ForegroundColor Yellow
+    Write-Host "  * Cases B7 and B8 exist because their automated arms record 'unverified' by design"
+    Write-Host "    (a physical held key and a real foreground switch cannot be synthesised honestly)."
+    Write-Host "  1. Host probe must be built and running in listen mode with explicit live acknowledgement:"
+    Write-Host "       cargo build --offline --locked -p stet-p0-native-host"
+    Write-Host "     Start the probe in its own console from the repo root:"
+    Write-Host "       spikes\p0-native\target\debug\stet-p0-native.exe listen --live --evidence-dir spikes\p0-native\evidence"
+    Write-Host "     The console prints the hotkey registration status, then one line per activation like:"
+    Write-Host "       act-3 F9 verified(...) verdict=pass"
+    Write-Host "     with evidence written under:"
+    Write-Host "       spikes\p0-native\evidence\p2-<stamp>-listen\act-<n>\"
+    Write-Host "     The listen session ends when the owner closes that console (or with Ctrl+C)."
+    Write-Host "     Note: 'listen' is the only command that reacts to real key presses, so it must be"
+    Write-Host "     running before any B case is attempted."
+    Write-Host "  2. Fixtures ONLY: Never test against personal or production documents."
+    Write-Host "       - Notepad fixture:  spikes\p0-native\fixtures\notepad-scratch.txt"
+    Write-Host "       - Browser fixture:  spikes\p0-native\fixtures\browser-scratch.html"
+    Write-Host "       - Electron fixture: spikes\p0-native\fixtures\electron\ (npm start)"
+    Write-Host "  3. IME scenario (B4) requires an Arabic IME (e.g. Arabic 101/102 keyboard layout installed)."
+    Write-Host "  4. Elevated scenario (B5) requires an elevated launch (UAC prompt will be raised), while the"
+    Write-Host "     listen session itself MUST be started from a normal, non-elevated console."
+    Write-Host "  5. This runbook is PRINT-ONLY. It will not launch processes or modify any state."
+    Write-Host "================================================================================`n" -ForegroundColor Cyan
+}
+
+function Show-B1 {
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host " CASE B1: Notepad + notepad-scratch.txt Selection (Win32 RichEdit / Edit Control)" -ForegroundColor Green
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host "Goal:"
+    Write-Host "  Verify selection capture and in-place uppercase injection on a classic native editor."
+    Write-Host ""
+    Write-Host "Instructions:"
+    Write-Host "  1. Open Notepad with the scratch fixture:"
+    Write-Host "       notepad.exe spikes\p0-native\fixtures\notepad-scratch.txt"
+    Write-Host "  2. In Notepad, use the mouse or keyboard (Shift+Arrows) to select the phrase:"
+    Write-Host "       'hello world from notepad scratch'"
+    Write-Host "  3. With the 'listen' session from prerequisite 1 running, press the hotkey: [F9]"
+    Write-Host ""
+    Write-Host "Expected Result to Report Back:"
+    Write-Host "  - The selected text transforms in place to uppercase:"
+    Write-Host "       'HELLO WORLD FROM NOTEPAD SCRATCH'"
+    Write-Host "  - Report back the printed activation line verbatim (act number, binding, observed outcome, verdict):"
+    Write-Host "       e.g. 'act-1 F9 verified(...) verdict=pass'"
+    Write-Host "  - The system clipboard remains UNTOUCHED (same sequence, no overwrite)."
+    Write-Host "  - In case of refusal or failure, report the activation line and summary.json verdict."
+}
+
+function Show-B2 {
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host " CASE B2: Edge / Web Browser + browser-scratch.html Selection (Chromium UIA)" -ForegroundColor Green
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host "Goal:"
+    Write-Host "  Verify selection capture across both <textarea> and contenteditable elements in Chromium."
+    Write-Host ""
+    Write-Host "Instructions:"
+    Write-Host "  1. Launch Microsoft Edge with the scratch HTML fixture:"
+    Write-Host "       msedge.exe spikes\p0-native\fixtures\browser-scratch.html"
+    Write-Host "  2. Part A (<textarea>):"
+    Write-Host "       - Click inside the <textarea id=""ta"">."
+    Write-Host "       - Select the ASCII text: 'hello world plain ascii text for single-range selection'."
+    Write-Host "       - With the 'listen' session running, press: [F9]"
+    Write-Host "  3. Part B (contenteditable):"
+    Write-Host "       - Click inside the <div id=""ce"" contenteditable=""true"">."
+    Write-Host "       - Select: 'Single-range selection target paragraph for verify readback testing.'"
+    Write-Host "       - With the 'listen' session running, press: [F9]"
+    Write-Host ""
+    Write-Host "Expected Result to Report Back:"
+    Write-Host "  - For both controls, the selected text transforms in place to uppercase."
+    Write-Host "  - Report back the printed activation lines verbatim (act number, binding, observed outcome, verdict) for both controls."
+    Write-Host "  - Surrounding Arabic text ('مرحبا بالعالم') remains completely intact."
+    Write-Host "  - Report back whether Edge UIA required focus restoration or special handling."
+    Write-Host ""
+}
+
+function Show-B3 {
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host " CASE B3: Electron Fixture Selection (<textarea> and contenteditable)" -ForegroundColor Green
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host "Goal:"
+    Write-Host "  Verify selection capture and injection in an Electron desktop application."
+    Write-Host ""
+    Write-Host "Instructions:"
+    Write-Host "  1. Launch the disposable Electron test fixture:"
+    Write-Host "       cd spikes\p0-native\fixtures\electron"
+    Write-Host "       npm start"
+    Write-Host "  2. In the Electron window:"
+    Write-Host "       - Select the text: 'line three stays put' in the textarea."
+    Write-Host "       - With the 'listen' session running, press: [F9]"
+    Write-Host "       - In the contenteditable region, select: 'Second paragraph of placeholder text.'"
+    Write-Host "       - With the 'listen' session running, press: [F9]"
+    Write-Host ""
+    Write-Host "Expected Result to Report Back:"
+    Write-Host "  - Both selections transform to uppercase in place ('LINE THREE STAYS PUT')."
+    Write-Host "  - Report back the printed activation line verbatim for each activation (act number, binding, outcome, verdict)."
+    Write-Host "  - Report any discrepancy in focus epoch or UIA element runtime IDs."
+    Write-Host ""
+}
+
+function Show-B4 {
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host " CASE B4: IME Composition in Target (Trigger Mid-Composition)" -ForegroundColor Green
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host "Goal:"
+    Write-Host "  Observe probe behavior when a transaction is triggered while an IME composition is active."
+    Write-Host ""
+    Write-Host "Instructions:"
+    Write-Host "  1. Switch to an Arabic IME layout (e.g. Arabic 101) or any active IME (e.g. Japanese/Chinese)."
+    Write-Host "  2. Focus an editable field (such as Notepad or the Electron fixture)."
+    Write-Host "  3. Begin composing characters so the active composition underline / candidate window is visible."
+    Write-Host "  4. DO NOT commit or press Enter."
+    Write-Host "  5. With the 'listen' session running, press the trigger hotkey: [F9]"
+    Write-Host ""
+    Write-Host "Expected Result to Report Back:"
+    Write-Host "  - Safe refusal or documented terminal outcome:"
+    Write-Host "       e.g., 'refused(known_empty)' or 'refused(ambiguous)'."
+    Write-Host "  - CRITICAL: NO partial keystroke injection and NO corrupted composition text."
+    Write-Host "  - Report back the printed activation line verbatim (act number, binding, observed outcome, verdict)."
+    Write-Host "  - Report the exact observed state: does the IME commit, cancel, or stay open?"
+    Write-Host ""
+}
+
+function Show-B5 {
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host " CASE B5: Elevated Target (Process Integrity Higher Than Probe)" -ForegroundColor Green
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host "Goal:"
+    Write-Host "  Verify that targeting an elevated process from a medium-integrity probe safely refuses."
+    Write-Host ""
+    Write-Host "Instructions:"
+    Write-Host "  1. Ensure the 'listen' probe session was started from a NORMAL (non-elevated) console (Medium Integrity)."
+    Write-Host "  2. Launch an elevated Notepad instance via PowerShell (will prompt UAC):"
+    Write-Host "       Start-Process notepad.exe -ArgumentList ""spikes\p0-native\fixtures\notepad-scratch.txt"" -Verb RunAs"
+    Write-Host "  3. In the elevated Notepad, select text: 'Single-range selection target line'."
+    Write-Host "  4. With the non-elevated 'listen' session running, press the hotkey: [F9]"
+    Write-Host ""
+    Write-Host "Expected Result to Report Back:"
+    Write-Host "  - The probe MUST refuse the operation without attempting injection."
+    Write-Host "  - Outcome must record: 'refused(elevated)'."
+    Write-Host "  - Report back the printed activation line verbatim (act number, binding, observed outcome, verdict)."
+    Write-Host "  - No keystrokes are sent to the elevated window; document remains unchanged."
+    Write-Host ""
+}
+
+function Show-B6 {
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host " CASE B6: External User Copy During Active Transaction (Race Detection)" -ForegroundColor Green
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host "Goal:"
+    Write-Host "  Verify clipboard safety: if the user copies text during an active clipboard transaction,"
+    Write-Host "  the newer copy is preserved and NOT overwritten by the probe's restore."
+    Write-Host ""
+    Write-Host "Instructions:"
+    Write-Host "  1. Run a clipboard fallback test or delayed scenario that holds clipboard state."
+    Write-Host "  2. During the transaction window (or when prompted), immediately press [Ctrl+C] on another window"
+    Write-Host "     to place new user content ('USER NEW COPY 999') onto the system clipboard."
+    Write-Host "  3. Allow the probe transaction to complete its restore phase."
+    Write-Host ""
+    Write-Host "Expected Result to Report Back:"
+    Write-Host "  - Clipboard sequence number change is detected by the probe."
+    Write-Host "  - Outcome in clipboard.jsonl records: 'restore_skipped(newer_copy)'."
+    Write-Host "  - Pasting into any app (Ctrl+V) yields 'USER NEW COPY 999' (the user's copy is INTACT)."
+    Write-Host "  - Probe never clobbers newer clipboard data."
+    Write-Host "  - Report back the printed activation line verbatim from the 'listen' console."
+    Write-Host ""
+}
+function Show-B7 {
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host " CASE B7: Held Modifiers (Physical Key-Release Timeout)" -ForegroundColor Green
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host "Goal:"
+    Write-Host "  Verify that holding modifier keys (Shift, Ctrl, or Alt) during a trigger safely aborts"
+    Write-Host "  the transaction without partial keystroke injection."
+    Write-Host ""
+    Write-Host "Instructions:"
+    Write-Host "  1. Ensure the 'listen' probe session from prerequisite 1 is running in its console."
+    Write-Host "  2. Open a scratch fixture (e.g. Notepad with fixtures\notepad-scratch.txt)."
+    Write-Host "  3. Select any text (e.g. 'hello world from notepad scratch')."
+    Write-Host "  4. Hold the physical [Shift] key (or Ctrl/Alt) and keep holding it down."
+    Write-Host "  5. While holding the modifier down, press the trigger key: [F9]."
+    Write-Host "  6. Continue holding the modifier key for at least 600 ms."
+    Write-Host ""
+    Write-Host "Expected Result to Report Back:"
+    Write-Host "  - The transaction aborts with: 'refused(keys_held)'."
+    Write-Host "  - NO characters are inserted; the document text is completely unchanged."
+    Write-Host "  - events.jsonl records the key-release wait timing out (<=500 ms limit)."
+    Write-Host "  - Report back the printed activation line verbatim (act number, binding, observed outcome, verdict) and confirm document remains untouched."
+}
+
+function Show-B8 {
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host " CASE B8: Focus Lost Mid-Transaction (Foreground Switched Before Injection)" -ForegroundColor Green
+    Write-Host "--------------------------------------------------------------------------------" -ForegroundColor White
+    Write-Host "Goal:"
+    Write-Host "  Verify that switching foreground focus away from the target before injection safely refuses"
+    Write-Host "  the transaction and preserves document integrity."
+    Write-Host ""
+    Write-Host "Instructions:"
+    Write-Host "  1. Have a scratch document open with an active text selection."
+    Write-Host "  2. Have another unrelated window (e.g. File Explorer or a terminal) visible beside it."
+    Write-Host "  3. With the 'listen' session running, trigger capture with [F9] and immediately press [Alt+Tab] or click the other window,"
+    Write-Host "     so that foreground focus leaves the captured window before injection occurs."
+    Write-Host ""
+    Write-Host "Expected Result to Report Back:"
+    Write-Host "  - The transaction refuses with: 'refused(focus_lost)' or 'refused(target_mismatch)'."
+    Write-Host "  - NO text is inserted into either window; both documents remain unchanged."
+    Write-Host "  - Focus epoch change or foreground mismatch is recorded in the evidence logs."
+    Write-Host "  - Report back the printed activation line verbatim (act number, binding, observed outcome, verdict) and confirm documents are unchanged."
+    Write-Host ""
+}
+
+
+Show-Header
+
+switch ($Case) {
+    "B1" { Show-B1 }
+    "B2" { Show-B2 }
+    "B3" { Show-B3 }
+    "B4" { Show-B4 }
+    "B5" { Show-B5 }
+    "B6" { Show-B6 }
+    "B7" { Show-B7 }
+    "B8" { Show-B8 }
+    "all" {
+        Show-B1
+        Show-B2
+        Show-B3
+        Show-B4
+        Show-B5
+        Show-B6
+        Show-B7
+        Show-B8
+    }
+}

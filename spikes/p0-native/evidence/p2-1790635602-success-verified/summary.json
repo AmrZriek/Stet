@@ -1,0 +1,1 @@
+{"scenario":"success-verified","expected":"verified","observed":"failed(internal): sidecar pipe failure: writing request failed: Access is denied. (os error 5)","verdict":"fail","budget_ms":{"timeout_ms":1000},"artifacts":["events.jsonl","clipboard.jsonl","document.jsonl","pump.jsonl","summary.json"]}

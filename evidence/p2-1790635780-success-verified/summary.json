@@ -1,0 +1,1 @@
+{"scenario":"success-verified","expected":"verified","observed":"failed(internal): sidecar error E_UIA_ERROR","verdict":"fail","budget_ms":{"timeout_ms":1000},"artifacts":["events.jsonl","clipboard.jsonl","document.jsonl","pump.jsonl","summary.json"]}

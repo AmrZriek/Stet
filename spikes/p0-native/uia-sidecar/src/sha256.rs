@@ -135,8 +135,8 @@ impl Sha256 {
             a = t1.wrapping_add(t2);
         }
         let working = [a, b, c, d, e, f, g, h];
-        for i in 0..8 {
-            self.state[i] = self.state[i].wrapping_add(working[i]);
+        for (state, val) in self.state.iter_mut().zip(working) {
+            *state = state.wrapping_add(val);
         }
     }
 }

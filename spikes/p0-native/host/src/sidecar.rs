@@ -731,23 +731,28 @@ impl Child {
         exe: &Path,
         args: &[String],
     ) -> Result<(Child, std::fs::File, std::fs::File), SidecarError> {
-        let (child_stdout_read, parent_stdout_write) = anonymous_pipe()?;
-        let (parent_stdin_read, child_stdin_write) = anonymous_pipe()?;
-        let (child_stderr_read, parent_stderr_write) = anonymous_pipe()?;
+        // `anonymous_pipe` returns `(read, write)`. The child *reads* stdin,
+        // so the parent keeps the write end; the child *writes* stdout and
+        // stderr, so the parent keeps the read end. Reversing any of these
+        // hands a handle the wrong access and every transfer fails with
+        // ERROR_ACCESS_DENIED.
+        let (child_stdin_read, parent_stdin_write) = anonymous_pipe()?;
+        let (parent_stdout_read, child_stdout_write) = anonymous_pipe()?;
+        let (parent_stderr_read, child_stderr_write) = anonymous_pipe()?;
 
         // Parent ends must not be inherited by the child; the child ends
         // must be, for `STARTF_USESTDHANDLES` to connect them.
-        detach_from_inheritance(parent_stdout_write.0)?;
-        detach_from_inheritance(parent_stdin_read.0)?;
-        detach_from_inheritance(parent_stderr_write.0)?;
+        detach_from_inheritance(parent_stdin_write.0)?;
+        detach_from_inheritance(parent_stdout_read.0)?;
+        detach_from_inheritance(parent_stderr_read.0)?;
 
         let mut command_line = build_command_line(exe, args);
         let startup = STARTUPINFOW {
             cb: std::mem::size_of::<STARTUPINFOW>() as u32,
             dwFlags: STARTF_USESTDHANDLES,
-            hStdInput: child_stdin_write.0,
-            hStdOutput: child_stdout_read.0,
-            hStdError: child_stderr_read.0,
+            hStdInput: child_stdin_read.0,
+            hStdOutput: child_stdout_write.0,
+            hStdError: child_stderr_write.0,
             // `STARTF_USESHOWWINDOW` is not set, so this field is ignored;
             // `CREATE_NO_WINDOW` is what keeps the probe windowless.
             wShowWindow: 0,
@@ -776,18 +781,18 @@ impl Child {
 
         // The child's ends belong to the child; dropping the parent's copies
         // closes them (the child's descriptors stay open in the child).
-        drop(child_stdin_write);
-        drop(child_stdout_read);
-        drop(child_stderr_read);
+        drop(child_stdin_read);
+        drop(child_stdout_write);
+        drop(child_stderr_write);
         let _ = unsafe { CloseHandle(info.hThread) };
 
         Ok((
             Child {
                 process: OwnedHandle(info.hProcess),
-                stdin: parent_stdin_read.into_std_file(),
+                stdin: parent_stdin_write.into_std_file(),
             },
-            parent_stdout_write.into_std_file(),
-            parent_stderr_write.into_std_file(),
+            parent_stdout_read.into_std_file(),
+            parent_stderr_read.into_std_file(),
         ))
     }
 
@@ -1195,17 +1200,24 @@ impl SidecarClient {
     }
 
     fn write_frame(&mut self, request: &str) -> Result<(), SidecarError> {
-        let child = self
-            .child
-            .as_mut()
-            .ok_or_else(|| SidecarError::Io("sidecar is not running".to_string()))?;
+        let Some(child) = self.child.as_mut() else {
+            return Err(SidecarError::Io("sidecar is not running".to_string()));
+        };
         let mut bytes = request.as_bytes().to_vec();
         bytes.push(b'\n');
-        child
+        if let Err(err) = child
             .stdin
             .write_all(&bytes)
             .and_then(|()| child.stdin.flush())
-            .map_err(|err| SidecarError::Io(format!("writing request failed: {err}")))
+        {
+            // A child that died before answering leaves no reply, so its
+            // stderr is the only evidence of why: attach it to the error.
+            let tail = self.stderr_tail().join(" | ");
+            return Err(SidecarError::Io(format!(
+                "writing request failed: {err} [child stderr: {tail}]"
+            )));
+        }
+        Ok(())
     }
 
     fn lock_routes(&self) -> Result<std::sync::MutexGuard<'_, Routes>, SidecarError> {

@@ -5,12 +5,12 @@
 //!
 //! * `selected`        — one contiguous, resolvable selection that fits the byte cap.
 //! * `empty`           — UIA positively reports a zero-length selection on a text-capable
-//!                       element. Never "copy current line", never a clipboard fallback.
+//!   element. Never "copy current line", never a clipboard fallback.
 //! * `unsupported`     — the control exposes no usable text/selection pattern. This is the
-//!                       only outcome the host may answer with a clipboard capture.
+//!   only outcome the host may answer with a clipboard capture.
 //! * `ambiguous`       — a text pattern exists but the selection cannot be resolved to
-//!                       exactly one contiguous range and is not a positive multi-range
-//!                       result.
+//!   exactly one contiguous range and is not a positive multi-range
+//!   result.
 //! * `multiple_ranges` — UIA reports more than one selected range.
 //! * `truncated`       — the selected range exceeds `MAX_CAPTURE_BYTES` (UTF-8).
 //! * `protected`       — UIA `IsPassword` / protected field.

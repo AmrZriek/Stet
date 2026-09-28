@@ -902,7 +902,10 @@ mod tests {
     fn framing_reports_an_oversized_line_at_eof() {
         let input = vec![b'x'; 64];
         // The drained line is reported, then the stream reports end of file.
-        assert_eq!(read_all(&input, 16), vec![LineRead::Oversized, LineRead::Eof]);
+        assert_eq!(
+            read_all(&input, 16),
+            vec![LineRead::Oversized, LineRead::Eof]
+        );
     }
 
     #[test]
