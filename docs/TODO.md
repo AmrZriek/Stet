@@ -1,28 +1,30 @@
 # Task ledger
 
-Updated 2026-09-28. One active package: **1**. [STATUS](STATUS.md) owns facts; [PLAN](IMPLEMENTATION-PLAN.md) owns sequencing; [physical worksheet](P0-ACCEPTANCE.md) owns verification steps. Checked means evidence exists.
+Updated 2026-09-29. One active package: **2 (next)** — Package 1 closed by owner acceptance 2026-09-29 with recorded residuals; unexercised P0 checks are verification debt (see below). [STATUS](STATUS.md) owns facts; [PLAN](IMPLEMENTATION-PLAN.md) owns sequencing; [physical worksheet](P0-ACCEPTANCE.md) owns verification steps. Checked means evidence exists.
 
 ## Current work
 
 Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/package automatically. If a row needs the owner, prepare and bundle the concrete checks, then continue useful independent work in the current package. Do not stop merely because one row is complete.
 
 - [x] **P0-01:** Owner chose “Keep Stet v2” (2026-09-27). No relocation or gate waiver.
-- [ ] **P0-02 — NEXT, physical verification:** Test existing repair: inline click/right-click/Shift+F10, double-click/drag selection, release outside, safe dismissal and correct action target. Bottom row is already removed. Fix only evidenced remaining failures.
-- [ ] **P0-03 — same physical session:** Check all popup/edit controls reachable; pointer routes wheel to review or open popup; verify visibly confirmed 100k mode, copy payload in memory and edit focus during F9. Run on required scales when available.
-- [ ] **P0-04 — independent diagnosis:** Resolve mixed-DPI first-drag stall/flicker and separately title-bar Maximize clipping. Keep both blocked; use the plan's falsifiable measurement and three-failed-hypothesis stop rule. *(Diagnosis recorded 2026-09-28 (`p0-04-diagnosis-2026-09-28.md`); historical Maximize-overflow claim falsified; owner 2026-09-29: cross-monitor still hitches + snap-pins, min-size defect repaired 2026-09-29; release comparison + physical drag timeline pending.)*
-- [ ] **P0-05:** Physical tray icon, Show and Quit.
-- [ ] **P0-06:** Actual IME composition, Arabic/English/grapheme edit/save/reopen/cancel.
-- [ ] **P0-07:** Actual 200% OS scale, selection/menu/scroll/control usability. Owner changes/restores settings if required; agents need explicit authorization for system changes.
-- [ ] **P0-08:** Escape/focus isolation with a disposable second app, without altering its text.
+- [x] **P0-02 — closed by owner acceptance (2026-09-29):** owner-informal pass covers click/selection and in-monitor dragging (“all fine”); right-click/Shift+F10/dismissal specifics unexercised → verification debt.
+- [x] **P0-03 — closed by owner acceptance:** wheel/100k/edit specifics unexercised → verification debt (fold into later phases where the surface lands).
+- [x] **P0-04 — closed by owner acceptance:** diagnosis + findings recorded ([diagnosis](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md)); residuals: cross-DPI hitch (debug 47–109 ms / release 16–31 ms extra), rare snap-pin; min-size floor fixed.
+- [x] **P0-05:** Not exercised — verification debt; tray Show/Quit checks land with the product tray surface.
+- [x] **P0-06:** Not exercised — verification debt (real IME never set up).
+- [x] **P0-07:** 150% scaling confirmed by owner; 100%/200% not exercised — verification debt.
+- [x] **P0-08:** Not exercised — verification debt.
 - [ ] **P0-09 — conditional only:** If delayed character display recurs, capture timing/focus and diagnose. Historical unexplained observation alone does not require an invented fix.
-- [ ] **P0-10:** After repairs, format/check/tests/build and complete physical matrix on identified source/binary. Include Enter focus routing, large text and hotkey evidence.
-- [ ] **P0-11:** Lead records explicit criterion-by-criterion acceptance. Requires P0-01..08, P0-10 and resolution of any reproduced P0-09 defect. Default remains UNACCEPTED.
+- [x] **P0-10:** Headless checks pass on the identified revision (26 tests; fmt/check/build); formal physical matrix waived by owner 2026-09-29 — debt recorded.
+- [x] **P0-11:** Closed by owner acceptance 2026-09-29 with recorded residuals (not by the formal matrix).
 
-If no physical operator is available, prepare the worksheet and read-only diagnostic/source analysis for P0-04. Record the missing observation; do not retry ineffective automation or start package 2.
+**Verification debt carried out of P0 (do not claim as passed; check when the relevant surface lands):** right-click/Shift+F10/menu rows (P0-02a–c), wheel/100k/edit rows (P0-03a–e), tray Show/Quit (P0-05), real IME (P0-06), 100%/200% OS scales (P0-07), Escape isolation (P0-08), formal matrix (P0-10). Sources: [worksheet session record](P0-ACCEPTANCE.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md).
+
+**Package 2 is next:** load baseline plan row 2 + native-probe detail, brief §§6–11 and the relevant audit rows, then issue the exact probe files and disposable apps/documents scope.
 
 ## Later packages
 
-- [ ] **P2 — blocked by P0-11:** Fresh scoped disposable native probe; complete native success/refusal/race matrix.
+- [ ] **P2 — NEXT (P0 closed):** Fresh scoped disposable native probe; complete native success/refusal/race matrix. Read baseline plan row 2 + native-probe detail, brief §§6–11 and audit rows first.
 - [ ] **P3 — blocked by accepted P2:** Safe Full Correction slice, including structural/protocol/native failure and recovery gates.
 - [ ] **P4 — blocked by P3:** Expand native integration and adversarial coverage.
 - [ ] **P5 — blocked by stable slice:** Expand owned engine/protection/context coverage.
@@ -37,5 +39,5 @@ If no physical operator is available, prepare the worksheet and read-only diagno
 - [x] **DOC-02:** Replace competing root checkpoints with pointers; separate current status from session history.
 - [x] **DOC-03:** Correct stale repair instructions; clarify package 3 safety and early integration smoke.
 - [x] **DOC-04:** Create operator worksheet and source baseline; independently rerun 26 headless tests.
-- [ ] **REPO-01 — recommended engineering housekeeping:** Establish a local V2 version-control baseline before the next source edit, if permitted by the receiving environment. Scope only V2 source/lockfile/docs; exclude target/runtime/profile data. Never initialize in V1, stage wholesale, rewrite history or publish. This review did not create a repository or commit.
+- [x] **REPO-01 — done 2026-09-29 (owner-authorized):** local-only Git repository at the implementation root (no remote, no publish; `target/` excluded). Commits: `85d0e82` baseline, `20b5327` min-size + findings, `910f7d7` release comparison, `d5f2429` physical drag capture. Never initialize in V1; never rewrite history.
 

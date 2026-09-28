@@ -43,13 +43,20 @@ These are documentation and execution clarifications. No framework change, reduc
 
 The owner wants to assign a goal and have the agent pursue it to completion, pausing when owner verification is necessary or substantially more token-efficient. [GOAL](GOAL.md) operationalizes that instruction: continue automatically across accepted tasks/packages, prepare concrete checks before asking, continue independent permitted work while waiting, and resume the original goal after the answer. Routine coding/testing is not transferred to the owner for token savings. Existing gate, permission and three-failed-hypothesis rules remain in force. No app work or new acceptance result is claimed by this documentation change.
 
+## Owner decision: P0 acceptance and package 2 start, 2026-09-29
+
+- The owner physically exercised the repaired fixture and directed continuation (“tested and it's fine”), closing P0 by acceptance rather than the full worksheet matrix. Recorded residuals: mixed-DPI cross-monitor hitch and rare snap-pin (debug 47–109 ms per crossing; release ~16–31 ms extra); min-size defect found by the owner and fixed (`min_size` 560×440 logical).
+- Formal P0-02..08 rows were **not** run; unexercised checks are verification debt — carried into later phases where the relevant surface lands and never claimed as passed ([worksheet session record](P0-ACCEPTANCE.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md)).
+- Owner authorized local-only version control (“keep local only commits… I will merge it later”): local repository with four commits; no remote, no publishing/cutover authorization.
+- **Package 2** (disposable native capture/clipboard/target probe) is unblocked and becomes the active package; issue it after loading baseline plan row 2 + native-probe detail, brief §§6–11 and the relevant audit rows.
+
 ## Still open
 
-- Exact cause and maintainable fix for mixed-DPI drag and Maximize.
-- Whether repaired physical inline selection/menu/wheel behavior passes.
-- Tray, IME, 200% OS scale and Escape isolation results.
+- Mixed-DPI drag residual (crossing hitch; rare snap-pin) — carried as a rewrite regression requirement. The Maximize clip question is resolved: the historical claim was falsified and the current stack is correct on automated routes.
+- Inline menu/wheel/100k specifics unexercised — verification debt; owner-informal click/selection pass recorded.
+- Tray, IME, 100%/200% OS scale and Escape isolation unexercised — verification debt.
 - Framework fallback only if supported by failed-criterion and candidate-proof evidence.
-- Version-control baseline recommended by review; no repository created.
+- Version control: local-only repository created 2026-09-29 (owner-authorized; four commits; no remote).
 - Toolchain `clippy` addition's earlier ownership was not established. Preserve it; no silent rollback or implication that its provenance is resolved.
 
 The bottom change buttons were an implementation deviation, never an approved product choice. Their removal is present in source; physical interaction still needs evidence.

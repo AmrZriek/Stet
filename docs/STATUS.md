@@ -1,6 +1,6 @@
 # Current status
 
-**Verified 2026-09-28; owner findings and min-size repair 2026-09-29. Package 1 is UNACCEPTED.** Packages 2–9 have not started. There is an isolated UI/hotkey fixture, not a production V2 app.
+**Verified 2026-09-28; P0 closed by owner acceptance 2026-09-29 (residuals recorded; formal matrix not run). Next: Package 2 — disposable native capture/clipboard/target probe.** Packages 2–9 have not started. There is an isolated UI/hotkey fixture, not a production V2 app.
 
 ## Verified in this review
 
@@ -13,6 +13,7 @@
 | Source identity recorded | [Eight-input SHA-256 baseline](evidence/source-baseline-2026-09-28.json) |
 | Pre-session build prepared (2026-09-28 continuation) | `cargo fmt --check` clean; `cargo check/test --locked` 26 passed; `cargo build --locked`; exe SHA-256 `e679bfd22273b40a0992b092836cebce8630fc19a438559f666ddd032731aa6b`; smoke launch responded. Monitor pair: DISPLAY6 2560x1440@100% primary, DISPLAY1 2560x1440@150% at (2560,0). [P0-04 diagnosis](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md) |
 | Min-size repair + owner findings (2026-09-29) | iced `min_size` 560x440 logical in `main.rs`; new exe SHA-256 `e5de5d3a6d91787a9a8ff3df4047737d9937ccd304f4cab2687f824bcab8b337`; tests 26/26; min-track readback 576x479@96dpi / 862x716@144dpi; floor captures show all controls visible; cross-monitor crossing = single flip per direction but a ~110 ms boundary hitch in debug vs ~16-31 ms extra in release (API-driven; release exe `433e9772…3f0a`). [Findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); [post-fix baseline](evidence/source-baseline-2026-09-29.json) |
+| Owner acceptance + P0 closure (2026-09-29) | Owner physically exercised the fixture and directed continuation (“tested and it's fine”): clicks/selection, in-monitor dragging and 150% scaling fine; residuals recorded in [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); formal worksheet rows unexercised → verification debt ([worksheet](P0-ACCEPTANCE.md) session record). Closure revision: [baseline](evidence/source-baseline-2026-09-29.json); release exe `433e9772…3f0a` |
 | Local version-control baseline (2026-09-29) | Owner-authorized local `git init` at the implementation root (no remote); baseline commit `85d0e82`; `.gitignore` excludes `target/` build output. Version history now exists for all future work |
 | Documentation is portable for P0 continuation | Approved plans/maps, historical Markdown, visual HTML/JS/logo/screenshots copied into reference; original files preserved and hashes recorded |
 
@@ -23,15 +24,16 @@ The documentation review did not launch the UI, build a new normal application e
 | Task | State | What closes it |
 |---|---|---|
 | P0-01 root choice | Done | Owner chose “Keep Stet v2” on 2026-09-27 |
-| P0-02 inline actions/selection | Source repair present; physical result missing | Click/right-click/Shift+F10 and selection target the right text; no accidental action |
-| P0-03 popup/wheel/100k | Source repair present; physical result missing | All actions reachable, pointer-dependent scrolling, large-mode navigation and edit focus |
-| P0-04 mixed-DPI drag/Maximize | [Diagnosis recorded](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md): historical Maximize-overflow claim falsified; Maximize renders complete in every automated route. Owner physically confirms clicks/drag within a monitor/scaling fine; cross-monitor occasionally sticks and snap-pins ([findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md)); ~110 ms boundary hitch measured in debug; release comparison + physical drag timeline pending | Both-direction physical drag and title-bar Maximize/restore pass without clipping/flicker |
-| P0-05 tray | Unverified | Actual Show and Quit |
-| P0-06 IME/Unicode | Unverified physically | Actual composition, mixed Arabic/English and grapheme edit/save/cancel |
-| P0-07 200% OS DPI | Unverified | Actual 200% setup; no agent setting change without approval |
-| P0-08 Escape isolation | Unverified | Correct foreground/focus behavior with disposable second app |
+| P0-02 inline actions/selection | Owner-informal pass on click/selection (2026-09-29); menu-specific rows unexercised — verification debt | Click/right-click/Shift+F10 and selection target the right text; no accidental action |
+| P0-03 popup/wheel/100k | Owner-accepted; wheel/100k/edit specifics unexercised — verification debt | All actions reachable, pointer-dependent scrolling, large-mode navigation and edit focus |
+| P0-04 mixed-DPI drag/Maximize | Closed by owner acceptance 2026-09-29; residuals: cross-DPI hitch (debug 47–109 ms per crossing; release 16–31 ms extra), rare snap-pin; Maximize correct in all automated routes; min-size floor fixed; [diagnosis](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md) | Closed — owner direction; residuals are rewrite regression checks |
+| P0-05 tray | Unexercised — verification debt (carry to the phase where the tray surface lands) | Actual Show and Quit |
+| P0-06 IME/Unicode | Unexercised — verification debt (no IME setup used) | Actual composition, mixed Arabic/English and grapheme edit/save/cancel |
+| P0-07 200% OS DPI | 150% scaling confirmed by owner; 100%/200% unexercised — verification debt | Actual 200% setup; no agent setting change without approval |
+| P0-08 Escape isolation | Unexercised — verification debt | Correct foreground/focus behavior with disposable second app |
 | P0-09 delayed character display | Historical anomaly; conditional investigation | Reopen only if reproduced; capture focus/timing |
-| P0-10/11 acceptance | Blocked | Complete matrix on identified revision, then explicit lead verdict |
+| P0-10/11 acceptance | Closed by owner acceptance 2026-09-29 (headless checks pass on the identified revision; formal physical matrix not run — unexercised rows are verification debt) | Closed — owner direction |
+| Package 2 — native probe | Next; start after loading required scope | Issue probe files + disposable apps/documents; exit on native success/refusal/race/format/deadline evidence |
 
 ## Prior evidence that remains relevant
 
@@ -41,5 +43,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** owner re-check on the repaired binary (min-size floor, `drag-timeline` during a crossing, release-vs-debug drag comparison), then worksheet rows for P0-02/03/05–08; [TODO](TODO.md) owns task completion.
+**Next:** Package 2 — disposable native capture/clipboard/target probe (load baseline plan row 2 + brief §§6–11 + audit rows before issuing); [TODO](TODO.md) owns task completion.
 

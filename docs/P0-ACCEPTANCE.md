@@ -66,3 +66,10 @@ Remaining issue and next action:
 
 P0-10 requires current headless checks and complete physical evidence. P0-11 is the lead's explicit overall verdict against the [approved criterion](reference/std-v2/HANDOFF.md#first-coding-task-isolated-uihotkey-fixture-proof), this worksheet and owner amendments. All mandatory criteria must pass; no criterion is waived by a blank row, screenshot, test count or missing operator.
 
+## Session record — 2026-09-29 (owner, informal — not a row-by-row run)
+
+- Operator: owner. Setup: DISPLAY6 2560x1440@100% (primary); DISPLAY1 2560x1440@150% at (2560,0); Windows 11 26340.
+- Owner observations: clicks and in-monitor dragging fine; 150% scaling fine; “Copy all corrected to memory” correctly non-clipboard (in-memory payload by design); min-size defect found (window could shrink until controls disappeared) → fixed (`min_size` 560x440 logical; floor captures `spikes/p0-ui-hotkey/evidence/minsize-floor-*.png`); cross-monitor movement occasionally sticks / snap-pins — captured timeline `spikes/p0-ui-hotkey/evidence/drag-physical-debug-2026-09-29.csv` (crossing UI-thread stalls 78/109/78/47 ms debug; release comparison in `p0-owner-findings-2026-09-29.md`).
+- Owner verdict: “tested and it's fine” — P0 closed for continuation. Rows above that were not exercised remain **unverified / verification debt** and must not be claimed as passed.
+- Fixture revision at closure: source [baseline](evidence/source-baseline-2026-09-29.json); debug exe `e5de5d3a…b337`; release exe `433e9772…3f0a`.
+
