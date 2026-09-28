@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stet P2 Electron fixture (scratch only)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; }
+  #ta { width: 100%; height: 180px; }
+  #ce { border: 1px solid #999; min-height: 140px; padding: 8px; }
+  h2 { font-size: 14px; margin: 12px 0 4px; }
+</style>
+</head>
+<body>
+<h2>textarea</h2>
+<textarea id="ta" placeholder="Scratch textarea — selection target for the native probe.
+Second line of placeholder text.
+Third line: line three stays put.
+Fourth line, ends with trailing spaces:   "></textarea>
+
+<h2>contenteditable</h2>
+<div id="ce" contenteditable="true">Scratch contenteditable region for the native selection probe.
+Second paragraph of placeholder text.
+Arabic + English mixed line: مرحبا بالعالم — this line mixes Arabic script with Latin text and digits 12345.
+Last paragraph of placeholder text.</div>
+</body>
+</html>

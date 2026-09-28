@@ -1,0 +1,1504 @@
+//! Client for the windowless MTA UIA sidecar (§8, §9.1).
+//!
+//! The child is spawned with `CreateProcessW` and three inherited anonymous
+//! pipes (`CreatePipe` + `STARTUPINFOW` with `STARTF_USESTDHANDLES`); only
+//! the child ends are inheritable — the parent ends have `HANDLE_FLAG_INHERIT`
+//! cleared with `SetHandleInformation` so the probe never leaks its own pipe
+//! ends into the child (or into the materialization helper). Frames are one
+//! JSON object per line, ≤1 MiB, parsed strictly by [`crate::json`]; a
+//! malformed frame is a loud [`SidecarError::Protocol`], never a guess.
+//!
+//! Deadlines (§8): the first-response budget is 250 ms, applied to the
+//! readiness `ping`; every later request carries its own budget. A request
+//! that exceeds its budget gets the child killed and restarted, up to
+//! `MAX_RESTARTS_PER_LIFETIME` times, after which the client reports
+//! `refused(hung_broker)`.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS};
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
+use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::Threading::{
+    CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOW,
+    TerminateProcess, WaitForSingleObject,
+};
+use windows::core::{PCWSTR, PWSTR};
+
+use crate::json::Json;
+use crate::state::CaptureOutcome;
+use crate::token::{CaptureMethod, SelectionRange};
+
+/// §9.1: one JSON object per line, ≤1 MiB.
+pub const MAX_LINE_BYTES: usize = 1024 * 1024;
+
+/// §8: the sidecar's first-response budget.
+pub const FIRST_RESPONSE_BUDGET_MS: u64 = 250;
+
+/// §8: at most three restarts per process lifetime (the probe's lifetime,
+/// not the child's), then `refused(hung_broker)`.
+pub const MAX_RESTARTS_PER_LIFETIME: u32 = 3;
+
+/// Default per-request budget for capture/read_back once the child has shown
+/// itself responsive. The scenarios pass explicit values; this is the floor.
+pub const DEFAULT_REQUEST_BUDGET_MS: u64 = 1000;
+
+/// Every failure this client can produce, each with a stable code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SidecarError {
+    /// The child could not be started at all.
+    Spawn(String),
+    /// The child did not answer within the request's budget.
+    Timeout { op: String, budget_ms: u64 },
+    /// The restart budget is exhausted: `refused(hung_broker)`.
+    HungBroker { restarts: u32 },
+    /// §9.1 violation (bad frame, unknown id, duplicate response, oversize).
+    Protocol(String),
+    /// Pipe read/write failure.
+    Io(String),
+    /// The client has been shut down.
+    NotRunning,
+    /// The child answered `ok:false`; `code` is its error code.
+    Remote {
+        code: String,
+        detail: Option<String>,
+    },
+    /// An unknown `outcome` word was returned (strict parse).
+    UnknownOutcome(String),
+}
+
+impl SidecarError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            SidecarError::Spawn(_) => "sidecar_spawn_failed",
+            SidecarError::Timeout { .. } => "timeout",
+            SidecarError::HungBroker { .. } => "hung_broker",
+            SidecarError::Protocol(_) => "protocol",
+            SidecarError::Io(_) => "io",
+            SidecarError::NotRunning => "not_running",
+            SidecarError::Remote { .. } => "remote_error",
+            SidecarError::UnknownOutcome(_) => "unknown_outcome",
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            SidecarError::Spawn(detail) => format!("sidecar spawn failed: {detail}"),
+            SidecarError::Timeout { op, budget_ms } => {
+                format!("sidecar `{op}` exceeded its {budget_ms} ms budget")
+            }
+            SidecarError::HungBroker { restarts } => {
+                format!("sidecar unresponsive after {restarts} restarts; refusing as hung_broker")
+            }
+            SidecarError::Protocol(detail) => format!("sidecar protocol violation: {detail}"),
+            SidecarError::Io(detail) => format!("sidecar pipe failure: {detail}"),
+            SidecarError::NotRunning => "sidecar client is shut down".to_string(),
+            SidecarError::Remote { code, detail } => match detail {
+                Some(detail) => format!("sidecar error {code}: {detail}"),
+                None => format!("sidecar error {code}"),
+            },
+            SidecarError::UnknownOutcome(word) => {
+                format!("sidecar returned unknown outcome `{word}`")
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for SidecarError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.describe())
+    }
+}
+
+impl std::error::Error for SidecarError {}
+
+/// Restart accounting (§8). One instance per client lifetime.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RestartBudget {
+    used: u32,
+}
+
+impl RestartBudget {
+    pub fn used(&self) -> u32 {
+        self.used
+    }
+
+    pub fn can_restart(&self) -> bool {
+        self.used < MAX_RESTARTS_PER_LIFETIME
+    }
+
+    /// Consume one restart, or report exhaustion.
+    pub fn record_restart(&mut self) -> Result<u32, SidecarError> {
+        if !self.can_restart() {
+            return Err(SidecarError::HungBroker {
+                restarts: self.used,
+            });
+        }
+        self.used += 1;
+        Ok(self.used)
+    }
+}
+
+/// A per-request deadline (§8: "caller deadlines").
+#[derive(Clone, Copy, Debug)]
+pub struct Deadline {
+    end: Instant,
+    budget: Duration,
+}
+
+impl Deadline {
+    pub fn after(budget: Duration) -> Deadline {
+        Deadline {
+            end: Instant::now() + budget,
+            budget,
+        }
+    }
+
+    pub fn budget_ms(&self) -> u64 {
+        self.budget.as_millis() as u64
+    }
+
+    /// Milliseconds left, saturating at 0 once expired.
+    pub fn remaining_ms(&self) -> u64 {
+        self.end
+            .saturating_duration_since(Instant::now())
+            .as_millis() as u64
+    }
+
+    pub fn expired(&self) -> bool {
+        Instant::now() >= self.end
+    }
+
+    /// The wait to use for a blocking receive; `recv_timeout` needs a
+    /// nonzero duration to distinguish "nothing yet" from "disconnected".
+    pub fn recv_timeout(&self) -> Duration {
+        let remaining = self.remaining_ms();
+        Duration::from_millis(remaining.max(1))
+    }
+}
+
+/// Split a byte buffer into complete newline-terminated frames.
+///
+/// Returns the frames plus the unconsumed tail. A partial frame longer than
+/// §9.1's 1 MiB cap is a protocol violation rather than a reason to grow the
+/// buffer without bound.
+pub fn split_frames(buffer: &[u8]) -> Result<(Vec<&[u8]>, &[u8]), SidecarError> {
+    let mut frames = Vec::new();
+    let mut start = 0usize;
+    for (index, byte) in buffer.iter().enumerate() {
+        if *byte == b'\n' {
+            let mut frame = &buffer[start..index];
+            if frame.last() == Some(&b'\r') {
+                frame = &frame[..frame.len() - 1];
+            }
+            frames.push(frame);
+            start = index + 1;
+        }
+    }
+    let tail = &buffer[start..];
+    if tail.len() > MAX_LINE_BYTES {
+        return Err(SidecarError::Protocol(format!(
+            "unterminated frame of {} bytes exceeds the {MAX_LINE_BYTES} byte limit",
+            tail.len()
+        )));
+    }
+    if frames.iter().any(|frame| frame.len() > MAX_LINE_BYTES) {
+        return Err(SidecarError::Protocol(format!(
+            "frame exceeds the {MAX_LINE_BYTES} byte limit"
+        )));
+    }
+    Ok((frames, tail))
+}
+
+/// One parsed §9.1 response line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SidecarFrame {
+    pub id: u64,
+    pub ok: bool,
+    pub outcome: Option<CaptureOutcome>,
+    pub error: Option<String>,
+    pub detail: Option<String>,
+    pub data: Option<Json>,
+}
+
+/// Parse and validate a response line without correlating its id: the
+/// routing table decides which request a frame belongs to, so an unknown id
+/// is reported there.
+///
+/// Strict by design: a missing `id`/`ok`, a non-bool `ok`, an unknown
+/// `outcome` word, or an oversize line is [`SidecarError::Protocol`].
+pub fn parse_frame(line: &str) -> Result<SidecarFrame, SidecarError> {
+    if line.len() > MAX_LINE_BYTES {
+        return Err(SidecarError::Protocol(format!(
+            "response of {} bytes exceeds the {MAX_LINE_BYTES} byte limit",
+            line.len()
+        )));
+    }
+    let value = crate::json::parse(line)
+        .map_err(|err| SidecarError::Protocol(format!("malformed response line: {err}")))?;
+    let id = value.require_u64("id").map_err(SidecarError::Protocol)?;
+    let ok = value.require_bool("ok").map_err(SidecarError::Protocol)?;
+    let outcome = match value.get("outcome") {
+        None | Some(Json::Null) => None,
+        Some(Json::Str(word)) => Some(
+            CaptureOutcome::parse(word)
+                .ok_or_else(|| SidecarError::UnknownOutcome(word.clone()))?,
+        ),
+        Some(_) => {
+            return Err(SidecarError::Protocol(
+                "field `outcome` is not a string".to_string(),
+            ));
+        }
+    };
+    let error = match value.get("error") {
+        None | Some(Json::Null) => None,
+        Some(Json::Str(code)) => Some(code.clone()),
+        Some(_) => {
+            return Err(SidecarError::Protocol(
+                "field `error` is not a string".to_string(),
+            ));
+        }
+    };
+    let detail = match value.get("detail") {
+        None | Some(Json::Null) => None,
+        Some(Json::Str(text)) => Some(text.clone()),
+        Some(_) => {
+            return Err(SidecarError::Protocol(
+                "field `detail` is not a string".to_string(),
+            ));
+        }
+    };
+    let data = match value.get("data") {
+        None | Some(Json::Null) => None,
+        Some(other) => Some(other.clone()),
+    };
+    Ok(SidecarFrame {
+        id,
+        ok,
+        outcome,
+        error,
+        detail,
+        data,
+    })
+}
+
+/// [`parse_frame`] plus the §9.1 id correlation check, for callers that know
+/// which request the frame must answer.
+pub fn parse_response(line: &str, expected_id: u64) -> Result<SidecarFrame, SidecarError> {
+    let frame = parse_frame(line)?;
+    if frame.id != expected_id {
+        return Err(SidecarError::Protocol(format!(
+            "response id {} does not match request id {expected_id}",
+            frame.id
+        )));
+    }
+    Ok(frame)
+}
+
+/// The §9.1 `data` object for a `selected` capture (identity fields are also
+/// present for the refusal outcomes that carry an element).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptureData {
+    pub pid: u32,
+    pub hwnd: u64,
+    pub element_runtime_id: Vec<i32>,
+    pub control_type: String,
+    pub class_name: String,
+    pub name: String,
+    pub automation_id: String,
+    pub is_password: bool,
+    pub selection_ranges: Vec<SelectionRange>,
+    /// `None` when the sidecar refused to send an oversize selection
+    /// (`truncated`), which is itself the evidence for that outcome.
+    pub text: Option<String>,
+    pub text_utf8_len: usize,
+    pub text_sha256: String,
+    pub capture_method: CaptureMethod,
+}
+
+impl CaptureData {
+    /// Parse strictly; any missing/wrongly typed §9.1 field is a protocol
+    /// violation, because a half-read target token must never be trusted.
+    pub fn parse(value: &Json) -> Result<CaptureData, SidecarError> {
+        let protocol = |err: String| SidecarError::Protocol(err);
+        let element_runtime_id = match value.get("element_runtime_id") {
+            None | Some(Json::Null) => Vec::new(),
+            Some(Json::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    item.as_i64()
+                        .and_then(|i| i32::try_from(i).ok())
+                        .ok_or_else(|| {
+                            SidecarError::Protocol(
+                                "element_runtime_id entry not an i32".to_string(),
+                            )
+                        })
+                })
+                .collect::<Result<Vec<i32>, SidecarError>>()?,
+            Some(_) => {
+                return Err(SidecarError::Protocol(
+                    "element_runtime_id is not an array".to_string(),
+                ));
+            }
+        };
+        let selection_ranges = match value.get("selection_ranges") {
+            None | Some(Json::Null) => Vec::new(),
+            Some(Json::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    Ok(SelectionRange::new(
+                        i32::try_from(
+                            item.require("start")
+                                .and_then(|v| {
+                                    v.as_i64().ok_or_else(|| {
+                                        "selection_ranges.start not an integer".to_string()
+                                    })
+                                })
+                                .map_err(protocol)?,
+                        )
+                        .map_err(|_| {
+                            SidecarError::Protocol("selection_ranges.start out of i32".to_string())
+                        })?,
+                        i32::try_from(
+                            item.require("end")
+                                .and_then(|v| {
+                                    v.as_i64().ok_or_else(|| {
+                                        "selection_ranges.end not an integer".to_string()
+                                    })
+                                })
+                                .map_err(protocol)?,
+                        )
+                        .map_err(|_| {
+                            SidecarError::Protocol("selection_ranges.end out of i32".to_string())
+                        })?,
+                    ))
+                })
+                .collect::<Result<Vec<SelectionRange>, SidecarError>>()?,
+            Some(_) => {
+                return Err(SidecarError::Protocol(
+                    "selection_ranges is not an array".to_string(),
+                ));
+            }
+        };
+        let capture_method =
+            CaptureMethod::parse(value.require_str("capture_method").map_err(protocol)?)
+                .ok_or_else(|| SidecarError::Protocol("unknown capture_method".to_string()))?;
+        let text = match value.get("text") {
+            None | Some(Json::Null) => None,
+            Some(Json::Str(text)) => Some(text.clone()),
+            Some(_) => return Err(SidecarError::Protocol("text is not a string".to_string())),
+        };
+        Ok(CaptureData {
+            pid: value.require_u32("pid").map_err(protocol)?,
+            hwnd: value.require_u64("hwnd").map_err(protocol)?,
+            element_runtime_id,
+            control_type: value
+                .require_str("control_type")
+                .map_err(protocol)?
+                .to_string(),
+            class_name: value
+                .require_str("class_name")
+                .map_err(protocol)?
+                .to_string(),
+            name: value
+                .get("name")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string(),
+            automation_id: value
+                .get("automation_id")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string(),
+            is_password: value
+                .get("is_password")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            selection_ranges,
+            text,
+            text_utf8_len: value
+                .get("text_utf8_len")
+                .and_then(Json::as_i64)
+                .unwrap_or(0)
+                .max(0) as usize,
+            text_sha256: value
+                .get("text_sha256")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string(),
+            capture_method,
+        })
+    }
+
+    /// The control identity used by the §5 token.
+    pub fn control_signature(&self) -> crate::token::ControlSignature {
+        crate::token::ControlSignature::new(
+            self.control_type.clone(),
+            self.class_name.clone(),
+            self.automation_id.clone(),
+        )
+    }
+
+    /// Exactly one contiguous selected range, which is the only shape §4
+    /// allows `selected` to have.
+    pub fn single_range(&self) -> Option<SelectionRange> {
+        match self.selection_ranges.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        }
+    }
+}
+
+/// A capture reply: the §4 outcome plus whatever data the sidecar supplied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptureReply {
+    pub outcome: CaptureOutcome,
+    pub data: Option<CaptureData>,
+    pub error: Option<String>,
+}
+
+/// A `read_range` reply (§9.1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadRangeReply {
+    pub text: Option<String>,
+    pub text_utf8_len: usize,
+    pub text_sha256: String,
+    /// The child's own comparison against `expected_sha256`, when supplied.
+    /// The host still compares the returned text itself.
+    pub matches_expected: Option<bool>,
+}
+
+impl ReadRangeReply {
+    pub fn parse(data: &Json) -> Result<ReadRangeReply, SidecarError> {
+        let text = match data.get("text") {
+            None | Some(Json::Null) => None,
+            Some(Json::Str(text)) => Some(text.clone()),
+            Some(_) => return Err(SidecarError::Protocol("text is not a string".to_string())),
+        };
+        Ok(ReadRangeReply {
+            text,
+            text_utf8_len: data
+                .get("text_utf8_len")
+                .and_then(Json::as_i64)
+                .unwrap_or(0)
+                .max(0) as usize,
+            text_sha256: data
+                .get("text_sha256")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string(),
+            matches_expected: match data.get("matches_expected") {
+                None | Some(Json::Null) => None,
+                Some(Json::Bool(value)) => Some(*value),
+                Some(_) => {
+                    return Err(SidecarError::Protocol(
+                        "matches_expected is not a bool".to_string(),
+                    ));
+                }
+            },
+        })
+    }
+
+    /// Does the observed text equal what injection intended to write? The
+    /// comparison is on the text, not on the child's own verdict.
+    pub fn equals(&self, expected: &str) -> bool {
+        self.text.as_deref() == Some(expected)
+    }
+}
+
+/// Interpret a frame as a capture reply, mapping a transport error into the
+/// §4 taxonomy where the sidecar's code says so.
+pub fn capture_reply(frame: SidecarFrame) -> Result<CaptureReply, SidecarError> {
+    if !frame.ok {
+        let code = frame.error.clone().unwrap_or_default();
+        if let Some(outcome) = outcome_for_error_code(&code) {
+            return Ok(CaptureReply {
+                outcome,
+                data: None,
+                error: Some(code),
+            });
+        }
+        return Err(SidecarError::Remote {
+            code,
+            detail: frame.detail,
+        });
+    }
+    let outcome = frame
+        .outcome
+        .ok_or_else(|| SidecarError::Protocol("successful reply without `outcome`".to_string()))?;
+    let data = match frame.data.as_ref() {
+        Some(data) => Some(CaptureData::parse(data)?),
+        None => None,
+    };
+    if outcome == CaptureOutcome::Selected && data.is_none() {
+        return Err(SidecarError::Protocol(
+            "`selected` outcome without data".to_string(),
+        ));
+    }
+    Ok(CaptureReply {
+        outcome,
+        data,
+        error: frame.error,
+    })
+}
+
+/// The sidecar's `E_*` codes also carry the §4 outcome, so either channel
+/// works (documented in §9.1: "the child never guesses").
+pub fn outcome_for_error_code(code: &str) -> Option<CaptureOutcome> {
+    Some(match code {
+        "E_EMPTY_SELECTION" => CaptureOutcome::Empty,
+        "E_NO_TEXT_PATTERN" => CaptureOutcome::Unsupported,
+        "E_DEADLINE_EXCEEDED" => CaptureOutcome::Timeout,
+        "E_AMBIGUOUS_RANGE" => CaptureOutcome::Ambiguous,
+        "E_MULTIPLE_RANGES" => CaptureOutcome::MultipleRanges,
+        "E_TRUNCATED" => CaptureOutcome::Truncated,
+        "E_PROTECTED_FIELD" => CaptureOutcome::Protected,
+        "E_ACCESS_DENIED" => CaptureOutcome::Denied,
+        "E_TARGET_LOST" => CaptureOutcome::TargetLost,
+        "E_ELEVATED_TARGET" => CaptureOutcome::Elevated,
+        "E_TERMINAL_TARGET" => CaptureOutcome::Terminal,
+        _ => return None,
+    })
+}
+
+/// Build the `capture` request line (§9.1).
+pub fn capture_request(id: u64, hwnd: u64, pid: u32, deadline_ms: u64) -> String {
+    Json::object(vec![
+        ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("op", Json::string("capture")),
+        ("hwnd", Json::Int(hwnd.min(i64::MAX as u64) as i64)),
+        ("pid", Json::Int(i64::from(pid))),
+        (
+            "deadline_ms",
+            Json::Int(deadline_ms.min(i64::MAX as u64) as i64),
+        ),
+    ])
+    .to_string()
+}
+
+/// Build the `read_range` request line (§9.1). `expected_sha256` lets the
+/// child cross-check; the host still compares the returned text itself.
+pub fn read_range_request(
+    id: u64,
+    hwnd: u64,
+    pid: u32,
+    range: SelectionRange,
+    deadline_ms: u64,
+    expected_sha256: &str,
+) -> String {
+    Json::object(vec![
+        ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("op", Json::string("read_range")),
+        ("hwnd", Json::Int(hwnd.min(i64::MAX as u64) as i64)),
+        ("pid", Json::Int(i64::from(pid))),
+        ("start", Json::Int(i64::from(range.start))),
+        ("end", Json::Int(i64::from(range.end))),
+        (
+            "deadline_ms",
+            Json::Int(deadline_ms.min(i64::MAX as u64) as i64),
+        ),
+        ("expected_sha256", Json::string(expected_sha256)),
+    ])
+    .to_string()
+}
+
+/// Build the `ping`/`shutdown` request lines (no arguments beyond the op).
+pub fn simple_request(id: u64, op: &str) -> String {
+    Json::object(vec![
+        ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("op", Json::string(op)),
+    ])
+    .to_string()
+}
+
+/// Compose a Windows command line from an executable path and arguments.
+///
+/// Applies the documented `CommandLineToArgvW` quoting rules (backslashes
+/// are doubled before a quote, and a trailing backslash is doubled at the
+/// end of a quoted argument), because `CreateProcessW` takes a single string
+/// and the probe's own path contains a space.
+pub fn build_command_line(exe: &Path, args: &[String]) -> Vec<u16> {
+    let mut line = Vec::new();
+    push_quoted(&mut line, &exe.to_string_lossy());
+    for arg in args {
+        line.push(b' ' as u16);
+        push_quoted(&mut line, arg);
+    }
+    line.push(0);
+    line
+}
+
+fn push_quoted(line: &mut Vec<u16>, argument: &str) {
+    let needs_quotes = argument.is_empty() || argument.chars().any(|c| c == ' ' || c == '\t');
+    if !needs_quotes {
+        line.extend(argument.encode_utf16());
+        return;
+    }
+    line.push(b'"' as u16);
+    let mut backslashes = 0usize;
+    for ch in argument.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                // Double the backslashes, then escape the quote itself.
+                for _ in 0..(backslashes * 2 + 1) {
+                    line.push(b'\\' as u16);
+                }
+                backslashes = 0;
+                line.push(b'"' as u16);
+            }
+            other => {
+                for _ in 0..backslashes {
+                    line.push(b'\\' as u16);
+                }
+                backslashes = 0;
+                let mut utf16 = [0u16; 2];
+                line.extend_from_slice(other.encode_utf16(&mut utf16));
+            }
+        }
+    }
+    // Trailing backslashes would escape the closing quote.
+    for _ in 0..(backslashes * 2) {
+        line.push(b'\\' as u16);
+    }
+    line.push(b'"' as u16);
+}
+
+/// Owned Win32 handle that closes itself.
+struct OwnedHandle(HANDLE);
+
+impl OwnedHandle {
+    fn into_std_file(self) -> std::fs::File {
+        use std::os::windows::io::FromRawHandle;
+        let raw = self.0.0;
+        std::mem::forget(self);
+        unsafe { std::fs::File::from_raw_handle(raw) }
+    }
+}
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+}
+
+/// Create an anonymous pipe, returning `(read, write)` with the child ends
+/// inheritable exactly as `CreatePipe` documents.
+fn anonymous_pipe() -> Result<(OwnedHandle, OwnedHandle), SidecarError> {
+    let mut read = HANDLE::default();
+    let mut write = HANDLE::default();
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        // The child must inherit its ends; the parent ends are detached
+        // below so `bInheritHandles = TRUE` does not leak them onward.
+        bInheritHandle: true.into(),
+    };
+    unsafe { CreatePipe(&mut read, &mut write, Some(&attributes), 0) }
+        .map_err(|err| SidecarError::Spawn(format!("CreatePipe failed: {err}")))?;
+    Ok((OwnedHandle(read), OwnedHandle(write)))
+}
+
+fn detach_from_inheritance(handle: HANDLE) -> Result<(), SidecarError> {
+    unsafe {
+        windows::Win32::Foundation::SetHandleInformation(
+            handle,
+            HANDLE_FLAG_INHERIT.0,
+            HANDLE_FLAGS(0),
+        )
+    }
+    .map_err(|err| SidecarError::Spawn(format!("SetHandleInformation failed: {err}")))
+}
+
+/// A live sidecar process plus its stdin pipe.
+struct Child {
+    process: OwnedHandle,
+    stdin: std::fs::File,
+}
+
+impl Child {
+    /// Spawn the child and hand back its stdout/stderr pipes for the reader
+    /// threads to own.
+    fn spawn(
+        exe: &Path,
+        args: &[String],
+    ) -> Result<(Child, std::fs::File, std::fs::File), SidecarError> {
+        let (child_stdout_read, parent_stdout_write) = anonymous_pipe()?;
+        let (parent_stdin_read, child_stdin_write) = anonymous_pipe()?;
+        let (child_stderr_read, parent_stderr_write) = anonymous_pipe()?;
+
+        // Parent ends must not be inherited by the child; the child ends
+        // must be, for `STARTF_USESTDHANDLES` to connect them.
+        detach_from_inheritance(parent_stdout_write.0)?;
+        detach_from_inheritance(parent_stdin_read.0)?;
+        detach_from_inheritance(parent_stderr_write.0)?;
+
+        let mut command_line = build_command_line(exe, args);
+        let startup = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            dwFlags: STARTF_USESTDHANDLES,
+            hStdInput: child_stdin_write.0,
+            hStdOutput: child_stdout_read.0,
+            hStdError: child_stderr_read.0,
+            // `STARTF_USESHOWWINDOW` is not set, so this field is ignored;
+            // `CREATE_NO_WINDOW` is what keeps the probe windowless.
+            wShowWindow: 0,
+            ..Default::default()
+        };
+        let mut info = PROCESS_INFORMATION::default();
+        unsafe {
+            CreateProcessW(
+                PCWSTR::null(),
+                Some(PWSTR(command_line.as_mut_ptr())),
+                None,
+                None,
+                // Documented: required for the child to receive the pipe
+                // handles named in STARTUPINFOW.
+                true,
+                CREATE_NO_WINDOW,
+                None,
+                PCWSTR::null(),
+                &startup,
+                &mut info,
+            )
+        }
+        .map_err(|err| {
+            SidecarError::Spawn(format!("CreateProcessW({}) failed: {err}", exe.display()))
+        })?;
+
+        // The child's ends belong to the child; dropping the parent's copies
+        // closes them (the child's descriptors stay open in the child).
+        drop(child_stdin_write);
+        drop(child_stdout_read);
+        drop(child_stderr_read);
+        let _ = unsafe { CloseHandle(info.hThread) };
+
+        Ok((
+            Child {
+                process: OwnedHandle(info.hProcess),
+                stdin: parent_stdin_read.into_std_file(),
+            },
+            parent_stdout_write.into_std_file(),
+            parent_stderr_write.into_std_file(),
+        ))
+    }
+
+    fn kill(&mut self) {
+        unsafe {
+            let _ = TerminateProcess(self.process.0, 1);
+            // Bounded wait so the probe never hangs on a deaf child.
+            WaitForSingleObject(self.process.0, 1000);
+        }
+    }
+}
+
+/// Read the child's stdout frames and route each one to its waiter.
+fn spawn_stdout_reader(stdout: std::fs::File, routes: Arc<Mutex<Routes>>) {
+    let _ = std::thread::Builder::new()
+        .name("sidecar-stdout".into())
+        .spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut line = Vec::<u8>::new();
+            loop {
+                line.clear();
+                // `read_until` stops at the frame terminator; a line longer
+                // than §9.1's cap cannot be produced by a conforming child.
+                match reader.read_until(b'\n', &mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {}
+                    Err(err) => {
+                        fail_routes(
+                            &routes,
+                            SidecarError::Io(format!("reading sidecar stdout failed: {err}")),
+                        );
+                        return;
+                    }
+                }
+                while line.last() == Some(&b'\n') || line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                if line.is_empty() {
+                    continue;
+                }
+                if line.len() > MAX_LINE_BYTES {
+                    fail_routes(
+                        &routes,
+                        SidecarError::Protocol(format!(
+                            "sidecar line of {} bytes exceeds the {MAX_LINE_BYTES} byte limit",
+                            line.len()
+                        )),
+                    );
+                    return;
+                }
+                let text = match std::str::from_utf8(&line) {
+                    Ok(text) => text,
+                    Err(err) => {
+                        fail_routes(
+                            &routes,
+                            SidecarError::Protocol(format!("sidecar line is not UTF-8: {err}")),
+                        );
+                        return;
+                    }
+                };
+                match parse_frame(text) {
+                    Ok(frame) => {
+                        let error = routes
+                            .lock()
+                            .ok()
+                            .and_then(|mut guard| guard.route(frame).err());
+                        if let Some(error) = error {
+                            fail_routes(&routes, error);
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        fail_routes(&routes, error);
+                        return;
+                    }
+                }
+            }
+            // EOF: the child exited or closed its stdout.
+            fail_routes(
+                &routes,
+                SidecarError::Io("sidecar stdout closed".to_string()),
+            );
+        });
+}
+
+/// Drain the child's stderr into a bounded diagnostics buffer.
+fn spawn_stderr_reader(stderr: std::fs::File, lines: Arc<Mutex<Vec<String>>>) {
+    let _ = std::thread::Builder::new()
+        .name("sidecar-stderr".into())
+        .spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut buffer = [0u8; 4096];
+            let mut carry = Vec::<u8>::new();
+            loop {
+                let read = match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => read,
+                    Err(_) => return,
+                };
+                carry.extend_from_slice(&buffer[..read]);
+                while let Some(index) = carry.iter().position(|byte| *byte == b'\n') {
+                    let line: Vec<u8> = carry.drain(..=index).collect();
+                    push_stderr_line(&lines, &line[..line.len().saturating_sub(1)]);
+                }
+                if carry.len() > MAX_LINE_BYTES {
+                    // Diagnostics only: drop the oversized partial line
+                    // rather than growing without bound.
+                    carry.clear();
+                }
+            }
+        });
+}
+
+fn push_stderr_line(lines: &Arc<Mutex<Vec<String>>>, line: &[u8]) {
+    if let Ok(mut guard) = lines.lock() {
+        guard.push(String::from_utf8_lossy(line).to_string());
+        if guard.len() > STDERR_KEEP_LINES {
+            let drop_count = guard.len() - STDERR_KEEP_LINES;
+            guard.drain(..drop_count);
+        }
+    }
+}
+
+fn fail_routes(routes: &Arc<Mutex<Routes>>, error: SidecarError) {
+    if let Ok(mut guard) = routes.lock() {
+        guard.fail_all(error);
+    }
+}
+
+/// Diagnostics captured from the child's stderr, most recent last.
+const STDERR_KEEP_LINES: usize = 64;
+
+/// Configuration for the sidecar client.
+#[derive(Clone, Debug)]
+pub struct SidecarConfig {
+    /// `--sidecar` override; otherwise the sibling of the host executable.
+    pub exe: PathBuf,
+    /// Extra child arguments (`--slow <ms>` for A13, `--hang` for A12).
+    pub args: Vec<String>,
+    /// First-response budget for readiness (§8: 250 ms).
+    pub first_response_budget_ms: u64,
+}
+
+impl SidecarConfig {
+    /// Resolve the child path: the `--sidecar` override, else
+    /// `stet-p0-native-uia.exe` next to the running host (§8 "sibling of its
+    /// own executable").
+    pub fn resolve(override_path: Option<PathBuf>) -> Result<SidecarConfig, SidecarError> {
+        let exe = match override_path {
+            Some(path) => path,
+            None => {
+                let parent = std::env::current_exe()
+                    .map_err(|err| SidecarError::Spawn(format!("current_exe failed: {err}")))?
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .ok_or_else(|| {
+                        SidecarError::Spawn("host executable has no parent directory".to_string())
+                    })?;
+                parent.join("stet-p0-native-uia.exe")
+            }
+        };
+        Ok(SidecarConfig {
+            exe,
+            args: Vec::new(),
+            first_response_budget_ms: FIRST_RESPONSE_BUDGET_MS,
+        })
+    }
+
+    /// `--slow <ms>` (§11 A13).
+    pub fn with_slow(mut self, ms: u64) -> SidecarConfig {
+        self.args.push("--slow".to_string());
+        self.args.push(ms.to_string());
+        self
+    }
+
+    /// `--hang` (§11 A12).
+    pub fn with_hang(mut self) -> SidecarConfig {
+        self.args.push("--hang".to_string());
+        self
+    }
+}
+
+/// Pending-request routing table.
+#[derive(Default)]
+struct Routes {
+    waiting: HashMap<u64, Sender<Result<SidecarFrame, SidecarError>>>,
+    fatal: Option<SidecarError>,
+}
+
+impl Routes {
+    /// Install a waiter for `id`; a duplicate id is a protocol violation.
+    fn register(
+        &mut self,
+        id: u64,
+    ) -> Result<Receiver<Result<SidecarFrame, SidecarError>>, SidecarError> {
+        if self.waiting.contains_key(&id) {
+            return Err(SidecarError::Protocol(format!(
+                "request id {id} is already outstanding"
+            )));
+        }
+        let (tx, rx) = mpsc::channel();
+        self.waiting.insert(id, tx);
+        Ok(rx)
+    }
+
+    /// Route a frame to its waiter; unknown ids are protocol violations.
+    fn route(&mut self, frame: SidecarFrame) -> Result<(), SidecarError> {
+        match self.waiting.remove(&frame.id) {
+            Some(sender) => {
+                let _ = sender.send(Ok(frame));
+                Ok(())
+            }
+            None => Err(SidecarError::Protocol(format!(
+                "response for unknown request id {}",
+                frame.id
+            ))),
+        }
+    }
+
+    /// Mark every waiter as failed and remember the cause.
+    fn fail_all(&mut self, error: SidecarError) {
+        if self.fatal.is_none() {
+            self.fatal = Some(error.clone());
+        }
+        for (_, sender) in self.waiting.drain() {
+            let _ = sender.send(Err(error.clone()));
+        }
+    }
+}
+
+/// One request id sequence per client lifetime.
+#[derive(Debug, Default)]
+struct RequestIds(AtomicU64);
+
+impl RequestIds {
+    fn next(&self) -> Result<u64, SidecarError> {
+        let id = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        if id == u64::MAX {
+            return Err(SidecarError::Protocol(
+                "request id space exhausted".to_string(),
+            ));
+        }
+        Ok(id)
+    }
+}
+
+/// The sidecar client: spawns, frames, correlates, kills and restarts.
+pub struct SidecarClient {
+    config: SidecarConfig,
+    child: Option<Child>,
+    routes: Arc<Mutex<Routes>>,
+    ids: RequestIds,
+    restarts: RestartBudget,
+    stderr_lines: Arc<Mutex<Vec<String>>>,
+    stopped: bool,
+}
+
+impl SidecarClient {
+    /// Start the client and wait for readiness: one `ping` answered within the
+    /// first-response budget (§8: 250 ms).
+    pub fn start(config: SidecarConfig) -> Result<SidecarClient, SidecarError> {
+        let mut client = SidecarClient {
+            config,
+            child: None,
+            routes: Arc::new(Mutex::new(Routes::default())),
+            ids: RequestIds::default(),
+            restarts: RestartBudget::default(),
+            stderr_lines: Arc::new(Mutex::new(Vec::new())),
+            stopped: false,
+        };
+        client.spawn_child()?;
+        let budget = Duration::from_millis(client.config.first_response_budget_ms);
+        client.call_simple("ping", Deadline::after(budget))?;
+        Ok(client)
+    }
+
+    pub fn restarts_used(&self) -> u32 {
+        self.restarts.used()
+    }
+
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr_lines
+            .lock()
+            .map(|lines| lines.clone())
+            .unwrap_or_default()
+    }
+
+    fn spawn_child(&mut self) -> Result<(), SidecarError> {
+        let (child, stdout, stderr) = Child::spawn(&self.config.exe, &self.config.args)?;
+        self.child = Some(child);
+        // The reader threads own the pipes; they exit when the pipes close.
+        spawn_stdout_reader(stdout, Arc::clone(&self.routes));
+        spawn_stderr_reader(stderr, Arc::clone(&self.stderr_lines));
+        Ok(())
+    }
+
+    /// Send one argument-free request (`ping`, `shutdown`) and wait for its
+    /// correlated response.
+    pub fn call_simple(
+        &mut self,
+        op: &str,
+        deadline: Deadline,
+    ) -> Result<SidecarFrame, SidecarError> {
+        if self.stopped {
+            return Err(SidecarError::NotRunning);
+        }
+        let id = self.ids.next()?;
+        let receiver = {
+            let mut routes = self.lock_routes()?;
+            if let Some(fatal) = routes.fatal.clone() {
+                return Err(fatal);
+            }
+            routes.register(id)?
+        };
+        self.write_frame(&simple_request(id, op))?;
+        self.await_frame(receiver, op, &deadline)
+    }
+
+    /// `capture` (§9.1) with the sidecar's own strict reply validation.
+    pub fn capture(
+        &mut self,
+        hwnd: u64,
+        pid: u32,
+        budget_ms: u64,
+    ) -> Result<CaptureReply, SidecarError> {
+        let deadline = Deadline::after(Duration::from_millis(budget_ms));
+        let id = self.ids.next()?;
+        let receiver = self.lock_routes()?.register(id)?;
+        self.write_frame(&capture_request(id, hwnd, pid, budget_ms))?;
+        match self.await_frame(receiver, "capture", &deadline) {
+            Ok(frame) => capture_reply(frame),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `read_range` (§9.1) used for verification read-back.
+    pub fn read_range(
+        &mut self,
+        hwnd: u64,
+        pid: u32,
+        range: SelectionRange,
+        budget_ms: u64,
+        expected_sha256: &str,
+    ) -> Result<ReadRangeReply, SidecarError> {
+        let deadline = Deadline::after(Duration::from_millis(budget_ms));
+        let id = self.ids.next()?;
+        let receiver = self.lock_routes()?.register(id)?;
+        self.write_frame(&read_range_request(
+            id,
+            hwnd,
+            pid,
+            range,
+            budget_ms,
+            expected_sha256,
+        ))?;
+        let frame = self.await_frame(receiver, "read_range", &deadline)?;
+        if !frame.ok {
+            return Err(SidecarError::Remote {
+                code: frame.error.unwrap_or_default(),
+                detail: frame.detail,
+            });
+        }
+        match frame.data.as_ref() {
+            Some(data) => ReadRangeReply::parse(data),
+            None => Err(SidecarError::Protocol(
+                "read_range reply without data".to_string(),
+            )),
+        }
+    }
+
+    fn await_frame(
+        &mut self,
+        receiver: Receiver<Result<SidecarFrame, SidecarError>>,
+        op: &str,
+        deadline: &Deadline,
+    ) -> Result<SidecarFrame, SidecarError> {
+        match receiver.recv_timeout(deadline.recv_timeout()) {
+            Ok(Ok(frame)) => Ok(frame),
+            Ok(Err(error)) => Err(error),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let fatal = self.lock_routes()?.fatal.clone();
+                let error = fatal.unwrap_or(SidecarError::Timeout {
+                    op: op.to_string(),
+                    budget_ms: deadline.budget_ms(),
+                });
+                self.handle_timeout(&error)?;
+                Err(error)
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(SidecarError::Io(format!(
+                "sidecar reader for `{op}` disconnected"
+            ))),
+        }
+    }
+
+    /// A budget-exceeding request means a wedged child: kill it, then either
+    /// restart (within the §8 budget) or refuse as `hung_broker`.
+    fn handle_timeout(&mut self, error: &SidecarError) -> Result<(), SidecarError> {
+        if let Some(child) = self.child.as_mut() {
+            child.kill();
+        }
+        self.child = None;
+        self.lock_routes()?.fail_all(error.clone());
+        self.restarts.record_restart()?;
+        self.spawn_child()
+    }
+
+    fn write_frame(&mut self, request: &str) -> Result<(), SidecarError> {
+        let child = self
+            .child
+            .as_mut()
+            .ok_or_else(|| SidecarError::Io("sidecar is not running".to_string()))?;
+        let mut bytes = request.as_bytes().to_vec();
+        bytes.push(b'\n');
+        child
+            .stdin
+            .write_all(&bytes)
+            .and_then(|()| child.stdin.flush())
+            .map_err(|err| SidecarError::Io(format!("writing request failed: {err}")))
+    }
+
+    fn lock_routes(&self) -> Result<std::sync::MutexGuard<'_, Routes>, SidecarError> {
+        self.routes
+            .lock()
+            .map_err(|_| SidecarError::Io("request routing table is poisoned".to_string()))
+    }
+
+    /// Ask the child to exit, then terminate it if it does not.
+    pub fn shutdown(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        if self.child.is_some() {
+            let deadline = Deadline::after(Duration::from_millis(FIRST_RESPONSE_BUDGET_MS));
+            let _ = self.call_simple("shutdown", deadline);
+        }
+        if let Some(mut child) = self.child.take() {
+            child.kill();
+        }
+    }
+}
+
+impl Drop for SidecarClient {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_split_on_newlines_and_keep_the_tail() {
+        let buffer = b"{\"id\":1}\n{\"id\":2}\r\n{\"id\":3";
+        let (frames, tail) = split_frames(buffer).unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0], b"{\"id\":1}");
+        assert_eq!(frames[1], b"{\"id\":2}", "trailing CR is stripped");
+        assert_eq!(tail, b"{\"id\":3");
+    }
+
+    #[test]
+    fn oversize_frames_are_rejected() {
+        let mut buffer = vec![b'x'; MAX_LINE_BYTES + 1];
+        let err = split_frames(&buffer).unwrap_err();
+        assert_eq!(err.code(), "protocol");
+        buffer.push(b'\n');
+        let err = split_frames(&buffer).unwrap_err();
+        assert_eq!(err.code(), "protocol");
+    }
+
+    #[test]
+    fn parses_a_well_formed_capture_response() {
+        let line = r#"{"id":9,"ok":true,"outcome":"selected","error":null,"data":{"pid":42,"hwnd":7,"element_runtime_id":[1,2],"control_type":"Edit","class_name":"Edit","name":"","automation_id":"edit-main","is_password":false,"selection_ranges":[{"start":0,"end":5}],"text":"Hello","text_utf8_len":5,"text_sha256":"abc","capture_method":"uia"}}"#;
+        let frame = parse_response(line, 9).unwrap();
+        assert!(frame.ok);
+        assert_eq!(frame.outcome, Some(CaptureOutcome::Selected));
+        let reply = capture_reply(frame).unwrap();
+        assert_eq!(reply.outcome, CaptureOutcome::Selected);
+        let data = reply.data.unwrap();
+        assert_eq!(data.pid, 42);
+        assert_eq!(data.single_range(), Some(SelectionRange::new(0, 5)));
+        assert_eq!(data.control_signature().automation_id, "edit-main");
+        assert_eq!(data.capture_method, CaptureMethod::Uia);
+    }
+
+    #[test]
+    fn rejects_protocol_violations_loudly() {
+        // Wrong request id: the correlated wrapper enforces it.
+        let err = parse_response(r#"{"id":3,"ok":true,"outcome":"selected"}"#, 4).unwrap_err();
+        assert_eq!(err.code(), "protocol");
+        assert!(err.describe().contains("does not match request id"));
+        // The routing table enforces the same rule for unrouted frames.
+        let frame = parse_frame(r#"{"id":3,"ok":true,"outcome":"selected"}"#).unwrap();
+        let mut routes = Routes::default();
+        assert_eq!(routes.route(frame).unwrap_err().code(), "protocol");
+        // Missing `ok`.
+        let err = parse_response(r#"{"id":3,"outcome":"selected"}"#, 3).unwrap_err();
+        assert_eq!(err.code(), "protocol");
+        // Unknown outcome word.
+        let err = parse_response(r#"{"id":3,"ok":true,"outcome":"probably"}"#, 3).unwrap_err();
+        assert_eq!(err.code(), "unknown_outcome");
+        // Malformed JSON.
+        let err = parse_response("{oops}", 3).unwrap_err();
+        assert_eq!(err.code(), "protocol");
+        // Oversize line.
+        let big = format!(
+            "{{\"id\":3,\"ok\":true,\"pad\":\"{}\"}}",
+            "x".repeat(MAX_LINE_BYTES)
+        );
+        assert_eq!(parse_response(&big, 3).unwrap_err().code(), "protocol");
+    }
+
+    #[test]
+    fn selected_without_data_is_a_protocol_violation() {
+        let frame = parse_response(r#"{"id":1,"ok":true,"outcome":"selected"}"#, 1).unwrap();
+        let err = capture_reply(frame).unwrap_err();
+        assert_eq!(err.code(), "protocol");
+    }
+
+    #[test]
+    fn transport_error_codes_map_onto_the_outcome_taxonomy() {
+        let frame = parse_response(
+            r#"{"id":1,"ok":false,"outcome":null,"error":"E_PROTECTED_FIELD"}"#,
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            capture_reply(frame).unwrap().outcome,
+            CaptureOutcome::Protected
+        );
+        let frame = parse_response(
+            r#"{"id":2,"ok":false,"outcome":null,"error":"E_INVALID_ARG","detail":"bad hwnd"}"#,
+            2,
+        )
+        .unwrap();
+        let err = capture_reply(frame).unwrap_err();
+        assert_eq!(
+            err,
+            SidecarError::Remote {
+                code: "E_INVALID_ARG".to_string(),
+                detail: Some("bad hwnd".to_string())
+            }
+        );
+        assert_eq!(outcome_for_error_code("E_UNKNOWN_OP"), None);
+    }
+
+    #[test]
+    fn read_range_reply_comparison_uses_the_text_not_the_childs_verdict() {
+        let data = Json::object(vec![
+            ("text", Json::string("HELLO WORLD")),
+            ("text_utf8_len", Json::Int(11)),
+            ("text_sha256", Json::string("deadbeef")),
+            ("matches_expected", Json::Bool(true)),
+        ]);
+        let reply = ReadRangeReply::parse(&data).unwrap();
+        assert!(reply.equals("HELLO WORLD"));
+        assert!(!reply.equals("HELLO WORLD "));
+        // An explicit false from the child is recorded, not assumed.
+        let data = Json::object(vec![
+            ("text", Json::string("HELLO")),
+            ("matches_expected", Json::Bool(false)),
+        ]);
+        assert_eq!(
+            ReadRangeReply::parse(&data).unwrap().matches_expected,
+            Some(false)
+        );
+        assert_eq!(
+            ReadRangeReply::parse(&Json::object(vec![("matches_expected", Json::Int(1))]))
+                .unwrap_err()
+                .code(),
+            "protocol"
+        );
+    }
+
+    #[test]
+    fn request_builders_match_section_9_1() {
+        let request = capture_request(4, 0x1234, 42, 250);
+        assert_eq!(
+            request,
+            r#"{"id":4,"op":"capture","hwnd":4660,"pid":42,"deadline_ms":250}"#
+        );
+        let request = read_range_request(5, 0x1234, 42, SelectionRange::new(0, 11), 1000, "ab12");
+        assert_eq!(
+            request,
+            r#"{"id":5,"op":"read_range","hwnd":4660,"pid":42,"start":0,"end":11,"deadline_ms":1000,"expected_sha256":"ab12"}"#
+        );
+        assert_eq!(simple_request(6, "ping"), r#"{"id":6,"op":"ping"}"#);
+        assert_eq!(simple_request(7, "shutdown"), r#"{"id":7,"op":"shutdown"}"#);
+    }
+
+    #[test]
+    fn restart_budget_stops_at_three() {
+        let mut budget = RestartBudget::default();
+        assert!(budget.can_restart());
+        assert_eq!(budget.record_restart().unwrap(), 1);
+        assert_eq!(budget.record_restart().unwrap(), 2);
+        assert_eq!(budget.record_restart().unwrap(), 3);
+        assert!(!budget.can_restart());
+        let err = budget.record_restart().unwrap_err();
+        assert_eq!(err.code(), "hung_broker");
+        assert_eq!(err, SidecarError::HungBroker { restarts: 3 });
+        assert_eq!(MAX_RESTARTS_PER_LIFETIME, 3);
+    }
+
+    #[test]
+    fn deadline_reports_its_budget_and_expiry() {
+        let deadline = Deadline::after(Duration::from_millis(FIRST_RESPONSE_BUDGET_MS));
+        assert_eq!(deadline.budget_ms(), 250);
+        assert!(!deadline.expired());
+        assert!(deadline.remaining_ms() <= 250);
+        // A zero budget is immediately expired, and the receive wait is
+        // clamped to a nonzero duration so "nothing yet" stays detectable.
+        let expired = Deadline::after(Duration::from_millis(0));
+        assert!(expired.expired());
+        assert_eq!(expired.recv_timeout(), Duration::from_millis(1));
+    }
+
+    #[test]
+    fn routes_correlate_ids_and_refuse_unknown_or_duplicate_ones() {
+        let mut routes = Routes::default();
+        let receiver = routes.register(1).unwrap();
+        // A duplicate id is a programming error, not a silent overwrite.
+        assert_eq!(routes.register(1).unwrap_err().code(), "protocol");
+        let frame = parse_response(r#"{"id":1,"ok":true,"outcome":null}"#, 1).unwrap();
+        routes.route(frame.clone()).unwrap();
+        assert_eq!(receiver.recv().unwrap().unwrap(), frame);
+        // The same frame again has no waiter: unknown id.
+        assert_eq!(routes.route(frame).unwrap_err().code(), "protocol");
+    }
+
+    #[test]
+    fn failure_fans_out_to_every_waiter() {
+        let mut routes = Routes::default();
+        let first = routes.register(1).unwrap();
+        let second = routes.register(2).unwrap();
+        routes.fail_all(SidecarError::Timeout {
+            op: "capture".to_string(),
+            budget_ms: 250,
+        });
+        assert_eq!(first.recv().unwrap().unwrap_err().code(), "timeout");
+        assert_eq!(second.recv().unwrap().unwrap_err().code(), "timeout");
+        assert!(routes.fatal.is_some());
+        // A later request sees the remembered failure immediately.
+        assert!(routes.register(3).is_ok());
+    }
+
+    #[test]
+    fn request_ids_start_at_one_and_advance() {
+        let ids = RequestIds::default();
+        assert_eq!(ids.next().unwrap(), 1);
+        assert_eq!(ids.next().unwrap(), 2);
+    }
+
+    #[test]
+    fn command_line_quoting_follows_the_documented_rules() {
+        let line = build_command_line(
+            Path::new(r"D:\Projects\Software\Stet v2\stet-p0-native-uia.exe"),
+            &["--slow".to_string(), "400".to_string()],
+        );
+        let text = String::from_utf16_lossy(&line[..line.len() - 1]);
+        assert_eq!(
+            text,
+            r#""D:\Projects\Software\Stet v2\stet-p0-native-uia.exe" --slow 400"#
+        );
+        // A trailing backslash inside quotes must be doubled.
+        let line = build_command_line(Path::new(r"C:\dir with space\"), &[]);
+        let text = String::from_utf16_lossy(&line[..line.len() - 1]);
+        assert_eq!(text, r#""C:\dir with space\\""#);
+        // Embedded quotes are escaped with their preceding backslashes.
+        let line = build_command_line(Path::new("plain.exe"), &[r#"say "hi""#.to_string()]);
+        let text = String::from_utf16_lossy(&line[..line.len() - 1]);
+        assert_eq!(text, r#"plain.exe "say \"hi\"""#);
+    }
+
+    #[test]
+    fn config_resolution_prefers_the_override() {
+        let config = SidecarConfig::resolve(Some(PathBuf::from(r"C:\tmp\uia.exe"))).unwrap();
+        assert_eq!(config.exe, PathBuf::from(r"C:\tmp\uia.exe"));
+        assert_eq!(config.args, Vec::<String>::new());
+        assert_eq!(config.first_response_budget_ms, FIRST_RESPONSE_BUDGET_MS);
+        let config = config.with_hang();
+        assert_eq!(config.args, vec!["--hang".to_string()]);
+        let config = SidecarConfig::resolve(Some(PathBuf::from("uia.exe")))
+            .unwrap()
+            .with_slow(400);
+        assert_eq!(config.args, vec!["--slow".to_string(), "400".to_string()]);
+        // The default path is a sibling of the host executable.
+        let default = SidecarConfig::resolve(None).unwrap();
+        assert!(default.exe.ends_with("stet-p0-native-uia.exe"));
+    }
+
+    #[test]
+    fn shutdown_is_idempotent_without_a_child() {
+        let mut client = SidecarClient {
+            config: SidecarConfig::resolve(Some(PathBuf::from("missing.exe"))).unwrap(),
+            child: None,
+            routes: Arc::new(Mutex::new(Routes::default())),
+            ids: RequestIds::default(),
+            restarts: RestartBudget::default(),
+            stderr_lines: Arc::new(Mutex::new(Vec::new())),
+            stopped: false,
+        };
+        client.shutdown();
+        assert!(client.stopped);
+        // A call after shutdown is refused rather than panicking.
+        let err = client
+            .call_simple("ping", Deadline::after(Duration::from_millis(1)))
+            .unwrap_err();
+        assert_eq!(err, SidecarError::NotRunning);
+        client.shutdown();
+    }
+}

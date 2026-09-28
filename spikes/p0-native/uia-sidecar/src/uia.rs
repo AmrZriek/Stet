@@ -1,0 +1,1049 @@
+//! UIA element resolution and text capture for the probe (P2-SCOPE §4, §9.1).
+//!
+//! Every call here is a documented UI Automation client call. Two rules from the issued
+//! contract drive the shape of this module:
+//!
+//! * the sidecar never guesses a range — an unresolved range is `ambiguous`, a control
+//!   without a usable text/selection pattern is `unsupported`;
+//! * the sidecar never touches the clipboard and never sends input, so the console-host
+//!   refusal (`terminal`) is reported, never acted on.
+
+use core::ffi::c_void;
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY, TokenIntegrityLevel,
+};
+use windows::Win32::System::Com::SAFEARRAY;
+use windows::Win32::System::Ole::{
+    SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Accessibility::{
+    IUIAutomation, IUIAutomationCondition, IUIAutomationElement, IUIAutomationTextPattern,
+    IUIAutomationTextRange, SupportedTextSelection_None, TextPatternRangeEndpoint_End,
+    TextPatternRangeEndpoint_Start, TextUnit_Character, TreeScope_Children, UIA_TextPatternId,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId, IsWindow};
+
+use crate::outcomes::{self, ErrorCode, Outcome};
+use crate::proto::{
+    Answer, CaptureArgs, Deadline, DumpArgs, Json, ReadRangeArgs, jarr, jbool, jint, jobj, jstr,
+    juint,
+};
+use crate::sha256;
+
+/// Largest tree serialized for `dump_element`: bounds both recursion and node count so a
+/// hostile tree cannot exhaust the response budget.
+pub const MAX_DUMP_DEPTH: u32 = 8;
+pub const MAX_DUMP_NODES: usize = 512;
+
+/// Identity of a resolved element: the observable parts of the §7 target token.
+pub struct Identity {
+    pub pid: u32,
+    pub hwnd: u64,
+    pub runtime_id: Vec<i32>,
+    pub control_type_id: i32,
+    pub class_name: String,
+    pub name: String,
+    pub automation_id: String,
+    pub is_password: bool,
+}
+
+impl Identity {
+    pub fn to_pairs(&self) -> Vec<(&'static str, Json)> {
+        vec![
+            ("pid", juint(self.pid as u64)),
+            ("hwnd", juint(self.hwnd)),
+            (
+                "element_runtime_id",
+                jarr(
+                    self.runtime_id
+                        .iter()
+                        .map(|value| jint(*value as i64))
+                        .collect(),
+                ),
+            ),
+            (
+                "control_type",
+                jstr(outcomes::control_type_name(self.control_type_id)),
+            ),
+            ("control_type_id", jint(self.control_type_id as i64)),
+            ("class_name", jstr(&self.class_name)),
+            ("name", jstr(&self.name)),
+            ("automation_id", jstr(&self.automation_id)),
+            ("is_password", jbool(self.is_password)),
+        ]
+    }
+}
+
+fn hwnd_from_i64(value: i64) -> HWND {
+    HWND(value as usize as *mut c_void)
+}
+
+fn hwnd_to_u64(hwnd: HWND) -> u64 {
+    hwnd.0 as usize as u64
+}
+
+fn bstr_text(value: windows::core::BSTR) -> String {
+    value.to_string()
+}
+
+/// Window class name of `hwnd` (`GetClassNameW`); `None` when the call reports failure.
+pub fn window_class(hwnd: HWND) -> Option<String> {
+    let mut buffer = [0u16; 256];
+    let written = unsafe { GetClassNameW(hwnd, &mut buffer) };
+    if written <= 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..written as usize]))
+}
+
+/// Owning process of `hwnd`; `None` when the thread id or process id is unavailable,
+/// which means the window is gone.
+pub fn window_pid(hwnd: HWND) -> Option<u32> {
+    let mut pid = 0u32;
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if thread == 0 || pid == 0 {
+        None
+    } else {
+        Some(pid)
+    }
+}
+
+/// Result of reading a process token's mandatory label.
+enum Integrity {
+    Rid(u32),
+    Denied,
+    Unknown,
+}
+
+/// `OpenProcess` + `OpenProcessToken` for the target process. `PROCESS_QUERY_LIMITED_INFORMATION`
+/// is the documented minimal right and is granted across integrity levels, so a denial here
+/// is a real access denial, not an artefact of asking for too much.
+fn process_integrity(pid: u32) -> Integrity {
+    let process = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        Ok(handle) => handle,
+        Err(_) => return Integrity::Denied,
+    };
+    let result = token_integrity(process);
+    let _ = unsafe { CloseHandle(process) };
+    result
+}
+
+fn token_integrity(process: HANDLE) -> Integrity {
+    let mut token = HANDLE::default();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.is_err() {
+        return Integrity::Denied;
+    }
+    let mut buffer = [0u8; 256];
+    let mut returned = 0u32;
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            Some(buffer.as_mut_ptr() as *mut c_void),
+            buffer.len() as u32,
+            &mut returned,
+        )
+    }
+    .is_ok();
+    let _ = unsafe { CloseHandle(token) };
+    if !ok {
+        return Integrity::Unknown;
+    }
+    // TOKEN_MANDATORY_LABEL begins with a SID_AND_ATTRIBUTES; the buffer is byte-aligned,
+    // so the read is unaligned by construction.
+    let label: TOKEN_MANDATORY_LABEL =
+        unsafe { core::ptr::read_unaligned(buffer.as_ptr() as *const TOKEN_MANDATORY_LABEL) };
+    let count = unsafe { GetSidSubAuthorityCount(label.Label.Sid) };
+    if count.is_null() {
+        return Integrity::Unknown;
+    }
+    // A mandatory label SID carries the integrity RID as its last subauthority.
+    let count = unsafe { *count };
+    if count == 0 {
+        return Integrity::Unknown;
+    }
+    let rid = unsafe { GetSidSubAuthority(label.Label.Sid, (count - 1) as u32) };
+    if rid.is_null() {
+        return Integrity::Unknown;
+    }
+    Integrity::Rid(unsafe { *rid })
+}
+
+/// Integrity level of the sidecar itself, used as the comparison baseline for `elevated`.
+fn self_integrity() -> Integrity {
+    token_integrity(unsafe { GetCurrentProcess() })
+}
+
+/// Runtime id of the element (`GetRuntimeId`), freed with `SafeArrayDestroy` as the
+/// documented contract requires.
+fn runtime_id_of(element: &IUIAutomationElement) -> windows::core::Result<Vec<i32>> {
+    let array = unsafe { element.GetRuntimeId() }?;
+    if array.is_null() {
+        return Ok(Vec::new());
+    }
+    let values = unsafe { read_int_safearray(array) };
+    let _ = unsafe { SafeArrayDestroy(array) };
+    values
+}
+
+/// Reads a 1-based `VT_I4` SAFEARRAY. The length is capped so a malformed array cannot
+/// allocate without bound.
+unsafe fn read_int_safearray(array: *const SAFEARRAY) -> windows::core::Result<Vec<i32>> {
+    let low = unsafe { SafeArrayGetLBound(array, 1) }?;
+    let high = unsafe { SafeArrayGetUBound(array, 1) }?;
+    let mut values = Vec::new();
+    if high < low {
+        return Ok(values);
+    }
+    let count = ((high - low + 1) as usize).min(64);
+    for offset in 0..count {
+        let index = low + offset as i32;
+        let mut value: i32 = 0;
+        unsafe { SafeArrayGetElement(array, &index, &mut value as *mut i32 as *mut c_void) }?;
+        values.push(value);
+    }
+    Ok(values)
+}
+
+fn identity_of(element: &IUIAutomationElement) -> windows::core::Result<Identity> {
+    let pid = unsafe { element.CurrentProcessId() }? as u32;
+    let control_type = unsafe { element.CurrentControlType() }?;
+    // Individual property reads can fail when an element disappears mid-query; a missing
+    // string is recorded as empty rather than guessed.
+    let class_name = unsafe { element.CurrentClassName() }
+        .map(bstr_text)
+        .unwrap_or_default();
+    let name = unsafe { element.CurrentName() }
+        .map(bstr_text)
+        .unwrap_or_default();
+    let automation_id = unsafe { element.CurrentAutomationId() }
+        .map(bstr_text)
+        .unwrap_or_default();
+    let is_password = unsafe { element.CurrentIsPassword() }
+        .map(|value| value.as_bool())
+        .unwrap_or(false);
+    let hwnd = unsafe { element.CurrentNativeWindowHandle() }
+        .map(hwnd_to_u64)
+        .unwrap_or(0);
+    let runtime_id = runtime_id_of(element).unwrap_or_default();
+    Ok(Identity {
+        pid,
+        hwnd,
+        runtime_id,
+        control_type_id: control_type.0,
+        class_name,
+        name,
+        automation_id,
+        is_password,
+    })
+}
+
+fn hresult_text(error: &windows::core::Error) -> String {
+    format!("0x{:08x}", error.code().0 as u32)
+}
+
+fn failure_pairs(
+    hwnd: HWND,
+    pid: u32,
+    error: &windows::core::Error,
+    detail: &str,
+) -> Vec<(&'static str, Json)> {
+    vec![
+        ("hwnd", juint(hwnd_to_u64(hwnd))),
+        ("pid", juint(pid as u64)),
+        ("hresult", jstr(hresult_text(error))),
+        ("detail", jstr(detail)),
+    ]
+}
+
+/// Turns a failed element-scoped call into the documented outcome where one is fixed,
+/// and into a typed transport failure otherwise.
+fn answer_from_error(error: &windows::core::Error, hwnd: HWND, pid: u32, detail: &str) -> Answer {
+    let code = outcomes::classify_hresult(error.code().0);
+    let data = jobj(failure_pairs(hwnd, pid, error, detail));
+    match code {
+        ErrorCode::AccessDenied => Answer::captured(Outcome::Denied, data),
+        ErrorCode::TargetLost => Answer::captured(Outcome::TargetLost, data),
+        other => Answer::failed(other, Some(data)),
+    }
+}
+
+fn timeout_answer(hwnd: i64, pid: u32, deadline: &Deadline, stage: &'static str) -> Answer {
+    Answer::captured(
+        Outcome::Timeout,
+        jobj(vec![
+            ("hwnd", juint(hwnd.max(0) as u64)),
+            ("pid", juint(pid as u64)),
+            ("deadline_remaining_ms", juint(deadline.remaining_ms())),
+            ("stage", jstr(stage)),
+        ]),
+    )
+}
+
+/// Window-level checks shared by every capture-shaped request: existence, console-host
+/// class, process identity and integrity level. All of them are documented Win32 queries;
+/// no synthetic input or clipboard access happens anywhere in this module.
+fn preflight_window(
+    hwnd_value: i64,
+    pid: u32,
+    deadline: &Deadline,
+) -> Result<(HWND, String), Answer> {
+    if deadline.expired() {
+        return Err(timeout_answer(
+            hwnd_value,
+            pid,
+            deadline,
+            "before_window_checks",
+        ));
+    }
+    let hwnd = hwnd_from_i64(hwnd_value);
+    if hwnd.is_invalid() {
+        return Err(Answer::failed(
+            ErrorCode::InvalidArg,
+            Some(jobj(vec![("detail", jstr("hwnd is null"))])),
+        ));
+    }
+    if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        return Err(Answer::captured(
+            Outcome::TargetLost,
+            jobj(vec![
+                ("hwnd", juint(hwnd_to_u64(hwnd))),
+                ("pid", juint(pid as u64)),
+                (
+                    "detail",
+                    jstr("IsWindow reports that the window no longer exists"),
+                ),
+            ]),
+        ));
+    }
+    let class_name = window_class(hwnd).unwrap_or_default();
+    if outcomes::is_terminal_window_class(&class_name) {
+        return Err(Answer::captured(
+            Outcome::Terminal,
+            jobj(vec![
+                ("hwnd", juint(hwnd_to_u64(hwnd))),
+                ("pid", juint(pid as u64)),
+                ("class_name", jstr(&class_name)),
+                (
+                    "detail",
+                    jstr("console host window class; refused before any Ctrl+C is sent"),
+                ),
+            ]),
+        ));
+    }
+    match window_pid(hwnd) {
+        Some(owner) if owner == pid => {}
+        Some(other) => {
+            return Err(Answer::captured(
+                Outcome::TargetLost,
+                jobj(vec![
+                    ("hwnd", juint(hwnd_to_u64(hwnd))),
+                    ("pid", juint(pid as u64)),
+                    ("window_pid", juint(other as u64)),
+                    (
+                        "detail",
+                        jstr("the window now belongs to a different process"),
+                    ),
+                ]),
+            ));
+        }
+        None => {
+            return Err(Answer::captured(
+                Outcome::TargetLost,
+                jobj(vec![
+                    ("hwnd", juint(hwnd_to_u64(hwnd))),
+                    ("pid", juint(pid as u64)),
+                    (
+                        "detail",
+                        jstr("the window's owning process could not be read"),
+                    ),
+                ]),
+            ));
+        }
+    }
+    // Integrity comparison: the probe refuses when the target runs above its own level.
+    match process_integrity(pid) {
+        Integrity::Rid(target) => {
+            if let Integrity::Rid(own) = self_integrity() {
+                if outcomes::integrity_is_higher(target, own) {
+                    return Err(Answer::captured(
+                        Outcome::Elevated,
+                        jobj(vec![
+                            ("hwnd", juint(hwnd_to_u64(hwnd))),
+                            ("pid", juint(pid as u64)),
+                            ("target_integrity_rid", juint(target as u64)),
+                            ("target_integrity", jstr(outcomes::integrity_label(target))),
+                            ("probe_integrity_rid", juint(own as u64)),
+                            ("probe_integrity", jstr(outcomes::integrity_label(own))),
+                        ]),
+                    ));
+                }
+            }
+        }
+        Integrity::Denied => {
+            return Err(Answer::captured(
+                Outcome::Denied,
+                jobj(vec![
+                    ("hwnd", juint(hwnd_to_u64(hwnd))),
+                    ("pid", juint(pid as u64)),
+                    (
+                        "detail",
+                        jstr("OpenProcess or OpenProcessToken was denied for the target"),
+                    ),
+                ]),
+            ));
+        }
+        Integrity::Unknown => {
+            return Err(Answer::failed(
+                ErrorCode::UiaError,
+                Some(jobj(vec![
+                    ("hwnd", juint(hwnd_to_u64(hwnd))),
+                    ("pid", juint(pid as u64)),
+                    (
+                        "reason",
+                        jstr("the target integrity level could not be read"),
+                    ),
+                ])),
+            ));
+        }
+    }
+    if deadline.expired() {
+        return Err(timeout_answer(
+            hwnd_value,
+            pid,
+            deadline,
+            "after_window_checks",
+        ));
+    }
+    Ok((hwnd, class_name))
+}
+
+/// Resolves the window's UIA element and re-checks the process identity through UIA
+/// itself (`CurrentProcessId`), which is the token's second independent source.
+fn resolve_element(
+    automation: &IUIAutomation,
+    hwnd: HWND,
+    pid: u32,
+) -> Result<IUIAutomationElement, Answer> {
+    let element = match unsafe { automation.ElementFromHandle(hwnd) } {
+        Ok(element) => element,
+        Err(error) => {
+            return Err(answer_from_error(
+                &error,
+                hwnd,
+                pid,
+                "ElementFromHandle failed",
+            ));
+        }
+    };
+    match unsafe { element.CurrentProcessId() } {
+        Ok(element_pid) if element_pid as u32 == pid => Ok(element),
+        Ok(other) => Err(Answer::captured(
+            Outcome::TargetLost,
+            jobj(vec![
+                ("hwnd", juint(hwnd_to_u64(hwnd))),
+                ("pid", juint(pid as u64)),
+                ("element_pid", juint(other as u32 as u64)),
+                (
+                    "detail",
+                    jstr("the element's process no longer matches the request"),
+                ),
+            ]),
+        )),
+        Err(error) => Err(answer_from_error(
+            &error,
+            hwnd,
+            pid,
+            "CurrentProcessId failed",
+        )),
+    }
+}
+
+/// Obtains the TextPattern. A control without one is `unsupported` — the only outcome the
+/// host may answer with a clipboard capture.
+fn text_pattern(
+    element: &IUIAutomationElement,
+    hwnd: HWND,
+    pid: u32,
+) -> Result<IUIAutomationTextPattern, Answer> {
+    match unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) } {
+        Ok(pattern) => Ok(pattern),
+        Err(error) => {
+            let code = outcomes::classify_hresult(error.code().0);
+            let data = jobj(failure_pairs(
+                hwnd,
+                pid,
+                &error,
+                "no usable text/selection pattern",
+            ));
+            match code {
+                ErrorCode::NoTextPattern => Err(Answer::captured(Outcome::Unsupported, data)),
+                ErrorCode::AccessDenied => Err(Answer::captured(Outcome::Denied, data)),
+                ErrorCode::TargetLost => Err(Answer::captured(Outcome::TargetLost, data)),
+                other => Err(Answer::failed(other, Some(data))),
+            }
+        }
+    }
+}
+
+fn identity_pairs(
+    identity: &Identity,
+    window_class_name: &str,
+    deadline: &Deadline,
+) -> Vec<(&'static str, Json)> {
+    let mut pairs = identity.to_pairs();
+    pairs.push(("window_class", jstr(window_class_name)));
+    pairs.push(("deadline_remaining_ms", juint(deadline.remaining_ms())));
+    pairs
+}
+
+fn with_detail(mut pairs: Vec<(&'static str, Json)>, detail: &str) -> Vec<(&'static str, Json)> {
+    pairs.push(("detail", jstr(detail)));
+    pairs
+}
+
+fn range_json(start: i32, end: i32) -> Json {
+    jobj(vec![
+        ("start", jint(start as i64)),
+        ("end", jint(end as i64)),
+    ])
+}
+
+fn selection_support_name(value: i32) -> &'static str {
+    match value {
+        1 => "Single",
+        2 => "Multiple",
+        _ => "None",
+    }
+}
+
+/// Reads the whole range, bounded by the capture cap. `GetText` counts characters
+/// (UTF-16 code units); the returned unit count is the true provider length.
+fn read_range_text(range: &IUIAutomationTextRange) -> windows::core::Result<(String, usize)> {
+    let raw = unsafe { range.GetText(outcomes::MAX_CAPTURE_UNITS) }?;
+    let text = bstr_text(raw);
+    let units = text.encode_utf16().count();
+    Ok((text, units))
+}
+
+/// Character offsets of a selection range inside the document range. `CompareEndpoints`
+/// reports the signed distance between two endpoints, and the document range starts at
+/// the document's first character, so the distances are absolute offsets.
+fn range_offsets(
+    document: &IUIAutomationTextRange,
+    range: &IUIAutomationTextRange,
+) -> windows::core::Result<(i32, i32)> {
+    let start = unsafe {
+        document.CompareEndpoints(
+            TextPatternRangeEndpoint_Start,
+            range,
+            TextPatternRangeEndpoint_Start,
+        )
+    }?;
+    let end = unsafe {
+        document.CompareEndpoints(
+            TextPatternRangeEndpoint_Start,
+            range,
+            TextPatternRangeEndpoint_End,
+        )
+    }?;
+    Ok((start, end))
+}
+
+/// `capture` (P2-SCOPE §4, §9.1).
+pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
+    let (hwnd, class_name) = match preflight_window(args.hwnd, args.pid, &args.deadline) {
+        Ok(value) => value,
+        Err(answer) => return answer,
+    };
+    let element = match resolve_element(automation, hwnd, args.pid) {
+        Ok(element) => element,
+        Err(answer) => return answer,
+    };
+    let identity = match identity_of(&element) {
+        Ok(identity) => identity,
+        Err(error) => {
+            return answer_from_error(
+                &error,
+                hwnd,
+                args.pid,
+                "element properties could not be read",
+            );
+        }
+    };
+    let data = identity_pairs(&identity, &class_name, &args.deadline);
+    if identity.is_password {
+        return Answer::captured(
+            Outcome::Protected,
+            jobj(with_detail(
+                data,
+                "UIA reports a protected field (IsPassword)",
+            )),
+        );
+    }
+    if args.deadline.expired() {
+        return timeout_answer(args.hwnd, args.pid, &args.deadline, "before_text_pattern");
+    }
+    let pattern = match text_pattern(&element, hwnd, args.pid) {
+        Ok(pattern) => pattern,
+        Err(answer) => return answer,
+    };
+    let support = match unsafe { pattern.SupportedTextSelection() } {
+        Ok(value) => value.0,
+        Err(error) => {
+            return answer_from_error(&error, hwnd, args.pid, "SupportedTextSelection failed");
+        }
+    };
+    let ranges = match unsafe { pattern.GetSelection() } {
+        Ok(ranges) => ranges,
+        Err(error) => return answer_from_error(&error, hwnd, args.pid, "GetSelection failed"),
+    };
+    let count = match unsafe { ranges.Length() } {
+        Ok(count) => count,
+        Err(error) => {
+            return answer_from_error(&error, hwnd, args.pid, "TextRangeArray.Length failed");
+        }
+    };
+    let mut data = data;
+    data.push(("supported_selection", jstr(selection_support_name(support))));
+    if count <= 0 {
+        if support == SupportedTextSelection_None.0 {
+            // No selection support and nothing selected: the contract's `unsupported`.
+            return Answer::captured(
+                Outcome::Unsupported,
+                jobj(with_detail(
+                    data,
+                    "UIA reports no selection support and no selected range",
+                )),
+            );
+        }
+        data.push(("selection_ranges", jarr(Vec::new())));
+        data.push(("text", jstr("")));
+        data.push(("text_utf8_len", juint(0)));
+        return Answer::captured(Outcome::Empty, jobj(data));
+    }
+    if count > 1 {
+        // Positive multi-range result: a multi-selection refusal, never a guess at one range.
+        return Answer::captured(
+            Outcome::MultipleRanges,
+            jobj(with_detail(
+                data,
+                "UIA reports more than one selected range",
+            )),
+        );
+    }
+    let range = match unsafe { ranges.GetElement(0) } {
+        Ok(range) => range,
+        Err(error) => return answer_from_error(&error, hwnd, args.pid, "GetElement(0) failed"),
+    };
+    let document = match unsafe { pattern.DocumentRange() } {
+        Ok(document) => document,
+        Err(error) => return answer_from_error(&error, hwnd, args.pid, "DocumentRange failed"),
+    };
+    let (start, end) = match range_offsets(&document, &range) {
+        Ok(offsets) => offsets,
+        Err(error) => {
+            return Answer::captured(
+                Outcome::Ambiguous,
+                jobj(with_detail(
+                    data,
+                    &format!(
+                        "the selected range could not be located in the document range ({})",
+                        hresult_text(&error)
+                    ),
+                )),
+            );
+        }
+    };
+    if start < 0 || end < start {
+        return Answer::captured(
+            Outcome::Ambiguous,
+            jobj(with_detail(
+                data,
+                "the selection endpoints are not a forward range",
+            )),
+        );
+    }
+    let mut data = data;
+    data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
+    if start == end {
+        data.push(("text", jstr("")));
+        data.push(("text_utf8_len", juint(0)));
+        return Answer::captured(Outcome::Empty, jobj(data));
+    }
+    let (text, units) = match read_range_text(&range) {
+        Ok(value) => value,
+        Err(error) => return answer_from_error(&error, hwnd, args.pid, "TextRange.GetText failed"),
+    };
+    let bytes = text.len();
+    if outcomes::exceeds_capture_cap(units, bytes) {
+        data.push(("truncated", jbool(true)));
+        data.push(("limit_bytes", juint(outcomes::MAX_CAPTURE_BYTES as u64)));
+        data.push(("text_utf8_len", juint(bytes as u64)));
+        return Answer::captured(Outcome::Truncated, jobj(data));
+    }
+    data.push(("text", jstr(&text)));
+    data.push(("text_utf8_len", juint(bytes as u64)));
+    data.push((
+        "text_sha256",
+        jstr(sha256::to_hex(sha256::digest(text.as_bytes()))),
+    ));
+    data.push(("capture_method", jstr("uia")));
+    Answer::captured(Outcome::Selected, jobj(data))
+}
+
+/// `read_range` (P2-SCOPE §9.1): re-reads an explicit character range for verification.
+pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
+    let (hwnd, class_name) = match preflight_window(args.hwnd, args.pid, &args.deadline) {
+        Ok(value) => value,
+        Err(answer) => return answer,
+    };
+    let element = match resolve_element(automation, hwnd, args.pid) {
+        Ok(element) => element,
+        Err(answer) => return answer,
+    };
+    let identity = match identity_of(&element) {
+        Ok(identity) => identity,
+        Err(error) => {
+            return answer_from_error(
+                &error,
+                hwnd,
+                args.pid,
+                "element properties could not be read",
+            );
+        }
+    };
+    let mut data = identity_pairs(&identity, &class_name, &args.deadline);
+    if identity.is_password {
+        return Answer::captured(
+            Outcome::Protected,
+            jobj(with_detail(
+                data,
+                "UIA reports a protected field (IsPassword)",
+            )),
+        );
+    }
+    if args.start > i32::MAX as i64 || args.end > i32::MAX as i64 {
+        return Answer::failed(
+            ErrorCode::InvalidArg,
+            Some(jobj(vec![(
+                "detail",
+                jstr("range offsets exceed the UIA character range"),
+            )])),
+        );
+    }
+    if args.deadline.expired() {
+        return timeout_answer(args.hwnd, args.pid, &args.deadline, "before_text_pattern");
+    }
+    let pattern = match text_pattern(&element, hwnd, args.pid) {
+        Ok(pattern) => pattern,
+        Err(answer) => return answer,
+    };
+    let document = match unsafe { pattern.DocumentRange() } {
+        Ok(document) => document,
+        Err(error) => return answer_from_error(&error, hwnd, args.pid, "DocumentRange failed"),
+    };
+    let range = match unsafe { document.Clone() } {
+        Ok(range) => range,
+        Err(error) => return answer_from_error(&error, hwnd, args.pid, "TextRange.Clone failed"),
+    };
+    // Collapse the clone onto the document start, then move End and Start forward by the
+    // requested character counts. A short document moves an endpoint less than asked,
+    // which is reported as `ambiguous` instead of a silently shorter read.
+    let collapsed = unsafe {
+        range.MoveEndpointByRange(
+            TextPatternRangeEndpoint_End,
+            &document,
+            TextPatternRangeEndpoint_Start,
+        )
+    };
+    if let Err(error) = collapsed {
+        return answer_from_error(&error, hwnd, args.pid, "MoveEndpointByRange failed");
+    }
+    let wanted_start = args.start as i32;
+    let wanted_end = args.end as i32;
+    let moved_end = match unsafe {
+        range.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, wanted_end)
+    } {
+        Ok(moved) => moved,
+        Err(error) => {
+            return answer_from_error(&error, hwnd, args.pid, "MoveEndpointByUnit(End) failed");
+        }
+    };
+    let moved_start = match unsafe {
+        range.MoveEndpointByUnit(
+            TextPatternRangeEndpoint_Start,
+            TextUnit_Character,
+            wanted_start,
+        )
+    } {
+        Ok(moved) => moved,
+        Err(error) => {
+            return answer_from_error(&error, hwnd, args.pid, "MoveEndpointByUnit(Start) failed");
+        }
+    };
+    data.push(("requested_range", range_json(wanted_start, wanted_end)));
+    if moved_start != wanted_start || moved_end != wanted_end {
+        let mut unresolved = data;
+        unresolved.push(("resolved_range", range_json(moved_start, moved_end)));
+        return Answer::captured(
+            Outcome::Ambiguous,
+            jobj(with_detail(
+                unresolved,
+                "the requested character range does not exist in the document",
+            )),
+        );
+    }
+    data.push(("resolved_range", range_json(wanted_start, wanted_end)));
+    data.push((
+        "selection_ranges",
+        jarr(vec![range_json(wanted_start, wanted_end)]),
+    ));
+    let (text, units) = match read_range_text(&range) {
+        Ok(value) => value,
+        Err(error) => return answer_from_error(&error, hwnd, args.pid, "TextRange.GetText failed"),
+    };
+    let bytes = text.len();
+    if outcomes::exceeds_capture_cap(units, bytes) {
+        data.push(("truncated", jbool(true)));
+        data.push(("limit_bytes", juint(outcomes::MAX_CAPTURE_BYTES as u64)));
+        data.push(("text_utf8_len", juint(bytes as u64)));
+        return Answer::captured(Outcome::Truncated, jobj(data));
+    }
+    let digest = sha256::digest(text.as_bytes());
+    let matches = match (args.expected_sha256, args.expected_text.as_deref()) {
+        (Some(expected), _) => Some(expected == digest),
+        (None, Some(expected)) => Some(sha256::digest(expected.as_bytes()) == digest),
+        (None, None) => None,
+    };
+    data.push(("text", jstr(&text)));
+    data.push(("text_utf8_len", juint(bytes as u64)));
+    data.push(("text_sha256", jstr(sha256::to_hex(digest))));
+    if let Some(expected) = args.expected_sha256 {
+        data.push(("expected_sha256", jstr(sha256::to_hex(expected))));
+    }
+    if args.expected_sha256.is_none() && args.expected_text.is_some() {
+        data.push(("expected_from", jstr("expected_text")));
+    }
+    data.push(("matches_expected", matches.map(jbool).unwrap_or(Json::Null)));
+    data.push(("capture_method", jstr("uia")));
+    if wanted_start == wanted_end {
+        return Answer::captured(Outcome::Empty, jobj(data));
+    }
+    Answer::captured(Outcome::Selected, jobj(data))
+}
+
+/// One node of a depth-limited tree walk.
+fn dump_node(
+    element: &IUIAutomationElement,
+    condition: &IUIAutomationCondition,
+    depth_left: u32,
+    budget: &mut usize,
+    deadline: &Deadline,
+) -> Json {
+    let mut pairs = match identity_of(element) {
+        Ok(identity) => identity.to_pairs(),
+        Err(_) => vec![("unavailable", jbool(true))],
+    };
+    if depth_left == 0 || *budget == 0 || deadline.expired() {
+        return jobj(pairs);
+    }
+    let children = match unsafe { element.FindAll(TreeScope_Children, condition) } {
+        Ok(array) => {
+            let count = unsafe { array.Length() }.unwrap_or(0).max(0) as usize;
+            let mut items = Vec::new();
+            for index in 0..count {
+                if *budget == 0 {
+                    break;
+                }
+                *budget -= 1;
+                match unsafe { array.GetElement(index as i32) } {
+                    Ok(child) => items.push(dump_node(
+                        &child,
+                        condition,
+                        depth_left - 1,
+                        budget,
+                        deadline,
+                    )),
+                    Err(_) => items.push(jobj(vec![("unavailable", jbool(true))])),
+                }
+            }
+            items
+        }
+        Err(_) => Vec::new(),
+    };
+    pairs.push(("children", jarr(children)));
+    jobj(pairs)
+}
+
+fn focused_summary(automation: &IUIAutomation) -> Json {
+    let element = match unsafe { automation.GetFocusedElement() } {
+        Ok(element) => element,
+        Err(_) => return Json::Null,
+    };
+    match identity_of(&element) {
+        Ok(identity) => jobj(vec![
+            (
+                "element_runtime_id",
+                jarr(
+                    identity
+                        .runtime_id
+                        .iter()
+                        .map(|value| jint(*value as i64))
+                        .collect(),
+                ),
+            ),
+            (
+                "control_type",
+                jstr(outcomes::control_type_name(identity.control_type_id)),
+            ),
+            ("control_type_id", jint(identity.control_type_id as i64)),
+            ("class_name", jstr(&identity.class_name)),
+            ("name", jstr(&identity.name)),
+            ("automation_id", jstr(&identity.automation_id)),
+            ("pid", juint(identity.pid as u64)),
+        ]),
+        Err(_) => Json::Null,
+    }
+}
+
+/// `dump_element` (P2-SCOPE §9.1): a bounded tree walk used as evidence when a capture
+/// outcome has to be explained.
+pub fn dump_element(automation: &IUIAutomation, args: &DumpArgs) -> Answer {
+    let (hwnd, class_name) = match preflight_window(args.hwnd, args.pid, &args.deadline) {
+        Ok(value) => value,
+        Err(answer) => return answer,
+    };
+    let element = match resolve_element(automation, hwnd, args.pid) {
+        Ok(element) => element,
+        Err(answer) => return answer,
+    };
+    if args.deadline.expired() {
+        return timeout_answer(args.hwnd, args.pid, &args.deadline, "before_tree_walk");
+    }
+    let condition = match unsafe { automation.CreateTrueCondition() } {
+        Ok(condition) => condition,
+        Err(error) => {
+            return answer_from_error(&error, hwnd, args.pid, "CreateTrueCondition failed");
+        }
+    };
+    let depth = args.depth.min(MAX_DUMP_DEPTH);
+    let mut budget = MAX_DUMP_NODES;
+    let tree = dump_node(&element, &condition, depth, &mut budget, &args.deadline);
+    Answer::info(jobj(vec![
+        ("hwnd", juint(hwnd_to_u64(hwnd))),
+        ("pid", juint(args.pid as u64)),
+        ("window_class", jstr(&class_name)),
+        ("depth", juint(depth as u64)),
+        ("node_budget", juint(MAX_DUMP_NODES as u64)),
+        ("nodes_remaining", juint(budget as u64)),
+        ("focused", focused_summary(automation)),
+        ("element", tree),
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hwnd_round_trip_through_the_wire_representation() {
+        for value in [0i64, 1, 0x0000_0000_0001_2345, i64::MAX] {
+            let hwnd = hwnd_from_i64(value);
+            assert_eq!(hwnd_to_u64(hwnd), value as usize as u64);
+        }
+        assert!(hwnd_from_i64(0).is_invalid());
+        assert!(!hwnd_from_i64(1).is_invalid());
+    }
+
+    #[test]
+    fn selection_support_names_are_the_documented_enumeration() {
+        assert_eq!(
+            selection_support_name(SupportedTextSelection_None.0),
+            "None"
+        );
+        assert_eq!(selection_support_name(1), "Single");
+        assert_eq!(selection_support_name(2), "Multiple");
+        assert_eq!(selection_support_name(99), "None");
+    }
+
+    #[test]
+    fn range_json_uses_character_offsets() {
+        let value = range_json(3, 11);
+        assert_eq!(value.get("start").and_then(Json::as_i64), Some(3));
+        assert_eq!(value.get("end").and_then(Json::as_i64), Some(11));
+    }
+
+    #[test]
+    fn timeout_answers_name_the_stage_and_the_remaining_budget() {
+        let deadline = Deadline::from_ms(0);
+        let answer = timeout_answer(0x1234, 42, &deadline, "before_text_pattern");
+        assert!(answer.ok);
+        assert_eq!(answer.outcome, Some(Outcome::Timeout));
+        assert_eq!(answer.error, Some(ErrorCode::DeadlineExceeded));
+        let data = answer.data.expect("timeout carries data");
+        assert_eq!(
+            data.get("stage").and_then(Json::as_str),
+            Some("before_text_pattern")
+        );
+        assert_eq!(data.get("pid").and_then(Json::as_u64), Some(42));
+        assert_eq!(data.get("hwnd").and_then(Json::as_u64), Some(0x1234));
+        assert_eq!(
+            data.get("deadline_remaining_ms").and_then(Json::as_u64),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn identity_pairs_carry_every_documented_field() {
+        let identity = Identity {
+            pid: 7,
+            hwnd: 0x99,
+            runtime_id: vec![42, 12345],
+            control_type_id: 50004,
+            class_name: "Edit".to_string(),
+            name: "main".to_string(),
+            automation_id: "edit-main".to_string(),
+            is_password: false,
+        };
+        let deadline = Deadline::from_ms(250);
+        let value = jobj(identity_pairs(&identity, "Notepad", &deadline));
+        assert_eq!(value.get("pid").and_then(Json::as_u64), Some(7));
+        assert_eq!(value.get("hwnd").and_then(Json::as_u64), Some(0x99));
+        assert_eq!(
+            value.get("control_type").and_then(Json::as_str),
+            Some("Edit")
+        );
+        assert_eq!(
+            value.get("control_type_id").and_then(Json::as_i64),
+            Some(50004)
+        );
+        assert_eq!(value.get("class_name").and_then(Json::as_str), Some("Edit"));
+        assert_eq!(
+            value.get("automation_id").and_then(Json::as_str),
+            Some("edit-main")
+        );
+        assert_eq!(value.get("is_password"), Some(&Json::Bool(false)));
+        assert_eq!(
+            value.get("window_class").and_then(Json::as_str),
+            Some("Notepad")
+        );
+        let Some(Json::Arr(runtime)) = value.get("element_runtime_id") else {
+            panic!("runtime id must be a JSON array");
+        };
+        assert_eq!(runtime.len(), 2);
+        assert_eq!(runtime[1].as_i64(), Some(12345));
+        assert!(
+            value
+                .get("deadline_remaining_ms")
+                .and_then(Json::as_u64)
+                .is_some()
+        );
+    }
+}
