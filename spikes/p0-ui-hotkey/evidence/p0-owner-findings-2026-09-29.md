@@ -45,6 +45,13 @@
   - No snap-sized (half-screen) rectangle in this capture; the "pin to side" symptom did not occur in this pass.
 - The 4 s sample ended mid-drag and the validation script stopped the process; the definitive run is release-build `-Seconds 45` (see next action).
 
+## Owner follow-up report (2026-09-29, later)
+
+- Wheel: scrolling works; **no scrollbar is drawn** — affordance gap recorded for the product UI (reachability criterion unaffected).
+- Right-click menu: works on changed words only — **by design** (actions target a change; unchanged text has no menu).
+- Tray: icon + menu with **Show fixture proof** and **Quit** observed. Action outcomes not separately reported.
+- Cross-monitor (owner revises the earlier "fine"): scale-dependent lag persists; one crossing produced a window nearly the size of the screen. Consistent with winit preserving the logical size across a DPI change (physical 1.5x growth at 150%) plus the measured boundary frame cost. Build attribution open: debug boundary ~110 ms vs release ~16–31 ms extra.
+
 ## Remaining issue and next action
 
 - Owner re-check on the repaired binary: (1) drag the window edge inward — floor at ~560x440 logical with all controls visible; (2) run `drag-timeline` during one crossing each way and report; (3) repeat the drag on the release build (`target/release/stet-p0-ui-hotkey.exe`) for the debug-vs-release comparison.

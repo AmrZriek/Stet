@@ -8,9 +8,9 @@ Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/pac
 
 - [x] **P0-01:** Owner chose “Keep Stet v2” (2026-09-27). No relocation or gate waiver.
 - [x] **P0-02 — closed by owner acceptance (2026-09-29):** owner-informal pass covers click/selection and in-monitor dragging (“all fine”); right-click/Shift+F10/dismissal specifics unexercised → verification debt.
-- [x] **P0-03 — closed by owner acceptance:** wheel/100k/edit specifics unexercised → verification debt (fold into later phases where the surface lands).
-- [x] **P0-04 — closed by owner acceptance:** diagnosis + findings recorded ([diagnosis](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md)); residuals: cross-DPI hitch (debug 47–109 ms / release 16–31 ms extra), rare snap-pin; min-size floor fixed.
-- [x] **P0-05:** Not exercised — verification debt; tray Show/Quit checks land with the product tray surface.
+- [x] **P0-03 — closed by owner acceptance:** wheel scrolling confirmed; no scrollbar drawn → product-UI affordance requirement; 100k/edit specifics unexercised → verification debt.
+- [x] **P0-04 — closure revised by owner follow-up (2026-09-29):** cross-monitor lag persists scale-dependently; one crossing made the window nearly screen-size — tracked as an open residual for V2 (build attribution pending: debug vs release boundary cost); diagnosis + findings recorded ([diagnosis](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md)); min-size floor fixed.
+- [x] **P0-05:** Tray icon/menu (Show fixture proof, Quit) observed; click outcomes not separately reported — carry to the product tray surface.
 - [x] **P0-06:** Not exercised — verification debt (real IME never set up).
 - [x] **P0-07:** 150% scaling confirmed by owner; 100%/200% not exercised — verification debt.
 - [x] **P0-08:** Not exercised — verification debt.
@@ -18,7 +18,9 @@ Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/pac
 - [x] **P0-10:** Headless checks pass on the identified revision (26 tests; fmt/check/build); formal physical matrix waived by owner 2026-09-29 — debt recorded.
 - [x] **P0-11:** Closed by owner acceptance 2026-09-29 with recorded residuals (not by the formal matrix).
 
-**Verification debt carried out of P0 (do not claim as passed; check when the relevant surface lands):** right-click/Shift+F10/menu rows (P0-02a–c), wheel/100k/edit rows (P0-03a–e), tray Show/Quit (P0-05), real IME (P0-06), 100%/200% OS scales (P0-07), Escape isolation (P0-08), formal matrix (P0-10). Sources: [worksheet session record](P0-ACCEPTANCE.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md).
+**Verification debt carried out of P0 (do not claim as passed; check when the relevant surface lands):** Shift+F10/dismissal rows (P0-02a–c; right-click on changed words confirmed by owner, by design), popup-pointer wheel routing + 100k/edit rows (P0-03a–e; wheel-scroll confirmed; scrollbar affordance missing → product UI), tray click outcomes (P0-05), real IME (P0-06), 100%/200% OS scales (P0-07), Escape isolation (P0-08), formal matrix (P0-10). Sources: [worksheet session record](P0-ACCEPTANCE.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md).
+
+**Open residual (not debt):** mixed-DPI cross-monitor lag and the nearly-screen-size jump — investigate in V2 (winit behavior stays pinned in the fixture); measurement tools ready (`drag-timeline.ps1`, `crossing-smoke.ps1`).
 
 **Package 2 is next:** load baseline plan row 2 + native-probe detail, brief §§6–11 and the relevant audit rows, then issue the exact probe files and disposable apps/documents scope.
 

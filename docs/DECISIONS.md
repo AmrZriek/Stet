@@ -49,6 +49,7 @@ The owner wants to assign a goal and have the agent pursue it to completion, pau
 - Formal P0-02..08 rows were **not** run; unexercised checks are verification debt — carried into later phases where the relevant surface lands and never claimed as passed ([worksheet session record](P0-ACCEPTANCE.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md)).
 - Owner authorized local-only version control (“keep local only commits… I will merge it later”): local repository with four commits; no remote, no publishing/cutover authorization.
 - **Package 2** (disposable native capture/clipboard/target probe) is unblocked and becomes the active package; issue it after loading baseline plan row 2 + native-probe detail, brief §§6–11 and the relevant audit rows.
+- Follow-up the same day: the owner revised the cross-monitor assessment — scale-dependent lag and a size-jump event persist; the drag item is tracked as an **open** rewrite requirement (build attribution pending), not closed. Wheel-scroll confirmed; missing scrollbar and tray click outcomes are product-phase checks.
 
 ## Still open
 
