@@ -1,6 +1,6 @@
 # Task ledger
 
-Updated 2026-09-29. One active package: **2 (next)** — Package 1 closed by owner acceptance 2026-09-29 with recorded residuals; unexercised P0 checks are verification debt (see below). [STATUS](STATUS.md) owns facts; [PLAN](IMPLEMENTATION-PLAN.md) owns sequencing; [physical worksheet](P0-ACCEPTANCE.md) owns verification steps. Checked means evidence exists.
+Updated 2026-09-29. One active package: **2 (in flight)** — Package 1 closed by owner acceptance 2026-09-29 with recorded residuals; unexercised P0 checks are verification debt (see below). [STATUS](STATUS.md) owns facts; [PLAN](IMPLEMENTATION-PLAN.md) owns sequencing; [physical worksheet](P0-ACCEPTANCE.md) owns verification steps. Checked means evidence exists.
 
 ## Current work
 
@@ -22,11 +22,11 @@ Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/pac
 
 **Open defect (not debt):** mixed-DPI cross-monitor lag + the nearly-screen-size jump — **re-opened by owner 2026-09-29 (release build affected)**; resolve at the V2 window-shell/framework gate before package-3 UI; closure criteria in [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); not a Package 2 blocker; measurement tools ready (`drag-timeline.ps1`, `crossing-smoke.ps1`).
 
-**Package 2 is next:** load baseline plan row 2 + native-probe detail, brief §§6–11 and the relevant audit rows, then issue the exact probe files and disposable apps/documents scope.
+**Package 2 is in flight:** contract issued 2026-09-29 as [P2-SCOPE](P2-SCOPE.md); probe workspace `spikes/p0-native/` (host + UIA sidecar + disposable target + Electron fixture) is skeleton-locked offline and its implementation tasks are running. Nothing in package 2 has been executed on a live desktop yet.
 
 ## Later packages
 
-- [ ] **P2 — NEXT (P0 closed):** Fresh scoped disposable native probe; complete native success/refusal/race matrix. Read baseline plan row 2 + native-probe detail, brief §§6–11 and audit rows first.
+- [ ] **P2 — ISSUED 2026-09-29 (scope loaded, implementation in flight):** contract = [P2-SCOPE](P2-SCOPE.md) (plan row 2 + native detail, brief §§6–11, audit rows L16–L21/L31–L35/L53–L55); skeleton + offline lock at `spikes/p0-native/` (`windows` 0.61.3, Rust 1.98.1); parallel tasks: host probe, UIA sidecar + disposable target, Electron fixture. Exit only on native editor/browser/Electron success plus refusal/race/format/deadline evidence.
 - [ ] **P3 — blocked by accepted P2:** Safe Full Correction slice, including structural/protocol/native failure and recovery gates.
 - [ ] **P4 — blocked by P3:** Expand native integration and adversarial coverage.
 - [ ] **P5 — blocked by stable slice:** Expand owned engine/protection/context coverage.

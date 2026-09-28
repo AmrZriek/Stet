@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["host", "uia-sidecar", "fake-target"]
+
+# Package 2 native probe workspace (plan row 2 + native-probe detail).
+# Dependency pins are deliberate and offline-verified:
+#   * rust 1.98.1 (rust-toolchain.toml) matches the P0 UI fixture toolchain.
+#   * `windows` 0.61.3 is cached in the local registry and compiles offline; it
+#     supplies the COM wrappers (IUIAutomation, OLE clipboard) and the Win32
+#     surface the probe needs. No other crate is used, so `--offline --locked`
+#     builds reproduce without network access.
+# Feature lists are per-crate; features do not affect Cargo.lock, so a crate may
+# add or remove its own features without invalidating the lockfile.

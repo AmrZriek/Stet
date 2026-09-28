@@ -1,2 +1,5 @@
 # Rust build output (large; excluded from the local baseline)
 target/
+
+# Local fixture dependencies (package-2 Electron target downloads Electron here)
+node_modules/
