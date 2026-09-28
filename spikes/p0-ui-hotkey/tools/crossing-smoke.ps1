@@ -9,7 +9,8 @@
 param(
     [string]$Exe = "target\debug\stet-p0-ui-hotkey.exe",
     [string]$Out = "evidence\crossing-smoke-2026-09-28.csv",
-    [int]$PingTimeoutMs = 200
+    [int]$PingTimeoutMs = 200,
+    [int]$StepMs = 150
 )
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
@@ -114,7 +115,7 @@ for ($k = 0; $k -lt 20; $k++) {
     $x += 100
     MoveTo $x 100
     TakeSample ("step" + $k)
-    Start-Sleep -Milliseconds 150
+    Start-Sleep -Milliseconds $StepMs
 }
 Start-Sleep -Milliseconds 500
 for ($k = 0; $k -lt 6; $k++) { TakeSample "settle1"; Start-Sleep -Milliseconds 50 }
@@ -125,7 +126,7 @@ for ($k = 0; $k -lt 20; $k++) {
     $x -= 100
     MoveTo $x 100
     TakeSample ("back" + $k)
-    Start-Sleep -Milliseconds 150
+    Start-Sleep -Milliseconds $StepMs
 }
 Start-Sleep -Milliseconds 500
 for ($k = 0; $k -lt 6; $k++) { TakeSample "settle6"; Start-Sleep -Milliseconds 50 }

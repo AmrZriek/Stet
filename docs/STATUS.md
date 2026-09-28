@@ -1,6 +1,6 @@
 # Current status
 
-**Verified 2026-09-28. Package 1 is UNACCEPTED.** Packages 2–9 have not started. There is an isolated UI/hotkey fixture, not a production V2 app.
+**Verified 2026-09-28; owner findings and min-size repair 2026-09-29. Package 1 is UNACCEPTED.** Packages 2–9 have not started. There is an isolated UI/hotkey fixture, not a production V2 app.
 
 ## Verified in this review
 
@@ -12,7 +12,8 @@
 | Current headless tests pass | `cargo test --locked --offline`, exit 0; 18 UI-state + 8 proof-state tests. [Review evidence](evidence/review-2026-09-28.md) |
 | Source identity recorded | [Eight-input SHA-256 baseline](evidence/source-baseline-2026-09-28.json) |
 | Pre-session build prepared (2026-09-28 continuation) | `cargo fmt --check` clean; `cargo check/test --locked` 26 passed; `cargo build --locked`; exe SHA-256 `e679bfd22273b40a0992b092836cebce8630fc19a438559f666ddd032731aa6b`; smoke launch responded. Monitor pair: DISPLAY6 2560x1440@100% primary, DISPLAY1 2560x1440@150% at (2560,0). [P0-04 diagnosis](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md) |
-| No repository metadata at implementation root | `git status --short` returned “not a git repository”; version history cannot be inferred |
+| Min-size repair + owner findings (2026-09-29) | iced `min_size` 560x440 logical in `main.rs`; new exe SHA-256 `e5de5d3a6d91787a9a8ff3df4047737d9937ccd304f4cab2687f824bcab8b337`; tests 26/26; min-track readback 576x479@96dpi / 862x716@144dpi; floor captures show all controls visible; cross-monitor crossing = single flip per direction but a ~110 ms boundary hitch in debug (API-driven). [Findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); [post-fix baseline](evidence/source-baseline-2026-09-29.json) |
+| Local version-control baseline (2026-09-29) | Owner-authorized local `git init` at the implementation root (no remote); baseline commit `85d0e82`; `.gitignore` excludes `target/` build output. Version history now exists for all future work |
 | Documentation is portable for P0 continuation | Approved plans/maps, historical Markdown, visual HTML/JS/logo/screenshots copied into reference; original files preserved and hashes recorded |
 
 The documentation review did not launch the UI, build a new normal application executable, run native/model probes, or establish any new physical acceptance result. The 2026-09-28 continuation separately built the normal executable, smoke-launched it (process responded) and recorded its SHA-256; no physical acceptance result exists yet. The 2026-09-27 format/check/build passes are historical; the new independent result is the test run above. No process-running claim is carried across sessions.
@@ -24,7 +25,7 @@ The documentation review did not launch the UI, build a new normal application e
 | P0-01 root choice | Done | Owner chose “Keep Stet v2” on 2026-09-27 |
 | P0-02 inline actions/selection | Source repair present; physical result missing | Click/right-click/Shift+F10 and selection target the right text; no accidental action |
 | P0-03 popup/wheel/100k | Source repair present; physical result missing | All actions reachable, pointer-dependent scrolling, large-mode navigation and edit focus |
-| P0-04 mixed-DPI drag/Maximize | [Diagnosis recorded](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md): historical Maximize-overflow claim falsified (virtualized-unit artifact); current binary renders Maximize complete on the 150% display in every automated route; physical drag and physical double-click still missing | Both-direction physical drag and title-bar Maximize/restore pass without clipping/flicker |
+| P0-04 mixed-DPI drag/Maximize | [Diagnosis recorded](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md): historical Maximize-overflow claim falsified; Maximize renders complete in every automated route. Owner physically confirms clicks/drag within a monitor/scaling fine; cross-monitor occasionally sticks and snap-pins ([findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md)); ~110 ms boundary hitch measured in debug; release comparison + physical drag timeline pending | Both-direction physical drag and title-bar Maximize/restore pass without clipping/flicker |
 | P0-05 tray | Unverified | Actual Show and Quit |
 | P0-06 IME/Unicode | Unverified physically | Actual composition, mixed Arabic/English and grapheme edit/save/cancel |
 | P0-07 200% OS DPI | Unverified | Actual 200% setup; no agent setting change without approval |
@@ -40,5 +41,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** physical worksheet session for P0-02/03 plus P0-04a/b and tray Quit (P0-05) — preparation complete (build, hash, tools, diagnosis); [TODO](TODO.md) owns task completion.
+**Next:** owner re-check on the repaired binary (min-size floor, `drag-timeline` during a crossing, release-vs-debug drag comparison), then worksheet rows for P0-02/03/05–08; [TODO](TODO.md) owns task completion.
 

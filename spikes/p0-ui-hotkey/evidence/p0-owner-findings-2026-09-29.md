@@ -1,0 +1,35 @@
+# Owner session findings + min-size repair — 2026-09-29
+
+**Task / source inputs / binary SHA-256**
+
+- Recording the owner's informal physical session (2026-09-28 23:5x–2026-09-29 00:4x) plus the resulting min-size repair and measurements.
+- Source after repair: [`docs/evidence/source-baseline-2026-09-29.json`](../../../docs/evidence/source-baseline-2026-09-29.json) (only `src/main.rs` changed: `48CAB4DE…`).
+- Binary after repair: `target/debug/stet-p0-ui-hotkey.exe` SHA-256 `e5de5d3a6d91787a9a8ff3df4047737d9937ccd304f4cab2687f824bcab8b337`; `fmt/check/tests (26)/build` pass.
+- Prior binary (owner tested): `e679bfd2…aa6b`.
+
+## Owner-reported observations (informal, row-by-row worksheet not yet completed)
+
+1. Clicks and dragging **within** a monitor: fine. Scaling (DPI rendering): fine.
+2. Cross-monitor movement: "a bit iffy still, it gets stuck occasionally and tried to pin to the right or left side of the monitor because of it."
+3. "Copy all corrected to memory" is not the OS clipboard. **Expected by design**: the fixture contract keeps the OS clipboard untouched on every click; the click sets an in-memory payload only, which the status line and `payload:` counter reflect. This is the worksheet's Control-row requirement, not a defect.
+4. Window has no minimum size: the user could shrink the window until controls disappeared (review area first, then bottom-up). Not intentional. Repaired below.
+
+## Min-size repair
+
+- Change: `src/main.rs` window settings — `min_size: Some(Size::new(560.0, 440.0))` (logical; default size stays 900x560).
+- Headless verification `tools/minsize-check.ps1`:
+  - `WM_GETMINMAXINFO` readback at 96 DPI: `minTrack=(576,479)` (= 560x440 inner + frame); at 144 DPI: `(862,716)`.
+  - Floor captures `evidence/minsize-floor-100pct.png` / `minsize-floor-150pct.png`: all controls visible at the floor on both scales.
+  - `SetWindowPos` bypasses the clamp (test artifact — `minsize-bypass-*.png` show the below-floor probe); interactive resizing is what the OS clamps, so the physical confirmation is: drag the window edge inward — the window must stop at ~560x440 logical with every control visible.
+
+## Cross-monitor movement measurements (API-driven, no synthetic input)
+
+- `tools/crossing-smoke.ps1 -StepMs 20` (`evidence/crossing-fast-2026-09-29.csv`): the window tracks every requested position; exactly one DPI/size flip per direction; UI-thread ping 0–16 ms throughout — **but the boundary step costs a ~110 ms hitch** (sample gap 31 ms → 140 ms at each crossing) in this debug build.
+- Interpretation: consistent with the felt "gets stuck occasionally" — a long boundary frame (winit `WM_DPICHANGED` re-apply + iced relayout + wgpu surface reconfigure + vsync present) executed synchronously at the crossing. Release-build comparison is running to separate "debug build cost" from real cost.
+- "Pins to the left/right side": not reproduced by API-driven movement. Candidate contributors: (a) Windows snap zones engaging around the mid-drag geometry jump; (b) winit's `WM_DPICHANGED` handler contains a 1-px-step loop that walks the window back onto its DPI monitor (`event_loop.rs:2388-2418`) — candidate to reproduce with a physical drag.
+- Physical measurement still the decisive step: `tools/drag-timeline.ps1 -Seconds 30` while dragging both directions, then inspect `ping_ms`, rect-vs-cursor continuity, and any snap-sized rect jumps.
+
+## Remaining issue and next action
+
+- Owner re-check on the repaired binary: (1) drag the window edge inward — floor at ~560x440 logical with all controls visible; (2) run `drag-timeline` during one crossing each way and report; (3) repeat the drag on the release build (`target/release/stet-p0-ui-hotkey.exe`) for the debug-vs-release comparison.
+- Then complete the worksheet rows (`docs/P0-ACCEPTANCE.md`) for the record.

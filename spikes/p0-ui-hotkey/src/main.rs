@@ -23,7 +23,11 @@ fn main() -> iced::Result {
             ])
         })
         .theme(light_theme)
-        .window_size((900.0, 560.0))
+        .window(window::Settings {
+            size: Size::new(900.0, 560.0),
+            min_size: Some(Size::new(560.0, 440.0)),
+            ..window::Settings::default()
+        })
         .run()
 }
 
