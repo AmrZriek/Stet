@@ -35,6 +35,16 @@
 - Same 20 ms-cadence crossing (`evidence/crossing-release-2026-09-29.csv`): normal step interval ~31 ms; boundary steps 47 ms (to 150%) and 62 ms (back) — boundary extra ≈ 16–31 ms vs ≈ 109–110 ms in the debug build (`crossing-fast-2026-09-29.csv`). UI-thread ping 0 ms throughout.
 - Conclusion: most of the measured boundary hitch is debug-build cost. **Physical drag-feel checks should use the release build**; the debug build remains fine for logic rows.
 
+## First physical drag capture (debug build, opportunistically recorded)
+
+- During tool validation (2026-09-29 00:46, operator at machine) a real drag of the fixture was captured by `tools/drag-timeline.ps1` (4 s window, debug build): `evidence/drag-physical-debug-2026-09-29.csv` — 16-column format with `lmb_down=1` throughout.
+- Observations:
+  - Window tracks the cursor 1:1 within a monitor (e.g., Δcursor 168 px → Δwindow 166 px).
+  - Each 96↔144 crossing: one DPI/size flip plus a positional jump while winit re-applies size/position (left edge +2065 → 1876 px while the cursor advanced +186 px); tracking resumes immediately.
+  - UI-thread ping spikes at the crossings: 78 ms (out), 109 ms (back), 78 ms (out), 47 ms (back) — matching the API-driven debug measurement; 0 ms during steady drag.
+  - No snap-sized (half-screen) rectangle in this capture; the "pin to side" symptom did not occur in this pass.
+- The 4 s sample ended mid-drag and the validation script stopped the process; the definitive run is release-build `-Seconds 45` (see next action).
+
 ## Remaining issue and next action
 
 - Owner re-check on the repaired binary: (1) drag the window edge inward — floor at ~560x440 logical with all controls visible; (2) run `drag-timeline` during one crossing each way and report; (3) repeat the drag on the release build (`target/release/stet-p0-ui-hotkey.exe`) for the debug-vs-release comparison.

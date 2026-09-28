@@ -45,6 +45,8 @@ public static class WinQ {
     public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg, IntPtr wp, IntPtr lp, uint flags, uint timeout, out IntPtr res);
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
 }
 '@
 $null = [WinQ]::SetProcessDpiAwareness(2)
@@ -63,12 +65,13 @@ $outPath = Join-Path (Split-Path $PSScriptRoot -Parent) $Out
 $dir = Split-Path $outPath -Parent
 if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
 
-"utc,elapsed_ms,cursor_x,cursor_y,win_l,win_t,win_r,win_b,win_w,win_h,monitor,mon_dpi,mon_scale_pct,win_dpi,ping_ms" |
-    Set-Content -Path $outPath -Encoding utf8
-
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $deadline = [TimeSpan]::FromSeconds($Seconds)
 Write-Host "Sampling $ProcessName (hwnd=$hwnd) every ${IntervalMs}ms for ${Seconds}s -> $outPath"
+$writer = New-Object System.IO.StreamWriter($outPath, $false, [System.Text.Encoding]::UTF8)
+function Write-Line([string]$s) { $writer.WriteLine($s) }
+Write-Line "utc,elapsed_ms,cursor_x,cursor_y,win_l,win_t,win_r,win_b,win_w,win_h,monitor,mon_dpi,mon_scale_pct,win_dpi,ping_ms,lmb_down"
+try {
 while ($sw.Elapsed -lt $deadline) {
     $proc.Refresh()
     if ($proc.HasExited) { Write-Host "Process exited; stopping."; break }
@@ -80,6 +83,7 @@ while ($sw.Elapsed -lt $deadline) {
     $t0 = [Environment]::TickCount
     $null = [WinQ]::SendMessageTimeoutW($hwnd, 0, [IntPtr]::Zero, [IntPtr]::Zero, 2, 200, [ref]$res)
     $ping = [Environment]::TickCount - $t0
+    $lmb = if (([WinQ]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0) { 1 } else { 0 }
     $hm = [WinQ]::MonitorFromWindow($hwnd, 2) # MONITOR_DEFAULTTONEAREST
     $mi = New-Object MonInfoW
     $mi.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($mi)
@@ -89,11 +93,13 @@ while ($sw.Elapsed -lt $deadline) {
     $dy = [uint32]0
     $null = [WinQ]::GetDpiForMonitor($hm, 0, [ref]$dx, [ref]$dy)
     $wdpi = [WinQ]::GetDpiForWindow($hwnd)
-    "{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14}" -f `
+    Write-Line ("{0},{1},{2},{3},{4},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15}" -f `
         (Get-Date -Format o), [int]$sw.ElapsedMilliseconds, $c.X, $c.Y, `
         $r.L, $r.T, $r.R, $r.B, ($r.R - $r.L), ($r.B - $r.T), `
-        $mon, $dx, [int](100 * $dx / 96), $wdpi, $ping |
-        Add-Content -Path $outPath -Encoding utf8
+        $mon, $dx, [int](100 * $dx / 96), $wdpi, $ping, $lmb)
     Start-Sleep -Milliseconds $IntervalMs
+}
+} finally {
+    $writer.Dispose()
 }
 Write-Host "Done. Samples in $outPath"
