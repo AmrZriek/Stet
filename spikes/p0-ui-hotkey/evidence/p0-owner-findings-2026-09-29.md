@@ -51,6 +51,7 @@
 - Right-click menu: works on changed words only — **by design** (actions target a change; unchanged text has no menu).
 - Tray: icon + menu with **Show fixture proof** and **Quit** observed. Action outcomes not separately reported.
 - Cross-monitor (owner revises the earlier "fine"): scale-dependent lag persists; one crossing produced a window nearly the size of the screen. Consistent with winit preserving the logical size across a DPI change (physical 1.5x growth at 150%) plus the measured boundary frame cost. Build attribution open: debug boundary ~110 ms vs release ~16–31 ms extra.
+- Build attribution settled (owner, same day): the laggy drags were the debug build, but the **release build shows the same issue** → formally **re-opened as an open defect** (owner decision 2026-09-29). Not a Package 2 blocker; resolution point = V2 window-shell/framework gate before the package-3 review UI. Closure criteria: (1) crossing 100↔150 both ways tracks the cursor continuously (no position jump beyond the proportional model); (2) UI-thread stall per crossing ≤ ~50 ms in the shipping build; (3) post-crossing size = pre-crossing logical size (proportional physical change only); (4) snap only on deliberate edge drags. Candidate paths at that milestone: newest winit/iced in the V2 manifest → plan §C Slint fallback proof → present options. No fixture workaround (no hooks/clamps).
 
 ## Remaining issue and next action
 
