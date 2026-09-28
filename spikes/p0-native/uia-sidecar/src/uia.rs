@@ -717,6 +717,9 @@ fn value_capture(
             )),
         );
     };
+    // A standard edit control reports no UIA TextPattern and, on this build,
+    // `EM_GETSEL` writes only the end position — so a range it cannot account
+    // for is refused rather than approximated.
     let (raw_start, raw_end) = em_getsel(control);
     data.push(("selection_source", jstr("value_pattern")));
     let units: Vec<u16> = value.encode_utf16().collect();
@@ -994,15 +997,26 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
             );
         }
     };
-    if start < 0 || end < start {
+    // The provider reports a selection's endpoints in anchor order, so a
+    // backwards selection arrives as (end, start). The selected characters are
+    // the same either way, so the range is normalised to document order — the
+    // raw pair is kept in the evidence rather than hidden.
+    if start < 0 || end < 0 {
         return Answer::captured(
             Outcome::Ambiguous,
             jobj(with_detail(
                 data,
-                "the selection endpoints are not a forward range",
+                "the selection endpoints are not document positions",
             )),
         );
     }
+    let (raw_start, raw_end) = (start, end);
+    let (start, end) = if end < start {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    data.push(("endpoints_raw", range_json(raw_start, raw_end)));
     data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
     if start == end {
         data.push(("text", jstr("")));

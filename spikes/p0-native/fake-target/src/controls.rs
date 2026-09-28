@@ -14,7 +14,7 @@ use core::ffi::c_void;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WNDPROC, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::PCWSTR;
+use windows::core::w;
 
 use crate::cmd::{
     CmdError, Command, E_BAD_RANGE, E_FOCUS_FAILED, E_INTERNAL, E_UNKNOWN_CONTROL, Json, jarr,
@@ -170,10 +171,28 @@ fn to_wide(text: &str) -> Vec<u16> {
 
 fn control_class(kind: Kind) -> &'static str {
     match kind {
-        Kind::Edit | Kind::Password => "EDIT",
+        // RichEdit 2.0, not a bare `EDIT`: a standard edit exposes no UIA
+        // TextPattern, and on this build `EM_GETSEL` reports only the end of
+        // a selection, so a bare edit cannot give the probe a range at all.
+        // RichEdit does expose TextPattern, which is the documented
+        // accessibility selection path the probe implements first.
+        Kind::Edit => "RICHEDIT50W",
+        Kind::Password => "EDIT",
         Kind::List => "LISTBOX",
         Kind::Label => "STATIC",
     }
+}
+
+/// RichEdit 2.0 lives in `Msftedit.dll`, which must be loaded before the first
+/// `RICHEDIT50W` window is created and must stay loaded while such a window
+/// exists; the module handle is therefore kept for the process lifetime.
+fn ensure_richedit() -> Result<(), String> {
+    static LIBRARY: std::sync::LazyLock<Result<(), String>> = std::sync::LazyLock::new(|| unsafe {
+        LoadLibraryW(w!("Msftedit.dll"))
+            .map(|_| ())
+            .map_err(|error| format!("LoadLibraryW(Msftedit.dll) failed: {error}"))
+    });
+    LIBRARY.clone()
 }
 
 fn control_style(kind: Kind) -> WINDOW_STYLE {
@@ -201,6 +220,14 @@ impl LiveWindow {
         title: &str,
         procedure: WNDPROC,
     ) -> Result<LiveWindow, String> {
+        // RichEdit must be loaded before its first window exists.
+        if scenario
+            .controls
+            .iter()
+            .any(|spec| matches!(spec.kind, Kind::Edit))
+        {
+            ensure_richedit()?;
+        }
         let module = unsafe { GetModuleHandleW(None) }
             .map_err(|error| format!("GetModuleHandleW failed: {error}"))?;
         let instance = HINSTANCE(module.0);
