@@ -29,6 +29,12 @@
 - "Pins to the left/right side": not reproduced by API-driven movement. Candidate contributors: (a) Windows snap zones engaging around the mid-drag geometry jump; (b) winit's `WM_DPICHANGED` handler contains a 1-px-step loop that walks the window back onto its DPI monitor (`event_loop.rs:2388-2418`) — candidate to reproduce with a physical drag.
 - Physical measurement still the decisive step: `tools/drag-timeline.ps1 -Seconds 30` while dragging both directions, then inspect `ping_ms`, rect-vs-cursor continuity, and any snap-sized rect jumps.
 
+## Release-build comparison (2026-09-29)
+
+- Release binary `target/release/stet-p0-ui-hotkey.exe` SHA-256 `433e9772a3aef5667aa87f943f3e7718d2f481fdc7165a91af6f22ab0ad73f0a` (same source as the debug binary; profile only).
+- Same 20 ms-cadence crossing (`evidence/crossing-release-2026-09-29.csv`): normal step interval ~31 ms; boundary steps 47 ms (to 150%) and 62 ms (back) — boundary extra ≈ 16–31 ms vs ≈ 109–110 ms in the debug build (`crossing-fast-2026-09-29.csv`). UI-thread ping 0 ms throughout.
+- Conclusion: most of the measured boundary hitch is debug-build cost. **Physical drag-feel checks should use the release build**; the debug build remains fine for logic rows.
+
 ## Remaining issue and next action
 
 - Owner re-check on the repaired binary: (1) drag the window edge inward — floor at ~560x440 logical with all controls visible; (2) run `drag-timeline` during one crossing each way and report; (3) repeat the drag on the release build (`target/release/stet-p0-ui-hotkey.exe`) for the debug-vs-release comparison.
