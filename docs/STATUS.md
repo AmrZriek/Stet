@@ -1,0 +1,44 @@
+# Current status
+
+**Verified 2026-09-28. Package 1 is UNACCEPTED.** Packages 2–9 have not started. There is an isolated UI/hotkey fixture, not a production V2 app.
+
+## Verified in this review
+
+| Claim | Evidence and limit |
+|---|---|
+| Source exists only for the P0 fixture in this implementation root | `spikes/p0-ui-hotkey/src/{main,proof,hotkeys}.rs`; standalone Cargo workspace |
+| Dependency/toolchain pins | Rust 1.98.1; iced 0.14.0; tray-icon 0.25.1; unicode-segmentation 1.12.0; windows-sys 0.61.2. Read from manifests, not a latest-version recommendation |
+| Popup/layout repair is present | `main.rs` contains window-sized stack, popup bounds and selection state tests; bottom change-button row is absent. Presence does not prove physical behavior |
+| Current headless tests pass | `cargo test --locked --offline`, exit 0; 18 UI-state + 8 proof-state tests. [Review evidence](evidence/review-2026-09-28.md) |
+| Source identity recorded | [Eight-input SHA-256 baseline](evidence/source-baseline-2026-09-28.json) |
+| Pre-session build prepared (2026-09-28 continuation) | `cargo fmt --check` clean; `cargo check/test --locked` 26 passed; `cargo build --locked`; exe SHA-256 `e679bfd22273b40a0992b092836cebce8630fc19a438559f666ddd032731aa6b`; smoke launch responded. Monitor pair: DISPLAY6 2560x1440@100% primary, DISPLAY1 2560x1440@150% at (2560,0). [P0-04 diagnosis](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md) |
+| No repository metadata at implementation root | `git status --short` returned “not a git repository”; version history cannot be inferred |
+| Documentation is portable for P0 continuation | Approved plans/maps, historical Markdown, visual HTML/JS/logo/screenshots copied into reference; original files preserved and hashes recorded |
+
+The documentation review did not launch the UI, build a new normal application executable, run native/model probes, or establish any new physical acceptance result. The 2026-09-28 continuation separately built the normal executable, smoke-launched it (process responded) and recorded its SHA-256; no physical acceptance result exists yet. The 2026-09-27 format/check/build passes are historical; the new independent result is the test run above. No process-running claim is carried across sessions.
+
+## Current gates
+
+| Task | State | What closes it |
+|---|---|---|
+| P0-01 root choice | Done | Owner chose “Keep Stet v2” on 2026-09-27 |
+| P0-02 inline actions/selection | Source repair present; physical result missing | Click/right-click/Shift+F10 and selection target the right text; no accidental action |
+| P0-03 popup/wheel/100k | Source repair present; physical result missing | All actions reachable, pointer-dependent scrolling, large-mode navigation and edit focus |
+| P0-04 mixed-DPI drag/Maximize | [Diagnosis recorded](../spikes/p0-ui-hotkey/evidence/p0-04-diagnosis-2026-09-28.md): historical Maximize-overflow claim falsified (virtualized-unit artifact); current binary renders Maximize complete on the 150% display in every automated route; physical drag and physical double-click still missing | Both-direction physical drag and title-bar Maximize/restore pass without clipping/flicker |
+| P0-05 tray | Unverified | Actual Show and Quit |
+| P0-06 IME/Unicode | Unverified physically | Actual composition, mixed Arabic/English and grapheme edit/save/cancel |
+| P0-07 200% OS DPI | Unverified | Actual 200% setup; no agent setting change without approval |
+| P0-08 Escape isolation | Unverified | Correct foreground/focus behavior with disposable second app |
+| P0-09 delayed character display | Historical anomaly; conditional investigation | Reopen only if reproduced; capture focus/timing |
+| P0-10/11 acceptance | Blocked | Complete matrix on identified revision, then explicit lead verdict |
+
+## Prior evidence that remains relevant
+
+The [2026-09-27 desktop report](../spikes/p0-ui-hotkey/evidence/desktop-proof-2026-09-27.md) records earlier popover anchoring, edit/F9, 100k scrolling/copy and normal 150% window fit. Its ~17.61 ms hotkey measurement is one pump-to-UI sample. Its title-bar Maximize result clips controls. These earlier successes do not qualify the repaired revision.
+
+The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair-smoke-before-2026-09-27.png) shows the removed button row. Injected input failed a basic visible control check, so that run provides no click/wheel acceptance. Owner-reported drag stalling/scale flicker and wheel failure are valid reports; their precise root causes remain unconfirmed.
+
+See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
+
+**Next:** physical worksheet session for P0-02/03 plus P0-04a/b and tray Quit (P0-05) — preparation complete (build, hash, tools, diagnosis); [TODO](TODO.md) owns task completion.
+

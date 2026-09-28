@@ -1,0 +1,16 @@
+﻿captured=2026-09-29T00:20:07.1980920+04:00 exe=D:\Projects\Software\Stet v2\spikes\p0-ui-hotkey\target\debug\stet-p0-ui-hotkey.exe
+exe_sha256=e679bfd22273b40a0992b092836cebce8630fc19a438559f666ddd032731aa6b
+window   : hwnd=2295518 class=temp_d3d_window_4039785 title="Temp Window" visible=False rect=(0,0,1,1)
+window   : hwnd=591878 class=PseudoConsoleWindow title="" visible=True rect=(0,0,0,0)
+window   : hwnd=1378366 class=Window Class title="Stet V2 — isolated P0 proof" visible=False rect=(208,208,1124,807)
+window   : hwnd=526298 class=Winit Thread Event Target title="" visible=True rect=(0,0,16,16)
+window   : hwnd=5113686 class=IME title="Default IME" visible=False rect=(0,0,0,0)
+window   : hwnd=329894 class=IME title="Default IME" visible=False rect=(0,0,0,0)
+bound    : hwnd=1378366
+launch   : rect=(208,208,1124,807) w=916 h=599 dpi=96 showCmd=1 \\.\DISPLAY6 monitor=(0,0,2560,1440) work=(0,0,2560,1392)
+moved    : rect=(2660,100,4032,996) w=1372 h=896 dpi=144 showCmd=1 \\.\DISPLAY1 monitor=(2560,0,5120,1440) work=(2560,0,5120,1368)
+child_out: child awareness=0 (0=unaware,1=system,2=permonitor) dpi=144
+child_out: child sees rect=(2553,-7,4274,920) w=1721 h=927 dpi=144
+maximized: caller=unaware rect=(2549,-11,5131,1379) w=2582 h=1390 dpi=144 showCmd=3 \\.\DISPLAY1 monitor=(2560,0,5120,1440) work=(2560,0,5120,1368)
+screenshot=D:\Projects\Software\Stet v2\spikes\p0-ui-hotkey\evidence\maximize-unaware-2026-09-28.png
+fixture stopped

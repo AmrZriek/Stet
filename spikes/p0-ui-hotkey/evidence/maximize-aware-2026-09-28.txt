@@ -1,0 +1,21 @@
+﻿captured=2026-09-29T00:21:30.9424328+04:00 exe=D:\Projects\Software\Stet v2\spikes\p0-ui-hotkey\target\debug\stet-p0-ui-hotkey.exe
+exe_sha256=e679bfd22273b40a0992b092836cebce8630fc19a438559f666ddd032731aa6b
+window   : hwnd=395452 class=NVOpenGLPbuffer title="__wglDummyWindowFodder" visible=False rect=(52,52,1972,1071)
+window   : hwnd=6621102 class=NVOpenGLPbuffer title="NVOGLDC invisible" visible=False rect=(26,26,1946,1045)
+window   : hwnd=3213308 class=wgpu Device Class 7ff63db37640 title="wgpu Device Class 7ff63db37640" visible=False rect=(0,0,136,39)
+window   : hwnd=657414 class=temp_d3d_window_4039785 title="Temp Window" visible=False rect=(0,0,1,1)
+window   : hwnd=657202 class=Window Class title="Stet V2 — isolated P0 proof" visible=False rect=(338,338,1254,937)
+window   : hwnd=6358676 class=Winit Thread Event Target title="" visible=True rect=(0,0,16,16)
+window   : hwnd=526508 class=PseudoConsoleWindow title="" visible=True rect=(0,0,0,0)
+window   : hwnd=526350 class=IME title="Default IME" visible=False rect=(0,0,0,0)
+window   : hwnd=7538664 class=IME title="Default IME" visible=False rect=(0,0,0,0)
+window   : hwnd=1442812 class=IME title="Default IME" visible=False rect=(0,0,0,0)
+window   : hwnd=657590 class=IME title="Default IME" visible=False rect=(0,0,0,0)
+window   : hwnd=16582424 class=IME title="Default IME" visible=False rect=(0,0,0,0)
+bound    : hwnd=657202
+launch   : rect=(338,338,1254,937) w=916 h=599 dpi=96 showCmd=1 \\.\DISPLAY6 monitor=(0,0,2560,1440) work=(0,0,2560,1392)
+moved    : rect=(2660,100,4032,996) w=1372 h=896 dpi=144 showCmd=1 \\.\DISPLAY1 monitor=(2560,0,5120,1440) work=(2560,0,5120,1368)
+maximized: caller=aware rect=(2549,-11,5131,1379) w=2582 h=1390 dpi=144 showCmd=3 \\.\DISPLAY1 monitor=(2560,0,5120,1440) work=(2560,0,5120,1368)
+window_capture=D:\Projects\Software\Stet v2\spikes\p0-ui-hotkey\evidence\maximize-aware-2026-09-28-window.png
+screenshot=D:\Projects\Software\Stet v2\spikes\p0-ui-hotkey\evidence\maximize-aware-2026-09-28.png
+fixture stopped
