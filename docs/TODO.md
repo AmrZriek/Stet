@@ -22,7 +22,7 @@ Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/pac
 
 **Open defect (not debt):** mixed-DPI cross-monitor lag + the nearly-screen-size jump — **re-opened by owner 2026-09-29 (release build affected)**; resolve at the V2 window-shell/framework gate before package-3 UI; closure criteria in [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); not a Package 2 blocker; measurement tools ready (`drag-timeline.ps1`, `crossing-smoke.ps1`).
 
-**Package 2 is in flight:** contract issued 2026-09-29 as [P2-SCOPE](P2-SCOPE.md); probe workspace `spikes/p0-native/` (host + UIA sidecar + disposable target + Electron fixture) is skeleton-locked offline and its implementation tasks are running. Nothing in package 2 has been executed on a live desktop yet.
+**Package 2 is in flight:** contract issued 2026-09-29 as [P2-SCOPE](P2-SCOPE.md). Code checkpoint `065d90b`: host core, UIA sidecar, disposable target, Electron fixture 44.4.5; 117 headless tests green (lead-verified). Remaining: clipboard engine, materialize helper, injection/verification, scenarios A1–A23, evidence writers, CLI, README/fixtures/tools — in flight. Nothing has been executed on a live desktop yet.
 
 ## Later packages
 

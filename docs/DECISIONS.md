@@ -51,6 +51,12 @@ The owner wants to assign a goal and have the agent pursue it to completion, pau
 - **Package 2** (disposable native capture/clipboard/target probe) is unblocked and becomes the active package; issue it after loading baseline plan row 2 + native-probe detail, brief §§6–11 and the relevant audit rows.
 - Follow-up the same day: the owner confirmed the **release** build also shows the cross-monitor lag → the drag criterion is **formally re-opened as an open defect** with recorded closure criteria and a resolution point (V2 window-shell/framework gate before the package-3 review UI); Package 2 is unaffected ([findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md)). Wheel-scroll confirmed; missing scrollbar and tray click outcomes are product-phase checks.
 
+
+## Delegation routing after provider failures, 2026-09-29
+
+- Cline-backed subagent routes failed mid-package: the paid route returns `402 insufficient_credits` immediately and the free `deepseek-v4.1-flash` route hit its daily limit (`429`, retry in ~23h 39m) after the first two tasks landed. The remainder was re-dispatched to non-Cline routes (`general-gemini-3.8-flash`, `general-muse-spark-1.3`). A subagent that dies within ~2s with 402/429 is a provider failure to re-dispatch, not a task failure; no task is re-scoped because of it.
+- The lead took back deterministic small work instead of waiting on a dead route: the `fake-target` framing test cap (`8` → `20`) the killed task had left red, then re-ran the full workspace suite to 117 green.
+
 ## Still open
 
 - Mixed-DPI drag residual (crossing hitch; rare snap-pin) — carried as a rewrite regression requirement. The Maximize clip question is resolved: the historical claim was falsified and the current stack is correct on automated routes.

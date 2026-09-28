@@ -33,7 +33,7 @@ The documentation review did not launch the UI, build a new normal application e
 | P0-08 Escape isolation | Unexercised — verification debt | Correct foreground/focus behavior with disposable second app |
 | P0-09 delayed character display | Historical anomaly; conditional investigation | Reopen only if reproduced; capture focus/timing |
 | P0-10/11 acceptance | Closed by owner acceptance 2026-09-29 (headless checks pass on the identified revision; formal physical matrix not run — unexercised rows are verification debt) | Closed — owner direction |
-| Package 2 — native probe | **Issued 2026-09-29:** required scope loaded (plan row 2 + native-probe detail, brief §§6–11, audit rows L16–L21/L31–L35/L53–L55); contract = [P2-SCOPE](P2-SCOPE.md); workspace skeleton offline-locked (`windows` 0.61.3, Rust 1.98.1); implementation tasks in flight. No live-desktop probe run yet | Exit on native editor/browser/Electron success plus refusal/race/format/deadline evidence |
+| Package 2 — native probe | **In progress 2026-09-29:** contract = [P2-SCOPE](P2-SCOPE.md); committed code `065d90b` = host core (strict JSON, SHA-256, transaction state machine, target token, focus epochs, hotkey pump, sidecar client), UIA sidecar (windowless MTA capture + refusal taxonomy), disposable target (five scenarios), Electron fixture 44.4.5; **117 headless tests green** (`cargo test --offline --locked --workspace`, exit 0, lead-verified). Still open: clipboard engine, materialize helper, injection/verification, scenarios A1–A23, evidence writers, CLI, README/fixtures/tools. **No live-desktop probe run yet** | Exit on native editor/browser/Electron success plus refusal/race/format/deadline evidence |
 
 ## Prior evidence that remains relevant
 
