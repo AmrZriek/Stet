@@ -1,6 +1,6 @@
 # Current status
 
-**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: 22/23 fixture automation rows passed on the prior Unicode-input pair (A9 needs an external foreground lock). The owner-approved safe Rust paste cutover now builds, passes 196 headless tests and clippy, but its first fixture run refused because the current clipboard contains unduplicable `DataObject` format 49161. No clipboard or document was changed in that run; there is no successful paste or B1 acceptance yet. The owner volunteered to copy disposable text before the next smoke but has not confirmed that action. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
+**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: the owner-approved safe Rust paste path now passes 196 headless tests, an actual A1 edit, a real-F9 three-line disposable-target edit with both line breaks preserved, and 22/23 fresh automated fixture rows. A9 still requires an external foreground lock. Actual original Notepad B1 with Spell check On and the remaining real-app rows are not passed. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
 
 ## Verified in this review
 
@@ -33,7 +33,7 @@ The documentation review did not launch the UI, build a new normal application e
 | P0-08 Escape isolation | Unexercised — verification debt | Correct foreground/focus behavior with disposable second app |
 | P0-09 delayed character display | Historical anomaly; conditional investigation | Reopen only if reproduced; capture focus/timing |
 | P0-10/11 acceptance | Closed by owner acceptance 2026-09-29 (headless checks pass on the identified revision; formal physical matrix not run — unexercised rows are verification debt) | Closed — owner direction |
-| Package 2 — native probe | **In progress, B1 not passed:** safe Handy-informed Rust paste path integrated and 196 headless tests green; A1 smoke refused at strict clipboard snapshot (`DataObject` format), so positive paste and multiline Notepad remain unmeasured. [Decision and evidence](evidence/p2-live-run-2026-09-29.md). | Owner confirms replacement of existing clipboard with disposable text, then run A1 and an actual multiline scratch selection; resolve measured issues before claiming B1 |
+| Package 2 — native probe | **In progress, B1 not passed:** fresh Rust paste A1 and a three-line target selection verified with read receipt, exact UIA text and guarded clipboard restoration; 22/23 fresh automated rows pass, A9 remains foreground-lock-dependent. [Evidence](evidence/p2-live-run-2026-09-29.md). | Owner tests original 32-character Notepad B1 selection with Spell check On and new `target/debug` listener; B2–B8 owner rows remain |
 
 ## Prior evidence that remains relevant
 
@@ -43,5 +43,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** Once the owner confirms the clipboard holds disposable plain text, run the newly built paste host and sidecar against fixture A1, inspect `clipboard.jsonl` receipt/restore and exact document read-back, then exercise the original Notepad B1 selection with Spell check On. Do not clear the owner's current unduplicable clipboard unilaterally. Prior 22/23 automation reflects the old Unicode-input path; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
+**Next:** Have the owner reopen the untouched disposable Notepad file, confirm Spell check On, select exactly `hello world from notepad scratch` (32 characters), and trigger F9 once with the new `spikes/p0-native/target/debug` paste listener. Record final visible text and `act-…` evidence before judging B1. The revised fake-target A1 and multiline paths passed; A9 still needs an external foreground lock. The full fixture matrix intentionally changes clipboard contents; no claim that it retains the owner's disposable sentence. See [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
 
