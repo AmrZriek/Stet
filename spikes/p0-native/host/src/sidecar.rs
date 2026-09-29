@@ -472,6 +472,12 @@ pub struct ReadRangeReply {
     /// The child's own comparison against `expected_sha256`, when supplied.
     /// The host still compares the returned text itself.
     pub matches_expected: Option<bool>,
+    /// Which path answered the read: the provider's own range text, or the
+    /// document text for the requested offsets. Evidence, and the answer to
+    /// "which one is lying" when the text does not match.
+    pub read_source: Option<String>,
+    /// How much text the provider's own range returned, when it differs.
+    pub provider_text_len: Option<usize>,
 }
 
 impl ReadRangeReply {
@@ -502,6 +508,14 @@ impl ReadRangeReply {
                     ));
                 }
             },
+            read_source: data
+                .get("read_source")
+                .and_then(Json::as_str)
+                .map(str::to_string),
+            provider_text_len: data
+                .get("provider_text_len")
+                .and_then(Json::as_i64)
+                .map(|len| len.max(0) as usize),
         })
     }
 

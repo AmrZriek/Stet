@@ -285,6 +285,29 @@ fn push_document(
     ));
 }
 
+/// A short, quoted, printable form of a text for an evidence line.
+///
+/// The head is what turns a mismatch into a diagnosable fact: a digest says two
+/// texts differ, the head says what actually landed. Line breaks are marked so
+/// one row stays one row.
+fn text_head(text: &str) -> String {
+    const HEAD_CHARS: usize = 96;
+    let taken: Vec<char> = text.chars().take(HEAD_CHARS).collect();
+    let mut head: String = taken
+        .iter()
+        .map(|ch| match ch {
+            '\n' => "↵\\n".to_string(),
+            '\r' => String::new(),
+            '\t' => "\\t".to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    if text.chars().count() > HEAD_CHARS {
+        head.push('…');
+    }
+    head
+}
+
 /// One foreground capture → check → inject → verify cycle.
 ///
 /// Every outcome word is real: capture refusals, pre-injection refusals,
@@ -504,11 +527,31 @@ pub fn run_foreground_transaction(
     // 4. Read-back verification with expected_sha256, compared locally. The
     // observed text is recorded whether or not it matches: §6 requires the
     // observed bytes on an uncertain outcome.
-    let observed = sidecar
+    let read = sidecar
         .read_range(hwnd, pid, range, timeout_ms, &expected_sha256)
-        .ok()
-        .and_then(|read| read.text);
+        .ok();
+    let observed = read
+        .as_ref()
+        .and_then(|read| read.text.as_deref())
+        .map(str::to_string);
     let resolution = crate::verify::decide_verification(observed.as_deref(), &transformed);
+    // Which path answered the read, and how much the provider's own range
+    // claimed: this is what separates "the app mangled the text" from "the
+    // provider read the wrong span", which a digest alone cannot tell apart.
+    if let Some(read) = read.as_ref()
+        && resolution != Resolution::Verified
+    {
+        push_event(
+            &mut rows,
+            "verify_read",
+            format!(
+                "read_source={} provider_text_len={} observed_len={}",
+                read.read_source.as_deref().unwrap_or("unreported"),
+                read.provider_text_len.map_or(-1, |len| len as i64),
+                read.text.as_deref().map_or(0, str::len)
+            ),
+        );
+    }
     match observed.as_deref() {
         Some(text) => push_document(
             &mut rows,
@@ -523,6 +566,22 @@ pub fn run_foreground_transaction(
             "document",
             "read-back unavailable: no observed text to record".to_string(),
         ),
+    }
+    // A digest proves two texts differ; it does not say what landed. The heads of
+    // the intended and observed text are what turn a mismatch into a
+    // diagnosable fact, so both are recorded whenever they differ.
+    if let Some(text) = observed.as_deref()
+        && text != transformed
+    {
+        push_event(
+            &mut rows,
+            "verify_text",
+            format!(
+                "intended={:?} observed={:?}",
+                text_head(&transformed),
+                text_head(text)
+            ),
+        );
     }
     push_event(
         &mut rows,

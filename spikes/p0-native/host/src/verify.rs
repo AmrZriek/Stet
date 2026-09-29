@@ -115,6 +115,8 @@ mod tests {
             text_utf8_len: 5,
             text_sha256: String::new(),
             matches_expected: Some(false),
+            read_source: Some("range_matches_document".to_string()),
+            provider_text_len: Some(5),
         };
         // The child's verdict is ignored; the bytes match.
         assert_eq!(decide_read_range(&reply, "HELLO"), Resolution::Verified);
@@ -123,6 +125,8 @@ mod tests {
             text_utf8_len: 0,
             text_sha256: String::new(),
             matches_expected: None,
+            read_source: None,
+            provider_text_len: None,
         };
         assert_eq!(
             decide_read_range(&missing, "HELLO"),
