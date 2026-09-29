@@ -1,6 +1,6 @@
 # Current status
 
-**Verified 2026-09-28; P0 closed by owner acceptance 2026-09-29 (residuals recorded; formal matrix not run). Package 2 — disposable native capture/clipboard/target probe — was issued 2026-09-29 and its implementation tasks are in flight; no live-desktop probe run exists yet.** Packages 3–9 have not started. There are isolated probe/fixture workspaces, not a production V2 app.
+**Verified 2026-09-28; P0 closed by owner acceptance 2026-09-29 (residuals recorded; formal matrix not run). Package 2 — disposable native capture/clipboard/target probe — issued 2026-09-29: the probe workspace is complete, gates are green (174 headless tests, clippy 0 warnings), the first live run found five real defects which are all fixed, and the automated matrix stands at 19 of 23 rows passing; A9, A10 and A23 are being fixed.** Packages 3–9 have not started. There are isolated probe/fixture workspaces, not a production V2 app.
 
 ## Verified in this review
 
@@ -33,7 +33,7 @@ The documentation review did not launch the UI, build a new normal application e
 | P0-08 Escape isolation | Unexercised — verification debt | Correct foreground/focus behavior with disposable second app |
 | P0-09 delayed character display | Historical anomaly; conditional investigation | Reopen only if reproduced; capture focus/timing |
 | P0-10/11 acceptance | Closed by owner acceptance 2026-09-29 (headless checks pass on the identified revision; formal physical matrix not run — unexercised rows are verification debt) | Closed — owner direction |
-| Package 2 — native probe | **In progress 2026-09-29:** contract = [P2-SCOPE](P2-SCOPE.md); committed code `065d90b` = host core (strict JSON, SHA-256, transaction state machine, target token, focus epochs, hotkey pump, sidecar client), UIA sidecar (windowless MTA capture + refusal taxonomy), disposable target (five scenarios), Electron fixture 44.4.5; **117 headless tests green** (`cargo test --offline --locked --workspace`, exit 0, lead-verified). Still open: clipboard engine, materialize helper, injection/verification, scenarios A1–A23, evidence writers, CLI, README/fixtures/tools. **No live-desktop probe run yet** | Exit on native editor/browser/Electron success plus refusal/race/format/deadline evidence |
+| Package 2 — native probe | **In progress 2026-09-29 (live-run state):** contract = [P2-SCOPE](P2-SCOPE.md); the `spikes/p0-native/` workspace is complete — host (pump, epochs, token, sidecar client, clipboard engine, injection, verification, 23 scenario rows, CLI, `listen`), UIA sidecar, disposable fake target, Electron fixture 44.4.5, evidence writers. Gates green (lead-verified): `cargo fmt`, `cargo clippy` (0 warnings), 174 headless tests (114 host, 15 target, 45 sidecar). First live run ([report](evidence/p2-live-run-2026-09-29.md)) found and fixed five real defects: sidecar pipe direction swapped; no ValuePattern support / missing pattern mislabelled `E_UIA_ERROR` instead of `unsupported`; bare `EDIT` gives no range (fixture moved to RichEdit 2.0, `RICHEDIT50W`); RichEdit endpoints don't resolve against `DocumentRange` (offsets now located by finding the selected text in the document text, `endpoints_raw` recorded); three host design defects (capture payload parsed only for `selected`, `focused_signature` re-read live, transaction writes its own §10 evidence). **Automated matrix: 19 of 23 rows pass** (A1–A8, A11–A20, A22; A15/A18 pass after the clipboard-engine fixes, though A15 currently passes by snapshotting whatever the live clipboard holds rather than its named format set); A1 passes repeatedly (4 consecutive runs) with full-path evidence (`attempts=1 passed`, 22/22 events inserted, verified digests); A9, A10, A23 being fixed. **No real editor measured yet** (Notepad attempt never obtained a foreground window); B1–B8 owner rows not run | Exit on native editor/browser/Electron success plus refusal/race/format/deadline evidence |
 
 ## Prior evidence that remains relevant
 
@@ -43,5 +43,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** Package 2 — disposable native capture/clipboard/target probe (load baseline plan row 2 + brief §§6–11 + audit rows before issuing); [TODO](TODO.md) owns task completion.
+**Next:** Package 2 — disposable native capture/clipboard/target probe — in flight ([run report](evidence/p2-live-run-2026-09-29.md); 19 of 23 automated rows pass, A9/A10/A23 being fixed); [TODO](TODO.md) owns task completion.
 
