@@ -22,11 +22,11 @@ Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/pac
 
 **Open defect (not debt):** mixed-DPI cross-monitor lag + the nearly-screen-size jump — **re-opened by owner 2026-09-29 (release build affected)**; resolve at the V2 window-shell/framework gate before package-3 UI; closure criteria in [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); not a Package 2 blocker; measurement tools ready (`drag-timeline.ps1`, `crossing-smoke.ps1`).
 
-**Package 2 is in flight:** the automated fixture matrix previously passed 22/23 rows (A9 needs an external foreground lock). Owner-run Notepad B1 now fails: text is visibly corrupted, the verifier reports `uncertain(readback_mismatch)`, and the latest listener binaries were older than the read-back diagnostic source. [Run report](evidence/p2-live-run-2026-09-29.md).
+**Package 2 is in flight:** the automated fixture matrix previously passed 22/23 rows (A9 needs an external foreground lock). Fresh-binary Notepad B1 still fails: the first verification read caught the replacement after 8/32 characters, while the owner later saw a corrupted 32-character edit. [Run report](evidence/p2-live-run-2026-09-29.md).
 
 ## Later packages
 
-- [ ] **P2 — IN PROGRESS (issued 2026-09-29):** [contract](P2-SCOPE.md); fixture matrix 22/23 previously passed, A9 unverified without external foreground lock. **Open failed owner row B1:** first real Notepad edits landed corrupt text. Fresh host + sidecar binaries must be exercised by the owner on the disposable Notepad fixture so the observed Unicode text and read source are known; only then fix the identified fault. Owner rows B2–B8 and native editor/browser/Electron acceptance remain; do not call Package 2 complete from fixture tests.
+- [ ] **P2 — IN PROGRESS (issued 2026-09-29):** [contract](P2-SCOPE.md); fixture matrix 22/23 previously passed, A9 unverified without external foreground lock. **Open failed owner row B1:** isolate and fix both the proven mid-insertion read and the separate corrupted final replacement without replaying input or claiming a transient match. Fresh-binary evidence is in the [run report](evidence/p2-live-run-2026-09-29.md). Owner rows B2–B8 and real-editor/browser/Electron acceptance remain; do not call Package 2 complete from fixture tests.
 - [ ] **P3 — blocked by accepted P2:** Safe Full Correction slice, including structural/protocol/native failure and recovery gates.
 - [ ] **P4 — blocked by P3:** Expand native integration and adversarial coverage.
 - [ ] **P5 — blocked by stable slice:** Expand owned engine/protection/context coverage.
