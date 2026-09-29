@@ -26,7 +26,7 @@ Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/pac
 
 ## Later packages
 
-- [ ] **P2 — IN PROGRESS (issued 2026-09-29):** [contract](P2-SCOPE.md); fixture matrix 22/23 previously passed, A9 unverified without external foreground lock. **Open failed owner row B1:** isolate and fix both the proven mid-insertion read and the separate corrupted final replacement without replaying input or claiming a transient match. Fresh-binary evidence is in the [run report](evidence/p2-live-run-2026-09-29.md). Owner rows B2–B8 and real-editor/browser/Electron acceptance remain; do not call Package 2 complete from fixture tests.
+- [ ] **P2 — IN PROGRESS (issued 2026-09-29):** [contract](P2-SCOPE.md); fixture matrix 22/23 previously passed, A9 unverified without external foreground lock. **Open failed owner row B1:** owner approved one reversible Spell check-off discriminator if the setting was On (restore afterward); then isolate and fix both mid-insertion read and corrupted final replacement without replaying input or claiming a transient match. Fresh-binary evidence is in the [run report](evidence/p2-live-run-2026-09-29.md). Owner rows B2–B8 and real-editor/browser/Electron acceptance remain; do not call Package 2 complete from fixture tests.
 - [ ] **P3 — blocked by accepted P2:** Safe Full Correction slice, including structural/protocol/native failure and recovery gates.
 - [ ] **P4 — blocked by P3:** Expand native integration and adversarial coverage.
 - [ ] **P5 — blocked by stable slice:** Expand owned engine/protection/context coverage.

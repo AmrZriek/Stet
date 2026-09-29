@@ -43,5 +43,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** Diagnose B1's proven mid-insertion read separately from its corrupted final edit; no additional owner test until a discriminating change or measurement is ready. A9 remains the only unverified *automated* row; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
+**Next:** Owner approved one reversible Notepad diagnostic: if Spell check is currently On, turn it Off temporarily, reopen the disposable scratch file without saving prior edits, trigger B1 once, record the final visible text and evidence line, then restore the original setting. If already Off, do not repeat the run; that test cannot discriminate. A9 remains the only unverified *automated* row; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
 
