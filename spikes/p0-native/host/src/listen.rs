@@ -545,10 +545,14 @@ pub fn run_foreground_transaction(
             &mut rows,
             "verify_read",
             format!(
-                "read_source={} provider_text_len={} observed_len={}",
+                "read_source={} observed_bytes={} observed_units={} document_units={} \
+                 provider_bytes={} provider_units={}",
                 read.read_source.as_deref().unwrap_or("unreported"),
+                read.text.as_deref().map_or(0, str::len),
+                read.text_units.map_or(-1, |units| units as i64),
+                read.document_units_total.map_or(-1, |units| units as i64),
                 read.provider_text_len.map_or(-1, |len| len as i64),
-                read.text.as_deref().map_or(0, str::len)
+                read.provider_text_units.map_or(-1, |units| units as i64),
             ),
         );
     }

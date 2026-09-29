@@ -1336,42 +1336,52 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
     // the start offset to the end of the document. The document text is what
     // the offsets *mean*, so the slice is the answer and the provider's own
     // read is kept as the cross-check that says which path was taken.
-    let (text, units, source) = match read_range_text(&document) {
-        Ok((document_text, _)) => {
-            let all: Vec<u16> = document_text.encode_utf16().collect();
-            let (low, high) = (wanted_start as usize, wanted_end as usize);
-            match all.get(low..high) {
-                Some(window) if low <= high => {
-                    let slice = String::from_utf16_lossy(window);
-                    let source = if slice == range_text {
-                        "range_matches_document"
-                    } else {
-                        "document_text"
-                    };
-                    let units = slice.encode_utf16().count();
-                    (slice, units, source)
-                }
-                _ => {
-                    // The requested characters do not exist in the document
-                    // text even though the provider claimed a range.
-                    let mut unresolved = data;
-                    unresolved.push(("provider_text_len", juint(range_text.len() as u64)));
-                    return Answer::captured(
-                        Outcome::Ambiguous,
-                        jobj(with_detail(
-                            unresolved,
-                            "the requested character range is not present in the document text",
-                        )),
-                    );
-                }
-            }
-        }
+    let document_text = match read_range_text(&document) {
+        Ok((text, _)) => text,
         Err(error) => {
             return answer_from_error(&error, hwnd, args.pid, "DocumentRange.GetText failed");
         }
     };
+    let document_units: Vec<u16> = document_text.encode_utf16().collect();
+    let document_total_units = document_units.len();
+    let (low, high) = (wanted_start as usize, wanted_end as usize);
+    let (text, units, source) = match document_units.get(low..high) {
+        Some(window) => {
+            let slice = String::from_utf16_lossy(window);
+            let source = if slice == range_text {
+                "range_matches_document"
+            } else {
+                "document_text"
+            };
+            let units = slice.encode_utf16().count();
+            (slice, units, source)
+        }
+        None => {
+            // The requested characters do not exist in the document text even
+            // though the provider claimed a range.
+            let mut unresolved = data;
+            unresolved.push(("provider_text_len", juint(range_text.len() as u64)));
+            return Answer::captured(
+                Outcome::Ambiguous,
+                jobj(with_detail(
+                    unresolved,
+                    "the requested character range is not present in the document text",
+                )),
+            );
+        }
+    };
     data.push(("read_source", jstr(source)));
     data.push(("provider_text_len", juint(range_text.len() as u64)));
+    // Offsets are UTF-16 units and `text_utf8_len` is UTF-8 bytes. A read of 33
+    // units that contains multi-byte characters is legitimately more than 33
+    // bytes, so both counts are recorded together: comparing a byte count
+    // against a unit count is what makes a correct read look like a wrong span.
+    data.push(("text_units", juint(units as u64)));
+    data.push(("document_units_total", juint(document_total_units as u64)));
+    data.push((
+        "provider_text_units",
+        juint(range_text.encode_utf16().count() as u64),
+    ));
     let bytes = text.len();
     // The cap applies to what is actually read back: a provider that ignores
     // the endpoint move can hand back a whole document, and that must be

@@ -117,6 +117,9 @@ mod tests {
             matches_expected: Some(false),
             read_source: Some("range_matches_document".to_string()),
             provider_text_len: Some(5),
+            text_units: Some(5),
+            document_units_total: Some(11),
+            provider_text_units: Some(5),
         };
         // The child's verdict is ignored; the bytes match.
         assert_eq!(decide_read_range(&reply, "HELLO"), Resolution::Verified);
@@ -127,6 +130,9 @@ mod tests {
             matches_expected: None,
             read_source: None,
             provider_text_len: None,
+            text_units: None,
+            document_units_total: None,
+            provider_text_units: None,
         };
         assert_eq!(
             decide_read_range(&missing, "HELLO"),

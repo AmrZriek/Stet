@@ -478,6 +478,16 @@ pub struct ReadRangeReply {
     pub read_source: Option<String>,
     /// How much text the provider's own range returned, when it differs.
     pub provider_text_len: Option<usize>,
+    /// UTF-16 units in the returned text. Offsets are in units and
+    /// `text_utf8_len` is in bytes, so a read of N units can legitimately be
+    /// more than N bytes; without this the two counts get compared to each
+    /// other and a correct read looks like a wrong span.
+    pub text_units: Option<usize>,
+    /// Total UTF-16 units in the document the range was taken from.
+    pub document_units_total: Option<usize>,
+    /// UTF-16 units the provider's own range returned, for comparison with the
+    /// units actually answered for.
+    pub provider_text_units: Option<usize>,
 }
 
 impl ReadRangeReply {
@@ -516,6 +526,18 @@ impl ReadRangeReply {
                 .get("provider_text_len")
                 .and_then(Json::as_i64)
                 .map(|len| len.max(0) as usize),
+            text_units: data
+                .get("text_units")
+                .and_then(Json::as_i64)
+                .map(|units| units.max(0) as usize),
+            document_units_total: data
+                .get("document_units_total")
+                .and_then(Json::as_i64)
+                .map(|units| units.max(0) as usize),
+            provider_text_units: data
+                .get("provider_text_units")
+                .and_then(Json::as_i64)
+                .map(|units| units.max(0) as usize),
         })
     }
 
