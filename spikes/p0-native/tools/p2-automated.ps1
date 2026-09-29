@@ -87,6 +87,21 @@ if ($Filter -and $Filter.Count -gt 0) {
 $TotalFailures = 0
 $TotalRuns = 0
 
+# A path with a space (this repository's own root has one) would otherwise be
+# split into several arguments and be rejected as a stray positional, so every
+# argument is quoted before the list is joined into a command line.
+function Format-Arg([string]$value) {
+    if ($value -match '[\s"]') {
+        return '"' + ($value -replace '"', '\"') + '"'
+    }
+    return $value
+}
+
+function Join-ArgLine([string[]]$values) {
+    return (($values | ForEach-Object { Format-Arg $_ }) -join ' ')
+}
+
+
 Write-Host "=== Stet Package 2 Automated Scenario Runner ===" -ForegroundColor Green
 Write-Host "Host executable: $HostExe"
 Write-Host "Evidence root:   $EvidenceRoot"
@@ -103,7 +118,7 @@ if ($ScenariosToRun.Count -eq 0) {
     $OutputBuffer = [System.Collections.Generic.List[string]]::new()
     $ProcStartInfo = New-Object System.Diagnostics.ProcessStartInfo
     $ProcStartInfo.FileName = $HostExe
-    $ProcStartInfo.Arguments = ($ArgsList -join ' ')
+    $ProcStartInfo.Arguments = Join-ArgLine $ArgsList
     $ProcStartInfo.RedirectStandardOutput = $true
     $ProcStartInfo.RedirectStandardError = $true
     $ProcStartInfo.UseShellExecute = $false
@@ -152,7 +167,7 @@ else {
         $OutputBuffer = [System.Collections.Generic.List[string]]::new()
         $ProcStartInfo = New-Object System.Diagnostics.ProcessStartInfo
         $ProcStartInfo.FileName = $HostExe
-        $ProcStartInfo.Arguments = ($ArgsList -join ' ')
+        $ProcStartInfo.Arguments = Join-ArgLine $ArgsList
         $ProcStartInfo.RedirectStandardOutput = $true
         $ProcStartInfo.RedirectStandardError = $true
         $ProcStartInfo.UseShellExecute = $false
