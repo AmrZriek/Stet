@@ -3,3 +3,15 @@ target/
 
 # Local fixture dependencies (package-2 Electron target downloads Electron here)
 node_modules/
+
+# Probe run output. Every run writes its own evidence directory, and the
+# committed record of a run is its report under docs/evidence, not the raw
+# output. Anchored so docs/evidence/ (the reports) stays tracked.
+/evidence/
+/spikes/p0-native/evidence/
+
+# ... except the note that explains what the directory is for
+!/spikes/p0-native/evidence/README.md
+
+# Scratch dumps written while tracing the clipboard by hand
+/spikes/p0-native/clip-*.json

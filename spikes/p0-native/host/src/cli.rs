@@ -28,6 +28,10 @@ globals (may appear before or after the subcommand; last one wins):
   --timeout-ms <n>       per-request budget in ms (default: 1000)
   --live                 acknowledgement: allow creating windows, sending
                          input, or mutating the real clipboard
+  --test-keys-held       labelled test mode for the A10 keys-held row: the
+                         arm synthesizes the held-key observation (no real
+                         physical key press); every evidence line for the
+                         run marks it as test mode
   -h, --help             print this usage
 
 subcommands:
@@ -61,6 +65,8 @@ pub struct Globals {
     pub evidence_dir: PathBuf,
     pub timeout_ms: u64,
     pub live: bool,
+    /// A10 test mode: the keys-held arm synthesizes its observation.
+    pub test_keys_held: bool,
 }
 
 impl Default for Globals {
@@ -71,6 +77,7 @@ impl Default for Globals {
             evidence_dir: PathBuf::from("evidence"),
             timeout_ms: 1000,
             live: false,
+            test_keys_held: false,
         }
     }
 }
@@ -172,6 +179,10 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
             }
             "--live" => {
                 globals.live = true;
+                index += 1;
+            }
+            "--test-keys-held" => {
+                globals.test_keys_held = true;
                 index += 1;
             }
             "--sidecar" => {
@@ -373,6 +384,7 @@ fn run_options(globals: &Globals) -> RunOptions {
         evidence_dir: globals.evidence_dir.clone(),
         timeout_ms: globals.timeout_ms,
         live: globals.live,
+        test_keys_held: globals.test_keys_held,
         stamp_secs: crate::report::stamp_secs(),
     }
 }
@@ -451,7 +463,13 @@ fn run_command(invocation: &Invocation) -> Result<(), Failure> {
             }
         }
         Command::ScenariosRunAll => {
-            let options = run_options(&invocation.globals);
+            let mut options = run_options(&invocation.globals);
+            // The suite runs every row in the mode its spec row defines. A10's is
+            // a test mode, because a physically held key cannot be synthesised
+            // honestly; the evidence it writes is labelled TEST MODE, and a
+            // single-row run without `--test-keys-held` stays unverified instead.
+            options.test_keys_held = true;
+            println!("A10 runs in its documented test mode; its evidence is labelled TEST MODE");
             let mut failed = 0u32;
             for spec in scenario::SCENARIOS {
                 let summary = scenario::run_scenario(spec, &options);
@@ -637,6 +655,29 @@ fn dump_line(snapshot: &Snapshot) -> String {
                     .collect(),
             ),
         ),
+        // Seen and skipped, so a restore knows what the clipboard held without
+        // being able to put that representation back itself.
+        (
+            "synthesised_skipped",
+            crate::json::Json::Array(
+                snapshot
+                    .synthesised
+                    .iter()
+                    .map(|(format, name)| {
+                        crate::json::Json::object(vec![
+                            ("name", crate::json::Json::string(name)),
+                            ("id", crate::json::Json::Int(*format as i64)),
+                            (
+                                "reason",
+                                crate::json::Json::string(
+                                    "synthesised from a captured representation",
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
     ])
     .to_line()
 }
@@ -701,9 +742,24 @@ fn load_snapshot(value: &crate::json::Json) -> Result<Snapshot, String> {
             .collect::<Result<Vec<FormatBlob>, String>>()?,
         Some(_) => return Err("field `formats` is not an array".to_string()),
     };
+    // A synthesised representation is part of what the clipboard held, so it
+    // survives a dump/restore round-trip; its absence in an older file is fine.
+    let synthesised = match value.get("synthesised_skipped") {
+        None | Some(crate::json::Json::Null) => Vec::new(),
+        Some(crate::json::Json::Array(items)) => items
+            .iter()
+            .map(|item| {
+                let name = item.require_str("name")?.to_string();
+                let id = item.require_u64("id")? as u32;
+                Ok((id, name))
+            })
+            .collect::<Result<Vec<(u32, String)>, String>>()?,
+        Some(_) => return Err("field `synthesised_skipped` is not an array".to_string()),
+    };
     Ok(Snapshot {
         seq,
         blobs: formats,
+        synthesised,
         empty,
     })
 }
@@ -832,6 +888,7 @@ mod tests {
                 name: "CF_UNICODETEXT".to_string(),
                 bytes: b"hi".to_vec(),
             }],
+            synthesised: vec![(2, "CF_BITMAP".to_string())],
             empty: false,
         };
         let line = dump_line(&snapshot);
@@ -956,6 +1013,29 @@ mod tests {
         assert!(invocation.globals.live);
         assert_eq!(invocation.globals.timeout_ms, 2500);
         assert_eq!(invocation.command, Command::ScenariosRunAll);
+    }
+
+    #[test]
+    fn test_keys_held_flag_parses_as_global() {
+        let invocation = parse(&argv(&[
+            "scenarios",
+            "run",
+            "A10",
+            "--live",
+            "--test-keys-held",
+            "--timeout-ms",
+            "1500",
+        ]))
+        .expect("parses");
+        assert!(invocation.globals.live);
+        assert!(invocation.globals.test_keys_held);
+        assert_eq!(invocation.globals.timeout_ms, 1500);
+        assert_eq!(
+            invocation.command,
+            Command::ScenariosRun {
+                name: "A10".to_string()
+            }
+        );
     }
 
     #[test]

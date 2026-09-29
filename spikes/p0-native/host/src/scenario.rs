@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
+use windows::Win32::Foundation::HWND;
+
 use crate::json::Json;
 use crate::report::{Summary, Verdict, append_line, event_line, write_summary};
 use crate::sidecar::{Deadline, SidecarClient, SidecarConfig};
@@ -167,6 +169,10 @@ pub struct RunOptions {
     pub evidence_dir: PathBuf,
     pub timeout_ms: u64,
     pub live: bool,
+    /// A10 test mode: the keys-held arm synthesizes its observation instead
+    /// of waiting on a real physical key press; every evidence line then
+    /// marks the run as test mode.
+    pub test_keys_held: bool,
     pub stamp_secs: u64,
 }
 
@@ -308,6 +314,30 @@ impl TargetDriver {
         Ok(())
     }
 
+    /// Select a character range and report whether the fixture saw the control
+    /// accept it.
+    ///
+    /// A selection applied before the control has processed its activation can
+    /// be dropped, and a row that went on to report the resulting empty capture
+    /// as `known_empty` would be describing a fixture failure as a domain
+    /// outcome. The fixture reads the selection back through `EM_EXGETSEL` and
+    /// reports what it actually holds.
+    pub fn select_verified(&mut self, control: &str, start: i64, end: i64) -> Result<bool, String> {
+        let data = self.call(
+            "select",
+            vec![
+                ("control", Json::string(control)),
+                ("start", Json::Int(start)),
+                ("end", Json::Int(end)),
+            ],
+        )?;
+        Ok(data
+            .as_ref()
+            .and_then(|value| value.get("selection_verified"))
+            .and_then(Json::as_bool)
+            .unwrap_or(false))
+    }
+
     pub fn select_all(&mut self, control: &str) -> Result<(), String> {
         self.call("select-all", vec![("control", Json::string(control))])?;
         Ok(())
@@ -440,8 +470,8 @@ fn run_live(spec: &ScenarioSpec, options: &RunOptions, dir: &Path) -> String {
         "A6" => live_truncated(options, dir),
         "A7" => live_target_lost(options, dir),
         "A8" => live_focus_moved(options, dir),
-        "A9" => "unverified(focus_lost-needs-owner-foreground)".to_string(),
-        "A10" => "unverified(keys_held-needs-physical-shift)".to_string(),
+        "A9" => live_focus_lost(options, dir),
+        "A10" => live_keys_held(options, dir),
         "A11" => live_busy(options, dir),
         "A12" => live_hung_broker(options, dir),
         "A13" => live_slow_broker(options, dir),
@@ -538,26 +568,214 @@ fn live_capture_verify(
     // transaction guarantees by never touching it. The focused-control
     // identity is read live from the sidecar inside the transaction, exactly
     // as it is on the live hotkey path — there is no seeded value here.
-    let outcome = crate::listen::run_foreground_transaction(
+    transaction_needing_selection(
         &mut sidecar,
-        hwnd,
-        pid,
-        pid_start,
-        readable,
-        true,
-        0,
-        0,
-        options.timeout_ms,
+        &mut target,
+        dir,
+        (hwnd, pid),
+        (pid_start, readable),
+        options,
+        control,
+        text.encode_utf16().count() as i64,
         Vec::new(),
-    );
-    outcome.persist(dir);
-    outcome.verdict
+    )
 }
+
+/// Run the foreground transaction for a row that *declares* a selection,
+/// re-establishing the precondition if the capture comes back empty.
+///
+/// An empty capture on such a row is not the row's subject: a control that is
+/// not the active window can still report its own selection through
+/// `EM_EXGETSEL` while UIA reports only a caret, which is what a window left
+/// active by an earlier row produces in a batch run. The recovery is the
+/// documented one — ask the fixture to focus and re-select, then read again —
+/// bounded, noted in the evidence, and the row's expected word is unchanged.
+#[allow(clippy::too_many_arguments)]
+fn transaction_needing_selection(
+    sidecar: &mut crate::sidecar::SidecarClient,
+    target: &mut TargetDriver,
+    dir: &Path,
+    window: (u64, u32),
+    pid_start: (u64, bool),
+    options: &RunOptions,
+    control: &str,
+    end: i64,
+    keys_down: Vec<crate::token::WatchedKey>,
+) -> String {
+    const ATTEMPTS: u32 = 3;
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        if attempt > 1 {
+            let ts = crate::clip::now_ms();
+            note(
+                dir,
+                ts,
+                "capture",
+                &format!(
+                    "attempt {attempt}: the capture was empty, re-focusing {control} and re-selecting 0..{end}"
+                ),
+            );
+            let _ = target.focus(control);
+            let _ = target.select(control, 0, end);
+        }
+        let outcome = crate::listen::run_foreground_transaction(
+            sidecar,
+            window.0,
+            window.1,
+            pid_start.0,
+            pid_start.1,
+            true,
+            0,
+            0,
+            options.timeout_ms,
+            keys_down.clone(),
+        );
+        outcome.persist(dir);
+        if outcome.verdict != "refused(known_empty)" || attempt >= ATTEMPTS {
+            return outcome.verdict;
+        }
+    }
+}
+
+/// Explicit test-mode marker written into every A10 evidence line produced
+/// by `live_keys_held` (§12: no synthetic input loops standing in for the
+/// user, so a synthesized observation must never be mistaken for a press).
+pub const KEYS_HELD_TEST_MODE_NOTE: &str = "TEST MODE: the held Shift is a synthesized test-mode keys-held observation, not a real physical key press";
 
 fn doc_hwnd_pid(state: &Json) -> (u64, u32) {
     let hwnd = state.get("hwnd").and_then(|v| v.as_u64()).unwrap_or(0);
     let pid = state.get("pid").and_then(|v| v.as_u32()).unwrap_or(0);
     (hwnd, pid)
+}
+
+/// A10 `keys-held` (§11): "Shift held during trigger" ⇒ `refused(keys_held)`.
+///
+/// A physical key press cannot be automated honestly — the probe contract
+/// (§12) forbids synthetic-input loops standing in for the user — so this is
+/// an explicit, labelled test mode, exactly like the A21 "reduced event count
+/// (test mode)" row. With `--test-keys-held` the arm synthesizes the held-key
+/// observation the real listener would get from `wait_for_release` at budget
+/// expiry (a Shift still down after the bounded §5 poll), feeds it through
+/// the shared transaction, and every evidence line it writes carries the
+/// `test_mode: keys-held` note. Without the flag the row keeps its honest
+/// `unverified(...)` word and never claims a pass.
+fn live_keys_held(options: &RunOptions, dir: &Path) -> String {
+    let ts = crate::clip::now_ms();
+    if !options.test_keys_held {
+        note(
+            dir,
+            ts,
+            "outcome",
+            "unverified(keys_held-needs-physical-shift): \
+             rerun with --test-keys-held for the labelled test mode",
+        );
+        return "unverified(keys_held-needs-physical-shift)".to_string();
+    }
+    note(
+        dir,
+        ts,
+        "hotkey",
+        &format!("{KEYS_HELD_TEST_MODE_NOTE} (row A10 keys-held, scenario-driver arm)",),
+    );
+    let target_path = match target_exe(options) {
+        Ok(path) => path,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    let sidecar_path = match sidecar_exe(options) {
+        Ok(path) => path,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    let mut target = match TargetDriver::launch(&target_path, "plain", None) {
+        Ok(driver) => driver,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    match target.foreground() {
+        Ok(true) => {}
+        Ok(false) => {
+            return "failed(internal): the fixture window could not be brought to the foreground"
+                .to_string();
+        }
+        Err(detail) => return format!("failed(internal): {detail}"),
+    }
+    if let Err(detail) = target.set_text("edit-main", "Hello world") {
+        return format!("failed(internal): {detail}");
+    }
+    if let Err(detail) = target.focus("edit-main") {
+        return format!("failed(internal): {detail}");
+    }
+    // The capture answers on the *selection*, so it has to be one. The fixture's
+    // read-back is evidence rather than a gate: a control that has not processed
+    // its activation can report a selection it does not keep, and the bounded
+    // retry in `transaction_needing_selection` re-establishes the precondition
+    // from the capture's side. Failing here would report a fixture that did not
+    // cooperate as though it were the row's subject.
+    match target.select_verified("edit-main", 0, "Hello world".encode_utf16().count() as i64) {
+        Ok(true) => {}
+        Ok(false) => note(
+            dir,
+            ts,
+            "capture",
+            "the fixture could not read its own selection back; the capture will decide",
+        ),
+        Err(detail) => return format!("failed(internal): {detail}"),
+    }
+    let state = match target.doc_state() {
+        Ok(state) => state,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    let (hwnd, pid) = doc_hwnd_pid(&state);
+    note(
+        dir,
+        ts,
+        "snapshot",
+        &format!("target plain/edit-main hwnd={hwnd} pid={pid}"),
+    );
+    let mut sidecar =
+        match start_sidecar(&sidecar_path, &[], crate::sidecar::FIRST_RESPONSE_BUDGET_MS) {
+            Ok(client) => client,
+            Err(detail) => return format!("failed(internal): {detail}"),
+        };
+    // Test-mode observation: on the real path this vector comes from
+    // `wait_for_release` returning non-empty (keys still down after the
+    // bounded §5 release wait). Here Shift is marked down without any
+    // physical press, and the transaction must refuse before injecting.
+    let keys_down = vec![crate::token::WatchedKey::Shift];
+    let (pid_start, readable) = crate::listen::process_start_time(pid);
+    let verdict = transaction_needing_selection(
+        &mut sidecar,
+        &mut target,
+        dir,
+        (hwnd, pid),
+        (pid_start, readable),
+        options,
+        "edit-main",
+        "Hello world".encode_utf16().count() as i64,
+        keys_down,
+    );
+    if verdict == "refused(keys_held)" {
+        note(
+            dir,
+            ts,
+            "outcome",
+            &format!(
+                "{KEYS_HELD_TEST_MODE_NOTE}; refusal produced by the \
+                 synthesized test-mode observation",
+            ),
+        );
+    } else {
+        note(
+            dir,
+            ts,
+            "outcome",
+            &format!(
+                "{KEYS_HELD_TEST_MODE_NOTE}; unexpected outcome verdict={} \
+                 from the synthesized test-mode observation",
+                verdict
+            ),
+        );
+    }
+    verdict
 }
 
 fn live_capture_expect_refusal(
@@ -674,8 +892,20 @@ fn live_truncated(options: &RunOptions, dir: &Path) -> String {
     if let Err(detail) = target.focus("edit-main") {
         return format!("failed(internal): {detail}");
     }
-    if let Err(detail) = target.select("edit-main", 0, big.encode_utf16().count() as i64) {
-        return format!("failed(internal): {detail}");
+    // The fixture's read-back of its own selection is evidence, not a gate: this
+    // row is about the capture cap, and a control that has not yet processed its
+    // activation can report a selection it does not keep. What matters is what
+    // the capture sees, so an unverified selection is noted and the row reads
+    // again rather than failing on the fixture's behalf.
+    match target.select_verified("edit-main", 0, big.encode_utf16().count() as i64) {
+        Ok(true) => {}
+        Ok(false) => note(
+            dir,
+            ts,
+            "capture",
+            "the fixture could not read its own selection back; proceeding to the capture",
+        ),
+        Err(detail) => return format!("failed(internal): {detail}"),
     }
     let state = match target.doc_state() {
         Ok(state) => state,
@@ -687,12 +917,32 @@ fn live_truncated(options: &RunOptions, dir: &Path) -> String {
             Ok(client) => client,
             Err(detail) => return format!("failed(internal): {detail}"),
         };
-    match sidecar.capture(hwnd, pid, options.timeout_ms) {
-        Ok(reply) => match crate::state::Refusal::from_capture_outcome(reply.outcome) {
-            Some(refusal) => format!("refused({})", refusal.code()),
+    const ATTEMPTS: u32 = 3;
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        let reply = match sidecar.capture(hwnd, pid, options.timeout_ms) {
+            Ok(reply) => reply,
+            Err(err) => return format!("failed(internal): {}", err.describe()),
+        };
+        let refusal = crate::state::Refusal::from_capture_outcome(reply.outcome).map(|r| r.code());
+        // An empty capture on this row means the selection was lost, not that
+        // the document is empty: re-establish the precondition and read again.
+        if refusal == Some("known_empty") && attempt < ATTEMPTS {
+            note(
+                dir,
+                crate::clip::now_ms(),
+                "capture",
+                &format!("attempt {attempt}: empty capture, re-focusing and re-selecting"),
+            );
+            let _ = target.focus("edit-main");
+            let _ = target.select("edit-main", 0, big.encode_utf16().count() as i64);
+            continue;
+        }
+        return match refusal {
+            Some(code) => format!("refused({code})"),
             None => "verified".to_string(),
-        },
-        Err(err) => format!("failed(internal): {}", err.describe()),
+        };
     }
 }
 
@@ -764,6 +1014,115 @@ fn live_focus_moved(options: &RunOptions, dir: &Path) -> String {
     } else {
         "refused(target_mismatch)".to_string()
     }
+}
+
+/// A9: capture the fixture window while it is foreground, then let a second
+/// disposable fixture window take the foreground before the injection
+/// decision. The documented §5 sequence runs exactly as on the live hotkey
+/// path: the probe attempts one plain `restore_focus_once`
+/// (`crate::listen`'s function, the same one `run_transaction` calls — no
+/// second focus-stealing mechanism), and the shared transaction then re-reads
+/// the foreground live (`snapshot_foreground` inside
+/// `run_foreground_transaction`), so the §5 check must refuse with
+/// `focus_lost` when the restore lost. If the single restore *wins* the
+/// window back, the condition is not reproducible on this desktop and the
+/// row says so instead of claiming a pass.
+fn live_focus_lost(options: &RunOptions, dir: &Path) -> String {
+    let ts = crate::clip::now_ms();
+    let target_path = match target_exe(options) {
+        Ok(path) => path,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    let sidecar_path = match sidecar_exe(options) {
+        Ok(path) => path,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    // Two disposable fixtures: the captured target and the window that
+    // "clicks" itself forward afterwards.
+    let mut target = match TargetDriver::launch(&target_path, "plain", None) {
+        Ok(driver) => driver,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    let mut thief = match TargetDriver::launch(&target_path, "plain", None) {
+        Ok(driver) => driver,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    match target.foreground() {
+        Ok(true) => {}
+        Ok(false) => {
+            return "failed(internal): the fixture window could not be brought to the foreground"
+                .to_string();
+        }
+        Err(detail) => return format!("failed(internal): {detail}"),
+    }
+    let _ = target.set_text("edit-main", "Hello world");
+    if let Err(detail) = target.focus("edit-main") {
+        return format!("failed(internal): {detail}");
+    }
+    let _ = target.select("edit-main", 0, "Hello world".encode_utf16().count() as i64);
+    let state = match target.doc_state() {
+        Ok(state) => state,
+        Err(detail) => return format!("failed(internal): {detail}"),
+    };
+    let (hwnd, pid) = doc_hwnd_pid(&state);
+    note(
+        dir,
+        ts,
+        "snapshot",
+        &format!("captured target hwnd={hwnd} pid={pid}"),
+    );
+    // The second fixture brings its own window forward — the documented
+    // stand-in for a user clicking another window.
+    match thief.foreground() {
+        Ok(true) => {}
+        Ok(false) => {
+            return "failed(internal): the second fixture window could not be brought to the foreground"
+                .to_string();
+        }
+        Err(detail) => return format!("failed(internal): {detail}"),
+    }
+    note(
+        dir,
+        ts,
+        "focus",
+        "second fixture window took the foreground",
+    );
+    // The §5 documented response to focus drift: exactly one plain
+    // `SetForegroundWindow` attempt, then the transaction's live check.
+    // No `AttachThreadInput`, no retries — the same single call the live
+    // `run_transaction` path makes.
+    let restored = crate::listen::restore_focus_once(hwnd);
+    note(
+        dir,
+        ts,
+        "focus",
+        &format!("restore_focus_once won the window back: {restored}"),
+    );
+    if restored {
+        // The probe's one documented restore attempt succeeded, so the
+        // refused condition cannot be produced honestly on this desktop.
+        return "unverified(focus_lost-restore-succeeded)".to_string();
+    }
+    let mut sidecar =
+        match start_sidecar(&sidecar_path, &[], crate::sidecar::FIRST_RESPONSE_BUDGET_MS) {
+            Ok(client) => client,
+            Err(detail) => return format!("failed(internal): {detail}"),
+        };
+    let (pid_start, readable) = crate::listen::process_start_time(pid);
+    let outcome = crate::listen::run_foreground_transaction(
+        &mut sidecar,
+        hwnd,
+        pid,
+        pid_start,
+        readable,
+        true,
+        0,
+        0,
+        options.timeout_ms,
+        Vec::new(),
+    );
+    outcome.persist(dir);
+    outcome.verdict
 }
 
 fn live_busy(_options: &RunOptions, dir: &Path) -> String {
@@ -870,6 +1229,13 @@ fn live_hotkey_conflict(dir: &Path) -> String {
 
 fn live_clip_roundtrip(_options: &RunOptions, dir: &Path) -> String {
     let ts = crate::clip::now_ms();
+    // The row is a *per-format* round-trip, so it has to start from the format
+    // set its spec row names (Unicode/ANSI/OEM+locale/HTML/RTF/DIB/DIBV5/HDROP).
+    // Snapshotting whatever the live clipboard happens to hold would pass while
+    // proving nothing about those formats.
+    if let Err(err) = crate::clip::live_seed(crate::clip::SeedMode::SupportedSet) {
+        return format!("failed(internal): {}", err.describe());
+    }
     let before = match crate::clip::live_snapshot() {
         Ok(snapshot) => snapshot,
         Err(err) => return format!("failed(internal): {}", err.describe()),
@@ -930,13 +1296,17 @@ fn live_clip_size_cap(_options: &RunOptions, dir: &Path) -> String {
 
 fn live_clip_delayed(_options: &RunOptions, dir: &Path) -> String {
     let ts = crate::clip::now_ms();
-    // The probe itself publishes a delayed-rendered format (null handle),
-    // so the bytes are only fetchable through the killable helper with
-    // the §7 1000 ms budget. Point the helper at a format that stays
-    // delayed and confirm it times out instead of mutating anything.
-    if let Err(err) = crate::clip::live_publish_delayed(crate::clip::F_UNICODETEXT) {
-        return format!("failed(internal): {}", err.describe());
-    }
+    // The probe publishes a delayed-rendered format (null handle) whose bytes
+    // are only fetchable through the killable helper, then points that helper at
+    // the format and confirms it hits the §7 1000 ms budget instead of mutating
+    // anything. The owner has to stay alive for the whole attempt: a delayed
+    // format whose owner is already gone resolves to "no data" at once, which is
+    // a different failure from the timeout under test. It answers a render
+    // request only after the 2 s delay, so the helper's budget is what expires.
+    let (_sequence, _owner) = match crate::clip::publish_delayed_slow(crate::clip::F_UNICODETEXT) {
+        Ok(value) => value,
+        Err(err) => return format!("failed(internal): {}", err.describe()),
+    };
     let helper = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(err) => return format!("failed(internal): cannot locate helper: {err}"),
@@ -1056,21 +1426,33 @@ fn live_pump_budget(options: &RunOptions, dir: &Path) -> String {
     }
 }
 
-/// A23: spawn a disposable console (`cmd.exe`), capture its console window,
-/// and expect `refused(terminal)` with no `Ctrl+C` sent. The probe itself
-/// opens the console, so the run stays disposable; the window is destroyed
-/// by killing the console process.
+/// A23: spawn a disposable console (`cmd.exe`) and expect `refused(terminal)`
+/// with no `Ctrl+C` sent. The console is spawned with `CREATE_NEW_CONSOLE`,
+/// so the probe owns the window and the run stays disposable: the arm kills
+/// the console process when it is done.
 fn live_terminal_refusal(options: &RunOptions, dir: &Path) -> String {
     use std::os::windows::process::CommandExt;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::Console::GetConsoleWindow;
-    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, SetForegroundWindow};
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    /// `CREATE_NEW_CONSOLE`: the child gets its own console instead of
+    /// inheriting the probe's, so the window it produces is the probe's alone.
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
     let ts = crate::clip::now_ms();
+    // The console has to survive long enough to be captured. A null stdin makes
+    // `cmd /k` see EOF and exit at once, which closes its window and leaves the
+    // sidecar to report a window that no longer exists; a held pipe keeps the
+    // shell at its prompt, which is also what a user would leave behind.
+    let title_token = format!("StetP0TerminalProbe-{ts}");
+    // Which console-host windows already existed is the fallback identity: the
+    // host process is shared (Windows Terminal hosts every console here), so a
+    // window that appears after this snapshot is the one this arm spawned. The
+    // title token is the primary one and does propagate while the shell is
+    // alive.
+    let before = console_host_window_handles();
     let mut console = match std::process::Command::new("cmd.exe")
         .arg("/k")
-        .arg("title StetP0TerminalProbe")
-        .creation_flags(0x0000_0010)
-        .stdin(std::process::Stdio::null())
+        .arg(format!("title {title_token}"))
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -1078,36 +1460,44 @@ fn live_terminal_refusal(options: &RunOptions, dir: &Path) -> String {
         Ok(child) => child,
         Err(err) => return format!("failed(internal): spawning console failed: {err}"),
     };
-    // Let conhost create the window, then look it up by PID.
-    std::thread::sleep(std::time::Duration::from_millis(600));
     let console_pid = console.id();
-    let hwnd: HWND = unsafe {
-        let mut found = HWND::default();
-        // Walk top-level windows via the console window when it belongs to
-        // this console; fall back to matching PID below.
-        let console_hwnd = GetConsoleWindow();
-        if !console_hwnd.is_invalid() {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(console_hwnd, Some(&mut pid));
-            if pid == console_pid {
-                found = console_hwnd;
-            }
+    // The host creates its window a little after `cmd.exe` starts, so poll
+    // briefly instead of assuming a fixed delay is long enough.
+    let deadline = std::time::Instant::now() + Duration::from_millis(2500);
+    let mut found: Option<ConsoleHostWindow> = None;
+    while std::time::Instant::now() < deadline {
+        if let Some(window) = find_console_host_window(&title_token, &before, console_pid) {
+            found = Some(window);
+            break;
         }
-        found
-    };
-    if hwnd.is_invalid() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let Some(window) = found else {
         let _ = console.kill();
         let _ = console.wait();
         note(
             dir,
             ts,
             "capture",
-            "console window not found; no Ctrl+C sent",
+            &format!(
+                "no new console host window appeared for pid {console_pid} (title {title_token}); no Ctrl+C sent"
+            ),
         );
         return "unverified(console-window-not-found)".to_string();
-    }
+    };
+    note(
+        dir,
+        ts,
+        "capture",
+        &format!(
+            "console host window {:#x} class {} owned by pid {} titled {}",
+            window.hwnd.0 as usize, window.class_name, window.pid, window.title
+        ),
+    );
     unsafe {
-        let _ = SetForegroundWindow(hwnd);
+        // The one documented foreground attempt: the fixture brought its own
+        // window up, and this is that window.
+        let _ = SetForegroundWindow(window.hwnd);
     }
     let sidecar_path = match sidecar_exe(options) {
         Ok(path) => path,
@@ -1126,7 +1516,14 @@ fn live_terminal_refusal(options: &RunOptions, dir: &Path) -> String {
                 return format!("failed(internal): {detail}");
             }
         };
-    let observed = match sidecar.capture(hwnd.0 as usize as u64, console_pid, options.timeout_ms) {
+    // Only the sidecar's own outcome word decides this row: the host never
+    // reports `terminal` itself, so the row passes only when the sidecar
+    // classified the console host window and refused before any `Ctrl+C`.
+    let observed = match sidecar.capture(
+        window.hwnd.0 as usize as u64,
+        window.pid,
+        options.timeout_ms,
+    ) {
         Ok(reply) => match crate::state::Refusal::from_capture_outcome(reply.outcome) {
             Some(refusal) => format!("refused({})", refusal.code()),
             None => "verified".to_string(),
@@ -1137,11 +1534,117 @@ fn live_terminal_refusal(options: &RunOptions, dir: &Path) -> String {
         dir,
         ts,
         "capture",
-        "console target captured; no Ctrl+C sent",
+        &format!("console target captured as {observed}; no Ctrl+C sent"),
     );
     let _ = console.kill();
     let _ = console.wait();
     observed
+}
+
+/// One top-level window, recorded by the `EnumWindows` callback.
+#[derive(Clone)]
+struct ConsoleHostWindow {
+    hwnd: HWND,
+    class_name: String,
+    title: String,
+    pid: u32,
+}
+
+/// Console-host window classes: the classic conhost window and Windows
+/// Terminal's host window. Mirrors the sidecar's `TERMINAL_WINDOW_CLASSES`;
+/// the sidecar is what refuses them, this is only how the arm finds the window.
+const CONSOLE_HOST_CLASSES: &[&str] = &["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"];
+
+thread_local! {
+    /// `EnumWindows` calls back with no place to carry a closure, so the
+    /// callback records here and the caller reads the result back.
+    static TOP_LEVEL_WINDOWS: std::cell::RefCell<Vec<ConsoleHostWindow>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `EnumWindows` callback: record this top-level window with its class,
+/// title and owning pid, then keep enumerating.
+unsafe extern "system" fn record_top_level_window(
+    hwnd: HWND,
+    _lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::core::BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowTextW, GetWindowThreadProcessId,
+    };
+    let mut pid = 0u32;
+    if unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) } == 0 {
+        return windows::core::BOOL(1);
+    }
+    let mut class_buffer = [0u16; 256];
+    let class_written = unsafe { GetClassNameW(hwnd, &mut class_buffer) };
+    let class_name = if class_written <= 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&class_buffer[..class_written as usize])
+    };
+    let mut title_buffer = [0u16; 256];
+    let title_written = unsafe { GetWindowTextW(hwnd, &mut title_buffer) };
+    let title = if title_written <= 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&title_buffer[..title_written as usize])
+    };
+    TOP_LEVEL_WINDOWS.with(|windows| {
+        windows.borrow_mut().push(ConsoleHostWindow {
+            hwnd,
+            class_name,
+            title,
+            pid,
+        });
+    });
+    windows::core::BOOL(1)
+}
+
+/// Handles of the console-host windows that exist right now.
+fn console_host_window_handles() -> Vec<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
+    TOP_LEVEL_WINDOWS.with(|windows| windows.borrow_mut().clear());
+    let _ = unsafe { EnumWindows(Some(record_top_level_window), Default::default()) };
+    TOP_LEVEL_WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .iter()
+            .filter(|window| CONSOLE_HOST_CLASSES.contains(&window.class_name.as_str()))
+            .map(|window| window.hwnd.0 as isize)
+            .collect()
+    })
+}
+
+/// The console host window for the console this arm just spawned.
+///
+/// Identity is the title the spawn set, which the host window carries while
+/// the shell is alive. The host process is shared on this machine (Windows
+/// Terminal hosts every console), so the owning pid identifies nothing on its
+/// own; the pre-spawn snapshot and the spawned pid are the fallbacks for a host
+/// that does not mirror the title.
+fn find_console_host_window(
+    title_token: &str,
+    before: &[isize],
+    console_pid: u32,
+) -> Option<ConsoleHostWindow> {
+    use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
+    TOP_LEVEL_WINDOWS.with(|windows| windows.borrow_mut().clear());
+    let _ = unsafe { EnumWindows(Some(record_top_level_window), Default::default()) };
+    let seen = TOP_LEVEL_WINDOWS.with(|windows| windows.borrow().clone());
+    let is_console_host =
+        |window: &ConsoleHostWindow| CONSOLE_HOST_CLASSES.contains(&window.class_name.as_str());
+    seen.iter()
+        .find(|window| is_console_host(window) && window.title.contains(title_token))
+        .or_else(|| {
+            seen.iter().find(|window| {
+                is_console_host(window) && !before.contains(&(window.hwnd.0 as isize))
+            })
+        })
+        .or_else(|| {
+            seen.iter()
+                .find(|window| is_console_host(window) && window.pid == console_pid)
+        })
+        .cloned()
 }
 
 #[cfg(test)]
@@ -1182,5 +1685,12 @@ mod tests {
         assert_eq!(lookup("A1").map(|s| s.name), Some("success-verified"));
         assert_eq!(lookup("pump-budget").map(|s| s.id), Some("A22"));
         assert_eq!(lookup("A99"), None);
+    }
+
+    #[test]
+    fn keys_held_word_matches_scope_table() {
+        let spec = lookup("A10").expect("scenario present");
+        assert_eq!(spec.name, "keys-held");
+        assert_eq!(spec.expected, "refused(keys_held)");
     }
 }

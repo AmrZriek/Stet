@@ -16,17 +16,18 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::UI::Controls::RichEdit::{CHARRANGE, EM_EXGETSEL, EM_EXSETSEL};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, ES_AUTOHSCROLL,
-    ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD, ES_WANTRETURN, GetForegroundWindow,
+    BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DispatchMessageW,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD, ES_WANTRETURN, GetForegroundWindow,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HCURSOR, HICON, HMENU,
     IDC_ARROW, LB_ADDSTRING, LB_GETCOUNT, LB_GETSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_SETSEL,
-    LBS_EXTENDEDSEL, LBS_NOTIFY, LoadCursorW, PostMessageW, RegisterClassW, SW_SHOWNORMAL,
-    SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_CLOSE, WNDCLASSW, WNDPROC, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
-    WS_VSCROLL,
+    LBS_EXTENDEDSEL, LBS_NOTIFY, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
+    RegisterClassW, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow,
+    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WNDCLASSW, WNDPROC, WS_BORDER,
+    WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::PCWSTR;
 use windows::core::w;
@@ -407,6 +408,10 @@ impl LiveWindow {
                 end,
             } => {
                 let control = self.require(control)?;
+                // A selection is only *applied* once the control reports it
+                // back; `selection_verified` is what the row's evidence quotes.
+                let mut selection_verified = true;
+                let mut selection_observed: Option<(i32, i32)> = None;
                 match control.spec.kind {
                     // Character range for a text control: `EM_SETSEL`.
                     Kind::Edit | Kind::Password => {
@@ -417,7 +422,23 @@ impl LiveWindow {
                                 format!("end {end} exceeds the control's {length} characters"),
                             ));
                         }
-                        set_edit_selection(control.hwnd, *start as i32, *end as i32);
+                        // Apply, then *verify*: a selection applied before the
+                        // control has processed its activation can be collapsed
+                        // by the first message it does process, and a fixture
+                        // that answered "done" without looking would hand the
+                        // probe an empty capture with no explanation.
+                        set_edit_selection_ex(control.hwnd, *start as i32, *end as i32);
+                        let mut observed = edit_selection_ex(control.hwnd);
+                        for _ in 0..8 {
+                            if observed == Some((*start as i32, *end as i32)) {
+                                break;
+                            }
+                            drain_messages();
+                            set_edit_selection_ex(control.hwnd, *start as i32, *end as i32);
+                            observed = edit_selection_ex(control.hwnd);
+                        }
+                        selection_verified = observed == Some((*start as i32, *end as i32));
+                        selection_observed = observed;
                     }
                     // Item range for the listbox: clear, then select the half-open range.
                     Kind::List => {
@@ -444,6 +465,15 @@ impl LiveWindow {
                     ("control", jstr(control.spec.name)),
                     ("start", jint(*start)),
                     ("end", jint(*end)),
+                    ("selection_verified", jbool(selection_verified)),
+                    (
+                        "selection_observed_start",
+                        jint(selection_observed.map_or(-1, |bounds| i64::from(bounds.0))),
+                    ),
+                    (
+                        "selection_observed_end",
+                        jint(selection_observed.map_or(-1, |bounds| i64::from(bounds.1))),
+                    ),
                 ]))
             }
             Command::SelectAll { control } => {
@@ -468,28 +498,53 @@ impl LiveWindow {
                 // needs. The probe itself must not: §5 allows it exactly one
                 // plain `SetForegroundWindow`, and a fixture that had to fight
                 // for focus would be testing the fixture, not the probe.
-                let current = unsafe { GetForegroundWindow() };
-                let mut owner_pid = 0u32;
-                let foreground_thread =
-                    unsafe { GetWindowThreadProcessId(current, Some(&mut owner_pid)) };
-                let own_thread = unsafe { GetCurrentThreadId() };
-                let attached = !current.is_invalid()
-                    && foreground_thread != own_thread
-                    && unsafe { AttachThreadInput(own_thread, foreground_thread, true) }.as_bool();
-                let _ = unsafe { SetForegroundWindow(self.hwnd) };
-                let _ = unsafe { BringWindowToTop(self.hwnd) };
-                let _ = unsafe { SetActiveWindow(self.hwnd) };
-                if attached {
-                    let _ = unsafe { AttachThreadInput(own_thread, foreground_thread, false) };
+                //
+                // Windows also applies a foreground lock — a window owned by a
+                // process this one did not start, or by whatever the user last
+                // interacted with — and that lock is transient, so the request
+                // is retried a bounded number of times. When the desktop
+                // refuses even then, the fixture says so instead of pretending.
+                const ATTEMPTS: u32 = 6;
+                const BACKOFF_MS: u64 = 150;
+                let mut attempts = 0u32;
+                let mut attached_ever = false;
+                let mut now_foreground = HWND::default();
+                while attempts < ATTEMPTS {
+                    attempts += 1;
+                    let current = unsafe { GetForegroundWindow() };
+                    if !current.is_invalid() && current == self.hwnd {
+                        now_foreground = current;
+                        break;
+                    }
+                    let mut owner_pid = 0u32;
+                    let foreground_thread =
+                        unsafe { GetWindowThreadProcessId(current, Some(&mut owner_pid)) };
+                    let own_thread = unsafe { GetCurrentThreadId() };
+                    let attached = !current.is_invalid()
+                        && foreground_thread != own_thread
+                        && unsafe { AttachThreadInput(own_thread, foreground_thread, true) }
+                            .as_bool();
+                    attached_ever |= attached;
+                    let _ = unsafe { SetForegroundWindow(self.hwnd) };
+                    let _ = unsafe { BringWindowToTop(self.hwnd) };
+                    let _ = unsafe { SetActiveWindow(self.hwnd) };
+                    if attached {
+                        let _ = unsafe { AttachThreadInput(own_thread, foreground_thread, false) };
+                    }
+                    now_foreground = unsafe { GetForegroundWindow() };
+                    if !now_foreground.is_invalid() && now_foreground == self.hwnd {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(BACKOFF_MS));
                 }
-                let now_foreground = unsafe { GetForegroundWindow() };
                 Ok(jobj(vec![
                     (
                         "foreground",
                         jbool(!now_foreground.is_invalid() && now_foreground == self.hwnd),
                     ),
                     ("hwnd", juint(self.hwnd.0 as usize as u64)),
-                    ("input_queue_attached", jbool(attached)),
+                    ("input_queue_attached", jbool(attached_ever)),
+                    ("foreground_attempts", juint(attempts as u64)),
                 ]))
             }
             Command::GetDocState => Ok(self.doc_state()),
@@ -638,6 +693,55 @@ fn set_edit_selection(hwnd: HWND, start: i32, end: i32) {
             Some(WPARAM(start as usize)),
             Some(LPARAM(end as isize)),
         );
+    }
+}
+
+/// `EM_EXSETSEL`: the RichEdit selection API that takes *both* bounds in one
+/// `CHARRANGE` pair. Applying and reading the selection back through the same
+/// documented API is what lets the fixture verify a selection rather than
+/// assume it took — `EM_SETSEL`'s two scalar arguments are not observable on
+/// this build.
+fn set_edit_selection_ex(hwnd: HWND, start: i32, end: i32) {
+    let ranges = [CHARRANGE {
+        cpMin: start,
+        cpMax: end,
+    }; 2];
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_EXSETSEL,
+            None,
+            Some(LPARAM(ranges.as_ptr() as isize)),
+        );
+    }
+}
+
+/// `EM_EXGETSEL`: both selection bounds as the control currently holds them.
+fn edit_selection_ex(hwnd: HWND) -> Option<(i32, i32)> {
+    let mut ranges = [CHARRANGE { cpMin: 0, cpMax: 0 }; 2];
+    let answered = unsafe {
+        SendMessageW(
+            hwnd,
+            EM_EXGETSEL,
+            None,
+            Some(LPARAM(ranges.as_mut_ptr() as isize)),
+        )
+    };
+    // `EM_EXGETSEL` answers TRUE on success; a zero LRESULT leaves the buffer
+    // untouched, so a failure must not be read as "the selection is 0..0".
+    (answered.0 != 0).then_some((ranges[0].cpMin, ranges[1].cpMax))
+}
+
+/// Process every already-queued message without blocking. A control that has
+/// not yet seen its activation can drop a selection applied to it, so the
+/// fixture lets the queue drain before concluding that a selection did not take.
+fn drain_messages() {
+    unsafe {
+        let mut message = MSG::default();
+        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
     }
 }
 
