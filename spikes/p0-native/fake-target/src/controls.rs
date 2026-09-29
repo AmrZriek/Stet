@@ -15,22 +15,24 @@ use core::ffi::c_void;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
-    ES_MULTILINE, ES_PASSWORD, ES_WANTRETURN, GetWindowTextLengthW, GetWindowTextW, HCURSOR, HICON,
-    HMENU, IDC_ARROW, LB_ADDSTRING, LB_GETCOUNT, LB_GETSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_SETSEL,
+    BringWindowToTop, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, ES_AUTOHSCROLL,
+    ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD, ES_WANTRETURN, GetForegroundWindow,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HCURSOR, HICON, HMENU,
+    IDC_ARROW, LB_ADDSTRING, LB_GETCOUNT, LB_GETSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_SETSEL,
     LBS_EXTENDEDSEL, LBS_NOTIFY, LoadCursorW, PostMessageW, RegisterClassW, SW_SHOWNORMAL,
-    SendMessageW, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WNDCLASSW,
-    WNDPROC, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_CLOSE, WNDCLASSW, WNDPROC, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::PCWSTR;
 use windows::core::w;
 
 use crate::cmd::{
     CmdError, Command, E_BAD_RANGE, E_FOCUS_FAILED, E_INTERNAL, E_UNKNOWN_CONTROL, Json, jarr,
-    jint, jobj, jstr, juint,
+    jbool, jint, jobj, jstr, juint,
 };
 
 /// Window class of the fixture's top-level window; the caller may look the window up by
@@ -453,6 +455,36 @@ impl LiveWindow {
                     }
                 }
                 Ok(jobj(vec![("control", jstr(control.spec.name))]))
+            }
+            Command::Foreground => {
+                // The fixture stands in for the user clicking its window, so it
+                // may use the input-queue attach a genuine foreground request
+                // needs. The probe itself must not: §5 allows it exactly one
+                // plain `SetForegroundWindow`, and a fixture that had to fight
+                // for focus would be testing the fixture, not the probe.
+                let current = unsafe { GetForegroundWindow() };
+                let mut owner_pid = 0u32;
+                let foreground_thread =
+                    unsafe { GetWindowThreadProcessId(current, Some(&mut owner_pid)) };
+                let own_thread = unsafe { GetCurrentThreadId() };
+                let attached = !current.is_invalid()
+                    && foreground_thread != own_thread
+                    && unsafe { AttachThreadInput(own_thread, foreground_thread, true) }.as_bool();
+                let _ = unsafe { SetForegroundWindow(self.hwnd) };
+                let _ = unsafe { BringWindowToTop(self.hwnd) };
+                let _ = unsafe { SetActiveWindow(self.hwnd) };
+                if attached {
+                    let _ = unsafe { AttachThreadInput(own_thread, foreground_thread, false) };
+                }
+                let now_foreground = unsafe { GetForegroundWindow() };
+                Ok(jobj(vec![
+                    (
+                        "foreground",
+                        jbool(!now_foreground.is_invalid() && now_foreground == self.hwnd),
+                    ),
+                    ("hwnd", juint(self.hwnd.0 as usize as u64)),
+                    ("input_queue_attached", jbool(attached)),
+                ]))
             }
             Command::GetDocState => Ok(self.doc_state()),
             Command::CloseSelf { delay_ms } => {

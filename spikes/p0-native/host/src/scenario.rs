@@ -283,6 +283,19 @@ impl TargetDriver {
         Ok(())
     }
 
+    /// Ask the fixture to bring its own window forward — the user-equivalent of
+    /// clicking it. The probe never steals focus itself, so an automated row
+    /// that needs the target in front depends on this, and reports honestly
+    /// when the desktop refuses.
+    pub fn foreground(&mut self) -> Result<bool, String> {
+        let data = self.call("foreground", vec![])?;
+        Ok(data
+            .as_ref()
+            .and_then(|value| value.get("foreground"))
+            .and_then(Json::as_bool)
+            .unwrap_or(false))
+    }
+
     pub fn select(&mut self, control: &str, start: i64, end: i64) -> Result<(), String> {
         self.call(
             "select",
@@ -364,13 +377,7 @@ pub fn run_scenario(spec: &ScenarioSpec, options: &RunOptions) -> Summary {
         observed,
         verdict,
         budgets_ms: vec![("timeout_ms".to_string(), options.timeout_ms)],
-        artifacts: vec![
-            "events.jsonl".to_string(),
-            "clipboard.jsonl".to_string(),
-            "document.jsonl".to_string(),
-            "pump.jsonl".to_string(),
-            "summary.json".to_string(),
-        ],
+        artifacts: crate::report::artifacts_present(&dir),
     };
     let _ = write_summary(&dir, &summary);
     summary
@@ -477,6 +484,18 @@ fn live_capture_verify(
         Ok(driver) => driver,
         Err(detail) => return format!("failed(internal): {detail}"),
     };
+    // The fixture brings its own window forward (the user-equivalent of clicking
+    // it): the probe never steals focus. If the desktop refuses the request the
+    // row cannot honestly claim a foreground transaction, so it says so instead
+    // of reporting a capture or verification verdict it never earned.
+    match target.foreground() {
+        Ok(true) => {}
+        Ok(false) => {
+            return "failed(internal): the fixture window could not be brought to the foreground"
+                .to_string();
+        }
+        Err(detail) => return format!("failed(internal): {detail}"),
+    }
     if let Err(detail) = target.set_text(control, text) {
         return format!("failed(internal): {detail}");
     }
@@ -509,29 +528,26 @@ fn live_capture_verify(
     if transformed != expected_text {
         return "failed(internal): transform mismatch".to_string();
     }
-    // Fake-target control identity for the §5 signature check: the sidecar
-    // capture inside the transaction re-reads the authoritative UIA
-    // signature; this seed carries the known edit-control identity so the
-    // shared check has a value to compare against.
-    let signature =
-        crate::token::ControlSignature::new("Edit".to_string(), "Edit".to_string(), String::new());
     let (pid_start, readable) = crate::listen::process_start_time(pid);
     // Pre-seed the clipboard snapshot/sequence evidence is not needed here:
     // A1 asserts the clipboard stays untouched, which the shared
-    // transaction guarantees by never touching it.
-    crate::listen::run_foreground_transaction(
+    // transaction guarantees by never touching it. The focused-control
+    // identity is read live from the sidecar inside the transaction, exactly
+    // as it is on the live hotkey path — there is no seeded value here.
+    let outcome = crate::listen::run_foreground_transaction(
         &mut sidecar,
         hwnd,
         pid,
         pid_start,
         readable,
         true,
-        Some(signature),
         0,
         0,
         options.timeout_ms,
         Vec::new(),
-    )
+    );
+    outcome.persist(dir);
+    outcome.verdict
 }
 
 fn doc_hwnd_pid(state: &Json) -> (u64, u32) {

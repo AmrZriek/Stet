@@ -170,6 +170,10 @@ fn main() {
                 slow_pause(options.slow_ms);
                 uia::capture(&automation, &args)
             }
+            Request::FocusedSignature(args) => {
+                slow_pause(options.slow_ms);
+                uia::focused_signature(&automation, &args)
+            }
             Request::ReadRange(args) => {
                 slow_pause(options.slow_ms);
                 uia::read_range(&automation, &args)

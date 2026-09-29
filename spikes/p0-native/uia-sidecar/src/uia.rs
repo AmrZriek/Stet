@@ -560,6 +560,74 @@ fn range_offsets(
     Ok((start, end))
 }
 
+/// The document's characters, for a text-confirmed offset check. An unreadable
+/// document yields an empty slice, which makes every check fail rather than pass.
+fn document_units(document: &IUIAutomationTextRange) -> Vec<u16> {
+    match read_range_text(document) {
+        Ok((text, _)) => text.encode_utf16().collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Where a selection sits in its document, in UTF-16 code units.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SelectionOffsets {
+    /// One forward range.
+    Range { start: i32, end: i32 },
+    /// The selection does not pin a single position. Never guessed.
+    Ambiguous(String),
+}
+
+impl SelectionOffsets {
+    /// Pure: the offsets of `selected` inside `document`.
+    ///
+    /// Some providers report selection endpoints that do not resolve against
+    /// their own `DocumentRange`, so the document text is the only source that
+    /// can be trusted: exactly one occurrence of the selected text *is* that
+    /// selection, and zero or several occurrences are refused rather than
+    /// guessed. Overlapping occurrences count separately, so a repeated run of
+    /// characters cannot pass as unique.
+    pub fn locate(document: &[u16], selected: &[u16]) -> SelectionOffsets {
+        let mut found: Option<(i32, i32)> = None;
+        let mut occurrences = 0usize;
+        if !selected.is_empty() {
+            let last = document.len().saturating_sub(selected.len());
+            for index in 0..=last {
+                if &document[index..index + selected.len()] == selected {
+                    occurrences += 1;
+                    if found.is_none() {
+                        found = Some((
+                            i32::try_from(index).unwrap_or(i32::MAX),
+                            i32::try_from(index + selected.len()).unwrap_or(i32::MAX),
+                        ));
+                    }
+                }
+            }
+        }
+        match (occurrences, found) {
+            (1, Some((start, end))) => SelectionOffsets::Range { start, end },
+            (0, _) => SelectionOffsets::Ambiguous(
+                "the selected text does not occur in the document text".to_string(),
+            ),
+            (many, _) => SelectionOffsets::Ambiguous(format!(
+                "the selected text occurs {many} times in the document text"
+            )),
+        }
+    }
+}
+
+/// Pure: does `document[start..end]` hold exactly `selected`? Out-of-bounds,
+/// reversed and negative bounds are all a mismatch, never a clipped read.
+pub fn range_matches_text(document: &[u16], start: i32, end: i32, selected: &[u16]) -> bool {
+    if start < 0 || end < start {
+        return false;
+    }
+    let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
+        return false;
+    };
+    document.get(start..end) == Some(selected)
+}
+
 /// Bounds a value control reports, resolved against its current value.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ValueRange {
@@ -982,47 +1050,6 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
         Ok(document) => document,
         Err(error) => return answer_from_error(&error, hwnd, args.pid, "DocumentRange failed"),
     };
-    let (start, end) = match range_offsets(&document, &range) {
-        Ok(offsets) => offsets,
-        Err(error) => {
-            return Answer::captured(
-                Outcome::Ambiguous,
-                jobj(with_detail(
-                    data,
-                    &format!(
-                        "the selected range could not be located in the document range ({})",
-                        hresult_text(&error)
-                    ),
-                )),
-            );
-        }
-    };
-    // The provider reports a selection's endpoints in anchor order, so a
-    // backwards selection arrives as (end, start). The selected characters are
-    // the same either way, so the range is normalised to document order — the
-    // raw pair is kept in the evidence rather than hidden.
-    if start < 0 || end < 0 {
-        return Answer::captured(
-            Outcome::Ambiguous,
-            jobj(with_detail(
-                data,
-                "the selection endpoints are not document positions",
-            )),
-        );
-    }
-    let (raw_start, raw_end) = (start, end);
-    let (start, end) = if end < start {
-        (end, start)
-    } else {
-        (start, end)
-    };
-    data.push(("endpoints_raw", range_json(raw_start, raw_end)));
-    data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
-    if start == end {
-        data.push(("text", jstr("")));
-        data.push(("text_utf8_len", juint(0)));
-        return Answer::captured(Outcome::Empty, jobj(data));
-    }
     let (text, units) = match read_range_text(&range) {
         Ok(value) => value,
         Err(error) => return answer_from_error(&error, hwnd, args.pid, "TextRange.GetText failed"),
@@ -1034,6 +1061,57 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
         data.push(("text_utf8_len", juint(bytes as u64)));
         return Answer::captured(Outcome::Truncated, jobj(data));
     }
+    let selected: Vec<u16> = text.encode_utf16().collect();
+    if selected.is_empty() {
+        // A caret: the child can report that there is no selection, but not
+        // where it sits, so no range is claimed.
+        data.push(("selection_ranges", jarr(Vec::new())));
+        data.push(("text", jstr("")));
+        data.push(("text_utf8_len", juint(0)));
+        return Answer::captured(Outcome::Empty, jobj(data));
+    }
+    // Offsets come from the provider's own endpoint arithmetic when the
+    // document text confirms it. Some providers report endpoints that do not
+    // resolve against their own `DocumentRange` (a negative `CompareEndpoints`
+    // distance for a range plainly inside the text); there the document text is
+    // the only trustworthy source. Either way the child never invents a range.
+    let (offsets, source, raw_endpoints) = match range_offsets(&document, &range) {
+        Ok((first, second)) => {
+            let (low, high) = (first.min(second), first.max(second));
+            let text_units = document_units(&document);
+            let offsets = if range_matches_text(&text_units, low, high, &selected) {
+                SelectionOffsets::Range {
+                    start: low,
+                    end: high,
+                }
+            } else {
+                SelectionOffsets::locate(&text_units, &selected)
+            };
+            (offsets, "compare_endpoints", Some((low, high)))
+        }
+        Err(_) => (
+            SelectionOffsets::locate(&document_units(&document), &selected),
+            "document_text",
+            None,
+        ),
+    };
+    if let Some((first, second)) = raw_endpoints {
+        data.push(("endpoints_raw", range_json(first, second)));
+    }
+    let (start, end) = match offsets {
+        SelectionOffsets::Range { start, end } => (start, end),
+        SelectionOffsets::Ambiguous(reason) => {
+            return Answer::captured(
+                Outcome::Ambiguous,
+                jobj(with_detail(
+                    data,
+                    &format!("{reason} (offsets_source={source})"),
+                )),
+            );
+        }
+    };
+    data.push(("offsets_source", jstr(source)));
+    data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
     data.push(("text", jstr(&text)));
     data.push(("text_utf8_len", juint(bytes as u64)));
     data.push((
@@ -1042,6 +1120,37 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
     ));
     data.push(("capture_method", jstr("uia")));
     Answer::captured(Outcome::Selected, jobj(data))
+}
+
+/// `focused_signature`: the identity of the element that currently holds focus
+/// inside the target window (§5's pre-injection check).
+///
+/// The pre-injection check compares the captured control against the live one,
+/// so both identities must come from the same authority. The focus watcher can
+/// only see a window class; only UIA reports the control type and automation id
+/// that tell two controls in one window apart (scenario A8). This is the same
+/// resolution the capture uses, so the comparison is on like with like.
+pub fn focused_signature(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
+    let (hwnd, class_name) = match preflight_window(args.hwnd, args.pid, &args.deadline) {
+        Ok(value) => value,
+        Err(answer) => return answer,
+    };
+    let element = match resolve_capture_element(automation, hwnd, args.pid) {
+        Ok(element) => element,
+        Err(answer) => return answer,
+    };
+    let identity = match identity_of(&element) {
+        Ok(identity) => identity,
+        Err(error) => {
+            return answer_from_error(
+                &error,
+                hwnd,
+                args.pid,
+                "element properties could not be read",
+            );
+        }
+    };
+    Answer::info(jobj(identity_pairs(&identity, &class_name, &args.deadline)))
 }
 
 /// `read_range` (P2-SCOPE §9.1): re-reads an explicit character range for verification.
@@ -1313,6 +1422,70 @@ mod tests {
         }
         assert!(hwnd_from_i64(0).is_invalid());
         assert!(!hwnd_from_i64(1).is_invalid());
+    }
+
+    #[test]
+    fn a_unique_occurrence_locates_the_selection() {
+        let document: Vec<u16> = "Hello world".encode_utf16().collect();
+        let selected: Vec<u16> = "Hello".encode_utf16().collect();
+        assert_eq!(
+            SelectionOffsets::locate(&document, &selected),
+            SelectionOffsets::Range { start: 0, end: 5 }
+        );
+        let selected: Vec<u16> = "world".encode_utf16().collect();
+        assert_eq!(
+            SelectionOffsets::locate(&document, &selected),
+            SelectionOffsets::Range { start: 6, end: 11 }
+        );
+    }
+
+    #[test]
+    fn a_repeated_occurrence_is_ambiguous_never_the_first_match() {
+        // "to be" occurs twice; reporting the first would be a guess.
+        let document: Vec<u16> = "to be, or not to be".encode_utf16().collect();
+        let selected: Vec<u16> = "to be".encode_utf16().collect();
+        assert!(matches!(
+            SelectionOffsets::locate(&document, &selected),
+            SelectionOffsets::Ambiguous(reason) if reason.contains("occurs 2 times")
+        ));
+        // Overlapping occurrences count separately.
+        let document: Vec<u16> = "aaaa".encode_utf16().collect();
+        let selected: Vec<u16> = "aa".encode_utf16().collect();
+        assert!(matches!(
+            SelectionOffsets::locate(&document, &selected),
+            SelectionOffsets::Ambiguous(_)
+        ));
+        // Text the document does not contain is a refusal, not offset 0.
+        assert!(matches!(
+            SelectionOffsets::locate(&document, &"zz".encode_utf16().collect::<Vec<u16>>()),
+            SelectionOffsets::Ambiguous(_)
+        ));
+        assert!(matches!(
+            SelectionOffsets::locate(&document, &Vec::new()),
+            SelectionOffsets::Ambiguous(_)
+        ));
+    }
+
+    #[test]
+    fn offsets_are_confirmed_against_the_document_text() {
+        let document: Vec<u16> = "Hello world".encode_utf16().collect();
+        let selected: Vec<u16> = "Hello".encode_utf16().collect();
+        assert!(range_matches_text(&document, 0, 5, &selected));
+        // Off by one in either direction, a reversed pair, a negative bound and
+        // an out-of-bounds end are all a mismatch rather than a clipped read.
+        assert!(!range_matches_text(&document, 0, 4, &selected));
+        assert!(!range_matches_text(&document, 1, 6, &selected));
+        assert!(!range_matches_text(&document, 5, 0, &selected));
+        assert!(!range_matches_text(&document, -1, 4, &selected));
+        assert!(!range_matches_text(&document, 0, 99, &selected));
+        // The provider's own text for that range is what is compared, so a
+        // different selection at the same offsets is caught.
+        assert!(!range_matches_text(
+            &document,
+            6,
+            11,
+            &"Hello".encode_utf16().collect::<Vec<u16>>()
+        ));
     }
 
     #[test]

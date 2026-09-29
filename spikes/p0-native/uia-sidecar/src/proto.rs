@@ -584,10 +584,15 @@ pub struct DumpArgs {
 #[derive(Clone, Debug)]
 pub enum Request {
     Capture(CaptureArgs),
+    /// Identity of the element that currently has focus inside the target
+    /// window, for §5's pre-injection check. Same arguments as `capture`.
+    FocusedSignature(CaptureArgs),
     ReadRange(ReadRangeArgs),
     DumpElement(DumpArgs),
     Ping,
-    Slow { ms: u64 },
+    Slow {
+        ms: u64,
+    },
     Hang,
     Shutdown,
 }
@@ -625,6 +630,11 @@ impl Request {
             })?;
         match op {
             "capture" => Ok(Request::Capture(CaptureArgs {
+                hwnd: required_i64(value, "hwnd")?,
+                pid: required_u32(value, "pid")?,
+                deadline: Deadline::from_ms(required_u64(value, "deadline_ms")?),
+            })),
+            "focused_signature" => Ok(Request::FocusedSignature(CaptureArgs {
                 hwnd: required_i64(value, "hwnd")?,
                 pid: required_u32(value, "pid")?,
                 deadline: Deadline::from_ms(required_u64(value, "deadline_ms")?),

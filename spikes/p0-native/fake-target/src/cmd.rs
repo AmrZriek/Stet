@@ -542,6 +542,9 @@ pub enum Command {
     SelectAll {
         control: String,
     },
+    /// Bring the fixture's own window to the foreground. The fixture stands in
+    /// for the user, so the probe never has to steal focus (§3).
+    Foreground,
     GetDocState,
     CloseSelf {
         delay_ms: u64,
@@ -558,6 +561,7 @@ impl Command {
             Command::Focus { .. } => "focus",
             Command::Select { .. } => "select",
             Command::SelectAll { .. } => "select-all",
+            Command::Foreground => "foreground",
             Command::GetDocState => "get-doc-state",
             Command::CloseSelf { .. } => "close-self",
             Command::Exit => "exit",
@@ -649,6 +653,7 @@ pub fn parse_command(value: &Json) -> Result<CommandEnvelope, CmdError> {
         "focus" => Command::Focus {
             control: required_control(value)?,
         },
+        "foreground" => Command::Foreground,
         "select" => {
             let control = required_control(value)?;
             let start = required_i64(value, "start")?;

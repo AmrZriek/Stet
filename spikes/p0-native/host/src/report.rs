@@ -134,6 +134,28 @@ pub fn append_line(dir: &Path, file: &str, value: &Json) -> std::io::Result<()> 
     Ok(())
 }
 
+/// The §10 artifacts a run directory actually holds, plus `summary.json`
+/// (written immediately after this list is built). A row that never touched the
+/// clipboard must not advertise a `clipboard.jsonl`: an artifacts list is a
+/// claim about evidence, not a template.
+pub fn artifacts_present(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    name.ends_with(".jsonl").then_some(name)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    names.push("summary.json".to_string());
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Overwrite `dir/<file>` with `value` serialized as one line.
 pub fn write_summary(dir: &Path, summary: &Summary) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;

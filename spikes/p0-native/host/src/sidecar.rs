@@ -532,15 +532,18 @@ pub fn capture_reply(frame: SidecarFrame) -> Result<CaptureReply, SidecarError> 
     let outcome = frame
         .outcome
         .ok_or_else(|| SidecarError::Protocol("successful reply without `outcome`".to_string()))?;
-    let data = match frame.data.as_ref() {
-        Some(data) => Some(CaptureData::parse(data)?),
-        None => None,
+    // §9.1 gives the full capture payload to `selected`. A refusal carries the
+    // evidence the child actually had (window, pattern, detail) and must not be
+    // rejected for omitting fields the contract only requires on success.
+    let data = match (outcome, frame.data.as_ref()) {
+        (CaptureOutcome::Selected, Some(data)) => Some(CaptureData::parse(data)?),
+        (CaptureOutcome::Selected, None) => {
+            return Err(SidecarError::Protocol(
+                "`selected` outcome without data".to_string(),
+            ));
+        }
+        _ => None,
     };
-    if outcome == CaptureOutcome::Selected && data.is_none() {
-        return Err(SidecarError::Protocol(
-            "`selected` outcome without data".to_string(),
-        ));
-    }
     Ok(CaptureReply {
         outcome,
         data,
@@ -572,6 +575,22 @@ pub fn capture_request(id: u64, hwnd: u64, pid: u32, deadline_ms: u64) -> String
     Json::object(vec![
         ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
         ("op", Json::string("capture")),
+        ("hwnd", Json::Int(hwnd.min(i64::MAX as u64) as i64)),
+        ("pid", Json::Int(i64::from(pid))),
+        (
+            "deadline_ms",
+            Json::Int(deadline_ms.min(i64::MAX as u64) as i64),
+        ),
+    ])
+    .to_string()
+}
+
+/// Build the `focused_signature` request line (§9.1): the identity of the
+/// element that currently holds focus inside the target window.
+pub fn focused_signature_request(id: u64, hwnd: u64, pid: u32, deadline_ms: u64) -> String {
+    Json::object(vec![
+        ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("op", Json::string("focused_signature")),
         ("hwnd", Json::Int(hwnd.min(i64::MAX as u64) as i64)),
         ("pid", Json::Int(i64::from(pid))),
         (
@@ -1128,6 +1147,35 @@ impl SidecarClient {
         }
     }
 
+    /// `focused_signature` (§9.1): the live identity of the focused control,
+    /// from the same UIA authority the capture used.
+    ///
+    /// `None` whenever the child could not prove which element holds focus — a
+    /// refusal, an unreadable identity or a timeout. The pre-injection check
+    /// treats `None` as "not provably the same control" (a refusal), never as a
+    /// pass, so losing the answer is safe in the direction that matters.
+    pub fn focused_signature(
+        &mut self,
+        hwnd: u64,
+        pid: u32,
+        budget_ms: u64,
+    ) -> Option<crate::token::ControlSignature> {
+        let deadline = Deadline::after(Duration::from_millis(budget_ms));
+        let id = self.ids.next().ok()?;
+        let receiver = self.lock_routes().ok()?.register(id).ok()?;
+        self.write_frame(&focused_signature_request(id, hwnd, pid, budget_ms))
+            .ok()?;
+        let frame = self
+            .await_frame(receiver, "focused_signature", &deadline)
+            .ok()?;
+        let data = frame.data?;
+        Some(crate::token::ControlSignature::new(
+            data.get("control_type")?.as_str()?.to_string(),
+            data.get("class_name")?.as_str()?.to_string(),
+            data.get("automation_id")?.as_str()?.to_string(),
+        ))
+    }
+
     /// `read_range` (§9.1) used for verification read-back.
     pub fn read_range(
         &mut self,
@@ -1319,6 +1367,28 @@ mod tests {
         let frame = parse_response(r#"{"id":1,"ok":true,"outcome":"selected"}"#, 1).unwrap();
         let err = capture_reply(frame).unwrap_err();
         assert_eq!(err.code(), "protocol");
+    }
+
+    #[test]
+    fn a_refusal_is_not_rejected_for_omitting_success_only_fields() {
+        // §9.1 requires `capture_method` and the selection fields on `selected`
+        // only. A refusal's data is diagnostic, so a real child answer — window,
+        // control identity, reason, no text — must be accepted, not called a
+        // protocol violation.
+        for outcome in [
+            "empty",
+            "unsupported",
+            "ambiguous",
+            "truncated",
+            "protected",
+        ] {
+            let line = format!(
+                r#"{{"id":1,"ok":true,"outcome":"{outcome}","error":null,"data":{{"pid":42,"hwnd":7,"element_runtime_id":[1,2],"control_type":"Document","class_name":"RICHEDIT50W","name":"","automation_id":"edit-main","is_password":false,"detail":"no usable range"}}}}"#
+            );
+            let reply = capture_reply(parse_response(&line, 1).unwrap()).unwrap();
+            assert_eq!(reply.outcome.code(), outcome);
+            assert!(reply.data.is_none(), "{outcome} must not claim a selection");
+        }
     }
 
     #[test]

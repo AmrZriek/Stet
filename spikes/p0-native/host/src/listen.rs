@@ -199,6 +199,74 @@ pub fn restore_focus_once(hwnd_raw: u64) -> bool {
 /// The shared capture → verify → inject → verify transaction. `hwnd`/`pid`
 /// identify the live target (foreground window for `listen`, fake-target
 /// window for A1); `focus_epoch`/`input_epoch` are the current counters.
+/// What one foreground transaction produced: the owner-visible verdict plus the
+/// §10 evidence rows it generated. Both callers persist the rows, so a hotkey
+/// activation and a scenario arm leave the same record — a verdict without its
+/// evidence would be an unprovable claim.
+pub struct TransactionOutcome {
+    pub verdict: String,
+    pub rows: Vec<(&'static str, crate::json::Json)>,
+}
+
+impl TransactionOutcome {
+    fn refused(reason: &str, rows: Vec<(&'static str, crate::json::Json)>) -> TransactionOutcome {
+        TransactionOutcome {
+            verdict: format!("refused({reason})"),
+            rows,
+        }
+    }
+
+    fn failed(detail: String, rows: Vec<(&'static str, crate::json::Json)>) -> TransactionOutcome {
+        TransactionOutcome {
+            verdict: format!("failed(internal): {detail}"),
+            rows,
+        }
+    }
+
+    /// Append this outcome's rows to an evidence directory.
+    pub fn persist(&self, dir: &Path) {
+        for (file, row) in &self.rows {
+            let _ = append_line(dir, file, row);
+        }
+    }
+}
+
+fn push_event(rows: &mut Vec<(&'static str, crate::json::Json)>, stage: &str, detail: String) {
+    let ts = crate::clip::now_ms();
+    rows.push((
+        "events.jsonl",
+        crate::report::event_line(ts, stage, &detail, 0, ""),
+    ));
+}
+
+/// One `document.jsonl` row. `matched` is the caller's own comparison, so a
+/// row never claims a match the probe did not verify.
+fn push_document(
+    rows: &mut Vec<(&'static str, crate::json::Json)>,
+    phase: &str,
+    source: &str,
+    text: &str,
+    expected_sha256: &str,
+    matched: bool,
+) {
+    let ts = crate::clip::now_ms();
+    let sha = crate::sha256::hex_digest_str(text);
+    rows.push((
+        "document.jsonl",
+        crate::report::document_line(
+            ts,
+            phase,
+            source,
+            text.len(),
+            &sha,
+            expected_sha256,
+            matched,
+        ),
+    ));
+}
+
+/// One foreground capture → check → inject → verify cycle.
+///
 /// Every outcome word is real: capture refusals, pre-injection refusals,
 /// injection accounting, and read-back verification. Exactly one commit
 /// attempt; never a replay, never a paste fallback.
@@ -210,50 +278,97 @@ pub fn run_foreground_transaction(
     pid_start_time: u64,
     pid_start_readable: bool,
     window_exists: bool,
-    focused_control: Option<crate::token::ControlSignature>,
     focus_epoch: u64,
     input_epoch: u64,
     timeout_ms: u64,
     keys_down: Vec<WatchedKey>,
-) -> String {
+) -> TransactionOutcome {
+    let mut rows: Vec<(&'static str, crate::json::Json)> = Vec::new();
     // 1. Capture through the sidecar.
     let reply: CaptureReply = match sidecar.capture(hwnd, pid, timeout_ms) {
         Ok(reply) => reply,
         Err(err) => {
-            if err.code() == "timeout" {
-                return format!("refused({})", Refusal::Timeout.code());
+            let code = err.code();
+            push_event(
+                &mut rows,
+                "capture",
+                format!("transport failure: {}", err.describe()),
+            );
+            if code == "timeout" {
+                return TransactionOutcome::refused(Refusal::Timeout.code(), rows);
             }
-            if err.code() == "hung_broker" {
-                return format!("refused({})", Refusal::HungBroker.code());
+            if code == "hung_broker" {
+                return TransactionOutcome::refused(Refusal::HungBroker.code(), rows);
             }
-            return format!("failed(internal): {}", err.describe());
+            return TransactionOutcome::failed(err.describe(), rows);
         }
     };
     if let Some(refusal) = Refusal::from_capture_outcome(reply.outcome) {
-        return format!("refused({})", refusal.code());
+        push_event(
+            &mut rows,
+            "capture",
+            format!("refused({}) from the child's outcome", refusal.code()),
+        );
+        return TransactionOutcome::refused(refusal.code(), rows);
     }
     if reply.outcome == CaptureOutcome::Unsupported {
         // The single clipboard fallback lives outside this function (needs
         // the clipboard engine); without it the refusal is honest.
-        return format!("refused({})", Refusal::Unsupported.code());
+        push_event(
+            &mut rows,
+            "capture",
+            "refused(unsupported): the clipboard fallback is not wired in this path".to_string(),
+        );
+        return TransactionOutcome::refused(Refusal::Unsupported.code(), rows);
     }
     let data = match reply.data {
         Some(data) => data,
-        None => return "failed(internal): selected capture without data".to_string(),
+        None => {
+            return TransactionOutcome::failed("selected capture without data".to_string(), rows);
+        }
     };
     // Range first: it borrows `data`, so the text must be moved out after it.
     let range = match data.single_range() {
         Some(range) => range,
         None => {
-            return format!("refused({})", Refusal::Ambiguous.code());
+            push_event(
+                &mut rows,
+                "capture",
+                "the capture reported more than one range".to_string(),
+            );
+            return TransactionOutcome::refused(Refusal::Ambiguous.code(), rows);
         }
     };
     // Borrow, not move: the token still needs `data`'s runtime id and
     // control signature below.
     let original = match &data.text {
         Some(text) => text.clone(),
-        None => return "failed(internal): selected capture without text".to_string(),
+        None => {
+            return TransactionOutcome::failed("selected capture without text".to_string(), rows);
+        }
     };
+    let original_sha256 = crate::sha256::hex_digest_str(&original);
+    push_event(
+        &mut rows,
+        "capture",
+        format!(
+            "selected range={}..{} bytes={} sha256={} control={}/{}",
+            range.start,
+            range.end,
+            original.len(),
+            original_sha256,
+            data.class_name,
+            data.automation_id
+        ),
+    );
+    push_document(
+        &mut rows,
+        "before",
+        "uia",
+        &original,
+        &original_sha256,
+        true,
+    );
     let token = TargetToken::new(
         pid,
         pid_start_time,
@@ -273,43 +388,135 @@ pub fn run_foreground_transaction(
     let mut checks = 0u32;
     let live_text = loop {
         checks += 1;
+        // Focused-control identity is re-read from the same UIA authority
+        // the capture used, on every attempt: the check is "the focus is
+        // still on the captured control", so it has to be observed live
+        // rather than remembered.
+        let focused_control = sidecar.focused_signature(hwnd, pid, timeout_ms);
         let observed_text =
             match sidecar.read_range(hwnd, pid, range, timeout_ms, &token.original_sha256) {
                 Ok(read) => read.text,
                 Err(_) => None,
             };
+        // Foreground is read live, not remembered: the question is whether the
+        // captured window is *still* the foreground window at decision time, and
+        // only a read at that moment answers it. No foreground window at all is
+        // reported as hwnd 0, which is not the captured window ⇒ `focus_lost`.
+        let foreground = snapshot_foreground();
         let observation = LiveObservation {
             keys_down: keys_down.clone(),
             window_exists,
             process_alive: pid_start_readable,
             pid_start_time: pid_start_readable.then_some(pid_start_time),
-            foreground_hwnd: hwnd,
-            foreground_pid: pid,
-            focused_control: focused_control.clone(),
+            foreground_hwnd: foreground.as_ref().map_or(0, |target| target.hwnd),
+            foreground_pid: foreground.as_ref().map_or(0, |target| target.pid),
+            focused_control,
             live_text: observed_text.clone(),
         };
         match crate::token::verify_before_injection(&token, &observation) {
-            Ok(()) => break observed_text,
+            Ok(()) => {
+                push_event(
+                    &mut rows,
+                    "check",
+                    format!(
+                        "attempts={checks} passed focus_epoch={focus_epoch} input_epoch={input_epoch} live_text_sha256={}",
+                        observed_text.as_deref().map_or_else(
+                            || "unreadable".to_string(),
+                            crate::sha256::hex_digest_str
+                        )
+                    ),
+                );
+                break observed_text;
+            }
             Err(refusal) => {
                 if !crate::token::retry_allowed(checks) {
-                    return format!("refused({})", refusal.reason_code());
+                    push_event(
+                        &mut rows,
+                        "check",
+                        format!("attempts={checks} refused={}", refusal.reason_code()),
+                    );
+                    return TransactionOutcome::refused(refusal.reason_code(), rows);
                 }
+                push_event(
+                    &mut rows,
+                    "check",
+                    format!(
+                        "attempts={checks} refused={} retrying once",
+                        refusal.reason_code()
+                    ),
+                );
             }
         }
     };
     let _ = live_text;
     // 3. Exactly one commit attempt.
     let transformed = crate::inject::probe_transform(&original);
+    let expected_sha256 = crate::sha256::hex_digest_str(&transformed);
+    push_document(
+        &mut rows,
+        "intended",
+        "probe_transform",
+        &transformed,
+        &expected_sha256,
+        true,
+    );
     let expected_count = crate::inject::expected_event_count(&transformed);
     let inserted = crate::inject::live_send_text(&transformed);
     if let Some(resolution) = crate::inject::resolution_for_insertion(expected_count, inserted) {
-        return resolution.code();
+        push_event(
+            &mut rows,
+            "inject",
+            format!(
+                "expected_events={expected_count} inserted={inserted} {}",
+                resolution.code()
+            ),
+        );
+        return TransactionOutcome {
+            verdict: resolution.code(),
+            rows,
+        };
     }
-    // 4. Read-back verification with expected_sha256, compared locally.
-    let digest = crate::sha256::hex_digest_str(&transformed);
-    match sidecar.read_range(hwnd, pid, range, timeout_ms, &digest) {
-        Ok(read) => crate::verify::decide_read_range(&read, &transformed).code(),
-        Err(_) => Resolution::Uncertain(crate::state::UncertainReason::VerifyUnavailable).code(),
+    push_event(
+        &mut rows,
+        "inject",
+        format!("expected_events={expected_count} inserted={inserted} attempted"),
+    );
+    // 4. Read-back verification with expected_sha256, compared locally. The
+    // observed text is recorded whether or not it matches: §6 requires the
+    // observed bytes on an uncertain outcome.
+    let observed = sidecar
+        .read_range(hwnd, pid, range, timeout_ms, &expected_sha256)
+        .ok()
+        .and_then(|read| read.text);
+    let resolution = crate::verify::decide_verification(observed.as_deref(), &transformed);
+    match observed.as_deref() {
+        Some(text) => push_document(
+            &mut rows,
+            "after",
+            "uia",
+            text,
+            &expected_sha256,
+            resolution == Resolution::Verified,
+        ),
+        None => push_event(
+            &mut rows,
+            "document",
+            "read-back unavailable: no observed text to record".to_string(),
+        ),
+    }
+    push_event(
+        &mut rows,
+        "verify",
+        format!(
+            "{} expected_bytes={} observed_bytes={}",
+            resolution.code(),
+            transformed.len(),
+            observed.as_ref().map_or(0, String::len)
+        ),
+    );
+    TransactionOutcome {
+        verdict: resolution.code(),
+        rows,
     }
 }
 
@@ -488,27 +695,28 @@ impl Listener {
             }
         }
         let focus_epoch = epochs.focus();
-        let observed = run_foreground_transaction(
+        let outcome = run_foreground_transaction(
             sidecar,
             target.hwnd,
             target.pid,
             target.pid_start_time,
             target.pid_start_readable,
             target.window_exists,
-            // Authoritative control identity comes from the sidecar capture
-            // inside the transaction; the poll snapshot is evidence only.
-            None,
+            // The focused-control identity is re-read live inside the
+            // transaction, from the sidecar itself; the poll snapshot stays
+            // evidence only.
             focus_epoch,
             input_epoch,
             self.timeout_ms,
             keys_down,
         );
+        outcome.persist(dir);
         let _ = append_line(
             dir,
             "events.jsonl",
-            &event_line(ts, "outcome", &observed, self.timeout_ms, ""),
+            &event_line(ts, "outcome", &outcome.verdict, self.timeout_ms, ""),
         );
-        observed
+        outcome.verdict
     }
 }
 
