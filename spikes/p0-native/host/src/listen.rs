@@ -308,6 +308,52 @@ fn text_head(text: &str) -> String {
     head
 }
 
+/// A range read can arrive while Notepad is still consuming the single
+/// `SendInput` batch. The ASCII-only transform preserves document length;
+/// that length and the exact text must *both* agree before claiming verified.
+#[derive(Debug, PartialEq, Eq)]
+enum ReadbackStep {
+    Pending,
+    Done(Resolution),
+}
+
+fn readback_step(
+    original: &str,
+    expected: &str,
+    before_document_units: Option<usize>,
+    current_document_units: Option<usize>,
+    observed: Option<&str>,
+    saw_partial: &mut bool,
+) -> ReadbackStep {
+    if let Some(before) = before_document_units {
+        match current_document_units {
+            Some(current) if current < before => {
+                *saw_partial = true;
+                return ReadbackStep::Pending;
+            }
+            Some(current) if current == before => {}
+            Some(_) => {
+                return ReadbackStep::Done(Resolution::Uncertain(
+                    crate::state::UncertainReason::ReadbackMismatch,
+                ));
+            }
+            None => {
+                return ReadbackStep::Done(Resolution::Uncertain(
+                    crate::state::UncertainReason::VerifyUnavailable,
+                ));
+            }
+        }
+    }
+    let resolution = crate::verify::decide_verification(observed, expected);
+    if resolution == Resolution::Verified && original == expected && !*saw_partial {
+        // The selected text already matched before injection. An unchanged
+        // first read could precede *all* queued key events.
+        ReadbackStep::Pending
+    } else {
+        ReadbackStep::Done(resolution)
+    }
+}
+
 /// One foreground capture → check → inject → verify cycle.
 ///
 /// Every outcome word is real: capture refusals, pre-injection refusals,
@@ -429,17 +475,17 @@ pub fn run_foreground_transaction(
     // (`retry_allowed`), the second refusal stands. The live range is
     // re-read on each attempt, so an edit made between attempts is seen.
     let mut checks = 0u32;
-    let live_text = loop {
+    let before_document_units = loop {
         checks += 1;
         // Focused-control identity is re-read from the same UIA authority
         // the capture used, on every attempt: the check is "the focus is
         // still on the captured control", so it has to be observed live
         // rather than remembered.
         let focused_control = sidecar.focused_signature(hwnd, pid, timeout_ms);
-        let observed_text =
+        let (observed_text, document_units) =
             match sidecar.read_range(hwnd, pid, range, timeout_ms, &token.original_sha256) {
-                Ok(read) => read.text,
-                Err(_) => None,
+                Ok(read) => (read.text, read.document_units_total),
+                Err(_) => (None, None),
             };
         // Foreground is read live, not remembered: the question is whether the
         // captured window is *still* the foreground window at decision time, and
@@ -454,7 +500,7 @@ pub fn run_foreground_transaction(
             foreground_hwnd: foreground.as_ref().map_or(0, |target| target.hwnd),
             foreground_pid: foreground.as_ref().map_or(0, |target| target.pid),
             focused_control,
-            live_text: observed_text.clone(),
+            live_text: observed_text,
         };
         match crate::token::verify_before_injection(&token, &observation) {
             Ok(()) => {
@@ -463,13 +509,13 @@ pub fn run_foreground_transaction(
                     "check",
                     format!(
                         "attempts={checks} passed focus_epoch={focus_epoch} input_epoch={input_epoch} live_text_sha256={}",
-                        observed_text.as_deref().map_or_else(
+                        observation.live_text.as_deref().map_or_else(
                             || "unreadable".to_string(),
                             crate::sha256::hex_digest_str
                         )
                     ),
                 );
-                break observed_text;
+                break document_units;
             }
             Err(refusal) => {
                 if !crate::token::retry_allowed(checks) {
@@ -491,7 +537,6 @@ pub fn run_foreground_transaction(
             }
         }
     };
-    let _ = live_text;
     // 3. Exactly one commit attempt.
     let transformed = crate::inject::probe_transform(&original);
     let expected_sha256 = crate::sha256::hex_digest_str(&transformed);
@@ -524,17 +569,54 @@ pub fn run_foreground_transaction(
         "inject",
         format!("expected_events={expected_count} inserted={inserted} attempted"),
     );
-    // 4. Read-back verification with expected_sha256, compared locally. The
-    // observed text is recorded whether or not it matches: §6 requires the
-    // observed bytes on an uncertain outcome.
-    let read = sidecar
-        .read_range(hwnd, pid, range, timeout_ms, &expected_sha256)
-        .ok();
-    let observed = read
-        .as_ref()
-        .and_then(|read| read.text.as_deref())
-        .map(str::to_string);
-    let resolution = crate::verify::decide_verification(observed.as_deref(), &transformed);
+    // 4. SendInput only queues events. Wait for the document to regain its
+    // pre-injection length (this transform preserves UTF-16 length) *and* for
+    // the selected text to match. A partial read is not a final verdict.
+    let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+    let mut read: Option<crate::sidecar::ReadRangeReply> = None;
+    let mut saw_partial = false;
+    let mut reads = 0u32;
+    let resolution = loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break match read.as_ref().and_then(|reply| reply.text.as_deref()) {
+                Some(text) if text != transformed => {
+                    Resolution::Uncertain(crate::state::UncertainReason::ReadbackMismatch)
+                }
+                _ => Resolution::Uncertain(crate::state::UncertainReason::VerifyUnavailable),
+            };
+        }
+        let next = sidecar
+            .read_range(
+                hwnd,
+                pid,
+                range,
+                remaining.as_millis().max(1) as u64,
+                &expected_sha256,
+            )
+            .ok();
+        reads += 1;
+        let step = readback_step(
+            &original,
+            &transformed,
+            before_document_units,
+            next.as_ref().and_then(|reply| reply.document_units_total),
+            next.as_ref().and_then(|reply| reply.text.as_deref()),
+            &mut saw_partial,
+        );
+        read = next;
+        if let ReadbackStep::Done(outcome) = step {
+            break outcome;
+        }
+        // A completed read is already 15–47 ms on the measured Notepad path.
+        // Yield between incomplete reads instead of hammering its UIA provider.
+        std::thread::sleep(
+            deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .min(Duration::from_millis(50)),
+        );
+    };
+    let observed = read.as_ref().and_then(|reply| reply.text.as_deref());
     // Which path answered the read, and how much the provider's own range
     // claimed: this is what separates "the app mangled the text" from "the
     // provider read the wrong span", which a digest alone cannot tell apart.
@@ -546,17 +628,19 @@ pub fn run_foreground_transaction(
             "verify_read",
             format!(
                 "read_source={} observed_bytes={} observed_units={} document_units={} \
-                 provider_bytes={} provider_units={}",
+                 provider_bytes={} provider_units={} reads={} before_document_units={}",
                 read.read_source.as_deref().unwrap_or("unreported"),
                 read.text.as_deref().map_or(0, str::len),
                 read.text_units.map_or(-1, |units| units as i64),
                 read.document_units_total.map_or(-1, |units| units as i64),
                 read.provider_text_len.map_or(-1, |len| len as i64),
                 read.provider_text_units.map_or(-1, |units| units as i64),
+                reads,
+                before_document_units.map_or(-1, |units| units as i64),
             ),
         );
     }
-    match observed.as_deref() {
+    match observed {
         Some(text) => push_document(
             &mut rows,
             "after",
@@ -574,7 +658,7 @@ pub fn run_foreground_transaction(
     // A digest proves two texts differ; it does not say what landed. The heads of
     // the intended and observed text are what turn a mismatch into a
     // diagnosable fact, so both are recorded whenever they differ.
-    if let Some(text) = observed.as_deref()
+    if let Some(text) = observed
         && text != transformed
     {
         push_event(
@@ -591,10 +675,10 @@ pub fn run_foreground_transaction(
         &mut rows,
         "verify",
         format!(
-            "{} expected_bytes={} observed_bytes={}",
+            "{} expected_bytes={} observed_bytes={} reads={reads}",
             resolution.code(),
             transformed.len(),
-            observed.as_ref().map_or(0, String::len)
+            observed.map_or(0, str::len)
         ),
     );
     TransactionOutcome {
@@ -1010,6 +1094,108 @@ mod tests {
             Err("stale_original")
         );
         assert_eq!(listener.repeat_decision(None), Err("stale_original"));
+    }
+
+    #[test]
+    fn partial_notepad_read_waits_for_the_completed_replacement() {
+        let original = "hello world from notepad scratch";
+        let expected = "HELLO WORLD FROM NOTEPAD SCRATCH";
+        let mut saw_partial = false;
+        assert_eq!(
+            readback_step(
+                original,
+                expected,
+                Some(384),
+                Some(360),
+                Some("HELLO WO.مرحبا بالعالم — this l"),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Pending
+        );
+        assert!(saw_partial);
+        assert_eq!(
+            readback_step(
+                original,
+                expected,
+                Some(384),
+                Some(384),
+                Some(expected),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Done(Resolution::Verified)
+        );
+    }
+
+    #[test]
+    fn identical_text_does_not_verify_before_input_is_consumed() {
+        let expected = "HELLO WORLD FROM NOTEPAD SCRATCH";
+        let mut saw_partial = false;
+        assert_eq!(
+            readback_step(
+                expected,
+                expected,
+                Some(384),
+                Some(384),
+                Some(expected),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Pending
+        );
+        assert_eq!(
+            readback_step(
+                expected,
+                expected,
+                Some(384),
+                Some(360),
+                Some("HELLO WO.مرحبا بالعالم — this l"),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Pending
+        );
+        assert_eq!(
+            readback_step(
+                expected,
+                expected,
+                Some(384),
+                Some(384),
+                Some(expected),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Done(Resolution::Verified)
+        );
+    }
+
+    #[test]
+    fn matching_text_with_wrong_document_size_cannot_verify() {
+        let original = "hello world from notepad scratch";
+        let expected = "HELLO WORLD FROM NOTEPAD SCRATCH";
+        let mut saw_partial = false;
+        assert_eq!(
+            readback_step(
+                original,
+                expected,
+                Some(384),
+                Some(385),
+                Some(expected),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Done(Resolution::Uncertain(
+                crate::state::UncertainReason::ReadbackMismatch
+            ))
+        );
+        assert_eq!(
+            readback_step(
+                original,
+                expected,
+                Some(384),
+                Some(384),
+                Some("HELLO WORLD RRRRRRRRRRRRRRRRATCH"),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Done(Resolution::Uncertain(
+                crate::state::UncertainReason::ReadbackMismatch
+            ))
+        );
     }
 
     #[test]

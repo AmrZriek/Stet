@@ -1,6 +1,6 @@
 # Current status
 
-**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: 22/23 fixture automation rows pass (A9 needs an external foreground lock). Fresh-binary Notepad B1 still fails: verification read the document mid-insertion (8 of 32 characters landed), and the owner later saw a corrupted 32-character replacement. Input delivery and final correctness are separate unresolved questions. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
+**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: 22/23 fixture automation rows pass (A9 needs an external foreground lock). Default-Spell-check Notepad B1 corrupted a 32-character edit. Four Spell-check-off runs targeted a different 24-character phrase that appeared uppercase when settled, but the old host read each mid-insertion and returned uncertain. A bounded readback candidate now passes 186 tests and fixture A1; no owner run has verified it on Notepad. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
 
 ## Verified in this review
 
@@ -33,7 +33,7 @@ The documentation review did not launch the UI, build a new normal application e
 | P0-08 Escape isolation | Unexercised — verification debt | Correct foreground/focus behavior with disposable second app |
 | P0-09 delayed character display | Historical anomaly; conditional investigation | Reopen only if reproduced; capture focus/timing |
 | P0-10/11 acceptance | Closed by owner acceptance 2026-09-29 (headless checks pass on the identified revision; formal physical matrix not run — unexercised rows are verification debt) | Closed — owner direction |
-| Package 2 — native probe | **In progress, B1 failed:** fixture matrix 22/23 passed previously (A9 unverified). Fresh-binary Notepad B1 selected `152..184`, queued 64/64 key events, then read `HELLO WO` plus original suffix while only 8 characters had landed; owner later saw `HELLO WORLD RRRRRRRRRRRRRRRRATCH`. [Evidence and limits](evidence/p2-live-run-2026-09-29.md) | Resolve readback timing without replaying input **and** resolve the corrupted final edit; then owner-confirm B1 and complete remaining owner rows |
+| Package 2 — native probe | **In progress, B1 not passed:** 22/23 automated fixture rows passed on the prior pair; default-Spell-check Notepad corrupts the original 32-character replacement. The Spell-check-off 24-character follow-up looked correct when settled but old verification read mid-insertion. Bounded readback candidate built/tested; [evidence and limits](evidence/p2-live-run-2026-09-29.md). | Owner confirms restored Spell check and exercises one clean original B1 activation on the new pair; any remaining default-setting corruption needs an evidence-backed input fix or explicit contract decision |
 
 ## Prior evidence that remains relevant
 
@@ -43,5 +43,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** Owner approved one reversible Notepad diagnostic: if Spell check is currently On, turn it Off temporarily, reopen the disposable scratch file without saving prior edits, trigger B1 once, record the final visible text and evidence line, then restore the original setting. If already Off, do not repeat the run; that test cannot discriminate. A9 remains the only unverified *automated* row; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
+**Next:** Have the owner close the old listener, restore Spell check to its original On state if needed, reopen the disposable Notepad fixture without saving, and run the original 32-character B1 selection once with `spikes/p0-native/target/readback-check/debug/stet-p0-native.exe`. Read its final visible text and `verify`/`verify_read` rows; do not call the candidate a pass before that. A9 remains the only unverified *automated* row; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
 
