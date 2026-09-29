@@ -1,6 +1,6 @@
 # Current status
 
-**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: 22/23 fixture automation rows pass (A9 needs an external foreground lock). Default-Spell-check Notepad B1 corrupted a 32-character edit. Four Spell-check-off runs targeted a different 24-character phrase that appeared uppercase when settled, but the old host read each mid-insertion and returned uncertain. A bounded readback candidate now passes 186 tests and fixture A1; no owner run has verified it on Notepad. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
+**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: 22/23 fixture automation rows pass (A9 needs an external foreground lock). Bounded readback verified two 25-character Notepad selections, but a full-document selection returned `uncertain(verify_unavailable)` and the owner observed missing line breaks after insertion. Uppercase ASCII is the intended probe transform; lost line breaks are not. Original 32-character B1 under default Spell check On remains unverified after earlier visible corruption. A separate listener summary-verdict mismatch is fixed in source; historical evidence is unchanged. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
 
 ## Verified in this review
 
@@ -33,7 +33,7 @@ The documentation review did not launch the UI, build a new normal application e
 | P0-08 Escape isolation | Unexercised — verification debt | Correct foreground/focus behavior with disposable second app |
 | P0-09 delayed character display | Historical anomaly; conditional investigation | Reopen only if reproduced; capture focus/timing |
 | P0-10/11 acceptance | Closed by owner acceptance 2026-09-29 (headless checks pass on the identified revision; formal physical matrix not run — unexercised rows are verification debt) | Closed — owner direction |
-| Package 2 — native probe | **In progress, B1 not passed:** 22/23 automated fixture rows passed on the prior pair; default-Spell-check Notepad corrupts the original 32-character replacement. The Spell-check-off 24-character follow-up looked correct when settled but old verification read mid-insertion. Bounded readback candidate built/tested; [evidence and limits](evidence/p2-live-run-2026-09-29.md). | Owner confirms restored Spell check and exercises one clean original B1 activation on the new pair; any remaining default-setting corruption needs an evidence-backed input fix or explicit contract decision |
+| Package 2 — native probe | **In progress, B1 not passed:** two 25-character selections reached exact uppercase UIA read-back. A 376-unit full-document selection queued all events, but UIA returned no after-text; the owner saw missing line breaks. Earlier default-setting replacement corruption also remains unresolved; [evidence and limits](evidence/p2-live-run-2026-09-29.md). | Diagnose newline input semantics and the unavailable full-document UIA read on a disposable target; then owner exercises original 32-character B1 selection with Spell check On and a fresh binary |
 
 ## Prior evidence that remains relevant
 
@@ -43,5 +43,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** Have the owner close the old listener, restore Spell check to its original On state if needed, reopen the disposable Notepad fixture without saving, and run the original 32-character B1 selection once with `spikes/p0-native/target/readback-check/debug/stet-p0-native.exe`. Read its final visible text and `verify`/`verify_read` rows; do not call the candidate a pass before that. A9 remains the only unverified *automated* row; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
+**Next:** Diagnose the owner's missing-line-break observation and act-3 `verify_unavailable` without treating queued events as consumed input. Confirm Spell check restoration before repeating the original 32-character B1 selection. A9 remains the only unverified *automated* row; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
 

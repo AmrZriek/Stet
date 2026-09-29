@@ -87,13 +87,12 @@ pub fn activation_label(act: u64, binding: &str, observed: &str, verdict: Verdic
     format!("act-{act} {binding} {observed} verdict={}", verdict.code())
 }
 
-/// The live session's owner-facing verdict.
+/// The listener's owner-facing and evidence-summary verdict.
 ///
-/// A real session has no scenario expectation, so the outcome class *is* the
-/// result: `verified` is a pass, and a refusal, a cancellation or an uncertain
-/// outcome is what it is. Reporting those as `verdict=fail` told the owner the
-/// probe misbehaved when it refused a console window exactly as specified.
-/// (The strict expectation comparison is still written to the evidence summary.)
+/// A real session has no single scenario expectation, so the outcome class *is*
+/// the result: `verified` passes; refusal, cancellation and uncertainty are
+/// unverified. The scenario runner's strict expected/observed comparison does
+/// not apply to the listener's role-level expectation.
 pub fn live_verdict(observed: &str) -> Verdict {
     if observed == "verified" {
         return Verdict::Pass;
@@ -905,11 +904,9 @@ fn finish_activation(
     observed: &str,
     timeout_ms: u64,
 ) -> Summary {
-    let verdict = Verdict::decide(expected, Some(observed));
-    // `expected` here is the role-level expectation, which a real outcome
-    // word never literally equals; record the observation honestly and mark
-    // exact matches only. A non-matching honest outcome is `fail` under the
-    // never-upgrade rule only when an observation exists — which it does.
+    // The role-level expectation is a set of acceptable outcomes, not a
+    // literal outcome word. Keep the persisted verdict equal to the console.
+    let verdict = live_verdict(observed);
     let summary = Summary {
         scenario: format!("listen-{scenario}"),
         expected: expected.to_string(),
@@ -1061,6 +1058,30 @@ mod tests {
         // A broken or unexpected outcome is still a failure.
         for other in ["failed(internal): boom", ""] {
             assert_eq!(live_verdict(other), Verdict::Fail);
+        }
+    }
+
+    #[test]
+    fn listener_summary_reports_verified_and_uncertain_consistently() {
+        let dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/listener-summary-verdict-test");
+        for (observed, expected_verdict) in [
+            ("verified", Verdict::Pass),
+            ("uncertain(readback_mismatch)", Verdict::Unverified),
+        ] {
+            let summary = finish_activation(
+                &dir,
+                "capture",
+                expectation_for_role(BindingRole::Capture, false),
+                observed,
+                1000,
+            );
+            let saved = std::fs::read_to_string(dir.join("summary.json")).expect("summary saved");
+            let parsed = Summary::parse(&crate::json::parse(&saved).expect("valid JSON"))
+                .expect("valid summary");
+            assert_eq!(summary.verdict, expected_verdict);
+            assert_eq!(parsed.verdict, expected_verdict);
+            assert_eq!(parsed.observed, observed);
         }
     }
 
