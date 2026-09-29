@@ -57,6 +57,41 @@ The owner wants to assign a goal and have the agent pursue it to completion, pau
 - Cline-backed subagent routes failed mid-package: the paid route returns `402 insufficient_credits` immediately and the free `deepseek-v4.1-flash` route hit its daily limit (`429`, retry in ~23h 39m) after the first two tasks landed. The remainder was re-dispatched to non-Cline routes (`general-gemini-3.8-flash`, `general-muse-spark-1.3`). A subagent that dies within ~2s with 402/429 is a provider failure to re-dispatch, not a task failure; no task is re-scoped because of it.
 - The lead took back deterministic small work instead of waiting on a dead route: the `fake-target` framing test cap (`8` → `20`) the killed task had left red, then re-ran the full workspace suite to 117 green.
 
+## Package 2 engineering decisions, 2026-09-29
+
+Interpretation of the issued Package 2 contract, each forced by a measured failure during the
+first live run. None of these change the contract's outcome labels.
+
+1. **A capture reply is parsed as a full capture only when it is `selected`.** P2-SCOPE §9.1 gives
+   the full payload (`capture_method`, the selection fields, the text) to `selected`; a refusal
+   carries the evidence the child actually had. The host was rejecting every refusal whose data
+   omitted success-only fields, so no refusal row could ever run. Refusal data is diagnostic and is
+   kept verbatim for evidence.
+2. **The pre-injection focused-control identity is read live from the sidecar, not seeded or
+   watched.** The token's identity comes from UIA (control type, class, automation id) while the
+   focus watcher can only see a window class, so the §5 "same control" check was unsatisfiable by
+   construction — on the live path as well as the scenario path. A new `focused_signature` op makes
+   both sides come from one authority, which keeps scenario A8 (a different control in the same
+   window) detectable.
+3. **Selection offsets are resolved from the document text when the provider's own endpoint
+   arithmetic does not resolve.** This build's RichEdit returns negative `CompareEndpoints`
+   distances for a range plainly inside its text. The selected text must occur *exactly once* in the
+   document text; zero or several occurrences are refused, and the raw provider values are kept in
+   the evidence as `endpoints_raw` so nothing is hidden.
+4. **A success HRESULT with no pattern object is `unsupported`, not a transport failure.** A
+   provider that does not support a pattern may answer the query successfully and return nothing;
+   every other failure HRESULT keeps its own outcome, so a broken provider still reads as broken.
+5. **The published clipboard sequence number is read after the owner releases the clipboard.**
+   Reading it inside the publish call returns a value the publishing process's own teardown has
+   already invalidated, which made every restore refuse as `restore_skipped(newer_copy)`. A null
+   `SetClipboardData` return is likewise the documented *success* value for delayed rendering, so
+   the last error code is set to a sentinel first to tell a real failure from a delayed
+   registration.
+6. **Evidence is written by the code that produces it.** The transaction now writes its own §10
+   rows (capture, checks, injection accounting, verification, and before/intended/after document
+   digests), and a run's `artifacts` list reports the files actually written rather than a fixed
+   template. A passing row with no evidence is an unprovable claim.
+
 ## Still open
 
 - Mixed-DPI drag residual (crossing hitch; rare snap-pin) — carried as a rewrite regression requirement. The Maximize clip question is resolved: the historical claim was falsified and the current stack is correct on automated routes.
