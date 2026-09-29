@@ -1331,11 +1331,10 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
         Ok(value) => value,
         Err(error) => return answer_from_error(&error, hwnd, args.pid, "TextRange.GetText failed"),
     };
-    // A provider's endpoints are a claim, not a fact: this build's Notepad
-    // control reports the move it was asked for and then hands back text from
-    // the start offset to the end of the document. The document text is what
-    // the offsets *mean*, so the slice is the answer and the provider's own
-    // read is kept as the cross-check that says which path was taken.
+    // Range offsets are checked against the document text, which also gives
+    // us a bounded answer when a provider's returned range text differs.
+    // Keep the provider's range text as a cross-check; a byte-count difference
+    // alone cannot establish an endpoint error (offsets are UTF-16 units).
     let document_text = match read_range_text(&document) {
         Ok((text, _)) => text,
         Err(error) => {
