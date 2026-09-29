@@ -1,6 +1,6 @@
 # Current status
 
-**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: the safe Rust paste path passes 196 headless tests, 22/23 fresh automated fixture rows, and owner-run Notepad B1. B1's original 32-character selection verified exact UIA uppercase read-back; two full-document 384-unit edits verified and the owner reported unchanged formatting/line spacing. The Spell check toggle was not separately confirmed. A9 still needs an external foreground lock; owner rows B2–B8 remain. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
+**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: the safe Rust paste path passes 196 headless tests, 22/23 fresh automated fixture rows, and owner-run Notepad B1. The original 32-character selection and two full-document edits verified; the owner also repeated the edit with Spell check, autocorrect and writing tools all enabled, then all disabled, reporting intact line spacing in both configurations (setting-specific activation IDs not supplied). A9 needs an external foreground lock; B2–B8 remain. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
 
 ## Verified in this review
 
@@ -43,5 +43,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** Proceed to owner-assisted B2–B8 cases (Edge, Electron, IME, elevated target, user-copy race, held modifiers, focus loss) under [P2-SCOPE](P2-SCOPE.md). Do not call Package 2 accepted based on B1 alone; A9 remains unverified on this desktop without an external foreground lock. The real Notepad B1 paste and full-document line spacing were owner-verified; Spell check toggle state was not recorded. See [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
+**Next:** Proceed to owner-assisted B2–B8 cases (Edge, Electron, IME, elevated target, user-copy race, held modifiers, focus loss) under [P2-SCOPE](P2-SCOPE.md). Do not call Package 2 accepted based on B1 alone; A9 remains unverified on this desktop without an external foreground lock. The owner repeated the Notepad paste with all three writing features enabled and all three disabled; no line loss in either configuration. See [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
 

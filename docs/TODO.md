@@ -22,7 +22,7 @@ Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/pac
 
 **Open defect (not debt):** mixed-DPI cross-monitor lag + the nearly-screen-size jump — **re-opened by owner 2026-09-29 (release build affected)**; resolve at the V2 window-shell/framework gate before package-3 UI; closure criteria in [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); not a Package 2 blocker; measurement tools ready (`drag-timeline.ps1`, `crossing-smoke.ps1`).
 
-**Package 2 is in flight:** Handy-informed Rust clipboard paste (§6a) passes **196 headless tests**, 22/23 automated fixture rows, and owner-run Notepad B1. The original 32-character selection and two whole-document 384-unit edits returned exact logical uppercase UIA read-back with clipboard receipt/restore; owner observed no formatting or line-break loss. Spell check toggle was not separately reported. A9 needs an external foreground lock; B2–B8 are unrun. [Run report](evidence/p2-live-run-2026-09-29.md).
+**Package 2 is in flight:** Handy-informed Rust clipboard paste (§6a) passes **196 headless tests**, 22/23 automated fixture rows, and owner-run Notepad B1. The original 32-character selection and two whole-document 384-unit edits returned exact logical uppercase UIA read-back with clipboard receipt/restore; the owner also repeated with Spell check, autocorrect and writing tools all enabled, and then all disabled, reporting no line-break loss. Setting-specific activation IDs were not supplied. A9 needs an external foreground lock; B2–B8 are unrun. [Run report](evidence/p2-live-run-2026-09-29.md).
 
 ## Later packages
 
