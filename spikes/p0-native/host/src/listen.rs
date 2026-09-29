@@ -87,6 +87,26 @@ pub fn activation_label(act: u64, binding: &str, observed: &str, verdict: Verdic
     format!("act-{act} {binding} {observed} verdict={}", verdict.code())
 }
 
+/// The live session's owner-facing verdict.
+///
+/// A real session has no scenario expectation, so the outcome class *is* the
+/// result: `verified` is a pass, and a refusal, a cancellation or an uncertain
+/// outcome is what it is. Reporting those as `verdict=fail` told the owner the
+/// probe misbehaved when it refused a console window exactly as specified.
+/// (The strict expectation comparison is still written to the evidence summary.)
+pub fn live_verdict(observed: &str) -> Verdict {
+    if observed == "verified" {
+        return Verdict::Pass;
+    }
+    if ["refused(", "cancelled(", "uncertain(", "busy"]
+        .iter()
+        .any(|prefix| observed.starts_with(prefix))
+    {
+        return Verdict::Unverified;
+    }
+    Verdict::Fail
+}
+
 /// Pure: map an activation arriving while busy onto its report word.
 pub fn busy_word() -> &'static str {
     "busy"
@@ -592,7 +612,7 @@ impl Listener {
         // Busy gate (§3): never a second capture or injection.
         if self.busy {
             let observed = busy_word().to_string();
-            let summary = finish_activation(
+            finish_activation(
                 &dir,
                 "busy-while-active",
                 expectation_for_role(activation.role, self.last_verified_original.is_some()),
@@ -601,7 +621,7 @@ impl Listener {
             );
             return format!(
                 "{} evidence={}",
-                activation_label(act, activation.binding, &observed, summary.verdict),
+                activation_label(act, activation.binding, &observed, live_verdict(&observed)),
                 dir.display()
             );
         }
@@ -609,7 +629,7 @@ impl Listener {
         // so it records the cancellation honestly.
         if activation.role == BindingRole::Cancel {
             let observed = "cancelled(no-active-transaction)".to_string();
-            let summary = finish_activation(
+            finish_activation(
                 &dir,
                 "cancel",
                 expectation_for_role(activation.role, self.last_verified_original.is_some()),
@@ -618,7 +638,7 @@ impl Listener {
             );
             return format!(
                 "{} evidence={}",
-                activation_label(act, activation.binding, &observed, summary.verdict),
+                activation_label(act, activation.binding, &observed, live_verdict(&observed)),
                 dir.display()
             );
         }
@@ -631,7 +651,7 @@ impl Listener {
             // the verified range so F10-cancelled jobs never mint one.
             let _ = &observed;
         }
-        let summary = finish_activation(
+        finish_activation(
             &dir,
             match activation.role {
                 BindingRole::Capture => "capture",
@@ -644,7 +664,7 @@ impl Listener {
         );
         format!(
             "{} evidence={}",
-            activation_label(act, activation.binding, &observed, summary.verdict),
+            activation_label(act, activation.binding, &observed, live_verdict(&observed)),
             dir.display()
         )
     }
@@ -869,6 +889,32 @@ mod tests {
             activation_label(1, "Shift+F9", "refused(stale_original)", Verdict::Fail),
             "act-1 Shift+F9 refused(stale_original) verdict=fail"
         );
+    }
+
+    #[test]
+    fn a_documented_refusal_is_not_reported_as_a_failure() {
+        // What the owner saw: F9 in a terminal window printed
+        // `refused(terminal) verdict=fail`, which reads as the probe breaking
+        // when it was refusing a console window exactly as specified.
+        assert_eq!(live_verdict("verified"), Verdict::Pass);
+        for refusal in [
+            "refused(terminal)",
+            "refused(keys_held)",
+            "refused(elevated)",
+            "cancelled(no-active-transaction)",
+            "uncertain(readback_mismatch)",
+            "busy",
+        ] {
+            assert_eq!(
+                live_verdict(refusal),
+                Verdict::Unverified,
+                "{refusal} is a documented outcome, not a failure"
+            );
+        }
+        // A broken or unexpected outcome is still a failure.
+        for other in ["failed(internal): boom", ""] {
+            assert_eq!(live_verdict(other), Verdict::Fail);
+        }
     }
 
     #[test]
