@@ -1327,11 +1327,55 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
         "selection_ranges",
         jarr(vec![range_json(wanted_start, wanted_end)]),
     ));
-    let (text, units) = match read_range_text(&range) {
+    let (range_text, _units) = match read_range_text(&range) {
         Ok(value) => value,
         Err(error) => return answer_from_error(&error, hwnd, args.pid, "TextRange.GetText failed"),
     };
+    // A provider's endpoints are a claim, not a fact: this build's Notepad
+    // control reports the move it was asked for and then hands back text from
+    // the start offset to the end of the document. The document text is what
+    // the offsets *mean*, so the slice is the answer and the provider's own
+    // read is kept as the cross-check that says which path was taken.
+    let (text, units, source) = match read_range_text(&document) {
+        Ok((document_text, _)) => {
+            let all: Vec<u16> = document_text.encode_utf16().collect();
+            let (low, high) = (wanted_start as usize, wanted_end as usize);
+            match all.get(low..high) {
+                Some(window) if low <= high => {
+                    let slice = String::from_utf16_lossy(window);
+                    let source = if slice == range_text {
+                        "range_matches_document"
+                    } else {
+                        "document_text"
+                    };
+                    let units = slice.encode_utf16().count();
+                    (slice, units, source)
+                }
+                _ => {
+                    // The requested characters do not exist in the document
+                    // text even though the provider claimed a range.
+                    let mut unresolved = data;
+                    unresolved.push(("provider_text_len", juint(range_text.len() as u64)));
+                    return Answer::captured(
+                        Outcome::Ambiguous,
+                        jobj(with_detail(
+                            unresolved,
+                            "the requested character range is not present in the document text",
+                        )),
+                    );
+                }
+            }
+        }
+        Err(error) => {
+            return answer_from_error(&error, hwnd, args.pid, "DocumentRange.GetText failed");
+        }
+    };
+    data.push(("read_source", jstr(source)));
+    data.push(("provider_text_len", juint(range_text.len() as u64)));
     let bytes = text.len();
+    // The cap applies to what is actually read back: a provider that ignores
+    // the endpoint move can hand back a whole document, and that must be
+    // refused as `truncated` rather than compared against an expectation.
     if outcomes::exceeds_capture_cap(units, bytes) {
         data.push(("truncated", jbool(true)));
         data.push(("limit_bytes", juint(outcomes::MAX_CAPTURE_BYTES as u64)));

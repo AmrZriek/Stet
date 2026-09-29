@@ -15,3 +15,7 @@ node_modules/
 
 # Scratch dumps written while tracing the clipboard by hand
 /spikes/p0-native/clip-*.json
+
+# Scratch build directory used to verify a fix while a live session held the
+# normal target directory's binaries open
+/spikes/p0-native/target-verify/
