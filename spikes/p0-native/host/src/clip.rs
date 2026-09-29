@@ -26,14 +26,18 @@
 //! the Win32 work and are only called from `--live` paths.
 
 use std::sync::mpsc;
-
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use std::time::Duration;
+use windows::Win32::Foundation::{
+    GetLastError, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, SetLastError, WIN32_ERROR,
+    WPARAM,
+};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
     GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
 };
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
@@ -43,8 +47,9 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, HWND_MESSAGE, MSG, PM_REMOVE, PeekMessageW,
-    TranslateMessage,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+    RegisterClassW, SW_HIDE, ShowWindow, TranslateMessage, WINDOW_STYLE, WM_RENDERFORMAT,
+    WNDCLASSW, WS_POPUP,
 };
 use windows::core::w;
 
@@ -369,23 +374,29 @@ fn sta_entry<T, E>(op: impl FnOnce(HWND) -> Result<T, E>) -> Result<T, E> {
     unsafe {
         let coinited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let oleinited = OleInitialize(None).is_ok();
-        // Message-only window on the pre-registered STATIC class: no custom
-        // WNDCLASS (and no instance handle) is needed for an owner HWND.
+        // A real (hidden, zero-size) top-level window, not a message-only one:
+        // delayed rendering needs an owner that can actually receive
+        // WM_RENDERFORMAT, and a message-only window cannot be one. The window
+        // lives only for the call, which is exactly what a delayed format that
+        // nobody answers should look like.
         let hwnd = CreateWindowExW(
             Default::default(),
             w!("STATIC"),
             w!("StetP0NativeClipOwner"),
-            Default::default(),
+            WINDOW_STYLE(WS_POPUP.0),
             0,
             0,
             0,
             0,
-            Some(HWND_MESSAGE),
+            None,
             None,
             None,
             None,
         )
         .unwrap_or(HWND::default());
+        if !hwnd.is_invalid() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
         let result = op(hwnd);
         // Drain pending messages so OLE cross-thread calls complete.
         let mut msg = MSG::default();
@@ -408,6 +419,23 @@ fn sta_entry<T, E>(op: impl FnOnce(HWND) -> Result<T, E>) -> Result<T, E> {
 
 fn win32_error(context: &str) -> ClipError {
     ClipError::Win32(format!("{context}: OS error"))
+}
+
+/// Open the clipboard, waiting out the contention that is normal on a live
+/// desktop. `OpenClipboard` fails while *any* other process holds the clipboard
+/// open, and the documented practice is a bounded retry rather than a failure;
+/// once the budget is spent the refusal is honest.
+fn open_clipboard(hwnd: HWND) -> Result<(), ClipError> {
+    const ATTEMPTS: u32 = 12;
+    const BACKOFF: Duration = Duration::from_millis(25);
+    for attempt in 1..=ATTEMPTS {
+        match unsafe { OpenClipboard(Some(hwnd)) } {
+            Ok(()) => return Ok(()),
+            Err(_) if attempt < ATTEMPTS => std::thread::sleep(BACKOFF),
+            Err(_) => return Err(win32_error("OpenClipboard")),
+        }
+    }
+    Err(win32_error("OpenClipboard"))
 }
 
 /// Current clipboard sequence number (no clipboard ownership needed).
@@ -460,7 +488,7 @@ fn format_display_name(format: u32) -> String {
 /// Never mutates the clipboard.
 pub fn live_snapshot() -> Result<Snapshot, ClipError> {
     run_on_sta_thread(|hwnd| unsafe {
-        OpenClipboard(Some(hwnd)).map_err(|_| win32_error("OpenClipboard"))?;
+        open_clipboard(hwnd)?;
         let result = live_snapshot_open(hwnd);
         let _ = CloseClipboard();
         result
@@ -550,7 +578,7 @@ fn write_blob(format: u32, bytes: &[u8]) -> Result<(), ClipError> {
 pub fn live_publish_text(text: &str) -> Result<u32, ClipError> {
     let owned: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     run_on_sta_thread(move |hwnd| unsafe {
-        OpenClipboard(Some(hwnd)).map_err(|_| win32_error("OpenClipboard"))?;
+        open_clipboard(hwnd)?;
         let result = (|| -> Result<u32, ClipError> {
             EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
             let raw = std::slice::from_raw_parts(
@@ -576,7 +604,13 @@ pub fn live_publish_text(text: &str) -> Result<u32, ClipError> {
         })();
         let _ = CloseClipboard();
         result
-    })
+    })?;
+    // The sequence a later process observes is read *after* this call returns:
+    // closing the clipboard and releasing the owner each advance it, so a value
+    // read inside the call is already stale by the time this process exits —
+    // and comparing a stale value with the live one refuses every restore as
+    // `newer_copy`.
+    Ok(sequence_now())
 }
 
 /// Restore `snapshot` only when the live sequence still equals
@@ -592,7 +626,7 @@ pub fn live_restore(snapshot: &Snapshot, published_seq: u32) -> Result<RestoreDe
             RestoreDecision::Restore => {}
             decision => return Ok(decision),
         }
-        OpenClipboard(Some(hwnd)).map_err(|_| win32_error("OpenClipboard"))?;
+        open_clipboard(hwnd)?;
         let result = (|| -> Result<RestoreDecision, ClipError> {
             EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
             if !owned.empty {
@@ -617,10 +651,10 @@ pub fn live_restore(snapshot: &Snapshot, published_seq: u32) -> Result<RestoreDe
 /// through the killable `clip-materialize` helper, never on the STA thread.
 pub fn live_publish_delayed(format: u32) -> Result<u32, ClipError> {
     run_on_sta_thread(move |hwnd| unsafe {
-        OpenClipboard(Some(hwnd)).map_err(|_| win32_error("OpenClipboard"))?;
+        open_clipboard(hwnd)?;
         let result = (|| -> Result<u32, ClipError> {
             EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
-            SetClipboardData(format, None).map_err(|_| win32_error("SetClipboardData(delayed)"))?;
+            register_delayed_format(format)?;
             Ok(GetClipboardSequenceNumber())
         })();
         let _ = CloseClipboard();
@@ -628,12 +662,203 @@ pub fn live_publish_delayed(format: u32) -> Result<u32, ClipError> {
     })
 }
 
+/// How long the slow provider takes to answer a render request. P2-SCOPE's A18
+/// row is "provider delays 2 s" against a 1000 ms helper budget, so the *helper's*
+/// budget is the thing that runs out.
+const SLOW_RENDER_MS: u64 = 2000;
+
+/// Payload the slow provider renders when asked for the delayed format.
+const SLOW_RENDER_TEXT: &str = "delayed payload rendered by the probe owner";
+
+/// A delayed-format owner that stays alive for as long as the guard is held.
+pub struct DelayedOwner {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for DelayedOwner {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Publish `format` as delayed-rendered, owned by a window that answers a
+/// render request only after [`SLOW_RENDER_MS`], and keep that owner running
+/// until the returned guard is dropped.
+///
+/// The owner has to outlive the call that registers the format: a delayed format
+/// whose owner window is already gone resolves to "no data" at once, which is a
+/// different failure from the timeout this row is about.
+pub fn publish_delayed_slow(format: u32) -> Result<(u32, DelayedOwner), ClipError> {
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let thread_stop = stop.clone();
+    let (tx, rx) = mpsc::channel::<Result<u32, ClipError>>();
+    let handle = std::thread::Builder::new()
+        .name("ole-sta-slow-provider".into())
+        .spawn(move || slow_provider_thread(format, thread_stop, tx))
+        .map_err(|err| ClipError::Win32(format!("slow provider thread: {err}")))?;
+    let sequence = rx.recv().map_err(|_| {
+        ClipError::Win32("slow provider thread exited without answering".to_string())
+    })??;
+    Ok((
+        sequence,
+        DelayedOwner {
+            stop,
+            handle: Some(handle),
+        },
+    ))
+}
+
+/// Body of the slow delayed-provider thread: register `format` on a window that
+/// answers late, report the sequence number, then pump until `stop` is set.
+fn slow_provider_thread(
+    format: u32,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tx: mpsc::Sender<Result<u32, ClipError>>,
+) {
+    unsafe {
+        let coinited = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let oleinited = OleInitialize(None).is_ok();
+        let hwnd = slow_owner_window();
+        let registered = (|| -> Result<u32, ClipError> {
+            open_clipboard(hwnd)?;
+            let sequence = (|| -> Result<u32, ClipError> {
+                EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
+                register_delayed_format(format)?;
+                Ok(GetClipboardSequenceNumber())
+            })();
+            let _ = CloseClipboard();
+            sequence
+        })();
+        match registered {
+            Ok(sequence) => {
+                let _ = tx.send(Ok(sequence));
+                // Stay alive: a consumer asking for the format sends
+                // `WM_RENDERFORMAT` to this window, and the answer is
+                // deliberately late. Destroying the window early would resolve
+                // the request to "no data" at once and exercise something else.
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Err(err) => {
+                let _ = tx.send(Err(err));
+            }
+        }
+        if !hwnd.is_invalid() {
+            let _ = DestroyWindow(hwnd);
+        }
+        if oleinited {
+            OleUninitialize();
+        }
+        if coinited {
+            CoUninitialize();
+        }
+    }
+}
+
+/// Window procedure for the slow owner: a render request is answered only after
+/// [`SLOW_RENDER_MS`]. The request is answered with `SetClipboardData` *without*
+/// opening the clipboard, which is what the delayed-rendering contract asks of
+/// an owner — the requesting process holds it open.
+unsafe extern "system" fn slow_owner_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_RENDERFORMAT {
+        std::thread::sleep(Duration::from_millis(SLOW_RENDER_MS));
+        let format = wparam.0 as u32;
+        let owned: Vec<u16> = SLOW_RENDER_TEXT
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                owned.as_ptr() as *const u8,
+                owned.len() * std::mem::size_of::<u16>(),
+            )
+        };
+        let answered = write_blob(format, bytes).is_ok();
+        return LRESULT(isize::from(answered));
+    }
+    unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+}
+
+/// Register the slow owner's window class once per process. Registering twice is
+/// not an error worth reporting: the same class serves every window.
+fn register_slow_owner_class() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(slow_owner_proc),
+            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+            lpszClassName: w!("StetP0NativeSlowOwner"),
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&class);
+    });
+}
+
+/// Hidden zero-size top-level window used as the delayed format's owner.
+fn slow_owner_window() -> HWND {
+    register_slow_owner_class();
+    unsafe {
+        let hwnd = CreateWindowExW(
+            Default::default(),
+            w!("StetP0NativeSlowOwner"),
+            w!("StetP0NativeSlowOwner"),
+            WINDOW_STYLE(WS_POPUP.0),
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_or(HWND::default());
+        if !hwnd.is_invalid() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        hwnd
+    }
+}
+
+/// Register `format` for delayed rendering: the owner is asked to render it
+/// when a consumer asks, instead of the bytes being present now.
+///
+/// The pinned `SetClipboardData` binding reports a null return as an error, but
+/// for delayed rendering a null return *is* the documented success value
+/// (`hMem = NULL` registers the format as delayed). The last error code is the
+/// only discriminator between the two, so it is set to a sentinel first:
+/// unchanged after the call means the call succeeded.
+fn register_delayed_format(format: u32) -> Result<(), ClipError> {
+    const SENTINEL: WIN32_ERROR = WIN32_ERROR(0xFFFF_FFFF);
+    unsafe { SetLastError(SENTINEL) };
+    match unsafe { SetClipboardData(format, None) } {
+        Ok(_) => Ok(()),
+        Err(_) if unsafe { GetLastError() } == SENTINEL => Ok(()),
+        Err(_) => Err(win32_error("SetClipboardData(delayed)")),
+    }
+}
+
 /// Seed the clipboard for a scenario mode (live only).
 pub fn live_seed(mode: SeedMode) -> Result<u32, ClipError> {
     match mode {
         SeedMode::SupportedSet => live_publish_text("seed αβγ — probe supported set"),
         SeedMode::PrivateUnsupported => run_on_sta_thread(|hwnd| unsafe {
-            OpenClipboard(Some(hwnd)).map_err(|_| win32_error("OpenClipboard"))?;
+            open_clipboard(hwnd)?;
             let result = (|| -> Result<u32, ClipError> {
                 EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
                 // A private-range format: duplicable bytes, but outside the
@@ -645,21 +870,20 @@ pub fn live_seed(mode: SeedMode) -> Result<u32, ClipError> {
             result
         }),
         SeedMode::DelayedProvider => run_on_sta_thread(|hwnd| unsafe {
-            OpenClipboard(Some(hwnd)).map_err(|_| win32_error("OpenClipboard"))?;
+            open_clipboard(hwnd)?;
             let result = (|| -> Result<u32, ClipError> {
                 EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
                 // Delayed rendering: null handle. `SetClipboardData` takes
                 // ownership semantics; a null handle registers the format as
                 // delayed-rendered per the documented contract.
-                SetClipboardData(CF_UNICODETEXT.0 as u32, None)
-                    .map_err(|_| win32_error("SetClipboardData(delayed)"))?;
+                register_delayed_format(CF_UNICODETEXT.0 as u32)?;
                 Ok(GetClipboardSequenceNumber())
             })();
             let _ = CloseClipboard();
             result
         }),
         SeedMode::Oversize => run_on_sta_thread(|hwnd| unsafe {
-            OpenClipboard(Some(hwnd)).map_err(|_| win32_error("OpenClipboard"))?;
+            open_clipboard(hwnd)?;
             let result = (|| -> Result<u32, ClipError> {
                 EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
                 let big = vec![b'X'; MAX_SNAPSHOT_BYTES + 1];
