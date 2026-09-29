@@ -91,6 +91,35 @@ first live run. None of these change the contract's outcome labels.
    rows (capture, checks, injection accounting, verification, and before/intended/after document
    digests), and a run's `artifacts` list reports the files actually written rather than a fixed
    template. A passing row with no evidence is an unprovable claim.
+7. **A15 seeds the format set its own spec row names.** The row had been passing by snapshotting
+   whatever the live clipboard happened to hold, which proves nothing about the documented
+   round-trip. The seed now publishes the documented set (CF_UNICODETEXT, CF_TEXT, CF_OEMTEXT,
+   CF_LOCALE, "HTML Format", "Rich Text Format", CF_DIB, CF_DIBV5, CF_HDROP, the three privacy
+   markers and the probe marker) with deterministic payloads, so a passing row is evidence.
+8. **A synthesized clipboard format is recorded, not silently dropped or refused.** Publishing a
+   DIB makes Windows materialize a `CF_BITMAP` beside it, and a GDI object is not a duplicable
+   representation. The snapshot records the synthesis and skips it *when a DIB is present to
+   attribute it to* (carried as `synthesised_skipped`); with no DIB present it still refuses, so an
+   unduplicable format is never mistaken for a clean round-trip.
+9. **A fixture that sets a selection reads it back before trusting it.** `EM_SETSEL` is not
+   self-verifying, so the fixture applies and reads back its own selection with the documented
+   RichEdit API (`EM_EXSETSEL`/`EM_EXGETSEL` with a `CHARRANGE` pair), retrying after draining
+   queued messages, and reports what it actually holds.
+10. **A selection that UIA reads as a bare caret is re-established, not assumed.** A control that is
+    not the active window keeps its `EM_GETSEL` selection while UIA reports only a caret, so rows
+    that declare a selection re-establish it (focus + re-select) from the capture side when the
+    capture comes back empty. This is what removed the batch-only `known_empty` failures.
+11. **A transient foreground lock is retried, and a persistent one is reported as such.** The
+    fixture retries its foreground request six times, 150 ms apart, and reports the attempt count
+    and whether the input queue could be attached; when the desktop still refuses it says so
+    honestly rather than proceeding as if it had focus.
+12. **A10 runs in a labelled test mode, and A9 reports the honest word.** The held Shift in A10 is
+    synthesized, so `scenarios run-all` enables it, prints that A10 is in test mode, and stamps the
+    evidence; a single-row `scenarios run A10` without `--test-keys-held` reports
+    `unverified(keys_held-needs-physical-shift)` rather than claiming a pass. A9 reports
+    `unverified(focus_lost-restore-succeeded)` because the §5 one-shot `SetForegroundWindow` restore
+    succeeds on this desktop — neither arm manufactures a refusal it did not observe, and neither
+    is cited as a pass.
 
 ## Still open
 

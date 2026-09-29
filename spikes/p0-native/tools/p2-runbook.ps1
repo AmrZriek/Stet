@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Print-only interactive runbook for owner-assisted Package 2 probe scenarios (B1-B8).
 
@@ -34,6 +34,10 @@ function Show-Header {
     Write-Host "PREREQUISITES AND SAFETY RULES:" -ForegroundColor Yellow
     Write-Host "  * Cases B7 and B8 exist because their automated arms record 'unverified' by design"
     Write-Host "    (a physical held key and a real foreground switch cannot be synthesised honestly)."
+    Write-Host "  * Scenario A9 (focus-lost) is the same condition in fixture form and is"
+    Write-Host "    B8's automated sibling: the probe's one documented SetForegroundWindow restore"
+    Write-Host "    always wins the window back from a foreground-eligible process chain, so A9"
+    Write-Host "    reports unverified(focus_lost-restore-succeeded) unless a human moves focus."
     Write-Host "  1. Host probe must be built and running in listen mode with explicit live acknowledgement:"
     Write-Host "       cargo build --offline --locked -p stet-p0-native-host"
     Write-Host "     Start the probe in its own console from the repo root:"
@@ -239,6 +243,9 @@ function Show-B8 {
     Write-Host "  - NO text is inserted into either window; both documents remain unchanged."
     Write-Host "  - Focus epoch change or foreground mismatch is recorded in the evidence logs."
     Write-Host "  - Report back the printed activation line verbatim (act number, binding, observed outcome, verdict) and confirm documents are unchanged."
+    Write-Host "  - This case is the owner-run form of automated scenario A9; a passing A9 in"
+    Write-Host "    run-all would require a human moving focus, and the automated arm says so"
+    Write-Host "    with unverified(focus_lost-restore-succeeded) rather than forcing a pass."
     Write-Host ""
 }
 

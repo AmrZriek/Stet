@@ -8,6 +8,15 @@
     invokes stet-p0-native with the explicit --live flag, and displays summary
     results and verdicts.
 
+    A9 (focus-lost) needs a window that denies the probe's single documented
+    `SetForegroundWindow` restore. That is mutually exclusive with the rows whose
+    fixture must reach the foreground, because the probe and its fixture inherit
+    foreground rights from the same parent: when the fixture can foreground
+    itself, the probe's restore can too. A9 therefore reports
+    `unverified(focus_lost-restore-succeeded)` in a normal run and passes when
+    another window holds the foreground lock (observed with a UWP Settings
+    window in front). That is an honest result, never a forced pass.
+
 .PARAMETER Build
     If specified, runs `cargo build --offline --locked --workspace` in spikes/p0-native before running tests.
 
