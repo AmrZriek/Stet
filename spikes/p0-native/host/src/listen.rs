@@ -8,10 +8,12 @@
 //! Per activation, in order: pump activation → foreground snapshot →
 //! sidecar `capture` → [`crate::token::TargetToken`] →
 //! [`crate::token::verify_before_injection`] →
-//! [`crate::inject::live_send_text`] of `probe-transform v1` →
-//! [`crate::state::account_injection`] → [`crate::verify`] read-back with
-//! `expected_sha256` → evidence under
-//! `evidence/p2-<utc-stamp>-listen/act-<n>/`.
+//! snapshot & publish through [`crate::clip::PasteSession`] →
+//! [`crate::clip::PasteSession::mark_injected`] →
+//! [`crate::inject::live_send_paste_chord`] (Ctrl+V) →
+//! UIA read-back verification →
+//! [`crate::clip::PasteSession::finish`] guarded restore →
+//! evidence under `evidence/p2-<utc-stamp>-listen/act-<n>/`.
 //!
 //! Roles: F9 runs the full transaction; Shift+F9 repeats only when a fresh
 //! capture equals the saved original of the last verified job, else
@@ -258,6 +260,19 @@ fn push_event(rows: &mut Vec<(&'static str, crate::json::Json)>, stage: &str, de
     ));
 }
 
+fn push_clipboard(
+    rows: &mut Vec<(&'static str, crate::json::Json)>,
+    phase: &str,
+    seq: u32,
+    formats: &[(String, u32, usize, String, String)],
+    outcome: &str,
+) {
+    rows.push((
+        "clipboard.jsonl",
+        crate::report::clipboard_line(crate::clip::now_ms(), phase, seq, formats, outcome),
+    ));
+}
+
 /// One `document.jsonl` row. `matched` is the caller's own comparison, so a
 /// row never claims a match the probe did not verify.
 fn push_document(
@@ -307,9 +322,9 @@ fn text_head(text: &str) -> String {
     head
 }
 
-/// A range read can arrive while Notepad is still consuming the single
-/// `SendInput` batch. The ASCII-only transform preserves document length;
-/// that length and the exact text must *both* agree before claiming verified.
+/// A range read can arrive before Notepad consumes a paste chord. The full
+/// document length must reflect the actual UTF-16 length of the observed
+/// replacement, including the target's chosen line-ending convention.
 #[derive(Debug, PartialEq, Eq)]
 enum ReadbackStep {
     Pending,
@@ -325,17 +340,28 @@ fn readback_step(
     saw_partial: &mut bool,
 ) -> ReadbackStep {
     if let Some(before) = before_document_units {
+        let expected_total = observed
+            .filter(|text| crate::clip::paste_text_matches(expected, text))
+            .and_then(|text| {
+                before
+                    .checked_sub(original.encode_utf16().count())?
+                    .checked_add(text.encode_utf16().count())
+            });
         match current_document_units {
+            Some(current) if expected_total == Some(current) => {}
             Some(current) if current < before => {
                 *saw_partial = true;
                 return ReadbackStep::Pending;
             }
-            Some(current) if current == before => {}
-            Some(_) => {
+            Some(current)
+                if expected_total.is_some()
+                    || current > before + crate::clip::newline_penalty_units(original) =>
+            {
                 return ReadbackStep::Done(Resolution::Uncertain(
                     crate::state::UncertainReason::ReadbackMismatch,
                 ));
             }
+            Some(_) => {}
             None => {
                 return ReadbackStep::Done(Resolution::Uncertain(
                     crate::state::UncertainReason::VerifyUnavailable,
@@ -343,10 +369,18 @@ fn readback_step(
             }
         }
     }
-    let resolution = crate::verify::decide_verification(observed, expected);
-    if resolution == Resolution::Verified && original == expected && !*saw_partial {
+    let resolution = match observed {
+        Some(text) if crate::clip::paste_text_matches(expected, text) => Resolution::Verified,
+        Some(_) => Resolution::Uncertain(crate::state::UncertainReason::ReadbackMismatch),
+        None => Resolution::Uncertain(crate::state::UncertainReason::VerifyUnavailable),
+    };
+    if resolution == Resolution::Verified
+        && crate::clip::paste_text_matches(expected, original)
+        && !*saw_partial
+        && before_document_units == current_document_units
+    {
         // The selected text already matched before injection. An unchanged
-        // first read could precede *all* queued key events.
+        // first read could precede the target processing the paste chord.
         ReadbackStep::Pending
     } else {
         ReadbackStep::Done(resolution)
@@ -536,20 +570,68 @@ pub fn run_foreground_transaction(
             }
         }
     };
-    // 3. Exactly one commit attempt.
+    // 3. Exactly one commit attempt via safe clipboard paste (§6a).
     let transformed = crate::inject::probe_transform(&original);
-    let expected_sha256 = crate::sha256::hex_digest_str(&transformed);
+    let intended_sha256 = crate::sha256::hex_digest_str(&transformed);
     push_document(
         &mut rows,
         "intended",
         "probe_transform",
         &transformed,
-        &expected_sha256,
+        &intended_sha256,
         true,
     );
-    let expected_count = crate::inject::expected_event_count(&transformed);
-    let inserted = crate::inject::live_send_text(&transformed);
+
+    // Strictly snapshot prior clipboard and publish transformed text before chord.
+    // If strict snapshot refuses, no clipboard mutation occurs.
+    let session = match crate::clip::PasteSession::begin(&transformed) {
+        Ok(session) => {
+            push_event(
+                &mut rows,
+                "publish",
+                format!(
+                    "published bytes={} sha256={intended_sha256}",
+                    transformed.len()
+                ),
+            );
+            session
+        }
+        Err(err) => {
+            push_event(
+                &mut rows,
+                "publish",
+                format!("refused({}): {}", err.code(), err.describe()),
+            );
+            let refusal_code = match err.code() {
+                "unsupported_clipboard_format" => {
+                    crate::state::Refusal::UnsupportedClipboardFormat.code()
+                }
+                "snapshot_too_large" => crate::state::Refusal::SnapshotTooLarge.code(),
+                "clipboard_changed" => crate::state::Refusal::ClipboardChanged.code(),
+                "materialization_timeout" => crate::state::Refusal::MaterializationTimeout.code(),
+                _ => {
+                    return TransactionOutcome::failed(
+                        format!("clipboard session failed: {}", err.describe()),
+                        rows,
+                    );
+                }
+            };
+            return TransactionOutcome::refused(refusal_code, rows);
+        }
+    };
+    if let Some(row) = session.snapshot_evidence() {
+        rows.push(("clipboard.jsonl", row));
+    }
+    let published_seq = session.published_sequence();
+    push_clipboard(&mut rows, "publish", published_seq, &[], "published");
+
+    // Mark injected immediately before sending the Ctrl+V paste chord.
+    session.mark_injected();
+
+    let expected_count = crate::inject::expected_paste_event_count();
+    let inserted = crate::inject::live_send_paste_chord();
     if let Some(resolution) = crate::inject::resolution_for_insertion(expected_count, inserted) {
+        session.mark_chord_failed();
         push_event(
             &mut rows,
             "inject",
@@ -558,6 +640,39 @@ pub fn run_foreground_transaction(
                 resolution.code()
             ),
         );
+        // Finish session even on failed or partial injection to guarantee no stranded clipboard.
+        let finish_res = session.finish();
+        match finish_res {
+            Ok(result) => {
+                let restore_desc = match result.restore {
+                    crate::clip::RestoreDecision::Restore => "restored",
+                    crate::clip::RestoreDecision::SkipNewerCopy => "restore_skipped(newer_copy)",
+                    crate::clip::RestoreDecision::DeferUnobserved => "restore_deferred(unobserved)",
+                };
+                push_event(
+                    &mut rows,
+                    "restore",
+                    format!("receipt={} restore={restore_desc}", result.receipt),
+                );
+                push_clipboard(
+                    &mut rows,
+                    "restore",
+                    published_seq,
+                    &[],
+                    &format!("{restore_desc}; receipt={}", result.receipt),
+                );
+            }
+            Err(err) => {
+                push_event(&mut rows, "restore", format!("error={}", err.describe()));
+                push_clipboard(
+                    &mut rows,
+                    "restore",
+                    published_seq,
+                    &[],
+                    &format!("error: {}", err.describe()),
+                );
+            }
+        }
         return TransactionOutcome {
             verdict: resolution.code(),
             rows,
@@ -568,9 +683,13 @@ pub fn run_foreground_transaction(
         "inject",
         format!("expected_events={expected_count} inserted={inserted} attempted"),
     );
+
     // 4. SendInput only queues events. Wait for the document to regain its
     // pre-injection length (this transform preserves UTF-16 length) *and* for
     // the selected text to match. A partial read is not a final verdict.
+    let expected_paste_text = session.expected_paste_text();
+    let expected_paste_sha256 = crate::sha256::hex_digest_str(expected_paste_text);
+
     let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
     let mut read: Option<crate::sidecar::ReadRangeReply> = None;
     let mut saw_partial = false;
@@ -579,7 +698,7 @@ pub fn run_foreground_transaction(
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
             break match read.as_ref().and_then(|reply| reply.text.as_deref()) {
-                Some(text) if text != transformed => {
+                Some(text) if !crate::clip::paste_text_matches(expected_paste_text, text) => {
                     Resolution::Uncertain(crate::state::UncertainReason::ReadbackMismatch)
                 }
                 _ => Resolution::Uncertain(crate::state::UncertainReason::VerifyUnavailable),
@@ -591,13 +710,13 @@ pub fn run_foreground_transaction(
                 pid,
                 range,
                 remaining.as_millis().max(1) as u64,
-                &expected_sha256,
+                &expected_paste_sha256,
             )
             .ok();
         reads += 1;
         let step = readback_step(
             &original,
-            &transformed,
+            expected_paste_text,
             before_document_units,
             next.as_ref().and_then(|reply| reply.document_units_total),
             next.as_ref().and_then(|reply| reply.text.as_deref()),
@@ -607,18 +726,14 @@ pub fn run_foreground_transaction(
         if let ReadbackStep::Done(outcome) = step {
             break outcome;
         }
-        // A completed read is already 15–47 ms on the measured Notepad path.
-        // Yield between incomplete reads instead of hammering its UIA provider.
         std::thread::sleep(
             deadline
                 .saturating_duration_since(std::time::Instant::now())
                 .min(Duration::from_millis(50)),
         );
     };
+
     let observed = read.as_ref().and_then(|reply| reply.text.as_deref());
-    // Which path answered the read, and how much the provider's own range
-    // claimed: this is what separates "the app mangled the text" from "the
-    // provider read the wrong span", which a digest alone cannot tell apart.
     if let Some(read) = read.as_ref()
         && resolution != Resolution::Verified
     {
@@ -645,7 +760,7 @@ pub fn run_foreground_transaction(
             "after",
             "uia",
             text,
-            &expected_sha256,
+            &expected_paste_sha256,
             resolution == Resolution::Verified,
         ),
         None => push_event(
@@ -654,34 +769,88 @@ pub fn run_foreground_transaction(
             "read-back unavailable: no observed text to record".to_string(),
         ),
     }
-    // A digest proves two texts differ; it does not say what landed. The heads of
-    // the intended and observed text are what turn a mismatch into a
-    // diagnosable fact, so both are recorded whenever they differ.
     if let Some(text) = observed
-        && text != transformed
+        && !crate::clip::paste_text_matches(expected_paste_text, text)
     {
         push_event(
             &mut rows,
             "verify_text",
             format!(
                 "intended={:?} observed={:?}",
-                text_head(&transformed),
+                text_head(expected_paste_text),
                 text_head(text)
             ),
         );
     }
+
+    let expected_paste_len = expected_paste_text.len();
+    // 5. Finish session on all paths post-publication: wait bounded receipt / quiet period
+    // and restore snapshot under marker+sequence guard so newer copy wins.
+    let finish_res = session.finish();
+    let paste_result = match finish_res {
+        Ok(result) => {
+            let restore_desc = match result.restore {
+                crate::clip::RestoreDecision::Restore => "restored",
+                crate::clip::RestoreDecision::SkipNewerCopy => "restore_skipped(newer_copy)",
+                crate::clip::RestoreDecision::DeferUnobserved => "restore_deferred(unobserved)",
+            };
+            push_event(
+                &mut rows,
+                "restore",
+                format!("receipt={} restore={restore_desc}", result.receipt),
+            );
+            push_clipboard(
+                &mut rows,
+                "restore",
+                published_seq,
+                &[],
+                &format!("{restore_desc}; receipt={}", result.receipt),
+            );
+            Some(result)
+        }
+        Err(err) => {
+            push_event(&mut rows, "restore", format!("error={}", err.describe()));
+            push_clipboard(
+                &mut rows,
+                "restore",
+                published_seq,
+                &[],
+                &format!("error: {}", err.describe()),
+            );
+            None
+        }
+    };
+
+    // Exact UIA readback is necessary for verified, but clipboard read receipt
+    // never by itself qualifies Verified. If no receipt, do not claim Verified
+    // even if transient UIA text matches: report uncertain.
+    let has_receipt = paste_result.as_ref().is_some_and(|r| r.receipt);
+    let final_verdict = if resolution == Resolution::Verified {
+        if has_receipt {
+            "verified".to_string()
+        } else {
+            push_event(
+                &mut rows,
+                "verify",
+                "missing read receipt: verified downgraded to uncertain".to_string(),
+            );
+            "uncertain(no_receipt)".to_string()
+        }
+    } else {
+        resolution.code()
+    };
+
     push_event(
         &mut rows,
         "verify",
         format!(
-            "{} expected_bytes={} observed_bytes={} reads={reads}",
-            resolution.code(),
-            transformed.len(),
+            "{final_verdict} expected_bytes={} observed_bytes={} reads={reads} receipt={has_receipt}",
+            expected_paste_len,
             observed.map_or(0, str::len)
         ),
     );
     TransactionOutcome {
-        verdict: resolution.code(),
+        verdict: final_verdict,
         rows,
     }
 }
@@ -913,13 +1082,7 @@ fn finish_activation(
         observed: observed.to_string(),
         verdict,
         budgets_ms: vec![("timeout_ms".to_string(), timeout_ms)],
-        artifacts: vec![
-            "events.jsonl".to_string(),
-            "clipboard.jsonl".to_string(),
-            "document.jsonl".to_string(),
-            "pump.jsonl".to_string(),
-            "summary.json".to_string(),
-        ],
+        artifacts: crate::report::artifacts_present(dir),
     };
     let _ = write_summary(dir, &summary);
     summary
@@ -1216,6 +1379,55 @@ mod tests {
             ReadbackStep::Done(Resolution::Uncertain(
                 crate::state::UncertainReason::ReadbackMismatch
             ))
+        );
+    }
+
+    #[test]
+    fn multiline_paste_accepts_only_the_actual_document_length() {
+        let original = "first\nsecond";
+        let clipboard = "FIRST\r\nSECOND";
+        let mut saw_partial = false;
+        assert_eq!(
+            readback_step(
+                original,
+                clipboard,
+                Some(20),
+                Some(21),
+                Some(clipboard),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Done(Resolution::Verified)
+        );
+        assert_eq!(
+            readback_step(
+                original,
+                clipboard,
+                Some(20),
+                Some(22),
+                Some(clipboard),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Done(Resolution::Uncertain(
+                crate::state::UncertainReason::ReadbackMismatch
+            ))
+        );
+    }
+
+    #[test]
+    fn multiline_target_may_normalize_crlf_back_to_lf() {
+        let original = "first\r\nsecond";
+        let expected = "FIRST\r\nSECOND";
+        let mut saw_partial = false;
+        assert_eq!(
+            readback_step(
+                original,
+                expected,
+                Some(21),
+                Some(20),
+                Some("FIRST\nSECOND"),
+                &mut saw_partial,
+            ),
+            ReadbackStep::Done(Resolution::Verified)
         );
     }
 

@@ -102,6 +102,8 @@ pub enum Refusal {
     UnsupportedClipboardFormat,
     /// Aggregate snapshot exceeds the 32 MiB policy cap.
     SnapshotTooLarge,
+    /// The user copied something else after the strict snapshot but before publication.
+    ClipboardChanged,
     /// Delayed-format materialization exceeded its helper deadline.
     MaterializationTimeout,
     /// Sidecar exhausted its restart budget without answering.
@@ -132,6 +134,7 @@ impl Refusal {
             Refusal::StaleOriginal => "stale_original",
             Refusal::UnsupportedClipboardFormat => "unsupported_clipboard_format",
             Refusal::SnapshotTooLarge => "snapshot_too_large",
+            Refusal::ClipboardChanged => "clipboard_changed",
             Refusal::MaterializationTimeout => "materialization_timeout",
             Refusal::HungBroker => "hung_broker",
             Refusal::Busy => "busy",

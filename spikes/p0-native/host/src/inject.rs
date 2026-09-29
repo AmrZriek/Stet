@@ -1,19 +1,21 @@
-//! Unicode injection via `SendInput` (§6) and its transform.
+//! Ctrl+V paste chord injection via `SendInput` (§6a).
 //!
-//! Injection is one commit attempt with Unicode `KEYBDINPUT` events (UTF-16
-//! code units, surrogate-pair safe): two events (key-down + key-up) per
-//! code unit. Event accounting goes through [`crate::state`]: 0 inserted
-//! events ⇒ `failed(no_input_events)`; fewer than expected ⇒
-//! `uncertain(partial_input)`; the full count ⇒ `attempted` only.
+//! Injection is one commit attempt with a four-event Ctrl+V chord (Ctrl down,
+//! V down, V up, Ctrl up) executed in a single `SendInput` call. Event accounting
+//! goes through [`crate::state`]: 0 inserted events ⇒ `failed(no_input_events)`;
+//! fewer than 4 events ⇒ `uncertain(partial_input)`; all 4 events ⇒ `attempted` only.
 //! There is exactly one commit attempt: never a replay, never an alternate
 //! chord, never a paste fallback.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput,
-    VIRTUAL_KEY,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    VIRTUAL_KEY, VK_CONTROL,
 };
 
 use crate::state::{Accounting, Resolution, account_injection, resolution_for_accounting};
+
+/// Virtual-key code for 'V' (ASCII 0x56).
+pub const VK_V: VIRTUAL_KEY = VIRTUAL_KEY(0x56);
 
 /// §3: `probe-transform v1` — `to_ascii_uppercase` (ASCII letters only;
 /// every other code point unchanged).
@@ -21,51 +23,43 @@ pub fn probe_transform(text: &str) -> String {
     text.to_ascii_uppercase()
 }
 
-/// Key-down + key-up for one UTF-16 code unit.
-fn unit_events(unit: u16) -> [INPUT; 2] {
-    // `INPUT_0` is a `union` of plain `Copy` payloads; selecting the
-    // documented `ki` member per construction is sound.
-    let down = INPUT {
+/// Helper to build a single virtual-key `INPUT` record (key-down or key-up).
+fn key_event(vk: VIRTUAL_KEY, keyup: bool) -> INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(0),
-                wScan: unit,
-                dwFlags: KEYEVENTF_UNICODE,
+                wVk: vk,
+                wScan: 0,
+                dwFlags: if keyup {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
         },
-    };
-    let up = INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(0),
-                wScan: unit,
-                dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    };
-    [down, up]
-}
-
-/// Pure construction of the event array for `text` (2 per UTF-16 unit,
-/// surrogate-pair safe by construction since Rust's UTF-16 iterator emits
-/// the pair as two units). Empty text needs zero events.
-pub fn build_events(text: &str) -> Vec<INPUT> {
-    let mut events = Vec::new();
-    for unit in text.encode_utf16() {
-        events.extend_from_slice(&unit_events(unit));
     }
-    events
 }
 
-/// Expected event count for `text`.
-pub fn expected_event_count(text: &str) -> usize {
-    text.encode_utf16().count() * 2
+/// Pure construction of the 4-event Ctrl+V paste chord:
+/// 1. Ctrl down
+/// 2. V down
+/// 3. V up
+/// 4. Ctrl up
+pub fn build_paste_chord_events() -> [INPUT; 4] {
+    [
+        key_event(VK_CONTROL, false),
+        key_event(VK_V, false),
+        key_event(VK_V, true),
+        key_event(VK_CONTROL, true),
+    ]
+}
+
+/// Expected event count for the Ctrl+V paste chord (exactly 4 events).
+pub fn expected_paste_event_count() -> usize {
+    4
 }
 
 /// Judge an insertion count. Thin wrapper over [`account_injection`] so the
@@ -81,14 +75,12 @@ pub fn resolution_for_insertion(expected: usize, inserted: usize) -> Option<Reso
     resolution_for_accounting(judge_insertion(expected, inserted))
 }
 
-/// Send `text` as Unicode keyboard events (live only). Returns the number
-/// of events `SendInput` reports as inserted; the caller judges it with
-/// [`resolution_for_insertion`]. Exactly one call: the caller never retries.
-pub fn live_send_text(text: &str) -> usize {
-    let events = build_events(text);
-    if events.is_empty() {
-        return 0;
-    }
+/// Send the Ctrl+V paste chord as a single `SendInput` batch (live only).
+/// Returns the number of events `SendInput` reports as inserted (0..=4);
+/// the caller judges it with [`resolution_for_insertion`]. Exactly one call:
+/// the caller never retries.
+pub fn live_send_paste_chord() -> usize {
+    let events = build_paste_chord_events();
     unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) as usize }
 }
 
@@ -105,14 +97,32 @@ mod tests {
     }
 
     #[test]
-    fn events_are_two_per_unit_and_surrogate_safe() {
-        assert_eq!(expected_event_count("AB"), 4);
-        assert_eq!(build_events("AB").len(), 4);
-        // U+1F600 is a surrogate pair: 2 units, 4 events.
-        assert_eq!(expected_event_count("😀"), 4);
-        assert_eq!(build_events("😀").len(), 4);
-        assert_eq!(expected_event_count(""), 0);
-        assert!(build_events("").is_empty());
+    fn paste_chord_events_are_four_virtual_keys_in_order() {
+        let events = build_paste_chord_events();
+        assert_eq!(events.len(), 4);
+        assert_eq!(expected_paste_event_count(), 4);
+
+        unsafe {
+            // Event 0: Ctrl down
+            assert_eq!(events[0].r#type, INPUT_KEYBOARD);
+            assert_eq!(events[0].Anonymous.ki.wVk, VK_CONTROL);
+            assert_eq!(events[0].Anonymous.ki.dwFlags, KEYBD_EVENT_FLAGS(0));
+
+            // Event 1: V down
+            assert_eq!(events[1].r#type, INPUT_KEYBOARD);
+            assert_eq!(events[1].Anonymous.ki.wVk, VK_V);
+            assert_eq!(events[1].Anonymous.ki.dwFlags, KEYBD_EVENT_FLAGS(0));
+
+            // Event 2: V up
+            assert_eq!(events[2].r#type, INPUT_KEYBOARD);
+            assert_eq!(events[2].Anonymous.ki.wVk, VK_V);
+            assert_eq!(events[2].Anonymous.ki.dwFlags, KEYEVENTF_KEYUP);
+
+            // Event 3: Ctrl up
+            assert_eq!(events[3].r#type, INPUT_KEYBOARD);
+            assert_eq!(events[3].Anonymous.ki.wVk, VK_CONTROL);
+            assert_eq!(events[3].Anonymous.ki.dwFlags, KEYEVENTF_KEYUP);
+        }
     }
 
     #[test]
@@ -126,7 +136,15 @@ mod tests {
     #[test]
     fn partial_events_are_uncertain() {
         assert_eq!(
+            resolution_for_insertion(4, 1),
+            Some(Resolution::Uncertain(UncertainReason::PartialInput))
+        );
+        assert_eq!(
             resolution_for_insertion(4, 2),
+            Some(Resolution::Uncertain(UncertainReason::PartialInput))
+        );
+        assert_eq!(
+            resolution_for_insertion(4, 3),
             Some(Resolution::Uncertain(UncertainReason::PartialInput))
         );
     }

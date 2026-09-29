@@ -120,6 +120,31 @@ expected transformed bytes ⇒ `verified`; otherwise `uncertain` with the observ
 Never replay, never alternate chord, never fall back to a paste. Only `verified` creates an in-memory
 undo token (single use, ≤5 min, live range must still match); no history is edited by the probe.
 
+### §6a. Owner-approved Windows paste cutover (after live Notepad evidence)
+
+The original one-batch Unicode-per-character `SendInput` injection above
+is superseded for the live Windows transaction. The owner selected a
+**safe Rust clipboard paste adaptation** after the real Notepad probe
+queued every character but produced a visibly incorrect full-document
+edit with missing line breaks. Keep the capture/token/focus checks and
+exact UIA document read-back; publish the transformed text as
+`CF_UNICODETEXT` with §7 privacy formats and a delayed-render read
+receipt, then issue **one** Ctrl+V keyboard chord. The read receipt
+proves clipboard consumption, **not** that the target applied the edit:
+only an exact document read-back can yield `verified`. No replay or
+Unicode-typing fallback. A missing receipt or unavailable read-back is
+uncertain, never upgraded to verified.
+
+The clipboard transaction MUST use §7's strict full-format snapshot
+before mutation; unsupported formats refuse without touching it. Restore
+only under the publication sequence+marker guard so a newer user copy
+wins, and keep the owner alive long enough for a delayed consumer read.
+This deliberately does **not** import Handy's default fixed-delay,
+text-or-image-only clipboard snapshot, which could discard formats and
+overwrite a later copy. Source consulted:
+`Handy-main/src-tauri/src/{clipboard.rs,input.rs,paste_tx/windows.rs,paste_tx/mod.rs}`
+(MIT, copyright 2025 CJ Pais).
+
 ## 7. Clipboard policy (brief §§9–10)
 
 Supported detached formats for snapshot/restore: `CF_UNICODETEXT` (+`CF_LOCALE`), `CF_TEXT`,

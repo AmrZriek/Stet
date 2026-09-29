@@ -1,6 +1,6 @@
 # Current status
 
-**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: 22/23 fixture automation rows pass (A9 needs an external foreground lock). Bounded readback verified two 25-character Notepad selections, but a full-document selection returned `uncertain(verify_unavailable)` and the owner observed missing line breaks after insertion. Uppercase ASCII is the intended probe transform; lost line breaks are not. Original 32-character B1 under default Spell check On remains unverified after earlier visible corruption. A separate listener summary-verdict mismatch is fixed in source; historical evidence is unchanged. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
+**P0 closed by owner acceptance 2026-09-29; its mixed-DPI drag defect remains open at the V2 window-shell gate. Package 2 is in flight: 22/23 fixture automation rows passed on the prior Unicode-input pair (A9 needs an external foreground lock). The owner-approved safe Rust paste cutover now builds, passes 196 headless tests and clippy, but its first fixture run refused because the current clipboard contains unduplicable `DataObject` format 49161. No clipboard or document was changed in that run; there is no successful paste or B1 acceptance yet. The owner volunteered to copy disposable text before the next smoke but has not confirmed that action. See the [run report](evidence/p2-live-run-2026-09-29.md). Packages 3–9 have not started.**
 
 ## Verified in this review
 
@@ -33,7 +33,7 @@ The documentation review did not launch the UI, build a new normal application e
 | P0-08 Escape isolation | Unexercised — verification debt | Correct foreground/focus behavior with disposable second app |
 | P0-09 delayed character display | Historical anomaly; conditional investigation | Reopen only if reproduced; capture focus/timing |
 | P0-10/11 acceptance | Closed by owner acceptance 2026-09-29 (headless checks pass on the identified revision; formal physical matrix not run — unexercised rows are verification debt) | Closed — owner direction |
-| Package 2 — native probe | **In progress, B1 not passed:** two 25-character selections reached exact uppercase UIA read-back. A 376-unit full-document selection queued all events, but UIA returned no after-text; the owner saw missing line breaks. Earlier default-setting replacement corruption also remains unresolved; [evidence and limits](evidence/p2-live-run-2026-09-29.md). | Diagnose newline input semantics and the unavailable full-document UIA read on a disposable target; then owner exercises original 32-character B1 selection with Spell check On and a fresh binary |
+| Package 2 — native probe | **In progress, B1 not passed:** safe Handy-informed Rust paste path integrated and 196 headless tests green; A1 smoke refused at strict clipboard snapshot (`DataObject` format), so positive paste and multiline Notepad remain unmeasured. [Decision and evidence](evidence/p2-live-run-2026-09-29.md). | Owner confirms replacement of existing clipboard with disposable text, then run A1 and an actual multiline scratch selection; resolve measured issues before claiming B1 |
 
 ## Prior evidence that remains relevant
 
@@ -43,5 +43,5 @@ The [repair baseline screenshot](../spikes/p0-ui-hotkey/evidence/p0-popup-repair
 
 See [SESSION-HISTORY](SESSION-HISTORY.md) for the complete 13→16→20→26 test chronology, automation mislabeling corrections, provider failures and toolchain provenance issue. Do not treat those historical narratives as new tasks or current provider availability.
 
-**Next:** Diagnose the owner's missing-line-break observation and act-3 `verify_unavailable` without treating queued events as consumed input. Confirm Spell check restoration before repeating the original 32-character B1 selection. A9 remains the only unverified *automated* row; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
+**Next:** Once the owner confirms the clipboard holds disposable plain text, run the newly built paste host and sidecar against fixture A1, inspect `clipboard.jsonl` receipt/restore and exact document read-back, then exercise the original Notepad B1 selection with Spell check On. Do not clear the owner's current unduplicable clipboard unilaterally. Prior 22/23 automation reflects the old Unicode-input path; see [TODO](TODO.md) and the [run report](evidence/p2-live-run-2026-09-29.md).
 

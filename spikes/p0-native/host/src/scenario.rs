@@ -1373,7 +1373,7 @@ fn live_partial_input(dir: &Path) -> String {
     let ts = crate::clip::now_ms();
     // Reduced event count in test mode: accounting must report partial
     // input with no replay.
-    let expected = crate::inject::expected_event_count("HELLO");
+    let expected = crate::inject::expected_paste_event_count();
     match crate::inject::resolution_for_insertion(expected, expected / 2) {
         Some(crate::state::Resolution::Uncertain(reason)) => {
             note(dir, ts, "inject", &format!("partial: {}", reason.code()));

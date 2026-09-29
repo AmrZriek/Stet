@@ -6,7 +6,7 @@
 
 **Purpose:** This is a **disposable feasibility probe**, **not a shipping product**. Its role is strictly to establish empirical, verifiable boundaries for:
 1. Native selection capture across Win32 editors, Web browsers, and Electron applications without causing clipboard clobbering or UI desynchronization.
-2. In-place Unicode keystroke injection (`SendInput`) and immediate UIA read-back verification.
+2. In-place, receipt-sequenced clipboard paste (one Ctrl+V `SendInput` chord) and exact UIA read-back verification; see [§6a of the Package 2 scope](../../docs/P2-SCOPE.md).
 3. Safe clipboard snapshotting and restoration with race detection (guaranteeing that newer user copies are never overwritten).
 4. Out-of-process isolation for COM/UI Automation (UIA) to protect against UI thread hangs and deadlocks.
 
@@ -76,10 +76,13 @@ stet-p0-native listen [--live]
 
 `listen` is the interactive mode: it registers the hotkeys above and runs one complete transaction
 per key press against whatever window is foreground (no fixture process involved). It prints one
-line per activation — `act-3 F9 verified(...) verdict=pass` — and writes evidence under
+line per activation — `act-3 F9 verified verdict=pass` — and writes evidence under
 `evidence/p2-<stamp>-listen/act-<n>/`. It is how the owner-assisted runbook cases (B1–B8: Notepad,
 Edge, Electron, IME, elevated target, user copy race, held modifiers, focus loss) are executed, and
-like every mutating command it requires `--live`.
+like every mutating command it requires `--live`. Before pasting it strictly snapshots *every*
+clipboard format; an unsupported representation refuses without changing the clipboard. A delayed
+`CF_UNICODETEXT` read receipt controls guarded restoration, but only exact document read-back
+qualifies as `verified`.
 
 ### Global Flags
 - `--sidecar <path>`: Path to `stet-p0-native-uia.exe` (defaults to sibling executable in same folder).
