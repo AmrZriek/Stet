@@ -23,10 +23,11 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
-    IUIAutomation, IUIAutomationCondition, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationTextRange, IUIAutomationValuePattern, SupportedTextSelection_None,
-    TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start, TextUnit_Character,
-    TreeScope_Children, UIA_TextPatternId, UIA_ValuePatternId,
+    IUIAutomation, IUIAutomationCondition, IUIAutomationElement, IUIAutomationSelectionPattern,
+    IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationValuePattern,
+    SupportedTextSelection_None, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
+    TextUnit_Character, TreeScope_Children, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
+    UIA_SelectionPatternId, UIA_TextPatternId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::Controls::EM_GETSEL;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -471,6 +472,14 @@ fn resolve_element(
 
 /// Obtains the TextPattern. A control without one is `unsupported` — the only outcome the
 /// host may answer with a clipboard capture.
+///
+/// A control that does not support the pattern is not always reported through a
+/// failure HRESULT: this build's list control answers `GetCurrentPattern` with
+/// success and no pattern object, which the binding surfaces as an error whose
+/// HRESULT is `S_OK`. "The call succeeded and there is nothing to bind to" is
+/// exactly what *unsupported* means, so that case is a domain answer. Every
+/// other failure HRESULT keeps its own outcome, so a provider that is broken
+/// rather than incapable still reads as a transport failure.
 fn text_pattern(
     element: &IUIAutomationElement,
     hwnd: HWND,
@@ -487,6 +496,11 @@ fn text_pattern(
                 "no usable text/selection pattern",
             ));
             match code {
+                // A success HRESULT with no pattern object is how this build's
+                // providers say "this control does not support the pattern".
+                ErrorCode::UiaError if outcomes::is_absent_pattern(error.code().0) => {
+                    Err(Answer::captured(Outcome::Unsupported, data))
+                }
                 ErrorCode::NoTextPattern => Err(Answer::captured(Outcome::Unsupported, data)),
                 ErrorCode::AccessDenied => Err(Answer::captured(Outcome::Denied, data)),
                 ErrorCode::TargetLost => Err(Answer::captured(Outcome::TargetLost, data)),
@@ -986,6 +1000,19 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
     if args.deadline.expired() {
         return timeout_answer(args.hwnd, args.pid, &args.deadline, "before_text_pattern");
     }
+    // A multi-selection is refused before any text is read: reducing several
+    // selected regions to one would be a wrong edit, not a shorter one (§4).
+    if let Some(count) = selected_range_count(automation, &element)
+        && count > 1
+    {
+        return Answer::captured(
+            Outcome::MultipleRanges,
+            jobj(with_detail(
+                data,
+                &format!("UIA reports {count} selected ranges"),
+            )),
+        );
+    }
     // A control with no TextPattern may still expose ValuePattern (a plain
     // Win32 edit does), so try that before answering: §4's `unsupported` is
     // for a control that can report neither.
@@ -1151,6 +1178,39 @@ pub fn focused_signature(automation: &IUIAutomation, args: &CaptureArgs) -> Answ
         }
     };
     Answer::info(jobj(identity_pairs(&identity, &class_name, &args.deadline)))
+}
+
+/// How many ranges UIA reports as selected for this element.
+///
+/// `SelectionPattern` is how a list-style control reports its selection, and a
+/// selection of several regions is refused before any text is read: reducing
+/// several selected regions to one would be a wrong edit, not a shorter one (§4).
+/// A focused list item reports only itself, so when it reports nothing the
+/// containing control is asked — the multi-selection belongs to the container.
+fn selected_range_count(automation: &IUIAutomation, element: &IUIAutomationElement) -> Option<i32> {
+    if let Some(count) = selection_count_of(element) {
+        return Some(count);
+    }
+    // Only a list item defers to a container: it reports itself as the
+    // selection, and the multi-selection belongs to the list around it.
+    if unsafe { element.CurrentControlType() }.ok()? != UIA_ListItemControlTypeId {
+        return None;
+    }
+    let walker = unsafe { automation.ControlViewWalker() }.ok()?;
+    let parent = unsafe { walker.GetParentElement(element) }.ok()?;
+    if unsafe { parent.CurrentControlType() }.ok()? != UIA_ListControlTypeId {
+        return None;
+    }
+    selection_count_of(&parent)
+}
+
+fn selection_count_of(element: &IUIAutomationElement) -> Option<i32> {
+    let pattern = unsafe {
+        element.GetCurrentPatternAs::<IUIAutomationSelectionPattern>(UIA_SelectionPatternId)
+    }
+    .ok()?;
+    let selection = unsafe { pattern.GetCurrentSelection() }.ok()?;
+    unsafe { selection.Length() }.ok()
 }
 
 /// `read_range` (P2-SCOPE §9.1): re-reads an explicit character range for verification.

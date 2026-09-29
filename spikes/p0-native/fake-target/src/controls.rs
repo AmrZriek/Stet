@@ -25,7 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, LB_ADDSTRING, LB_GETCOUNT, LB_GETSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_SETSEL,
     LBS_EXTENDEDSEL, LBS_NOTIFY, LoadCursorW, PostMessageW, RegisterClassW, SW_SHOWNORMAL,
     SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_CLOSE, WNDCLASSW, WNDPROC, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    WM_CLOSE, WNDCLASSW, WNDPROC, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
 };
 use windows::core::PCWSTR;
 use windows::core::w;
@@ -209,7 +210,12 @@ fn control_style(kind: Kind) -> WINDOW_STYLE {
         // ES_PASSWORD is documented as single-line; ES_AUTOHSCROLL is the pairing the
         // docs name for password edits.
         Kind::Password => base | WINDOW_STYLE((ES_PASSWORD | ES_AUTOHSCROLL) as u32),
-        Kind::List => base | WS_VSCROLL | WINDOW_STYLE((LBS_EXTENDEDSEL | LBS_NOTIFY) as u32),
+        // `WS_TABSTOP` so the list can actually hold keyboard focus: the §4
+        // capture resolves the *focused* element, and a control that cannot be
+        // focused would only ever be reached by the fallback search.
+        Kind::List => {
+            base | WS_VSCROLL | WS_TABSTOP | WINDOW_STYLE((LBS_EXTENDEDSEL | LBS_NOTIFY) as u32)
+        }
         Kind::Label => WS_CHILD | WS_VISIBLE,
     }
 }

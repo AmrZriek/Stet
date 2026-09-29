@@ -118,6 +118,10 @@ fn main() {
         if options.hang {
             hang_forever();
         }
+        // `--slow <ms>` delays *every* answer, as the module contract states: a
+        // broker that is slow is slow for readiness pings too, and a test that
+        // could only make captures late would not be testing a slow broker.
+        slow_pause(options.slow_ms);
         let value = match Json::parse(text) {
             Ok(value) => value,
             Err(error) => {
@@ -166,22 +170,10 @@ fn main() {
                 running = false;
                 Answer::info(Json::Null)
             }
-            Request::Capture(args) => {
-                slow_pause(options.slow_ms);
-                uia::capture(&automation, &args)
-            }
-            Request::FocusedSignature(args) => {
-                slow_pause(options.slow_ms);
-                uia::focused_signature(&automation, &args)
-            }
-            Request::ReadRange(args) => {
-                slow_pause(options.slow_ms);
-                uia::read_range(&automation, &args)
-            }
-            Request::DumpElement(args) => {
-                slow_pause(options.slow_ms);
-                uia::dump_element(&automation, &args)
-            }
+            Request::Capture(args) => uia::capture(&automation, &args),
+            Request::FocusedSignature(args) => uia::focused_signature(&automation, &args),
+            Request::ReadRange(args) => uia::read_range(&automation, &args),
+            Request::DumpElement(args) => uia::dump_element(&automation, &args),
         };
         if running && !emit(&mut writer, id, answer) {
             std::process::exit(4);

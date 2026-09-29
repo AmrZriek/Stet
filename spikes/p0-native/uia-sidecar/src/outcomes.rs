@@ -139,6 +139,18 @@ pub fn classify_hresult(code: i32) -> ErrorCode {
     }
 }
 
+/// Is this failure the documented "this control does not support the pattern"
+/// case?
+///
+/// A provider that does not support a pattern is not required to fail: it may
+/// answer the pattern query with a success HRESULT and no pattern object, which
+/// the binding surfaces as an error carrying `S_OK`. "The call succeeded and
+/// there is nothing to bind to" is precisely what *unsupported* means, so that
+/// HRESULT is a domain answer; every other failure HRESULT stays a real failure.
+pub fn is_absent_pattern(code: i32) -> bool {
+    code == 0
+}
+
 /// Integrity level RIDs from winnt.h (not exported by the pinned crate).
 /// MSDN "Mandatory Integrity Control": the RID is the last subauthority of the
 /// mandatory label SID.
@@ -373,6 +385,25 @@ mod tests {
         // UIA_E_ELEMENTNOTENABLED and every other failure stay transport-level.
         assert_eq!(classify_hresult(0x8004_0200u32 as i32), ErrorCode::UiaError);
         assert_eq!(classify_hresult(0x8000_4005u32 as i32), ErrorCode::UiaError);
+    }
+
+    #[test]
+    fn a_success_status_with_no_pattern_object_means_unsupported() {
+        // Measured on this build: a list control answers `GetCurrentPattern`
+        // with S_OK and no pattern object, and the binding reports that as an
+        // error carrying 0. That is a capability answer, not a failure.
+        assert!(is_absent_pattern(0));
+        // Every other failure keeps its own meaning — in particular a provider
+        // that is broken must not be read as merely incapable.
+        for code in [
+            E_ACCESSDENIED_HR,
+            E_NOINTERFACE_HR,
+            E_INVALIDARG_HR,
+            UIA_E_ELEMENTNOTAVAILABLE_HR,
+            0x8004_0200u32 as i32,
+        ] {
+            assert!(!is_absent_pattern(code), "0x{code:08x} is a real failure");
+        }
     }
 
     #[test]

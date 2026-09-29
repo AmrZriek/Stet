@@ -407,6 +407,7 @@ fn run_live(spec: &ScenarioSpec, options: &RunOptions, dir: &Path) -> String {
             "plain",
             "edit-main",
             "",
+            None,
             "refused(known_empty)",
         ),
         "A3" => live_capture_expect_refusal(
@@ -415,6 +416,7 @@ fn run_live(spec: &ScenarioSpec, options: &RunOptions, dir: &Path) -> String {
             "multiselect",
             "list-multi",
             "",
+            None,
             "refused(unsupported)",
         ),
         "A4" => live_capture_expect_refusal(
@@ -423,6 +425,7 @@ fn run_live(spec: &ScenarioSpec, options: &RunOptions, dir: &Path) -> String {
             "password",
             "edit-password",
             "s3cret",
+            None,
             "refused(protected)",
         ),
         "A5" => live_capture_expect_refusal(
@@ -431,6 +434,7 @@ fn run_live(spec: &ScenarioSpec, options: &RunOptions, dir: &Path) -> String {
             "multiselect",
             "list-multi",
             "",
+            Some((0, 2)),
             "refused(multiple_ranges)",
         ),
         "A6" => live_truncated(options, dir),
@@ -562,6 +566,8 @@ fn live_capture_expect_refusal(
     target_scenario: &str,
     control: &str,
     text: &str,
+    // Item range to select first, for a control that reports a multi-selection.
+    select: Option<(i64, i64)>,
     expected: &str,
 ) -> String {
     let ts = crate::clip::now_ms();
@@ -577,10 +583,28 @@ fn live_capture_expect_refusal(
         Ok(driver) => driver,
         Err(detail) => return format!("failed(internal): {detail}"),
     };
+    // The capture resolves the *focused* element, so the fixture's own window
+    // has to be in front and the control really has to hold focus; both are
+    // reported rather than assumed.
+    match target.foreground() {
+        Ok(true) => {}
+        Ok(false) => {
+            return "failed(internal): the fixture window could not be brought to the foreground"
+                .to_string();
+        }
+        Err(detail) => return format!("failed(internal): {detail}"),
+    }
     if !text.is_empty() {
         let _ = target.set_text(control, text);
     }
-    let _ = target.focus(control);
+    if let Err(detail) = target.focus(control) {
+        return format!("failed(internal): {detail}");
+    }
+    if let Some((start, end)) = select
+        && let Err(detail) = target.select(control, start, end)
+    {
+        return format!("failed(internal): {detail}");
+    }
     let state = match target.doc_state() {
         Ok(state) => state,
         Err(detail) => return format!("failed(internal): {detail}"),
@@ -600,6 +624,12 @@ fn live_capture_expect_refusal(
     match sidecar.capture(hwnd, pid, options.timeout_ms) {
         Ok(reply) => match crate::state::Refusal::from_capture_outcome(reply.outcome) {
             Some(refusal) => format!("refused({})", refusal.code()),
+            // `unsupported` is deliberately not a refusal: the host may still
+            // recover with a clipboard capture. This arm has no clipboard, so
+            // the honest answer is the refusal itself, not a success.
+            None if reply.outcome == crate::state::CaptureOutcome::Unsupported => {
+                format!("refused({})", crate::state::Refusal::Unsupported.code())
+            }
             None => "verified".to_string(),
         },
         Err(err) => format!("failed(internal): {}", err.describe()),
@@ -627,8 +657,26 @@ fn live_truncated(options: &RunOptions, dir: &Path) -> String {
         Ok(driver) => driver,
         Err(detail) => return format!("failed(internal): {detail}"),
     };
-    let _ = target.set_text("edit-main", &big);
-    let _ = target.focus("edit-main");
+    // The capture answers on the *selection*, so the oversize range has to be
+    // selected: a long document with nothing selected is `empty`, not
+    // `truncated`. The window is brought forward for the same reason as A1.
+    match target.foreground() {
+        Ok(true) => {}
+        Ok(false) => {
+            return "failed(internal): the fixture window could not be brought to the foreground"
+                .to_string();
+        }
+        Err(detail) => return format!("failed(internal): {detail}"),
+    }
+    if let Err(detail) = target.set_text("edit-main", &big) {
+        return format!("failed(internal): {detail}");
+    }
+    if let Err(detail) = target.focus("edit-main") {
+        return format!("failed(internal): {detail}");
+    }
+    if let Err(detail) = target.select("edit-main", 0, big.encode_utf16().count() as i64) {
+        return format!("failed(internal): {detail}");
+    }
     let state = match target.doc_state() {
         Ok(state) => state,
         Err(detail) => return format!("failed(internal): {detail}"),
