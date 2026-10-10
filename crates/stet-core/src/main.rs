@@ -7,17 +7,17 @@
 //! The pipe carries a current-user-only DACL; DACL failure fails closed.
 
 #[cfg(windows)]
-use ffi_skel::pipe::{
+use stet_win32::pipe::{
     accept_client, create_pipe_server, disconnect, peek_available, pipe_name, read_bytes,
     write_bytes,
 };
 #[cfg(windows)]
-use ffi_skel::security::{
+use stet_win32::security::{
     build_acl_allow_only, init_security_descriptor, open_current_token, token_user_sid,
     ACL, PIPE_ALL_ACCESS, SECURITY_DESCRIPTOR,
 };
 #[cfg(windows)]
-use ffi_skel::types::{
+use stet_win32::types::{
     DWORD, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED, HANDLE, PIPE_BASE_NAME,
     SECURITY_ATTRIBUTES,
 };
@@ -113,7 +113,7 @@ fn build_pipe_security(
     unsafe {
         let token = open_current_token()?;
         let sid = token_user_sid(token, sid_buf)?;
-        ffi_skel::pipe::close_handle(token);
+        stet_win32::pipe::close_handle(token);
         build_acl_allow_only(
             acl_buf.as_mut_ptr() as *mut ACL,
             core::mem::size_of_val(acl_buf),

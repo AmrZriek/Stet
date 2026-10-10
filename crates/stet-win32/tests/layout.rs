@@ -5,7 +5,7 @@
 
 #![allow(non_snake_case, non_camel_case_types, dead_code)]
 
-use ffi_skel::types::*;
+use stet_win32::types::*;
 
 fn size_of<T>() -> usize { core::mem::size_of::<T>() }
 fn align_of<T>() -> usize { core::mem::align_of::<T>() }
