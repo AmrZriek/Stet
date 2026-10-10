@@ -1,9 +1,9 @@
 [package]
-name = "ffi-skel"
-version = "0.1.0"
+name = "stet-win32"
+version = "1.5.0"
 edition = "2021"
 authors = ["Stet"]
-description = "Phase 2h raw Win32 FFI skeleton: provable extern surface + layout/smoke tests"
+description = "Raw Win32 FFI surface for the Stet native core: provable extern surface + layout/smoke tests"
 
 [dependencies]
 

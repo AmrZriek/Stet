@@ -304,12 +304,12 @@ mod live {
     }
 
     unsafe extern "system" fn wnd_proc(
-        hwnd: ffi_skel::types::HWND,
+        hwnd: stet_win32::types::HWND,
         msg: u32,
         wparam: usize,
         _lparam: isize,
     ) -> isize {
-        use ffi_skel::window as W;
+        use stet_win32::window as W;
         const WM_NCCREATE: u32 = 0x0081;
         const WM_CREATE: u32 = 0x0001;
         if msg == W::WM_HOTKEY {
@@ -328,8 +328,8 @@ mod live {
     }
 
     /// Must run on the pump thread (owns the HWND).
-    unsafe fn reconcile_locked(hwnd: ffi_skel::types::HWND) {
-        use ffi_skel::window as W;
+    unsafe fn reconcile_locked(hwnd: stet_win32::types::HWND) {
+        use stet_win32::window as W;
         let specs = { state().lock().unwrap().specs.clone() };
         let want: HashSet<(u16, u16)> = specs.iter().map(|s| (s.vk, s.modifiers)).collect();
         let mut st = state().lock().unwrap();
@@ -397,12 +397,12 @@ mod live {
 
     fn pump_entry() {
         unsafe {
-            use ffi_skel::window as W;
+            use stet_win32::window as W;
             let cls = wide("StetHotkeyHost");
             let title = wide("StetHotkeyHost");
             let inst = W::current_module();
-            let class = ffi_skel::types::WNDCLASSEXW {
-                cbSize: core::mem::size_of::<ffi_skel::types::WNDCLASSEXW>() as u32,
+            let class = stet_win32::types::WNDCLASSEXW {
+                cbSize: core::mem::size_of::<stet_win32::types::WNDCLASSEXW>() as u32,
                 style: 0,
                 lpfnWndProc: wnd_proc,
                 cbClsExtra: 0,

@@ -10,4 +10,4 @@ serde_json = "1"
 thiserror = "2"
 
 [target.'cfg(windows)'.dependencies]
-ffi-skel = { path = "../stet-win32" }
+stet-win32 = { path = "../stet-win32" }

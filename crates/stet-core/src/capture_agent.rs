@@ -486,7 +486,7 @@ mod win_impl {
     pub(super) fn wait_mods_released(mods: &[u32]) -> bool {
         let mut waited: u64 = 0;
         loop {
-            let held = mods.iter().any(|m| ffi_skel::input::is_async_key_down(*m));
+            let held = mods.iter().any(|m| stet_win32::input::is_async_key_down(*m));
             if !held {
                 return true;
             }
@@ -507,8 +507,8 @@ mod win_impl {
     /// synthetic release KEYUP would deselect the selection and empty the
     /// first capture, so abort cleanly instead).
     pub(super) fn send_chord(terminal: bool, vk: u32) -> bool {
-        use ffi_skel::input::{is_async_key_down, make_keyboard_input, send_events};
-        use ffi_skel::types::{STET_DW_EXTRA_INFO, VK_CONTROL, VK_MENU, VK_SHIFT};
+        use stet_win32::input::{is_async_key_down, make_keyboard_input, send_events};
+        use stet_win32::types::{STET_DW_EXTRA_INFO, VK_CONTROL, VK_MENU, VK_SHIFT};
         let conflicting: &[u32] = if terminal {
             &[VK_MENU, VK_LWIN, VK_RWIN]
         } else {
@@ -544,19 +544,19 @@ mod win_impl {
     }
 
     pub(super) fn live_is_terminal() -> bool {
-        let hwnd = ffi_skel::window::foreground_window();
+        let hwnd = stet_win32::window::foreground_window();
         if hwnd == 0 {
             return false;
         }
-        let class = ffi_skel::window::window_class(hwnd);
-        let (state, name) = match ffi_skel::window::window_pid(hwnd) {
+        let class = stet_win32::window::window_class(hwnd);
+        let (state, name) = match stet_win32::window::window_pid(hwnd) {
             None => (PidState::Dead, String::new()),
-            Some(pid) => match ffi_skel::window::process_image_name(pid) {
+            Some(pid) => match stet_win32::window::process_image_name(pid) {
                 Ok(path) => (PidState::Known(pid), proc_file_name(&path).to_string()),
-                Err(code) if code == ffi_skel::types::ERROR_ACCESS_DENIED => {
+                Err(code) if code == stet_win32::types::ERROR_ACCESS_DENIED => {
                     (PidState::AccessDenied, String::new())
                 }
-                Err(code) if code == ffi_skel::window::IDENTITY_UNREADABLE => {
+                Err(code) if code == stet_win32::window::IDENTITY_UNREADABLE => {
                     (PidState::LiveUnreadable, String::new())
                 }
                 Err(_) => (PidState::Dead, String::new()),
@@ -566,17 +566,17 @@ mod win_impl {
     }
 
     pub(super) fn live_foreground_eligible() -> bool {
-        let hwnd = ffi_skel::window::foreground_window();
+        let hwnd = stet_win32::window::foreground_window();
         if hwnd == 0 {
             return false;
         }
-        let class = ffi_skel::window::window_class(hwnd);
-        let pid = match ffi_skel::window::window_pid(hwnd) {
+        let class = stet_win32::window::window_class(hwnd);
+        let pid = match stet_win32::window::window_pid(hwnd) {
             Some(p) => p,
             None => return false,
         };
         // Unreadable identity of a live process fails closed: not eligible.
-        let image = match ffi_skel::window::process_image_name(pid) {
+        let image = match stet_win32::window::process_image_name(pid) {
             Ok(path) => path,
             Err(_) => return false,
         };
@@ -585,24 +585,24 @@ mod win_impl {
 
     impl CaptureEnv for super::WinEnv {
         fn clipboard_text(&mut self) -> String {
-            match ffi_skel::clipboard::get_clipboard_unicode() {
+            match stet_win32::clipboard::get_clipboard_unicode() {
                 Some(units) => String::from_utf16_lossy(&units),
                 None => String::new(),
             }
         }
 
         fn clipboard_seq(&mut self) -> u64 {
-            ffi_skel::clipboard::clipboard_sequence() as u64
+            stet_win32::clipboard::clipboard_sequence() as u64
         }
 
         fn write_clipboard(&mut self, text: &str) -> bool {
             let units: Vec<u16> = text.encode_utf16().collect();
             unsafe {
-                if !ffi_skel::clipboard::open_clipboard() {
+                if !stet_win32::clipboard::open_clipboard() {
                     return false;
                 }
-                let ok = ffi_skel::clipboard::empty_clipboard()
-                    && ffi_skel::clipboard::set_clipboard_unicode(
+                let ok = stet_win32::clipboard::empty_clipboard()
+                    && stet_win32::clipboard::set_clipboard_unicode(
                         units.as_ptr(),
                         units.len(),
                     );
@@ -610,9 +610,9 @@ mod win_impl {
                 // every daemon clipboard write. Best-effort, like the Python
                 // path — a suppression failure never fails the text write.
                 if ok {
-                    ffi_skel::clipboard::set_privacy_suppression();
+                    stet_win32::clipboard::set_privacy_suppression();
                 }
-                ffi_skel::clipboard::close_clipboard();
+                stet_win32::clipboard::close_clipboard();
                 ok
             }
         }
@@ -622,8 +622,8 @@ mod win_impl {
         }
 
         fn mods_conflicting_held(&mut self, terminal: bool) -> bool {
-            use ffi_skel::input::is_async_key_down;
-            use ffi_skel::types::{VK_MENU, VK_SHIFT};
+            use stet_win32::input::is_async_key_down;
+            use stet_win32::types::{VK_MENU, VK_SHIFT};
             if terminal {
                 is_async_key_down(VK_MENU) || is_async_key_down(VK_LWIN) || is_async_key_down(VK_RWIN)
             } else {
@@ -635,21 +635,21 @@ mod win_impl {
         }
 
         fn send_copy_chord(&mut self, terminal: bool) -> bool {
-            send_chord(terminal, ffi_skel::types::VK_C)
+            send_chord(terminal, stet_win32::types::VK_C)
         }
 
         fn send_copy_chord_alt(&mut self, kind: ChordKind) -> bool {
             match kind {
-                ChordKind::CtrlC => send_chord(false, ffi_skel::types::VK_C),
-                ChordKind::CtrlInsert => send_chord(false, ffi_skel::types::VK_INSERT),
-                ChordKind::CtrlShiftC => send_chord(true, ffi_skel::types::VK_C),
-                ChordKind::CtrlV => send_chord(false, ffi_skel::types::VK_V),
-                ChordKind::CtrlShiftV => send_chord(true, ffi_skel::types::VK_V),
+                ChordKind::CtrlC => send_chord(false, stet_win32::types::VK_C),
+                ChordKind::CtrlInsert => send_chord(false, stet_win32::types::VK_INSERT),
+                ChordKind::CtrlShiftC => send_chord(true, stet_win32::types::VK_C),
+                ChordKind::CtrlV => send_chord(false, stet_win32::types::VK_V),
+                ChordKind::CtrlShiftV => send_chord(true, stet_win32::types::VK_V),
             }
         }
 
         fn send_paste_chord(&mut self, terminal: bool) {
-            let _ = send_chord(terminal, ffi_skel::types::VK_V);
+            let _ = send_chord(terminal, stet_win32::types::VK_V);
         }
 
         fn foreground_eligible(&mut self) -> bool {
@@ -661,8 +661,8 @@ mod win_impl {
         }
 
         fn capture_uia(&mut self) -> Option<String> {
-            let hwnd = ffi_skel::window::foreground_window();
-            let pid = ffi_skel::window::window_pid(hwnd).unwrap_or(0);
+            let hwnd = stet_win32::window::foreground_window();
+            let pid = stet_win32::window::window_pid(hwnd).unwrap_or(0);
             let req = stet_uia_broker::protocol::BrokerRequest {
                 pid,
                 window_handle: hwnd as u64,

@@ -12,7 +12,7 @@
   <a href="https://amrzriek.gumroad.com/l/stet"><img src="https://img.shields.io/badge/Gumroad-Get%20Stet-ff90e8?style=for-the-badge&logo=gumroad&logoColor=black" alt="Get Stet on Gumroad"></a>
   <a href="https://ko-fi.com/amrzriek"><img src="https://img.shields.io/badge/Ko--fi-Support%20Stet-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support Stet on Ko-fi"></a>
   <a href="https://github.com/AmrZriek/Stet/releases"><img src="https://img.shields.io/github/v/release/AmrZriek/Stet?style=for-the-badge&color=blue" alt="Latest Release"></a>
-  <img src="https://img.shields.io/badge/version-1.4.0-emerald?style=flat-square" alt="Version 1.4.0">
+  <img src="https://img.shields.io/badge/version-1.5.0-emerald?style=flat-square" alt="Version 1.5.0">
   <img src="https://img.shields.io/badge/core-Rust%20Native-orange?style=flat-square&logo=rust" alt="Rust Core">
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%7C%20macOS%2014%2B-lightgrey?style=flat-square" alt="Platform">
   <img src="https://img.shields.io/badge/backend-llama.cpp%20MTP-blue?style=flat-square" alt="Backend">
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  🛒 <strong>Gumroad:</strong> <a href="https://amrzriek.gumroad.com/l/stet">amrzriek.gumroad.com/l/stet</a> &nbsp;|&nbsp; ☕ <strong>Ko-fi:</strong> <a href="https://ko-fi.com/amrzriek">ko-fi.com/amrzriek</a> &nbsp;|&nbsp; 🚀 <strong>Latest Release:</strong> <a href="https://github.com/AmrZriek/Stet/releases/latest">v1.4.0 Installer</a>
+  🛒 <strong>Gumroad:</strong> <a href="https://amrzriek.gumroad.com/l/stet">amrzriek.gumroad.com/l/stet</a> &nbsp;|&nbsp; ☕ <strong>Ko-fi:</strong> <a href="https://ko-fi.com/amrzriek">ko-fi.com/amrzriek</a> &nbsp;|&nbsp; 🚀 <strong>Latest Release:</strong> <a href="https://github.com/AmrZriek/Stet/releases/latest">v1.5.0 Installer</a>
 </p>
 
 <p align="center">
@@ -143,7 +143,7 @@ Stet provides three specialized strength profiles and four built-in power templa
   <img src="assets/img/comparison_matrix.png" alt="Stet Technical Comparison Matrix" width="1000">
 </p>
 
-| Capability / Metric | Stet v1.4.0 (Local AI) | Cloud AI (Grammarly / Copilot) | Naive Hotkey Scripts |
+| Capability / Metric | Stet v1.5.0 (Local AI) | Cloud AI (Grammarly / Copilot) | Naive Hotkey Scripts |
 | :--- | :--- | :--- | :--- |
 | **Data Privacy** | 🔒 **100% Air-Gapped** (Local RAM/VRAM, Zero Telemetry) | ❌ Cloud servers (Every keystroke transmitted) | 🔒 Local (If running local engine) |
 | **Clipboard History Safety** | ✅ **Zero Touch** (`IUIAutomationTextPattern` direct control access) | ⚠️ N/A (Limited to browser / Office plugins) | ❌ Destroys active clipboard (`Ctrl+C` / `Ctrl+V`) |
@@ -192,7 +192,7 @@ The local named pipe (`\\.\pipe\stet_ipc_v2`) is protected with a Windows Securi
 #### Option 2: Portable ZIP
 1. Download and extract `stet_portable.zip` from [Releases](https://github.com/AmrZriek/Stet/releases).
 2. Run `download_backend.bat` to fetch the optimized `llama.cpp` server.
-3. Run `download_model.bat` to fetch the default Gemma 4 E2B GGUF weights (~1.8 GB).
+3. Run `download_model.bat` to fetch the default Gemma 4 E2B GGUF weights + MTP draft head (~3.3 GB).
 4. Run `Stet.exe`.
 
 ### macOS
@@ -212,7 +212,7 @@ The local named pipe (`\\.\pipe\stet_ipc_v2`) is protected with a Windows Securi
 * **GPU Acceleration:** NVIDIA GPU with CUDA 12+ (strongly recommended for sub-100ms inference) or Apple Silicon Metal GPU (M1/M2/M3/M4).
 * **CPU Fallback:** Multi-core x86_64 CPU with AVX2 support is supported out of the box.
 * **Memory:** 8 GB system RAM minimum (16 GB recommended).
-* **Storage:** ~2.5 GB free disk space for engine and GGUF model weights.
+* **Storage:** ~4.0 GB free disk space for the llama.cpp backend, GGUF model weights, and MTP draft head.
 * **Recommended Model:** Gemma 4 E2B (Q4_K_XL UD) with Multi-Token Prediction (MTP draft 3), downloaded automatically on first launch.
 
 ---

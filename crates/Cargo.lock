@@ -60,10 +60,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ffi-skel"
-version = "0.1.0"
-
-[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -253,12 +249,12 @@ name = "stet-core"
 version = "1.5.0"
 dependencies = [
  "base64",
- "ffi-skel",
  "hmac",
  "serde",
  "serde_json",
  "sha2",
  "stet-uia-broker",
+ "stet-win32",
  "thiserror",
  "uuid",
 ]
@@ -267,11 +263,15 @@ dependencies = [
 name = "stet-uia-broker"
 version = "1.5.0"
 dependencies = [
- "ffi-skel",
  "serde",
  "serde_json",
+ "stet-win32",
  "thiserror",
 ]
+
+[[package]]
+name = "stet-win32"
+version = "1.5.0"
 
 [[package]]
 name = "subtle"
