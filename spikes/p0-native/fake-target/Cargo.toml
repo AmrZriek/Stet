@@ -9,6 +9,8 @@ name = "stet-p0-native-target"
 path = "src/main.rs"
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 windows = { version = "=0.61.3", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",

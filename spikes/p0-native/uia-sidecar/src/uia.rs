@@ -25,9 +25,9 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{
     IUIAutomation, IUIAutomationCondition, IUIAutomationElement, IUIAutomationSelectionPattern,
     IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationValuePattern,
-    SupportedTextSelection_None, TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start,
-    TextUnit_Character, TreeScope_Children, UIA_ListControlTypeId, UIA_ListItemControlTypeId,
-    UIA_SelectionPatternId, UIA_TextPatternId, UIA_ValuePatternId,
+    SupportedTextSelection_None, TextPatternRangeEndpoint, TextPatternRangeEndpoint_End,
+    TextPatternRangeEndpoint_Start, TreeScope_Children, UIA_ListControlTypeId,
+    UIA_ListItemControlTypeId, UIA_SelectionPatternId, UIA_TextPatternId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::Controls::EM_GETSEL;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -219,20 +219,14 @@ unsafe fn read_int_safearray(array: *const SAFEARRAY) -> windows::core::Result<V
 fn identity_of(element: &IUIAutomationElement) -> windows::core::Result<Identity> {
     let pid = unsafe { element.CurrentProcessId() }? as u32;
     let control_type = unsafe { element.CurrentControlType() }?;
-    // Individual property reads can fail when an element disappears mid-query; a missing
-    // string is recorded as empty rather than guessed.
-    let class_name = unsafe { element.CurrentClassName() }
-        .map(bstr_text)
-        .unwrap_or_default();
+    // Identity and protection checks must be readable; empty strings returned
+    // successfully by the provider remain valid, but failed reads are not proof.
+    let class_name = bstr_text(unsafe { element.CurrentClassName() }?);
     let name = unsafe { element.CurrentName() }
         .map(bstr_text)
         .unwrap_or_default();
-    let automation_id = unsafe { element.CurrentAutomationId() }
-        .map(bstr_text)
-        .unwrap_or_default();
-    let is_password = unsafe { element.CurrentIsPassword() }
-        .map(|value| value.as_bool())
-        .unwrap_or(false);
+    let automation_id = bstr_text(unsafe { element.CurrentAutomationId() }?);
+    let is_password = unsafe { element.CurrentIsPassword() }?.as_bool();
     let hwnd = unsafe { element.CurrentNativeWindowHandle() }
         .map(hwnd_to_u64)
         .unwrap_or(0);
@@ -275,6 +269,9 @@ fn answer_from_error(error: &windows::core::Error, hwnd: HWND, pid: u32, detail:
     match code {
         ErrorCode::AccessDenied => Answer::captured(Outcome::Denied, data),
         ErrorCode::TargetLost => Answer::captured(Outcome::TargetLost, data),
+        // Pattern absence is meaningful only for a pattern query. An invalid
+        // argument in a property or range read must not authorize clipboard fallback.
+        ErrorCode::NoTextPattern => Answer::failed(ErrorCode::UiaError, Some(data)),
         other => Answer::failed(other, Some(data)),
     }
 }
@@ -485,28 +482,21 @@ fn text_pattern(
     hwnd: HWND,
     pid: u32,
 ) -> Result<IUIAutomationTextPattern, Answer> {
-    match unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) } {
-        Ok(pattern) => Ok(pattern),
-        Err(error) => {
-            let code = outcomes::classify_hresult(error.code().0);
-            let data = jobj(failure_pairs(
-                hwnd,
-                pid,
-                &error,
-                "no usable text/selection pattern",
-            ));
-            match code {
-                // A success HRESULT with no pattern object is how this build's
-                // providers say "this control does not support the pattern".
-                ErrorCode::UiaError if outcomes::is_absent_pattern(error.code().0) => {
-                    Err(Answer::captured(Outcome::Unsupported, data))
-                }
-                ErrorCode::NoTextPattern => Err(Answer::captured(Outcome::Unsupported, data)),
-                ErrorCode::AccessDenied => Err(Answer::captured(Outcome::Denied, data)),
-                ErrorCode::TargetLost => Err(Answer::captured(Outcome::TargetLost, data)),
-                other => Err(Answer::failed(other, Some(data))),
-            }
-        }
+    unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }
+        .map_err(|error| answer_from_pattern_error(&error, hwnd, pid))
+}
+
+fn answer_from_pattern_error(error: &windows::core::Error, hwnd: HWND, pid: u32) -> Answer {
+    let detail = "no usable text/selection pattern";
+    if outcomes::is_absent_pattern(error.code().0)
+        || outcomes::classify_hresult(error.code().0) == ErrorCode::NoTextPattern
+    {
+        Answer::captured(
+            Outcome::Unsupported,
+            jobj(failure_pairs(hwnd, pid, error, detail)),
+        )
+    } else {
+        answer_from_error(error, hwnd, pid, detail)
     }
 }
 
@@ -526,6 +516,19 @@ fn with_detail(mut pairs: Vec<(&'static str, Json)>, detail: &str) -> Vec<(&'sta
     pairs
 }
 
+/// Attach already-read metadata to a refusal without changing its classification.
+fn with_capture_diagnostic(mut answer: Answer, key: &str, diagnostic: Json) -> Answer {
+    if answer.outcome == Some(Outcome::Selected) {
+        return answer;
+    }
+    match &mut answer.data {
+        Some(Json::Obj(pairs)) => pairs.push((key.to_string(), diagnostic)),
+        None => answer.data = Some(jobj(vec![(key, diagnostic)])),
+        _ => {}
+    }
+    answer
+}
+
 fn range_json(start: i32, end: i32) -> Json {
     jobj(vec![
         ("start", jint(start as i64)),
@@ -541,46 +544,96 @@ fn selection_support_name(value: i32) -> &'static str {
     }
 }
 
-/// Reads the whole range, bounded by the capture cap. `GetText` counts characters
-/// (UTF-16 code units); the returned unit count is the true provider length.
-fn read_range_text(range: &IUIAutomationTextRange) -> windows::core::Result<(String, usize)> {
-    let raw = unsafe { range.GetText(outcomes::MAX_CAPTURE_UNITS) }?;
-    let text = bstr_text(raw);
-    let units = text.encode_utf16().count();
+/// Reads bounded provider text without replacing malformed UTF-16. Prefix
+/// lengths come from the actual returned BSTR units, not lossy re-encoding.
+fn read_range_text_capped(
+    range: &IUIAutomationTextRange,
+    max_units: i32,
+) -> windows::core::Result<(String, usize)> {
+    let raw = unsafe { range.GetText(max_units) }?;
+    let units = raw.len();
+    let text = strict_provider_text(&raw)?;
     Ok((text, units))
 }
 
-/// Character offsets of a selection range inside the document range. `CompareEndpoints`
-/// reports the signed distance between two endpoints, and the document range starts at
-/// the document's first character, so the distances are absolute offsets.
-fn range_offsets(
-    document: &IUIAutomationTextRange,
-    range: &IUIAutomationTextRange,
-) -> windows::core::Result<(i32, i32)> {
-    let start = unsafe {
-        document.CompareEndpoints(
-            TextPatternRangeEndpoint_Start,
-            range,
-            TextPatternRangeEndpoint_Start,
-        )
-    }?;
-    let end = unsafe {
-        document.CompareEndpoints(
-            TextPatternRangeEndpoint_Start,
-            range,
-            TextPatternRangeEndpoint_End,
-        )
-    }?;
-    Ok((start, end))
+fn strict_provider_text(units: &[u16]) -> windows::core::Result<String> {
+    String::from_utf16(units).map_err(|_| {
+        windows::core::Error::from_hresult(windows::core::HRESULT(outcomes::E_INVALIDARG_HR))
+    })
 }
 
-/// The document's characters, for a text-confirmed offset check. An unreadable
-/// document yields an empty slice, which makes every check fail rather than pass.
-fn document_units(document: &IUIAutomationTextRange) -> Vec<u16> {
-    match read_range_text(document) {
-        Ok((text, _)) => text.encode_utf16().collect(),
-        Err(_) => Vec::new(),
+/// Reads a selection range, bounded by the capture cap.
+fn read_range_text(range: &IUIAutomationTextRange) -> windows::core::Result<(String, usize)> {
+    read_range_text_capped(range, outcomes::MAX_CAPTURE_UNITS)
+}
+
+/// Largest document (in UTF-16 code units) the probe reads whole.
+///
+/// Offsets are only resolved from a document that was obtained whole, and the
+/// document travels in the same ≤1 MiB response frame as the selection: with
+/// worst-case JSON escaping at six bytes per unit, one document at this bound
+/// plus one selection at the capture cap still fits the frame. A longer
+/// document is refused as a whole-read truncation, never read as its first
+/// units and never reported complete.
+pub const MAX_DOCUMENT_UNITS: usize = 65536;
+
+/// One bounded whole-document read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DocumentRead {
+    /// The whole document text; `None` exactly when it exceeds the bound.
+    pub text: Option<String>,
+    /// UTF-16 units the provider returned for the read.
+    pub units: usize,
+    /// True only when the whole document was obtained.
+    pub complete: bool,
+}
+
+impl DocumentRead {
+    /// Classify one `GetText(MAX_DOCUMENT_UNITS + 1)` result. The extra
+    /// requested unit is the sentinel: receiving it proves the document
+    /// continues past the bound, so the read is incomplete and its text is
+    /// dropped rather than shipped as an apparent whole. A provider that
+    /// returns more than it was asked for is also incomplete, never trimmed
+    /// into an apparent whole.
+    pub fn from_units(text: String, returned_units: usize) -> DocumentRead {
+        if returned_units > MAX_DOCUMENT_UNITS {
+            DocumentRead {
+                text: None,
+                units: returned_units,
+                complete: false,
+            }
+        } else {
+            DocumentRead {
+                text: Some(text),
+                units: returned_units,
+                complete: true,
+            }
+        }
     }
+}
+
+fn read_document(document: &IUIAutomationTextRange) -> windows::core::Result<DocumentRead> {
+    let (text, units) = read_range_text_capped(document, MAX_DOCUMENT_UNITS as i32 + 1)?;
+    Ok(DocumentRead::from_units(text, units))
+}
+
+/// UTF-16 units from the document start to one endpoint of `selection`.
+///
+/// The measure is a provider length, not arithmetic on endpoint comparison:
+/// a document clone is collapsed onto the document start, its end is moved
+/// onto the selection endpoint (`MoveEndpointByRange` moves an endpoint onto
+/// another endpoint's position), and the clone's own `GetText` length is
+/// taken. No text search and no endpoint-distance assumption is involved, so
+/// repeated text cannot make a real selection ambiguous.
+fn endpoint_prefix_units(
+    document: &IUIAutomationTextRange,
+    selection: &IUIAutomationTextRange,
+    endpoint: TextPatternRangeEndpoint,
+) -> windows::core::Result<usize> {
+    let prefix = unsafe { document.Clone() }?;
+    unsafe { prefix.MoveEndpointByRange(TextPatternRangeEndpoint_End, selection, endpoint) }?;
+    let (_text, units) = read_range_text_capped(&prefix, MAX_DOCUMENT_UNITS as i32 + 1)?;
+    Ok(units)
 }
 
 /// Where a selection sits in its document, in UTF-16 code units.
@@ -592,41 +645,41 @@ pub enum SelectionOffsets {
     Ambiguous(String),
 }
 
-impl SelectionOffsets {
-    /// Pure: the offsets of `selected` inside `document`.
-    ///
-    /// Some providers report selection endpoints that do not resolve against
-    /// their own `DocumentRange`, so the document text is the only source that
-    /// can be trusted: exactly one occurrence of the selected text *is* that
-    /// selection, and zero or several occurrences are refused rather than
-    /// guessed. Overlapping occurrences count separately, so a repeated run of
-    /// characters cannot pass as unique.
-    pub fn locate(document: &[u16], selected: &[u16]) -> SelectionOffsets {
-        let mut found: Option<(i32, i32)> = None;
-        let mut occurrences = 0usize;
-        if !selected.is_empty() {
-            let last = document.len().saturating_sub(selected.len());
-            for index in 0..=last {
-                if &document[index..index + selected.len()] == selected {
-                    occurrences += 1;
-                    if found.is_none() {
-                        found = Some((
-                            i32::try_from(index).unwrap_or(i32::MAX),
-                            i32::try_from(index + selected.len()).unwrap_or(i32::MAX),
-                        ));
-                    }
-                }
-            }
-        }
-        match (occurrences, found) {
-            (1, Some((start, end))) => SelectionOffsets::Range { start, end },
-            (0, _) => SelectionOffsets::Ambiguous(
-                "the selected text does not occur in the document text".to_string(),
-            ),
-            (many, _) => SelectionOffsets::Ambiguous(format!(
-                "the selected text occurs {many} times in the document text"
-            )),
-        }
+/// Pure: resolve the two measured document-prefix lengths into one contiguous
+/// selection range.
+///
+/// The document slice between the measured endpoints must equal the selected
+/// text exactly in UTF-16 units. Equal prefixes, a prefix past the document,
+/// or a slice that does not equal the selection are all `ambiguous`: the
+/// measured endpoints could not be validated, and a text search is never the
+/// fallback.
+pub fn resolve_endpoint_offsets(
+    document: &[u16],
+    first_prefix_units: usize,
+    second_prefix_units: usize,
+    selected: &[u16],
+) -> SelectionOffsets {
+    if selected.is_empty() {
+        return SelectionOffsets::Ambiguous("a zero-length selection has no range".to_string());
+    }
+    if first_prefix_units > second_prefix_units {
+        return SelectionOffsets::Ambiguous("selection endpoints were reversed".to_string());
+    }
+    let low = first_prefix_units;
+    let high = second_prefix_units;
+    let (Ok(low_i32), Ok(high_i32)) = (i32::try_from(low), i32::try_from(high)) else {
+        return SelectionOffsets::Ambiguous(format!(
+            "measured endpoint {high} exceeds the UIA character range"
+        ));
+    };
+    if !range_matches_text(document, low_i32, high_i32, selected) {
+        return SelectionOffsets::Ambiguous(format!(
+            "the document does not hold the selected text between the measured endpoints {low}..{high}"
+        ));
+    }
+    SelectionOffsets::Range {
+        start: low_i32,
+        end: high_i32,
     }
 }
 
@@ -669,17 +722,33 @@ pub fn resolve_value_range(raw_start: i32, raw_end: i32, total: i32) -> ValueRan
     ValueRange::Selected(raw_start, end)
 }
 
-/// Pure: slice a UTF-16 buffer by already-resolved bounds.
-pub fn slice_units(units: &[u16], start: i32, end: i32) -> String {
-    String::from_utf16_lossy(&units[start as usize..end as usize])
+/// Pure: slice a UTF-16 buffer by resolved unit bounds, refusing bounds that
+/// are out of range or that split a surrogate pair. `from_utf16` is strict,
+/// so a boundary that is not a character boundary is `None`, never a lossy
+/// replacement character.
+pub fn slice_utf16_units(units: &[u16], start: usize, end: usize) -> Option<String> {
+    let window = units.get(start..end)?;
+    String::from_utf16(window).ok()
 }
 
-fn has_text_pattern(element: &IUIAutomationElement) -> bool {
-    unsafe { element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) }.is_ok()
+/// Pure: validate `read_range`'s requested offsets before any provider call.
+/// Negative, reversed or beyond-the-UIA-range bounds are refused, so no
+/// request value is converted to `usize` unchecked.
+pub fn requested_utf16_bounds(start: i64, end: i64) -> Option<(usize, usize)> {
+    if start < 0 || end < start || end > i32::MAX as i64 {
+        None
+    } else {
+        Some((start as usize, end as usize))
+    }
 }
 
-fn value_pattern(element: &IUIAutomationElement) -> Option<IUIAutomationValuePattern> {
-    unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok()
+fn value_pattern(
+    element: &IUIAutomationElement,
+    hwnd: HWND,
+    pid: u32,
+) -> Result<IUIAutomationValuePattern, Answer> {
+    unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
+        .map_err(|error| answer_from_pattern_error(&error, hwnd, pid))
 }
 
 fn native_window(element: &IUIAutomationElement) -> Option<HWND> {
@@ -687,83 +756,72 @@ fn native_window(element: &IUIAutomationElement) -> Option<HWND> {
     if hwnd.is_invalid() { None } else { Some(hwnd) }
 }
 
-/// `EM_GETSEL` writes the start and end of the selection as DWORDs into the
-/// message parameter; the end is (DWORD)-1 when the selection runs to the end
-/// of the text. UIA's ValuePattern exposes the value but no selection, so this
+/// `EM_GETSEL` writes the start and end of the selection to separate DWORD
+/// pointers in `wParam` and `lParam`. UIA's ValuePattern exposes the value but no selection, so this
 /// documented control message is where a plain Win32 edit's range comes from.
 fn em_getsel(control: HWND) -> (i32, i32) {
-    let mut selection: [u32; 2] = [0, 0];
+    let mut start = u32::MAX;
+    let mut end = u32::MAX;
     unsafe {
         let _ = SendMessageW(
             control,
             EM_GETSEL,
-            Some(WPARAM(0)),
-            Some(LPARAM(selection.as_mut_ptr() as isize)),
+            Some(WPARAM((&mut start as *mut u32) as usize)),
+            Some(LPARAM((&mut end as *mut u32) as isize)),
         );
     }
-    (selection[0] as i32, selection[1] as i32)
+    (start as i32, end as i32)
 }
 
-/// Resolves the element that can actually report the selection. A top-level
-/// window normally exposes neither TextPattern nor ValuePattern — the control
-/// inside it does — so the focused element is preferred when it belongs to the
-/// requested process, with a bounded descendant search as the fallback. The
-/// window element is returned when nothing better exists, so the caller can
-/// still answer `unsupported` honestly instead of guessing a range.
+/// Resolve the actual focused control, proving both process and requested-window
+/// membership. A missing focus is not permission to pick the first text control.
 fn resolve_capture_element(
     automation: &IUIAutomation,
     hwnd: HWND,
     pid: u32,
 ) -> Result<IUIAutomationElement, Answer> {
     let window = resolve_element(automation, hwnd, pid)?;
-    if let Ok(focused) = unsafe { automation.GetFocusedElement() }
-        && let Ok(focused_pid) = unsafe { focused.CurrentProcessId() }
-        && focused_pid as u32 == pid
-    {
-        return Ok(focused);
+    let focused = unsafe { automation.GetFocusedElement() }
+        .map_err(|error| answer_from_error(&error, hwnd, pid, "GetFocusedElement failed"))?;
+    let focused_pid = unsafe { focused.CurrentProcessId() }
+        .map_err(|error| answer_from_error(&error, hwnd, pid, "focused CurrentProcessId failed"))?;
+    if focused_pid as u32 != pid {
+        return Err(Answer::captured(
+            Outcome::TargetLost,
+            jobj(vec![
+                ("hwnd", juint(hwnd_to_u64(hwnd))),
+                ("pid", juint(pid as u64)),
+                ("element_pid", juint(focused_pid as u32 as u64)),
+                (
+                    "detail",
+                    jstr("the focused element belongs to a different process"),
+                ),
+            ]),
+        ));
     }
-    match find_pattern_element(automation, &window) {
-        Some(found) => Ok(found),
-        None => Ok(window),
+    let walker = unsafe { automation.RawViewWalker() }
+        .map_err(|error| answer_from_error(&error, hwnd, pid, "RawViewWalker failed"))?;
+    let mut ancestor = focused.clone();
+    for _ in 0..64 {
+        let same = unsafe { automation.CompareElements(&ancestor, &window) }
+            .map_err(|error| answer_from_error(&error, hwnd, pid, "CompareElements failed"))?;
+        if same.as_bool() {
+            return Ok(focused);
+        }
+        ancestor = unsafe { walker.GetParentElement(&ancestor) }
+            .map_err(|error| answer_from_error(&error, hwnd, pid, "focused ancestry unreadable"))?;
     }
-}
-
-/// Bounded breadth-first search for the first descendant that can report text:
-/// TextPattern first, then ValuePattern. Bounds keep a hostile tree cheap.
-fn find_pattern_element(
-    automation: &IUIAutomation,
-    window: &IUIAutomationElement,
-) -> Option<IUIAutomationElement> {
-    const MAX_SEARCH_DEPTH: u32 = 4;
-    const MAX_SEARCH_NODES: usize = 64;
-    let walker = unsafe { automation.RawViewWalker() }.ok()?;
-    let mut queue: std::collections::VecDeque<(IUIAutomationElement, u32)> =
-        std::collections::VecDeque::new();
-    queue.push_back((window.clone(), 0));
-    let mut visited = 0usize;
-    while let Some((element, depth)) = queue.pop_front() {
-        visited += 1;
-        if visited > MAX_SEARCH_NODES {
-            return None;
-        }
-        if depth > 0 {
-            if has_text_pattern(&element) {
-                return Some(element);
-            }
-            if value_pattern(&element).is_some() {
-                return Some(element);
-            }
-        }
-        if depth >= MAX_SEARCH_DEPTH {
-            continue;
-        }
-        let mut child = unsafe { walker.GetFirstChildElement(&element) }.ok();
-        while let Some(node) = child {
-            queue.push_back((node.clone(), depth + 1));
-            child = unsafe { walker.GetNextSiblingElement(&node) }.ok();
-        }
-    }
-    None
+    Err(Answer::captured(
+        Outcome::Ambiguous,
+        jobj(vec![
+            ("hwnd", juint(hwnd_to_u64(hwnd))),
+            ("pid", juint(pid as u64)),
+            (
+                "detail",
+                jstr("focused element membership could not be proved within the tree bound"),
+            ),
+        ]),
+    ))
 }
 
 /// ValuePattern capture for a plain Win32 edit control: UIA reports the value,
@@ -775,21 +833,17 @@ fn value_capture(
     pid: u32,
     mut data: Vec<(&'static str, Json)>,
 ) -> Answer {
-    let Some(pattern) = value_pattern(element) else {
-        return Answer::captured(
-            Outcome::Unsupported,
-            jobj(with_detail(
-                data,
-                "the element exposes neither TextPattern nor ValuePattern",
-            )),
-        );
+    let pattern = match value_pattern(element, hwnd, pid) {
+        Ok(pattern) => pattern,
+        Err(answer) => return with_capture_diagnostic(answer, "focused_element", jobj(data)),
     };
-    let value = match unsafe { pattern.CurrentValue() } {
-        Ok(value) => bstr_text(value),
-        Err(error) => {
-            return answer_from_error(&error, hwnd, pid, "ValuePattern.CurrentValue failed");
-        }
-    };
+    let value =
+        match unsafe { pattern.CurrentValue() }.and_then(|value| strict_provider_text(&value)) {
+            Ok(value) => value,
+            Err(error) => {
+                return answer_from_error(&error, hwnd, pid, "ValuePattern.CurrentValue failed");
+            }
+        };
     let Some(control) = native_window(element) else {
         return Answer::captured(
             Outcome::Unsupported,
@@ -799,9 +853,6 @@ fn value_capture(
             )),
         );
     };
-    // A standard edit control reports no UIA TextPattern and, on this build,
-    // `EM_GETSEL` writes only the end position — so a range it cannot account
-    // for is refused rather than approximated.
     let (raw_start, raw_end) = em_getsel(control);
     data.push(("selection_source", jstr("value_pattern")));
     let units: Vec<u16> = value.encode_utf16().collect();
@@ -817,7 +868,15 @@ fn value_capture(
         }
         ValueRange::Selected(start, end) => {
             data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
-            let selected = slice_units(&units, start, end);
+            let Some(selected) = slice_utf16_units(&units, start as usize, end as usize) else {
+                return Answer::captured(
+                    Outcome::Ambiguous,
+                    jobj(with_detail(
+                        data,
+                        "the selection bounds split a UTF-16 surrogate pair",
+                    )),
+                );
+            };
             let bytes = selected.len();
             if outcomes::exceeds_capture_cap((end - start) as usize, bytes) {
                 data.push(("truncated", jbool(true)));
@@ -825,12 +884,30 @@ fn value_capture(
                 data.push(("text_utf8_len", juint(bytes as u64)));
                 return Answer::captured(Outcome::Truncated, jobj(data));
             }
+            // The value is this control's whole document: it ships for the
+            // host's unchanged-prefix/suffix proof only when it fits the
+            // bounded whole-document read.
+            if units.len() > MAX_DOCUMENT_UNITS {
+                data.push(("document_complete", jbool(false)));
+                data.push(("document_limit_units", juint(MAX_DOCUMENT_UNITS as u64)));
+                data.push(("document_units_total", juint(units.len() as u64)));
+                return Answer::captured(
+                    Outcome::Truncated,
+                    jobj(with_detail(
+                        data,
+                        "the value exceeds the probe's bounded whole-document read",
+                    )),
+                );
+            }
             data.push(("text", jstr(&selected)));
             data.push(("text_utf8_len", juint(bytes as u64)));
             data.push((
                 "text_sha256",
                 jstr(sha256::to_hex(sha256::digest(selected.as_bytes()))),
             ));
+            data.push(("document_text", jstr(&value)));
+            data.push(("document_complete", jbool(true)));
+            data.push(("document_units_total", juint(units.len() as u64)));
             data.push(("capture_method", jstr("uia")));
             Answer::captured(Outcome::Selected, jobj(data))
         }
@@ -847,21 +924,17 @@ fn value_read_range(
     args: &ReadRangeArgs,
     mut data: Vec<(&'static str, Json)>,
 ) -> Answer {
-    let Some(pattern) = value_pattern(element) else {
-        return Answer::captured(
-            Outcome::Unsupported,
-            jobj(with_detail(
-                data,
-                "the element exposes neither TextPattern nor ValuePattern",
-            )),
-        );
+    let pattern = match value_pattern(element, hwnd, pid) {
+        Ok(pattern) => pattern,
+        Err(answer) => return answer,
     };
-    let value = match unsafe { pattern.CurrentValue() } {
-        Ok(value) => bstr_text(value),
-        Err(error) => {
-            return answer_from_error(&error, hwnd, pid, "ValuePattern.CurrentValue failed");
-        }
-    };
+    let value =
+        match unsafe { pattern.CurrentValue() }.and_then(|value| strict_provider_text(&value)) {
+            Ok(value) => value,
+            Err(error) => {
+                return answer_from_error(&error, hwnd, pid, "ValuePattern.CurrentValue failed");
+            }
+        };
     let units: Vec<u16> = value.encode_utf16().collect();
     let total = units.len() as i64;
     data.push(("selection_source", jstr("value_pattern")));
@@ -886,13 +959,35 @@ fn value_read_range(
         "selection_ranges",
         jarr(vec![range_json(args.start as i32, args.end as i32)]),
     ));
-    let text = slice_units(&units, args.start as i32, args.end as i32);
+    let Some(text) = slice_utf16_units(&units, args.start as usize, args.end as usize) else {
+        return Answer::captured(
+            Outcome::Ambiguous,
+            jobj(with_detail(
+                data,
+                "the requested offsets split a UTF-16 surrogate pair",
+            )),
+        );
+    };
     let bytes = text.len();
     if outcomes::exceeds_capture_cap((args.end - args.start) as usize, bytes) {
         data.push(("truncated", jbool(true)));
         data.push(("limit_bytes", juint(outcomes::MAX_CAPTURE_BYTES as u64)));
         data.push(("text_utf8_len", juint(bytes as u64)));
         return Answer::captured(Outcome::Truncated, jobj(data));
+    }
+    // The value is this control's whole document: the read is answered from
+    // it only when it fits the bounded whole-document read.
+    if units.len() > MAX_DOCUMENT_UNITS {
+        data.push(("document_complete", jbool(false)));
+        data.push(("document_limit_units", juint(MAX_DOCUMENT_UNITS as u64)));
+        data.push(("document_units_total", juint(units.len() as u64)));
+        return Answer::captured(
+            Outcome::Truncated,
+            jobj(with_detail(
+                data,
+                "the value exceeds the probe's bounded whole-document read",
+            )),
+        );
     }
     let digest = sha256::digest(text.as_bytes());
     let matches = match (args.expected_sha256, args.expected_text.as_deref()) {
@@ -903,6 +998,9 @@ fn value_read_range(
     data.push(("text", jstr(&text)));
     data.push(("text_utf8_len", juint(bytes as u64)));
     data.push(("text_sha256", jstr(sha256::to_hex(digest))));
+    data.push(("document_text", jstr(&value)));
+    data.push(("document_complete", jbool(true)));
+    data.push(("document_units_total", juint(units.len() as u64)));
     if let Some(expected) = args.expected_sha256 {
         data.push(("expected_sha256", jstr(sha256::to_hex(expected))));
     }
@@ -961,8 +1059,11 @@ mod value_pattern_tests {
         let text = "naïve 😀";
         let units: Vec<u16> = text.encode_utf16().collect();
         assert_eq!(units.len(), 8);
-        assert_eq!(slice_units(&units, 0, 5), "naïve");
-        assert_eq!(slice_units(&units, 6, 8), "😀");
+        assert_eq!(slice_utf16_units(&units, 0, 5).as_deref(), Some("naïve"));
+        assert_eq!(slice_utf16_units(&units, 6, 8).as_deref(), Some("😀"));
+        // The emoji's two units are one character: a one-unit slice of it is
+        // refused rather than replaced with a lossy scalar.
+        assert_eq!(slice_utf16_units(&units, 6, 7), None);
     }
 }
 
@@ -1019,10 +1120,16 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
     let pattern = match text_pattern(&element, hwnd, args.pid) {
         Ok(pattern) => pattern,
         Err(answer) => {
-            if value_pattern(&element).is_some() {
-                return value_capture(&element, hwnd, args.pid, data);
+            if answer.outcome == Some(Outcome::Unsupported) {
+                let value_answer = value_capture(&element, hwnd, args.pid, data);
+                return match answer.data {
+                    Some(error) => {
+                        with_capture_diagnostic(value_answer, "text_pattern_error", error)
+                    }
+                    None => value_answer,
+                };
             }
-            return answer;
+            return with_capture_diagnostic(answer, "focused_element", jobj(data));
         }
     };
     let support = match unsafe { pattern.SupportedTextSelection() } {
@@ -1097,48 +1204,68 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
         data.push(("text_utf8_len", juint(0)));
         return Answer::captured(Outcome::Empty, jobj(data));
     }
-    // Offsets come from the provider's own endpoint arithmetic when the
-    // document text confirms it. Some providers report endpoints that do not
-    // resolve against their own `DocumentRange` (a negative `CompareEndpoints`
-    // distance for a range plainly inside the text); there the document text is
-    // the only trustworthy source. Either way the child never invents a range.
-    let (offsets, source, raw_endpoints) = match range_offsets(&document, &range) {
-        Ok((first, second)) => {
-            let (low, high) = (first.min(second), first.max(second));
-            let text_units = document_units(&document);
-            let offsets = if range_matches_text(&text_units, low, high, &selected) {
-                SelectionOffsets::Range {
-                    start: low,
-                    end: high,
-                }
-            } else {
-                SelectionOffsets::locate(&text_units, &selected)
-            };
-            (offsets, "compare_endpoints", Some((low, high)))
+    // Whole-document proof: offsets are only resolved from a document read
+    // whole. An unreadable document is a transport failure; one past the
+    // bounded read is refused, never treated as a capped prefix.
+    let document_read = match read_document(&document) {
+        Ok(read) => read,
+        Err(error) => {
+            return answer_from_error(&error, hwnd, args.pid, "DocumentRange.GetText failed");
         }
-        Err(_) => (
-            SelectionOffsets::locate(&document_units(&document), &selected),
-            "document_text",
-            None,
-        ),
     };
-    if let Some((first, second)) = raw_endpoints {
-        data.push(("endpoints_raw", range_json(first, second)));
+    if !document_read.complete {
+        data.push(("document_complete", jbool(false)));
+        data.push(("document_limit_units", juint(MAX_DOCUMENT_UNITS as u64)));
+        data.push(("document_units_returned", juint(document_read.units as u64)));
+        return Answer::captured(
+            Outcome::Truncated,
+            jobj(with_detail(
+                data,
+                "the document exceeds the probe's bounded whole-document read",
+            )),
+        );
     }
-    let (start, end) = match offsets {
-        SelectionOffsets::Range { start, end } => (start, end),
-        SelectionOffsets::Ambiguous(reason) => {
-            return Answer::captured(
-                Outcome::Ambiguous,
-                jobj(with_detail(
-                    data,
-                    &format!("{reason} (offsets_source={source})"),
-                )),
-            );
+    let document_text = document_read
+        .text
+        .expect("a complete read carries its text");
+    let document_units: Vec<u16> = document_text.encode_utf16().collect();
+    // Endpoint positions are provider-measured document prefixes, not
+    // endpoint arithmetic and not a text search: repeated text cannot make a
+    // real selection ambiguous, and the slice check below catches endpoints
+    // that do not line up with the provider's own document text.
+    let start_prefix =
+        match endpoint_prefix_units(&document, &range, TextPatternRangeEndpoint_Start) {
+            Ok(units) => units,
+            Err(error) => {
+                return answer_from_error(&error, hwnd, args.pid, "selection start prefix failed");
+            }
+        };
+    let end_prefix = match endpoint_prefix_units(&document, &range, TextPatternRangeEndpoint_End) {
+        Ok(units) => units,
+        Err(error) => {
+            return answer_from_error(&error, hwnd, args.pid, "selection end prefix failed");
         }
     };
-    data.push(("offsets_source", jstr(source)));
+    data.push(("start_prefix_units", juint(start_prefix as u64)));
+    data.push(("end_prefix_units", juint(end_prefix as u64)));
+    let (start, end) =
+        match resolve_endpoint_offsets(&document_units, start_prefix, end_prefix, &selected) {
+            SelectionOffsets::Range { start, end } => (start, end),
+            SelectionOffsets::Ambiguous(reason) => {
+                return Answer::captured(
+                    Outcome::Ambiguous,
+                    jobj(with_detail(
+                        data,
+                        &format!("{reason} (offsets_source=document_prefix)"),
+                    )),
+                );
+            }
+        };
+    data.push(("offsets_source", jstr("document_prefix")));
     data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
+    data.push(("document_text", jstr(&document_text)));
+    data.push(("document_complete", jbool(true)));
+    data.push(("document_units_total", juint(document_units.len() as u64)));
     data.push(("text", jstr(&text)));
     data.push(("text_utf8_len", juint(bytes as u64)));
     data.push((
@@ -1244,15 +1371,15 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
             )),
         );
     }
-    if args.start > i32::MAX as i64 || args.end > i32::MAX as i64 {
+    let Some((wanted_start, wanted_end)) = requested_utf16_bounds(args.start, args.end) else {
         return Answer::failed(
             ErrorCode::InvalidArg,
             Some(jobj(vec![(
                 "detail",
-                jstr("range offsets exceed the UIA character range"),
+                jstr("range offsets are negative, reversed, or exceed the UIA character range"),
             )])),
         );
-    }
+    };
     if args.deadline.expired() {
         return timeout_answer(args.hwnd, args.pid, &args.deadline, "before_text_pattern");
     }
@@ -1261,7 +1388,7 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
     let pattern = match text_pattern(&element, hwnd, args.pid) {
         Ok(pattern) => pattern,
         Err(answer) => {
-            if value_pattern(&element).is_some() {
+            if answer.outcome == Some(Outcome::Unsupported) {
                 return value_read_range(&element, hwnd, args.pid, args, data);
             }
             return answer;
@@ -1271,120 +1398,75 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
         Ok(document) => document,
         Err(error) => return answer_from_error(&error, hwnd, args.pid, "DocumentRange failed"),
     };
-    let range = match unsafe { document.Clone() } {
-        Ok(range) => range,
-        Err(error) => return answer_from_error(&error, hwnd, args.pid, "TextRange.Clone failed"),
-    };
-    // Collapse the clone onto the document start, then move End and Start forward by the
-    // requested character counts. A short document moves an endpoint less than asked,
-    // which is reported as `ambiguous` instead of a silently shorter read.
-    let collapsed = unsafe {
-        range.MoveEndpointByRange(
-            TextPatternRangeEndpoint_End,
-            &document,
-            TextPatternRangeEndpoint_Start,
-        )
-    };
-    if let Err(error) = collapsed {
-        return answer_from_error(&error, hwnd, args.pid, "MoveEndpointByRange failed");
-    }
-    let wanted_start = args.start as i32;
-    let wanted_end = args.end as i32;
-    let moved_end = match unsafe {
-        range.MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, wanted_end)
-    } {
-        Ok(moved) => moved,
-        Err(error) => {
-            return answer_from_error(&error, hwnd, args.pid, "MoveEndpointByUnit(End) failed");
-        }
-    };
-    let moved_start = match unsafe {
-        range.MoveEndpointByUnit(
-            TextPatternRangeEndpoint_Start,
-            TextUnit_Character,
-            wanted_start,
-        )
-    } {
-        Ok(moved) => moved,
-        Err(error) => {
-            return answer_from_error(&error, hwnd, args.pid, "MoveEndpointByUnit(Start) failed");
-        }
-    };
-    data.push(("requested_range", range_json(wanted_start, wanted_end)));
-    if moved_start != wanted_start || moved_end != wanted_end {
-        let mut unresolved = data;
-        unresolved.push(("resolved_range", range_json(moved_start, moved_end)));
-        return Answer::captured(
-            Outcome::Ambiguous,
-            jobj(with_detail(
-                unresolved,
-                "the requested character range does not exist in the document",
-            )),
-        );
-    }
-    data.push(("resolved_range", range_json(wanted_start, wanted_end)));
-    data.push((
-        "selection_ranges",
-        jarr(vec![range_json(wanted_start, wanted_end)]),
-    ));
-    let (range_text, _units) = match read_range_text(&range) {
-        Ok(value) => value,
-        Err(error) => return answer_from_error(&error, hwnd, args.pid, "TextRange.GetText failed"),
-    };
-    // Range offsets are checked against the document text, which also gives
-    // us a bounded answer when a provider's returned range text differs.
-    // Keep the provider's range text as a cross-check; a byte-count difference
-    // alone cannot establish an endpoint error (offsets are UTF-16 units).
-    let document_text = match read_range_text(&document) {
-        Ok((text, _)) => text,
+    // Whole-document proof: the read is answered from a document obtained
+    // whole, never from provider Character-unit endpoint movement.
+    let document_read = match read_document(&document) {
+        Ok(read) => read,
         Err(error) => {
             return answer_from_error(&error, hwnd, args.pid, "DocumentRange.GetText failed");
         }
     };
+    if !document_read.complete {
+        data.push(("document_complete", jbool(false)));
+        data.push(("document_limit_units", juint(MAX_DOCUMENT_UNITS as u64)));
+        data.push(("document_units_returned", juint(document_read.units as u64)));
+        return Answer::captured(
+            Outcome::Truncated,
+            jobj(with_detail(
+                data,
+                "the document exceeds the probe's bounded whole-document read",
+            )),
+        );
+    }
+    let document_text = document_read
+        .text
+        .expect("a complete read carries its text");
     let document_units: Vec<u16> = document_text.encode_utf16().collect();
     let document_total_units = document_units.len();
-    let (low, high) = (wanted_start as usize, wanted_end as usize);
-    let (text, units, source) = match document_units.get(low..high) {
-        Some(window) => {
-            let slice = String::from_utf16_lossy(window);
-            let source = if slice == range_text {
-                "range_matches_document"
-            } else {
-                "document_text"
-            };
-            let units = slice.encode_utf16().count();
-            (slice, units, source)
-        }
-        None => {
-            // The requested characters do not exist in the document text even
-            // though the provider claimed a range.
-            let mut unresolved = data;
-            unresolved.push(("provider_text_len", juint(range_text.len() as u64)));
+    data.push((
+        "requested_range",
+        range_json(wanted_start as i32, wanted_end as i32),
+    ));
+    // Range offsets are answered from the whole document text, so a read of
+    // the exact UTF-16 slice cannot silently come from a capped prefix.
+    let (low, high) = (wanted_start, wanted_end);
+    let text = match slice_utf16_units(&document_units, low, high) {
+        Some(text) => text,
+        None if high > document_total_units => {
             return Answer::captured(
                 Outcome::Ambiguous,
                 jobj(with_detail(
-                    unresolved,
-                    "the requested character range is not present in the document text",
+                    data,
+                    &format!(
+                        "the requested range does not exist in a document of {document_total_units} UTF-16 units"
+                    ),
+                )),
+            );
+        }
+        None => {
+            return Answer::captured(
+                Outcome::Ambiguous,
+                jobj(with_detail(
+                    data,
+                    "the requested offsets split a UTF-16 surrogate pair",
                 )),
             );
         }
     };
-    data.push(("read_source", jstr(source)));
-    data.push(("provider_text_len", juint(range_text.len() as u64)));
+    let units = text.encode_utf16().count();
     // Offsets are UTF-16 units and `text_utf8_len` is UTF-8 bytes. A read of 33
     // units that contains multi-byte characters is legitimately more than 33
     // bytes, so both counts are recorded together: comparing a byte count
     // against a unit count is what makes a correct read look like a wrong span.
+    data.push(("read_source", jstr("document_slice")));
     data.push(("text_units", juint(units as u64)));
     data.push(("document_units_total", juint(document_total_units as u64)));
-    data.push((
-        "provider_text_units",
-        juint(range_text.encode_utf16().count() as u64),
-    ));
+    data.push(("document_text", jstr(&document_text)));
+    data.push(("document_complete", jbool(true)));
     let bytes = text.len();
-    // The cap applies to what is actually read back: a provider that ignores
-    // the endpoint move can hand back a whole document, and that must be
-    // refused as `truncated` rather than compared against an expectation.
+    // The cap applies to what is actually answered for: the document was read
+    // whole, and an over-cap slice is refused rather than compared against an
+    // expectation.
     if outcomes::exceeds_capture_cap(units, bytes) {
         data.push(("truncated", jbool(true)));
         data.push(("limit_bytes", juint(outcomes::MAX_CAPTURE_BYTES as u64)));
@@ -1528,6 +1610,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reversed_endpoint_measurements_are_not_normalized_into_a_selection() {
+        let document: Vec<u16> = "abcdef".encode_utf16().collect();
+        let selected: Vec<u16> = "bc".encode_utf16().collect();
+        assert!(matches!(
+            resolve_endpoint_offsets(&document, 3, 1, &selected),
+            SelectionOffsets::Ambiguous(_)
+        ));
+    }
+
+    #[test]
+    fn only_pattern_queries_can_classify_invalid_arguments_as_unsupported() {
+        let hwnd = hwnd_from_i64(0x1234);
+        for code in [outcomes::E_INVALIDARG_HR, outcomes::E_NOINTERFACE_HR] {
+            let error = windows::core::Error::from_hresult(windows::core::HRESULT(code));
+            let answer = answer_from_error(&error, hwnd, 7, "range/property read failed");
+            assert!(!answer.ok);
+            assert_eq!(answer.outcome, None);
+            assert_eq!(answer.error, Some(ErrorCode::UiaError));
+            assert_eq!(
+                answer_from_pattern_error(&error, hwnd, 7).outcome,
+                Some(Outcome::Unsupported)
+            );
+        }
+    }
+
+    #[test]
     fn hwnd_round_trip_through_the_wire_representation() {
         for value in [0i64, 1, 0x0000_0000_0001_2345, i64::MAX] {
             let hwnd = hwnd_from_i64(value);
@@ -1538,45 +1646,123 @@ mod tests {
     }
 
     #[test]
-    fn a_unique_occurrence_locates_the_selection() {
-        let document: Vec<u16> = "Hello world".encode_utf16().collect();
-        let selected: Vec<u16> = "Hello".encode_utf16().collect();
+    fn repeated_text_resolves_by_measured_endpoints() {
+        // "to be" occurs twice; the measured prefix lengths, not a search,
+        // decide which one is selected.
+        let document: Vec<u16> = "to be, or not to be".encode_utf16().collect();
+        let selected: Vec<u16> = "to be".encode_utf16().collect();
         assert_eq!(
-            SelectionOffsets::locate(&document, &selected),
+            resolve_endpoint_offsets(&document, 0, 5, &selected),
             SelectionOffsets::Range { start: 0, end: 5 }
         );
-        let selected: Vec<u16> = "world".encode_utf16().collect();
         assert_eq!(
-            SelectionOffsets::locate(&document, &selected),
-            SelectionOffsets::Range { start: 6, end: 11 }
+            resolve_endpoint_offsets(&document, 14, 19, &selected),
+            SelectionOffsets::Range { start: 14, end: 19 }
         );
     }
 
     #[test]
-    fn a_repeated_occurrence_is_ambiguous_never_the_first_match() {
-        // "to be" occurs twice; reporting the first would be a guess.
-        let document: Vec<u16> = "to be, or not to be".encode_utf16().collect();
-        let selected: Vec<u16> = "to be".encode_utf16().collect();
+    fn endpoints_that_do_not_match_the_document_slice_are_ambiguous() {
+        let document: Vec<u16> = "Hello world".encode_utf16().collect();
+        let selected: Vec<u16> = "Hello".encode_utf16().collect();
+        // A slice that does not equal the selection, a prefix past the
+        // document, equal prefixes for a non-empty selection, and an empty
+        // selection are all refusals, never a clipped read or a guess.
         assert!(matches!(
-            SelectionOffsets::locate(&document, &selected),
-            SelectionOffsets::Ambiguous(reason) if reason.contains("occurs 2 times")
-        ));
-        // Overlapping occurrences count separately.
-        let document: Vec<u16> = "aaaa".encode_utf16().collect();
-        let selected: Vec<u16> = "aa".encode_utf16().collect();
-        assert!(matches!(
-            SelectionOffsets::locate(&document, &selected),
-            SelectionOffsets::Ambiguous(_)
-        ));
-        // Text the document does not contain is a refusal, not offset 0.
-        assert!(matches!(
-            SelectionOffsets::locate(&document, &"zz".encode_utf16().collect::<Vec<u16>>()),
+            resolve_endpoint_offsets(&document, 1, 6, &selected),
             SelectionOffsets::Ambiguous(_)
         ));
         assert!(matches!(
-            SelectionOffsets::locate(&document, &Vec::new()),
+            resolve_endpoint_offsets(&document, 7, 99, &selected),
             SelectionOffsets::Ambiguous(_)
         ));
+        assert!(matches!(
+            resolve_endpoint_offsets(&document, 3, 3, &selected),
+            SelectionOffsets::Ambiguous(_)
+        ));
+        assert!(matches!(
+            resolve_endpoint_offsets(&document, 0, 0, &[]),
+            SelectionOffsets::Ambiguous(_)
+        ));
+    }
+
+    #[test]
+    fn astral_combining_and_crlf_selections_are_resolved_in_units() {
+        // "a😀b\r\n" in UTF-16 units: a(0) high(1) low(2) b(3) CR(4) LF(5).
+        let document: Vec<u16> = "a😀b\r\n".encode_utf16().collect();
+        assert_eq!(document.len(), 6);
+        let emoji: Vec<u16> = "😀".encode_utf16().collect();
+        assert_eq!(
+            resolve_endpoint_offsets(&document, 1, 3, &emoji),
+            SelectionOffsets::Range { start: 1, end: 3 }
+        );
+        let crlf: Vec<u16> = "\r\n".encode_utf16().collect();
+        assert_eq!(
+            resolve_endpoint_offsets(&document, 4, 6, &crlf),
+            SelectionOffsets::Range { start: 4, end: 6 }
+        );
+        let combining: Vec<u16> = "e\u{301}".encode_utf16().collect();
+        assert_eq!(
+            resolve_endpoint_offsets(&combining, 0, combining.len(), &combining),
+            SelectionOffsets::Range { start: 0, end: 2 }
+        );
+    }
+
+    #[test]
+    fn malformed_provider_utf16_is_refused_instead_of_replaced() {
+        for units in [&[0xD800][..], &[0xDC00][..], &[0xD800, 0x0041][..]] {
+            let err = strict_provider_text(units).expect_err("invalid UTF-16 must refuse");
+            assert_eq!(err.code().0, outcomes::E_INVALIDARG_HR);
+        }
+        assert_eq!(strict_provider_text(&[0xD83D, 0xDE00]).unwrap(), "😀");
+    }
+
+    #[test]
+    fn document_read_completeness_uses_the_extra_unit_sentinel() {
+        let exact = "x".repeat(MAX_DOCUMENT_UNITS);
+        let read = DocumentRead::from_units(exact.clone(), MAX_DOCUMENT_UNITS);
+        assert!(read.complete);
+        assert_eq!(read.units, MAX_DOCUMENT_UNITS);
+        assert_eq!(read.text.as_deref(), Some(exact.as_str()));
+        // One unit past the bound: the sentinel was returned, so the read is
+        // incomplete and its text is dropped rather than shipped as a whole.
+        let read =
+            DocumentRead::from_units("y".repeat(MAX_DOCUMENT_UNITS + 1), MAX_DOCUMENT_UNITS + 1);
+        assert!(!read.complete);
+        assert_eq!(read.units, MAX_DOCUMENT_UNITS + 1);
+        assert_eq!(read.text, None);
+        // An empty document is complete.
+        let read = DocumentRead::from_units(String::new(), 0);
+        assert!(read.complete);
+        assert_eq!(read.text.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn strict_slices_refuse_split_surrogates_and_out_of_range_bounds() {
+        let units: Vec<u16> = "a😀b".encode_utf16().collect();
+        assert_eq!(units.len(), 4);
+        assert_eq!(slice_utf16_units(&units, 0, 1).as_deref(), Some("a"));
+        assert_eq!(slice_utf16_units(&units, 1, 3).as_deref(), Some("😀"));
+        assert_eq!(slice_utf16_units(&units, 3, 4).as_deref(), Some("b"));
+        assert_eq!(slice_utf16_units(&units, 4, 4).as_deref(), Some(""));
+        // A lone high or low surrogate is not the emoji and not valid UTF-16.
+        assert_eq!(slice_utf16_units(&units, 1, 2), None);
+        assert_eq!(slice_utf16_units(&units, 2, 4), None);
+        assert_eq!(slice_utf16_units(&units, 0, 5), None);
+        assert_eq!(slice_utf16_units(&units, 3, 2), None);
+    }
+
+    #[test]
+    fn requested_bounds_reject_negative_reversed_and_oversize() {
+        assert_eq!(requested_utf16_bounds(0, 5), Some((0, 5)));
+        assert_eq!(requested_utf16_bounds(3, 3), Some((3, 3)));
+        assert_eq!(
+            requested_utf16_bounds(0, i32::MAX as i64),
+            Some((0, i32::MAX as usize))
+        );
+        assert_eq!(requested_utf16_bounds(-1, 5), None);
+        assert_eq!(requested_utf16_bounds(5, 4), None);
+        assert_eq!(requested_utf16_bounds(0, i32::MAX as i64 + 1), None);
     }
 
     #[test]
@@ -1599,24 +1785,6 @@ mod tests {
             11,
             &"Hello".encode_utf16().collect::<Vec<u16>>()
         ));
-    }
-
-    #[test]
-    fn selection_support_names_are_the_documented_enumeration() {
-        assert_eq!(
-            selection_support_name(SupportedTextSelection_None.0),
-            "None"
-        );
-        assert_eq!(selection_support_name(1), "Single");
-        assert_eq!(selection_support_name(2), "Multiple");
-        assert_eq!(selection_support_name(99), "None");
-    }
-
-    #[test]
-    fn range_json_uses_character_offsets() {
-        let value = range_json(3, 11);
-        assert_eq!(value.get("start").and_then(Json::as_i64), Some(3));
-        assert_eq!(value.get("end").and_then(Json::as_i64), Some(11));
     }
 
     #[test]
@@ -1683,6 +1851,42 @@ mod tests {
                 .get("deadline_remaining_ms")
                 .and_then(Json::as_u64)
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn pattern_failure_keeps_requested_window_and_already_read_focused_identity() {
+        let original = answer_from_pattern_error(
+            &windows::core::Error::from_hresult(windows::core::HRESULT(outcomes::E_NOINTERFACE_HR)),
+            hwnd_from_i64(7),
+            42,
+        );
+        let focused = jobj(vec![
+            ("hwnd", juint(0)),
+            ("pid", juint(42)),
+            ("element_runtime_id", jarr(vec![jint(1), jint(2)])),
+        ]);
+        for original in [
+            original.clone(),
+            Answer::failed(ErrorCode::NoTextPattern, original.data),
+        ] {
+            let reply =
+                with_capture_diagnostic(original.clone(), "focused_element", focused.clone());
+            assert_eq!(reply.ok, original.ok);
+            assert_eq!(reply.outcome, original.outcome);
+            assert_eq!(reply.error, original.error);
+            let data = reply.data.unwrap();
+            assert_eq!(data.get("hwnd").and_then(Json::as_u64), Some(7));
+            assert_eq!(
+                data.get("hresult").and_then(Json::as_str),
+                Some("0x80004002")
+            );
+            assert_eq!(data.get("focused_element"), Some(&focused));
+        }
+        let selected = Answer::captured(Outcome::Selected, jobj(vec![("text", jstr("Hello"))]));
+        assert_eq!(
+            with_capture_diagnostic(selected.clone(), "focused_element", focused),
+            selected
         );
     }
 }

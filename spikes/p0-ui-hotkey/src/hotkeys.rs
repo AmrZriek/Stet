@@ -39,7 +39,7 @@ pub struct HotkeyEvent {
 #[cfg(windows)]
 mod imp {
     use super::HotkeyEvent;
-    use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
@@ -101,7 +101,8 @@ mod imp {
     /// registration outcome (typically immediately).
     pub fn start() -> HotkeyPump {
         let (event_tx, receiver) = mpsc::channel::<HotkeyEvent>();
-        let (ready_tx, ready_rx) = mpsc::channel::<(u32, Option<String>)>();
+        // A report succeeds only when `start` receives it, never after a timeout.
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<(u32, Option<String>)>(0);
 
         let join = match thread::Builder::new()
             .name("hotkey-pump".into())
@@ -118,8 +119,8 @@ mod imp {
             }
         };
 
-        // Phase 1: thread id, sent before the thread can block anywhere, so
-        // `Drop` can always signal shutdown once `start` has returned.
+        // Phase 1: receive the thread id before registration so `Drop` can
+        // signal shutdown even if the registration outcome never arrives.
         let mut thread_id = 0;
         if let Ok((id, _)) = ready_rx.recv_timeout(READY_TIMEOUT) {
             thread_id = id;
@@ -129,8 +130,13 @@ mod imp {
         // registration, before the thread enters its message loop.
         let mut status = "error: pump thread did not report readiness".to_string();
         match ready_rx.recv_timeout(READY_TIMEOUT) {
-            Ok((_, Some(report))) => status = report,
-            Ok((_, None)) | Err(_) => {
+            Ok((id, report)) => {
+                thread_id = id;
+                status = report.unwrap_or_else(|| {
+                    "error: pump thread did not report its registration outcome".to_string()
+                });
+            }
+            Err(_) => {
                 if thread_id != 0 {
                     // Keep the bounded-drop capability even if the outcome
                     // never arrived; `Drop` can still post WM_QUIT.
@@ -150,9 +156,11 @@ mod imp {
 
     /// Pump thread body: publish thread id, register, report, then run the
     /// message loop until `WM_QUIT`.
-    fn pump_thread(event_tx: Sender<HotkeyEvent>, ready_tx: Sender<(u32, Option<String>)>) {
+    fn pump_thread(event_tx: Sender<HotkeyEvent>, ready_tx: SyncSender<(u32, Option<String>)>) {
         let thread_id = unsafe { GetCurrentThreadId() };
-        let _ = ready_tx.send((thread_id, None));
+        if ready_tx.send((thread_id, None)).is_err() {
+            return;
+        }
 
         match register_hotkeys() {
             Ok(registration) => {
@@ -167,8 +175,14 @@ mod imp {
                         PM_NOREMOVE,
                     )
                 };
-                let _ =
-                    ready_tx.send((thread_id, Some(format!("active: {}", registration.detail))));
+                if ready_tx
+                    .send((thread_id, Some(format!("active: {}", registration.detail))))
+                    .is_err()
+                {
+                    // Startup timed out: release the binding on its owning thread.
+                    unsafe { UnregisterHotKey(core::ptr::null_mut(), HOTKEY_ID) };
+                    return;
+                }
                 run_message_loop(registration.binding, &event_tx);
             }
             Err(reason) => {

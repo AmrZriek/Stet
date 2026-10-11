@@ -72,6 +72,9 @@ stet-p0-native clip-materialize
 stet-p0-native target-launch [--live]
 stet-p0-native uia-ping
 stet-p0-native listen [--live]
+stet-p0-native regress
+stet-p0-native regress --case pump_queued_busy_cancel
+stet-p0-native regress --isolated-clipboard [--case <private-case>]
 ```
 
 `listen` is the interactive mode: it registers the hotkeys above and runs one complete transaction
@@ -83,6 +86,30 @@ like every mutating command it requires `--live`. Before pasting it strictly sna
 clipboard format; an unsupported representation refuses without changing the clipboard. A delayed
 `CF_UNICODETEXT` read receipt controls guarded restoration, but only exact document read-back
 qualifies as `verified`.
+
+### Correctness Regression Gate
+
+`regress` runs the non-clipboard broker/protocol checks and a separately bounded interactive
+hotkey worker. It validates interactive `WinSta0`, performs actual `RegisterHotKey` calls, posts
+messages to the real pump queue, and checks queued Run/Busy/Busy/Cancelled decisions and the
+cancellation boundary. It never reads or writes a clipboard, sends input, or accesses a document.
+The worker uses a kill-on-close process job and waits for containment before registering.
+
+The pump briefly reserves F9 (with the documented Ctrl+Alt+F8 fallback), Shift+F9 and F10. Close
+active Stet listeners or conflicting bindings and avoid those keys during the check. All three
+roles must actually register; conflicts or a noninteractive station fail nonzero, never pass or
+silently skip. `regress --case pump_queued_busy_cancel` selects only this non-clipboard worker.
+
+`regress --isolated-clipboard` runs only the private clipboard suite and requires an elevated
+token to create fresh, verified noninteractive stations. Helpers/providers stay in that private
+context; no unavailable-isolation path accesses WinSta0. Its `--case` selects only a private
+case; the old `--isolated-clipboard --case pump_queued_busy_cancel` combination refuses and
+names the non-clipboard command instead.
+
+The root `tools/p2-regression.ps1` preset requires both commands. `-Mode broker` includes the
+pump but omits private clipboard cases; `-Mode isolated` omits broker/pump checks. Either mode,
+a single `-Case`, `-SkipLint`, or `-SkipBuild` is partial qualification only. A required failure
+always fails nonzero. These checks do not replace physical-key or owner-application acceptance.
 
 ### Global Flags
 - `--sidecar <path>`: Path to `stet-p0-native-uia.exe` (defaults to sibling executable in same folder).

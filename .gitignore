@@ -1,8 +1,14 @@
 # Rust build output (large; excluded from the local baseline)
 target/
+/spikes/p3-shell/gen/
 
 # Local fixture dependencies (package-2 Electron target downloads Electron here)
 node_modules/
+
+# Development profiles, history, logs and model/backend staging
+# Keep these local; documentation and fixture data remain visible.
+/.runtime/
+/crates/stet-desktop/gen/
 
 # Probe run output. Every run writes its own evidence directory, and the
 # committed record of a run is its report under docs/evidence, not the raw
@@ -19,3 +25,12 @@ node_modules/
 # Scratch build directory used to verify a fix while a live session held the
 # normal target directory's binaries open
 /spikes/p0-native/target-verify/
+.firecrawl/
+
+# Semantic index build products (local, regenerable). The index README,
+# search.cmd and rebuild.cmd stay tracked; the database, reports and the
+# recycle manifest do not.
+/.semantic-index/*.sqlite
+/.semantic-index/*.json
+/.semantic-index/*.txt
+

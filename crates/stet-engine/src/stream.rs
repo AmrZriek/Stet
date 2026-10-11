@@ -1,0 +1,189 @@
+use crate::EngineError;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read};
+
+pub struct Output {
+    pub text: String,
+    pub finish: String,
+    pub usage: Value,
+}
+
+/// Shared decoder for blocking regression readers and cancellable async HTTP.
+pub struct Decoder {
+    total: usize,
+    limit: usize,
+    pending: Vec<u8>,
+    data: String,
+    output: Output,
+    done: bool,
+}
+impl Decoder {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            total: 0,
+            limit,
+            pending: Vec::new(),
+            data: String::new(),
+            output: Output {
+                text: String::new(),
+                finish: String::new(),
+                usage: Value::Null,
+            },
+            done: false,
+        }
+    }
+    pub fn push(
+        &mut self,
+        bytes: &[u8],
+        mut display: impl FnMut(&str) -> bool,
+    ) -> Result<Option<Output>, EngineError> {
+        if self.done {
+            return Err(EngineError::Protocol);
+        }
+        self.total = self
+            .total
+            .checked_add(bytes.len())
+            .ok_or(EngineError::ResponseTooLarge)?;
+        if self.total > self.limit {
+            return Err(EngineError::ResponseTooLarge);
+        }
+        self.pending.extend_from_slice(bytes);
+        while let Some(end) = self.pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<_> = self.pending.drain(..=end).collect();
+            let line = std::str::from_utf8(&line).map_err(|_| EngineError::Protocol)?;
+            if let Some(output) = self.line(line, &mut display)? {
+                self.done = true;
+                if !self.pending.is_empty() {
+                    return Err(EngineError::Protocol);
+                }
+                return Ok(Some(output));
+            }
+        }
+        Ok(None)
+    }
+    fn line(
+        &mut self,
+        line: &str,
+        mut display: impl FnMut(&str) -> bool,
+    ) -> Result<Option<Output>, EngineError> {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if !line.is_empty() {
+            if let Some(value) = line.strip_prefix("data:") {
+                if !self.data.is_empty() {
+                    self.data.push('\n');
+                }
+                self.data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            } else if !line.starts_with(':') {
+                return Err(EngineError::Protocol);
+            }
+            return Ok(None);
+        }
+        if self.data.is_empty() {
+            return Ok(None);
+        }
+        let event = std::mem::take(&mut self.data);
+        if event == "[DONE]" {
+            return if self.output.finish == "stop" && !self.output.text.is_empty() {
+                Ok(Some(std::mem::replace(
+                    &mut self.output,
+                    Output {
+                        text: String::new(),
+                        finish: String::new(),
+                        usage: Value::Null,
+                    },
+                )))
+            } else {
+                Err(EngineError::Protocol)
+            };
+        }
+        let value: Value = serde_json::from_str(&event).map_err(|_| EngineError::Protocol)?;
+        if value.get("error").is_some() {
+            return Err(EngineError::Protocol);
+        }
+        let choices = value["choices"].as_array().ok_or(EngineError::Protocol)?;
+        if choices.is_empty() {
+            if self.output.finish.is_empty() || value["usage"].is_null() {
+                return Err(EngineError::Protocol);
+            }
+            self.output.usage = value["usage"].clone();
+            return Ok(None);
+        }
+        if choices.len() != 1
+            || choices[0]["index"].as_u64() != Some(0)
+            || !self.output.finish.is_empty()
+        {
+            return Err(EngineError::Protocol);
+        }
+        let choice = &choices[0];
+        let delta = choice["delta"].as_object().ok_or(EngineError::Protocol)?;
+        for field in [
+            "tool_calls",
+            "function_call",
+            "reasoning_content",
+            "reasoning",
+        ] {
+            if delta
+                .get(field)
+                .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
+            {
+                return Err(EngineError::Protocol);
+            }
+        }
+        if delta
+            .get("role")
+            .is_some_and(|v| v.as_str() != Some("assistant"))
+        {
+            return Err(EngineError::Protocol);
+        }
+        if let Some(content) = delta.get("content")
+            && !content.is_null()
+        {
+            let content = content.as_str().ok_or(EngineError::Protocol)?;
+            if !display(content) {
+                return Err(EngineError::Cancelled);
+            }
+            self.output.text.push_str(content);
+        }
+        if let Some(finish) = choice.get("finish_reason")
+            && !finish.is_null()
+        {
+            let finish = finish.as_str().ok_or(EngineError::Protocol)?;
+            // A token-limit finish is a valid server response, but cannot grant
+            // a complete correction or make a healthy backend unusable.
+            if finish == "length" {
+                return Err(EngineError::Admission(
+                    stet_v2_core::correction::CorrectionError::IncompleteOutput,
+                ));
+            }
+            if finish != "stop" {
+                return Err(EngineError::Protocol);
+            }
+            self.output.finish = finish.to_owned();
+        }
+        if !value["usage"].is_null() {
+            self.output.usage = value["usage"].clone();
+        }
+        Ok(None)
+    }
+}
+
+/// EOF before the supported finish and DONE is never an eligible document.
+pub fn read(
+    reader: impl Read,
+    limit: usize,
+    mut display: impl FnMut(&str) -> bool,
+) -> Result<Output, EngineError> {
+    let mut reader = BufReader::new(reader.take(limit as u64 + 1));
+    let mut decoder = Decoder::new(limit);
+    loop {
+        let bytes = reader.fill_buf().map_err(|_| EngineError::Protocol)?;
+        if bytes.is_empty() {
+            return Err(EngineError::Protocol);
+        }
+        let count = bytes.len();
+        if let Some(output) = decoder.push(bytes, &mut display)? {
+            return Ok(output);
+        }
+        reader.consume(count);
+    }
+}

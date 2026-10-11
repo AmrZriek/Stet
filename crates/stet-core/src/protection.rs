@@ -1,0 +1,350 @@
+use regex::Regex;
+use std::ops::Range;
+use std::sync::LazyLock;
+
+pub const MAX_INPUT_SCALARS: usize = 100_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProtectionError {
+    EmptySelection,
+    TooLarge,
+    InvalidSpan,
+    InvalidTerms,
+    MarkerMismatch,
+    EmptyOutput,
+    AmbiguousEdit,
+    UnsupportedSyntax,
+}
+
+/// Exact UTF-8 ranges supplied by an adapter, not reserialized syntax.
+pub struct ProtectedDocument {
+    original: String,
+    masked: String,
+    prefix: String,
+    atoms: Vec<(String, Range<usize>)>,
+    syntax: Option<Vec<String>>,
+}
+
+impl ProtectedDocument {
+    pub fn from_spans(
+        original: &str,
+        mut spans: Vec<Range<usize>>,
+    ) -> Result<Self, ProtectionError> {
+        if original.trim().is_empty() {
+            return Err(ProtectionError::EmptySelection);
+        }
+        if original.chars().count() > MAX_INPUT_SCALARS {
+            return Err(ProtectionError::TooLarge);
+        }
+        for span in &spans {
+            if span.start >= span.end || original.get(span.clone()).is_none() {
+                return Err(ProtectionError::InvalidSpan);
+            }
+        }
+        spans.sort_by_key(|s| (s.start, s.end));
+        let mut merged: Vec<Range<usize>> = Vec::new();
+        for span in spans {
+            if let Some(last) = merged.last_mut()
+                && span.start <= last.end
+            {
+                last.end = last.end.max(span.end);
+            } else {
+                merged.push(span);
+            }
+        }
+        let prefix = (0_u64..)
+            .map(|nonce| format!("__STET_{nonce}_"))
+            .find(|prefix| !original.contains(prefix))
+            .expect("finite source has an unused marker namespace");
+        let mut masked = String::new();
+        let mut atoms = Vec::new();
+        let mut offset = 0;
+        for (id, span) in merged.into_iter().enumerate() {
+            let marker = format!("{prefix}{id}__");
+            masked.push_str(&original[offset..span.start]);
+            masked.push_str(&marker);
+            offset = span.end;
+            atoms.push((marker, span));
+        }
+        masked.push_str(&original[offset..]);
+        Ok(Self {
+            original: original.to_owned(),
+            masked,
+            prefix,
+            atoms,
+            syntax: None,
+        })
+    }
+
+    pub fn original(&self) -> &str {
+        &self.original
+    }
+    pub fn masked(&self) -> &str {
+        &self.masked
+    }
+
+    /// Visible editor admission never guesses where a repeated protected atom came from.
+    /// Initial review text is reconstructed first; manual edits retain its exact atom sequence.
+    pub fn validate_edit(&self, previous: &str, edited: &str) -> Result<(), ProtectionError> {
+        if edited.trim().is_empty() {
+            return Err(ProtectionError::EmptyOutput);
+        }
+        if edited.chars().count() > MAX_INPUT_SCALARS {
+            return Err(ProtectionError::TooLarge);
+        }
+        let mut before = 0;
+        let mut after = 0;
+        for (_, span) in &self.atoms {
+            let atom = &self.original[span.clone()];
+            // Repeated visible atoms cannot be identified reliably by plain text positions.
+            let expected = self
+                .atoms
+                .iter()
+                .filter(|(_, range)| &self.original[range.clone()] == atom)
+                .count();
+            if previous.match_indices(atom).count() != expected {
+                return Err(ProtectionError::AmbiguousEdit);
+            }
+            if edited.match_indices(atom).count() != expected {
+                return Err(ProtectionError::MarkerMismatch);
+            }
+            let old = previous[before..]
+                .find(atom)
+                .ok_or(ProtectionError::MarkerMismatch)?;
+            let new = edited[after..]
+                .find(atom)
+                .ok_or(ProtectionError::MarkerMismatch)?;
+            before += old + atom.len();
+            after += new + atom.len();
+        }
+        if let Some(expected) = &self.syntax
+            && &syntax_signature(edited)? != expected
+        {
+            return Err(ProtectionError::MarkerMismatch);
+        }
+        Ok(())
+    }
+
+    /// Every marker must survive once, in order. No fuzzy repair or semantic gate.
+    pub fn reconstruct(&self, output: &str) -> Result<String, ProtectionError> {
+        if output.trim().is_empty() {
+            return Err(ProtectionError::EmptyOutput);
+        }
+        let mut offset = 0;
+        let mut result = String::new();
+        for (marker, span) in &self.atoms {
+            let remaining = &output[offset..];
+            let next = remaining
+                .find(&self.prefix)
+                .ok_or(ProtectionError::MarkerMismatch)?;
+            if !remaining[next..].starts_with(marker) {
+                return Err(ProtectionError::MarkerMismatch);
+            }
+            result.push_str(&remaining[..next]);
+            result.push_str(&self.original[span.clone()]);
+            offset += next + marker.len();
+        }
+        if output[offset..].contains(&self.prefix) {
+            return Err(ProtectionError::MarkerMismatch);
+        }
+        result.push_str(&output[offset..]);
+        if let Some(expected) = &self.syntax
+            && &syntax_signature(&result)? != expected
+        {
+            return Err(ProtectionError::MarkerMismatch);
+        }
+        Ok(result)
+    }
+}
+
+// Narrow V1 inline-hazard adaptation: text_utils.py _INLINE_HAZARD_RE.
+// Whole-link/code matching is conservative; a structured Notes parser is separate.
+static HAZARDS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?s)```.*?(?:```|\z)|~~~.*?(?:~~~|\z)",
+        r"|`[^`\n]*(?:`|\z)",
+        r"|!?\[\[[^\]\n]*(?:\]\]|\z)",
+        r"|!?\[[^\]\n]*\]\([^\)\n]*\)",
+        r"|\b(?:https?://|ftp://|ssh://|file:///|www\.)[^\s]+",
+        r"|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+        r"|&(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_:][A-Za-z0-9_:.-]*);",
+        r"|\b[A-Za-z]:[\\/][^\s]+",
+        r"|(?:\.{1,2}/|/)[\w.-]+(?:/[\w.-]+)+",
+        r"|\b[\p{L}_][\p{L}\p{N}_]*(?:_[\p{L}\p{N}_]+)+\b"
+    ))
+    .expect("static hazard pattern")
+});
+
+/// CommonMark's source ranges define editable prose. Everything outside prose ranges
+/// remains an exact source atom; entire code and links override label/text events.
+fn markdown_spans(source: &str) -> Result<Vec<Range<usize>>, ProtectionError> {
+    use pulldown_cmark::{Event, Options, Parser, Tag};
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let mut prose = Vec::new();
+    let mut whole = Vec::new();
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+        match event {
+            Event::Text(_) | Event::Html(_) | Event::InlineHtml(_) => prose.push(range),
+            Event::Code(_) => whole.push(range),
+            Event::Start(
+                Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_) | Tag::MetadataBlock(_),
+            ) => whole.push(range),
+            _ => {}
+        }
+    }
+    prose.sort_by_key(|range| (range.start, range.end));
+    let mut spans = whole.clone();
+    let mut offset = 0;
+    for range in prose {
+        if range.start > offset {
+            spans.push(offset..range.start);
+        }
+        offset = offset.max(range.end);
+    }
+    if offset < source.len() {
+        spans.push(offset..source.len());
+    }
+    // Parsed whole links are safe. A recognizable but unresolved fragment cannot be
+    // treated as ordinary prose without guessing its missing destination syntax.
+    static LINK_OPEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"!?\[[^\]\n]*\]\(").expect("static link opening"));
+    for opening in LINK_OPEN.find_iter(source) {
+        if !whole
+            .iter()
+            .any(|range| range.start <= opening.start() && range.end >= opening.end())
+            && !HAZARDS
+                .find_iter(source)
+                .any(|m| m.start() <= opening.start() && m.end() >= opening.end())
+        {
+            return Err(ProtectionError::UnsupportedSyntax);
+        }
+    }
+    Ok(spans)
+}
+
+/// Source-offset XML events protect syntax without normalizing or reserializing it.
+/// Fragments may begin/end inside an element, but malformed token syntax is refused.
+fn xml_spans(original: &str) -> Result<Vec<Range<usize>>, ProtectionError> {
+    if !original.contains('<') {
+        return Ok(Vec::new());
+    }
+    use quick_xml::{Reader, events::Event};
+    let mut lexical = original.as_bytes().to_vec();
+    for matched in HAZARDS.find_iter(original) {
+        for byte in &mut lexical[matched.range()] {
+            if *byte != b'\r' && *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    }
+    let lexical =
+        String::from_utf8(lexical).expect("complete UTF-8 hazard ranges replaced by ASCII");
+    if !lexical.contains('<') {
+        return Ok(Vec::new());
+    }
+    let mut reader = Reader::from_str(&lexical);
+    reader.config_mut().check_end_names = false;
+    reader.config_mut().allow_unmatched_ends = true;
+    let mut spans = Vec::new();
+    loop {
+        let start = reader.buffer_position() as usize;
+        let event = reader
+            .read_event()
+            .map_err(|_| ProtectionError::UnsupportedSyntax)?;
+        let end = reader.buffer_position() as usize;
+        match event {
+            Event::Eof => break,
+            Event::Text(_) => {}
+            // Includes exact tags/attributes, entities, comments, CDATA, PI and declarations.
+            _ if start < end => spans.push(start..end),
+            _ => {}
+        }
+    }
+    Ok(spans)
+}
+
+static ENTITIES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"&(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_:][A-Za-z0-9_:.-]*);")
+        .expect("static entity pattern")
+});
+fn syntax_signature(source: &str) -> Result<Vec<String>, ProtectionError> {
+    let mut spans = xml_spans(source)?;
+    spans.extend(markdown_spans(source)?);
+    spans.extend(ENTITIES.find_iter(source).map(|m| m.range()));
+    spans.sort_by_key(|span| (span.start, span.end));
+    Ok(spans
+        .into_iter()
+        .map(|span| source[span].to_owned())
+        .collect())
+}
+
+/// Full Correction preserves source-offset Markdown atoms and XML lexical syntax.
+/// This is conservative selection protection, not a parse-reserialize document converter.
+pub fn full_correction(
+    original: &str,
+    terms: &[String],
+) -> Result<ProtectedDocument, ProtectionError> {
+    if original.trim().is_empty() {
+        return Err(ProtectionError::EmptySelection);
+    }
+    if original.chars().count() > MAX_INPUT_SCALARS {
+        return Err(ProtectionError::TooLarge);
+    }
+    if terms.len() > 200 || terms.iter().any(|s| s.is_empty() || s.chars().count() > 60) {
+        return Err(ProtectionError::InvalidTerms);
+    }
+    let mut spans: Vec<_> = HAZARDS.find_iter(original).map(|m| m.range()).collect();
+    spans.extend(markdown_spans(original)?);
+    static LITERALS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\r?\n|\\[^\r\n]|#[\p{L}\p{N}_/-]+").expect("literal syntax atoms")
+    });
+    spans.extend(LITERALS.find_iter(original).map(|m| m.range()));
+    spans.extend(xml_spans(original)?);
+    if original.starts_with("---\n") || original.starts_with("---\r\n") {
+        let first = original.find('\n').expect("frontmatter opening line") + 1;
+        if let Some(close) = original[first..]
+            .split_inclusive('\n')
+            .scan(first, |offset, line| {
+                let end = *offset + line.len();
+                let closing = matches!(line.trim_end_matches(['\r', '\n']), "---" | "...");
+                *offset = end;
+                Some((closing, end))
+            })
+            .find_map(|(closing, end)| closing.then_some(end))
+        {
+            spans.push(0..close);
+        } else {
+            return Err(ProtectionError::UnsupportedSyntax);
+        }
+    }
+    if !terms.is_empty() {
+        let mut sorted = terms.to_vec();
+        sorted.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        let pattern = format!(
+            "(?i:{})",
+            sorted
+                .iter()
+                .map(|s| regex::escape(s))
+                .collect::<Vec<_>>()
+                .join("|")
+        );
+        let matcher = Regex::new(&pattern).map_err(|_| ProtectionError::InvalidTerms)?;
+        for m in matcher.find_iter(original) {
+            let word_char = |ch: char| ch.is_alphanumeric() || ch == '_';
+            if !original[..m.start()]
+                .chars()
+                .next_back()
+                .is_some_and(word_char)
+                && !original[m.end()..].chars().next().is_some_and(word_char)
+            {
+                spans.push(m.range());
+            }
+        }
+    }
+    let mut document = ProtectedDocument::from_spans(original, spans)?;
+    document.syntax = Some(syntax_signature(original)?);
+    Ok(document)
+}

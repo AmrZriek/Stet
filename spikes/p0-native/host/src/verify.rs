@@ -1,16 +1,15 @@
 //! Post-injection verification (§6) and the single-use undo token.
 //!
-//! Verification observes the live range through the sidecar's `read_range`
-//! (sending `expected_sha256`; the returned text is compared locally):
-//! observed bytes equal to the expected transformed bytes ⇒ `verified`;
-//! otherwise `uncertain` with the observed bytes recorded. Never a replay.
+//! Native verification requires a complete document: exact unchanged prefix
+//! and suffix, with permitted line-ending conversion only in the replacement.
+//! A matching selected substring or a matching total length is not proof.
 //!
 //! Only `verified` creates an in-memory undo token: single use, ≤5 minutes,
 //! and the live range must still match before the undo text is returned.
 
 use crate::sha256;
-use crate::sidecar::ReadRangeReply;
 use crate::state::{Resolution, UncertainReason};
+use crate::token::SelectionRange;
 
 /// §6: undo tokens expire after 5 minutes.
 pub const UNDO_TTL_MS: u64 = 5 * 60 * 1000;
@@ -25,11 +24,74 @@ pub fn decide_verification(observed: Option<&str>, expected: &str) -> Resolution
     }
 }
 
-/// Judge a sidecar `read_range` reply against `expected`. The child's own
-/// `matches_expected` is evidence only; the comparison is on the returned
-/// text, locally.
-pub fn decide_read_range(reply: &ReadRangeReply, expected: &str) -> Resolution {
-    decide_verification(reply.text.as_deref(), expected)
+/// Complete-document expectation, built only from a proved UTF-16 selection.
+pub struct DocumentExpectation<'a> {
+    pub original: &'a str,
+    pub replacement: &'a str,
+    prefix: &'a str,
+    suffix: &'a str,
+    pub original_units: usize,
+    pub expected_units: usize,
+}
+
+impl<'a> DocumentExpectation<'a> {
+    pub fn new(
+        document: &'a str,
+        range: SelectionRange,
+        selected: &str,
+        replacement: &'a str,
+    ) -> Option<Self> {
+        let start = usize::try_from(range.start).ok()?;
+        let end = usize::try_from(range.end).ok()?;
+        if start >= end {
+            return None;
+        }
+        let mut start_byte = None;
+        let mut end_byte = None;
+        let mut units = 0usize;
+        for (byte, ch) in document.char_indices() {
+            if units == start {
+                start_byte = Some(byte);
+            }
+            if units == end {
+                end_byte = Some(byte);
+            }
+            units += ch.len_utf16();
+        }
+        if units == end {
+            end_byte = Some(document.len());
+        }
+        let (start_byte, end_byte) = (start_byte?, end_byte?);
+        if document.get(start_byte..end_byte)? != selected {
+            return None;
+        }
+        Some(Self {
+            original: document,
+            replacement,
+            prefix: &document[..start_byte],
+            suffix: &document[end_byte..],
+            original_units: units,
+            expected_units: units
+                .checked_sub(end - start)?
+                .checked_add(replacement.encode_utf16().count())?,
+        })
+    }
+
+    pub fn matches(&self, observed: &str) -> bool {
+        observed
+            .strip_prefix(self.prefix)
+            .and_then(|middle| middle.strip_suffix(self.suffix))
+            .is_some_and(|middle| crate::clip::paste_text_matches(self.replacement, middle))
+    }
+
+    pub fn expected_document(&self) -> String {
+        let mut text =
+            String::with_capacity(self.prefix.len() + self.replacement.len() + self.suffix.len());
+        text.push_str(self.prefix);
+        text.push_str(self.replacement);
+        text.push_str(self.suffix);
+        text
+    }
 }
 
 /// Map a verification transport failure onto `uncertain`: the sidecar dying
@@ -109,35 +171,64 @@ mod tests {
     }
 
     #[test]
-    fn read_range_reply_compared_locally() {
-        let reply = ReadRangeReply {
-            text: Some("HELLO".to_string()),
-            text_utf8_len: 5,
-            text_sha256: String::new(),
-            matches_expected: Some(false),
-            read_source: Some("range_matches_document".to_string()),
-            provider_text_len: Some(5),
-            text_units: Some(5),
-            document_units_total: Some(11),
-            provider_text_units: Some(5),
-        };
-        // The child's verdict is ignored; the bytes match.
-        assert_eq!(decide_read_range(&reply, "HELLO"), Resolution::Verified);
-        let missing = ReadRangeReply {
-            text: None,
-            text_utf8_len: 0,
-            text_sha256: String::new(),
-            matches_expected: None,
-            read_source: None,
-            provider_text_len: None,
-            text_units: None,
-            document_units_total: None,
-            provider_text_units: None,
-        };
-        assert_eq!(
-            decide_read_range(&missing, "HELLO"),
-            Resolution::Uncertain(UncertainReason::NoReadback)
+    fn whole_document_proof_preserves_context_and_uses_utf16_offsets() {
+        let original = "prefix 😀 hello\r\nsuffix";
+        let expected =
+            DocumentExpectation::new(original, SelectionRange::new(10, 15), "hello", "HELLO")
+                .unwrap();
+        assert!(expected.matches("prefix 😀 HELLO\r\nsuffix"));
+        for wrong in [
+            "PREFIX 😀 HELLO\r\nsuffix",
+            "prefix 😀 HELLO\r\nSUFFIX",
+            "prefix 😀 HELLO\nsuffix",
+            "prefix 😀 HELLO HELLO\r\nsuffix",
+        ] {
+            assert!(!expected.matches(wrong), "{wrong:?}");
+        }
+        assert!(
+            DocumentExpectation::new(original, SelectionRange::new(8, 15), "hello", "HELLO",)
+                .is_none()
         );
+        assert!(
+            DocumentExpectation::new(original, SelectionRange::new(10, 14), "hello", "HELLO",)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn only_replacement_line_endings_may_change() {
+        let expected = DocumentExpectation::new(
+            "p\r\nfirst\r\nsecond\r\ns",
+            SelectionRange::new(3, 16),
+            "first\r\nsecond",
+            "FIRST\r\nSECOND",
+        )
+        .unwrap();
+        assert!(expected.matches("p\r\nFIRST\nSECOND\r\ns"));
+        assert!(!expected.matches("p\nFIRST\nSECOND\r\ns"));
+        assert!(!expected.matches("p\r\nFIRST\nSECOND\ns"));
+    }
+
+    #[test]
+    fn repeated_text_unicode_expansion_and_invalid_ranges_do_not_guess() {
+        let expected = DocumentExpectation::new(
+            "hello 😀 hello ß end",
+            SelectionRange::new(9, 16),
+            "hello ß",
+            "HELLO SS",
+        )
+        .unwrap();
+        assert!(expected.matches("hello 😀 HELLO SS end"));
+        assert!(!expected.matches("HELLO 😀 hello SS end"));
+        assert_eq!(expected.expected_units, expected.original_units + 1);
+        for range in [
+            SelectionRange::new(-1, 2),
+            SelectionRange::new(2, 1),
+            SelectionRange::new(6, 7),
+            SelectionRange::new(0, 100),
+        ] {
+            assert!(DocumentExpectation::new("hello 😀", range, "hello", "HELLO").is_none());
+        }
     }
 
     #[test]

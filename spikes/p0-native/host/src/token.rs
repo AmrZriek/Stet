@@ -8,12 +8,9 @@
 //!
 //! Deliberate choices, both documented rather than guessed:
 //!
-//! * `element_runtime_id` is **recorded but never compared**. MSDN documents
-//!   element runtime IDs as valid only while the element is alive and as
-//!   *reusable* after an element dies, and the §5 verification list does not
-//!   include it (it lists foreground hwnd, pid + lifetime, focused control
-//!   signature, live selected text). Comparing it would produce false
-//!   mismatches for a healthy target, so it is evidence only.
+//! * Runtime IDs are not persistent across jobs. Within this frozen job a
+//!   different or missing runtime ID cannot prove the same focused element;
+//!   conservative refusal beats equating two nonunique signatures.
 //! * A live range that cannot be read back is judged `stale_original`: an
 //!   un-readable range cannot be *shown* to still contain the captured
 //!   original, and the probe never edits what it could not re-read.
@@ -61,7 +58,6 @@ impl SelectionRange {
     pub fn new(start: i32, end: i32) -> SelectionRange {
         SelectionRange { start, end }
     }
-
     pub fn len_units(self) -> i64 {
         i64::from(self.end) - i64::from(self.start)
     }
@@ -136,13 +132,15 @@ pub struct TargetToken {
     /// Detectes pid reuse: same pid, different lifetime ⇒ `target_lost`.
     pub pid_start_time: u64,
     pub hwnd: u64,
-    /// Recorded for evidence only; see the module note on stability.
+    /// Must match this job; not a persistent identity across jobs.
     pub element_runtime_id: Vec<i32>,
     pub control_signature: ControlSignature,
     pub selection_range: SelectionRange,
     pub original_text: String,
     /// Lowercase hex SHA-256 of `original_text`'s UTF-8 bytes.
     pub original_sha256: String,
+    /// Hash of the complete original document; raw document stays in capture RAM.
+    pub original_document_sha256: String,
     pub capture_method: CaptureMethod,
     pub focus_epoch: u64,
     pub input_epoch: u64,
@@ -162,6 +160,7 @@ impl TargetToken {
         control_signature: ControlSignature,
         selection_range: SelectionRange,
         original_text: impl Into<String>,
+        original_document: &str,
         capture_method: CaptureMethod,
         focus_epoch: u64,
         input_epoch: u64,
@@ -169,6 +168,7 @@ impl TargetToken {
     ) -> TargetToken {
         let original_text = original_text.into();
         let original_sha256 = sha256::hex_digest_str(&original_text);
+        let original_document_sha256 = sha256::hex_digest_str(original_document);
         TargetToken {
             pid,
             pid_start_time,
@@ -178,6 +178,7 @@ impl TargetToken {
             selection_range,
             original_text,
             original_sha256,
+            original_document_sha256,
             capture_method,
             focus_epoch,
             input_epoch,
@@ -223,6 +224,10 @@ impl TargetToken {
             ),
             ("original_text", Json::string(&self.original_text)),
             ("original_sha256", Json::string(&self.original_sha256)),
+            (
+                "original_document_sha256",
+                Json::string(&self.original_document_sha256),
+            ),
             ("capture_method", Json::string(self.capture_method.code())),
             (
                 "focus_epoch",
@@ -275,6 +280,7 @@ impl TargetToken {
         Ok(TargetToken {
             pid: value.require_u32("pid")?,
             pid_start_time: value.require_u64("pid_start_time")?,
+            original_document_sha256: value.require_str("original_document_sha256")?.to_string(),
             hwnd: value.require_u64("hwnd")?,
             element_runtime_id,
             control_signature: ControlSignature::from_json(value.require("control_signature")?)?,
@@ -338,6 +344,9 @@ pub struct LiveObservation {
     /// Signature of the focused control inside `foreground_hwnd`.
     pub focused_control: Option<ControlSignature>,
     /// Live text of `token.selection_range`, re-read from the target;
+    pub element_runtime_id: Option<Vec<i32>>,
+    pub selection_range: Option<SelectionRange>,
+    pub live_document_sha256: Option<String>,
     /// `None` when the range could not be read back.
     pub live_text: Option<String>,
 }
@@ -356,6 +365,9 @@ impl LiveObservation {
             foreground_pid: 0,
             focused_control: None,
             live_text: None,
+            element_runtime_id: None,
+            selection_range: None,
+            live_document_sha256: None,
         }
     }
 }
@@ -466,19 +478,29 @@ pub fn verify_before_injection(
             "foreground window belongs to another process",
         ));
     }
-    // 6. Focused control identity: same process, other control (A8).
-    //    `element_runtime_id` is intentionally not compared; see module doc.
+    // 6. Both the focused signature and this job's runtime identity must match.
     match &observed.focused_control {
         Some(signature) if *signature == token.control_signature => {}
         Some(_) => return Err(PreInjectionRefusal::TargetMismatch),
         None => return Err(PreInjectionRefusal::TargetMismatch),
     }
-    // 7. The live selection must still hold exactly the captured original.
+    // 7. The range, selected text and whole-document hash must still match.
+    if token.element_runtime_id.is_empty()
+        || observed.element_runtime_id.as_deref() != Some(token.element_runtime_id.as_slice())
+    {
+        return Err(PreInjectionRefusal::TargetMismatch);
+    }
+    if observed.selection_range != Some(token.selection_range) {
+        return Err(PreInjectionRefusal::StaleOriginal);
+    }
     //    An unreadable range is treated as not-equal (see module doc).
     match &observed.live_text {
         Some(text) if *text == token.original_text => {}
         Some(_) => return Err(PreInjectionRefusal::StaleOriginal),
         None => return Err(PreInjectionRefusal::StaleOriginal),
+    }
+    if observed.live_document_sha256.as_deref() != Some(token.original_document_sha256.as_str()) {
+        return Err(PreInjectionRefusal::StaleOriginal);
     }
     Ok(())
 }
@@ -524,9 +546,9 @@ impl PreInjectionRefusal {
             }
             PreInjectionRefusal::FocusLost => "captured window is not foreground".to_string(),
             PreInjectionRefusal::TargetLost(why) => (*why).to_string(),
-            PreInjectionRefusal::TargetMismatch => "focused control signature differs".to_string(),
+            PreInjectionRefusal::TargetMismatch => "focused control identity differs".to_string(),
             PreInjectionRefusal::StaleOriginal => {
-                "live selection no longer equals the captured original".to_string()
+                "live selection or document no longer equals the capture".to_string()
             }
         }
     }
@@ -551,6 +573,7 @@ mod tests {
             ControlSignature::new("Edit", "Edit", "edit-main"),
             SelectionRange::new(10, 21),
             "Hello world",
+            "0123456789Hello world",
             CaptureMethod::Uia,
             3,
             5,
@@ -568,6 +591,9 @@ mod tests {
             foreground_pid: 4242,
             focused_control: Some(ControlSignature::new("Edit", "Edit", "edit-main")),
             live_text: Some("Hello world".to_string()),
+            element_runtime_id: Some(vec![42, 7]),
+            selection_range: Some(SelectionRange::new(10, 21)),
+            live_document_sha256: Some(sha256::hex_digest_str("0123456789Hello world")),
         }
     }
 
@@ -576,6 +602,37 @@ mod tests {
         assert_eq!(
             verify_before_injection(&token(), &good_observation()),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn equal_signature_cannot_authorize_a_different_live_element() {
+        let mut observed = good_observation();
+        observed.element_runtime_id = Some(vec![42, 8]);
+        assert_eq!(
+            verify_before_injection(&token(), &observed),
+            Err(PreInjectionRefusal::TargetMismatch)
+        );
+        observed.element_runtime_id = None;
+        assert_eq!(
+            verify_before_injection(&token(), &observed),
+            Err(PreInjectionRefusal::TargetMismatch)
+        );
+    }
+
+    #[test]
+    fn moved_selection_and_same_length_context_edit_refuse_unchanged_selected_text() {
+        let mut observed = good_observation();
+        observed.selection_range = Some(SelectionRange::new(9, 20));
+        assert_eq!(
+            verify_before_injection(&token(), &observed),
+            Err(PreInjectionRefusal::StaleOriginal)
+        );
+        observed = good_observation();
+        observed.live_document_sha256 = Some(sha256::hex_digest_str("XXXXXXXXXXHello world"));
+        assert_eq!(
+            verify_before_injection(&token(), &observed),
+            Err(PreInjectionRefusal::StaleOriginal)
         );
     }
 
@@ -695,15 +752,6 @@ mod tests {
                 .reason_code(),
             "stale_original"
         );
-    }
-
-    #[test]
-    fn element_runtime_id_is_not_part_of_the_decision() {
-        // Documented: runtime ids are not stable across requests, so a
-        // differing id must not block an otherwise identical target.
-        let mut other = token();
-        other.element_runtime_id = vec![999];
-        assert_eq!(verify_before_injection(&other, &good_observation()), Ok(()));
     }
 
     #[test]

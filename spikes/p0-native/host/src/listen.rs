@@ -11,8 +11,8 @@
 //! snapshot & publish through [`crate::clip::PasteSession`] →
 //! [`crate::clip::PasteSession::mark_injected`] →
 //! [`crate::inject::live_send_paste_chord`] (Ctrl+V) →
+//! bounded clipboard receipt/quiet wait + guarded restore →
 //! UIA read-back verification →
-//! [`crate::clip::PasteSession::finish`] guarded restore →
 //! evidence under `evidence/p2-<utc-stamp>-listen/act-<n>/`.
 //!
 //! Roles: F9 runs the full transaction; Shift+F9 repeats only when a fresh
@@ -39,9 +39,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
 };
 
-use crate::hotkey::{Activation, BindingRole};
+use crate::hotkey::{Activation, Admission, BindingRole, TransactionControl};
 use crate::report::{Summary, Verdict, append_line, event_line, write_summary};
-use crate::sidecar::{CaptureReply, SidecarClient, SidecarConfig};
+use crate::sidecar::{CaptureReply, SidecarClient, SidecarConfig, SidecarError};
 use crate::state::{CaptureOutcome, Refusal, Resolution};
 use crate::token::{CaptureMethod, LiveObservation, TargetToken, WatchedKey};
 
@@ -106,11 +106,6 @@ pub fn live_verdict(observed: &str) -> Verdict {
         return Verdict::Unverified;
     }
     Verdict::Fail
-}
-
-/// Pure: map an activation arriving while busy onto its report word.
-pub fn busy_word() -> &'static str {
-    "busy"
 }
 
 /// Pure: the per-activation evidence directory `p2-<stamp>-listen/act-<n>`.
@@ -227,6 +222,7 @@ pub fn restore_focus_once(hwnd_raw: u64) -> bool {
 pub struct TransactionOutcome {
     pub verdict: String,
     pub rows: Vec<(&'static str, crate::json::Json)>,
+    pub verified_original: Option<String>,
 }
 
 impl TransactionOutcome {
@@ -234,6 +230,7 @@ impl TransactionOutcome {
         TransactionOutcome {
             verdict: format!("refused({reason})"),
             rows,
+            verified_original: None,
         }
     }
 
@@ -241,6 +238,7 @@ impl TransactionOutcome {
         TransactionOutcome {
             verdict: format!("failed(internal): {detail}"),
             rows,
+            verified_original: None,
         }
     }
 
@@ -249,6 +247,14 @@ impl TransactionOutcome {
         for (file, row) in &self.rows {
             let _ = append_line(dir, file, row);
         }
+    }
+}
+
+fn cancelled(rows: Vec<(&'static str, crate::json::Json)>) -> TransactionOutcome {
+    TransactionOutcome {
+        verdict: "cancelled(before-inject)".to_string(),
+        rows,
+        verified_original: None,
     }
 }
 
@@ -305,26 +311,24 @@ fn push_document(
 /// texts differ, the head says what actually landed. Line breaks are marked so
 /// one row stays one row.
 fn text_head(text: &str) -> String {
-    const HEAD_CHARS: usize = 96;
-    let taken: Vec<char> = text.chars().take(HEAD_CHARS).collect();
-    let mut head: String = taken
-        .iter()
-        .map(|ch| match ch {
-            '\n' => "↵\\n".to_string(),
-            '\r' => String::new(),
-            '\t' => "\\t".to_string(),
-            other => other.to_string(),
-        })
-        .collect();
-    if text.chars().count() > HEAD_CHARS {
+    let mut chars = text.chars();
+    let mut head = String::new();
+    for ch in chars.by_ref().take(96) {
+        match ch {
+            '\n' => head.push_str("↵\\n"),
+            '\r' => {}
+            '\t' => head.push_str("\\t"),
+            other => head.push(other),
+        }
+    }
+    if chars.next().is_some() {
         head.push('…');
     }
     head
 }
 
-/// A range read can arrive before Notepad consumes a paste chord. The full
-/// document length must reflect the actual UTF-16 length of the observed
-/// replacement, including the target's chosen line-ending convention.
+/// Transient reads may precede paste consumption. Only a complete matching
+/// document can verify; matching replacement bytes cannot hide context edits.
 #[derive(Debug, PartialEq, Eq)]
 enum ReadbackStep {
     Pending,
@@ -332,58 +336,153 @@ enum ReadbackStep {
 }
 
 fn readback_step(
-    original: &str,
-    expected: &str,
-    before_document_units: Option<usize>,
-    current_document_units: Option<usize>,
+    expected: &crate::verify::DocumentExpectation<'_>,
     observed: Option<&str>,
     saw_partial: &mut bool,
 ) -> ReadbackStep {
-    if let Some(before) = before_document_units {
-        let expected_total = observed
-            .filter(|text| crate::clip::paste_text_matches(expected, text))
-            .and_then(|text| {
-                before
-                    .checked_sub(original.encode_utf16().count())?
-                    .checked_add(text.encode_utf16().count())
-            });
-        match current_document_units {
-            Some(current) if expected_total == Some(current) => {}
-            Some(current) if current < before => {
-                *saw_partial = true;
-                return ReadbackStep::Pending;
-            }
-            Some(current)
-                if expected_total.is_some()
-                    || current > before + crate::clip::newline_penalty_units(original) =>
-            {
-                return ReadbackStep::Done(Resolution::Uncertain(
-                    crate::state::UncertainReason::ReadbackMismatch,
-                ));
-            }
-            Some(_) => {}
-            None => {
-                return ReadbackStep::Done(Resolution::Uncertain(
-                    crate::state::UncertainReason::VerifyUnavailable,
-                ));
-            }
+    let Some(observed) = observed else {
+        return ReadbackStep::Pending;
+    };
+    if expected.matches(observed) {
+        if observed == expected.original && !*saw_partial {
+            return ReadbackStep::Pending;
+        }
+        return ReadbackStep::Done(Resolution::Verified);
+    }
+    if observed == expected.original || observed.encode_utf16().count() < expected.original_units {
+        *saw_partial |= observed != expected.original;
+        return ReadbackStep::Pending;
+    }
+    ReadbackStep::Done(Resolution::Uncertain(
+        crate::state::UncertainReason::ReadbackMismatch,
+    ))
+}
+
+fn refresh_native_observation(
+    token: &TargetToken,
+    observation: &mut LiveObservation,
+    forced_keys: &[WatchedKey],
+    trigger_vk: u32,
+) {
+    observation.keys_down = crate::hotkey::snapshot_keys(trigger_vk);
+    for key in forced_keys {
+        if !observation.keys_down.contains(key) {
+            observation.keys_down.push(*key);
         }
     }
-    let resolution = match observed {
-        Some(text) if crate::clip::paste_text_matches(expected, text) => Resolution::Verified,
-        Some(_) => Resolution::Uncertain(crate::state::UncertainReason::ReadbackMismatch),
-        None => Resolution::Uncertain(crate::state::UncertainReason::VerifyUnavailable),
-    };
-    if resolution == Resolution::Verified
-        && crate::clip::paste_text_matches(expected, original)
-        && !*saw_partial
-        && before_document_units == current_document_units
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut foreground_pid = 0;
+    if !foreground.is_invalid() {
+        unsafe { GetWindowThreadProcessId(foreground, Some(&mut foreground_pid)) };
+    }
+    let (start, readable) = process_start_time(token.pid);
+    observation.window_exists =
+        unsafe { IsWindow(Some(HWND(token.hwnd as usize as *mut core::ffi::c_void))) }.as_bool();
+    observation.process_alive = readable;
+    observation.pid_start_time = readable.then_some(start);
+    observation.foreground_hwnd = foreground.0 as usize as u64;
+    observation.foreground_pid = foreground_pid;
+}
+
+fn observe_current_selection(
+    sidecar: &mut SidecarClient,
+    token: &TargetToken,
+    timeout_ms: u64,
+    forced_keys: &[WatchedKey],
+    trigger_vk: u32,
+) -> Result<LiveObservation, SidecarError> {
+    let reply = sidecar.capture(token.hwnd, token.pid, timeout_ms)?;
+    let mut observed = LiveObservation::unknown();
+    if let Some(data) = reply
+        .data
+        .filter(|data| reply.outcome == CaptureOutcome::Selected && !data.is_password)
     {
-        // The selected text already matched before injection. An unchanged
-        // first read could precede the target processing the paste chord.
-        ReadbackStep::Pending
-    } else {
-        ReadbackStep::Done(resolution)
+        observed.selection_range = data.single_range();
+        observed.live_document_sha256 = data
+            .document_text
+            .as_deref()
+            .filter(|_| data.document_complete)
+            .map(crate::sha256::hex_digest_str);
+        observed.focused_control = Some(crate::token::ControlSignature::new(
+            data.control_type,
+            data.class_name,
+            data.automation_id,
+        ));
+        observed.element_runtime_id = Some(data.element_runtime_id);
+        observed.live_text = data.text;
+    }
+    refresh_native_observation(token, &mut observed, forced_keys, trigger_vk);
+    Ok(observed)
+}
+
+fn capture_transport_failure(
+    error: SidecarError,
+    mut rows: Vec<(&'static str, crate::json::Json)>,
+    phase: &str,
+) -> TransactionOutcome {
+    push_event(
+        &mut rows,
+        phase,
+        format!("transport failure: {}", error.describe()),
+    );
+    match error.code() {
+        "timeout" => TransactionOutcome::refused(Refusal::Timeout.code(), rows),
+        "hung_broker" => TransactionOutcome::refused(Refusal::HungBroker.code(), rows),
+        _ => TransactionOutcome::failed(error.describe(), rows),
+    }
+}
+
+/// Finish once and record the same restore evidence on every injection path.
+fn finish_paste(
+    session: &mut crate::clip::PasteSession,
+    rows: &mut Vec<(&'static str, crate::json::Json)>,
+) -> Result<crate::clip::PasteResult, crate::clip::ClipError> {
+    let published_seq = session.published_sequence();
+    match session.finish() {
+        Ok(result) => {
+            let restore_desc = match result.restore {
+                crate::clip::RestoreDecision::Restore => "restored",
+                crate::clip::RestoreDecision::SkipNewerCopy => "restore_skipped(newer_copy)",
+                crate::clip::RestoreDecision::DeferUnobserved => "restore_deferred(unobserved)",
+            };
+            push_event(
+                rows,
+                "restore",
+                format!("receipt={} restore={restore_desc}", result.receipt),
+            );
+            push_clipboard(
+                rows,
+                "restore",
+                published_seq,
+                &[],
+                &format!("{restore_desc}; receipt={}", result.receipt),
+            );
+            Ok(result)
+        }
+        Err(err) => {
+            push_event(rows, "restore", format!("error={}", err.describe()));
+            push_clipboard(
+                rows,
+                "restore",
+                published_seq,
+                &[],
+                &format!("error: {}", err.describe()),
+            );
+            Err(err)
+        }
+    }
+}
+
+fn settled_outcome(
+    session: &mut crate::clip::PasteSession,
+    mut outcome: TransactionOutcome,
+) -> TransactionOutcome {
+    match finish_paste(session, &mut outcome.rows) {
+        Ok(_) => outcome,
+        Err(error) => TransactionOutcome::failed(
+            format!("clipboard settlement failed: {}", error.describe()),
+            outcome.rows,
+        ),
     }
 }
 
@@ -404,27 +503,28 @@ pub fn run_foreground_transaction(
     input_epoch: u64,
     timeout_ms: u64,
     keys_down: Vec<WatchedKey>,
+    trigger_vk: u32,
+    repeat_original: Option<&str>,
+    control: Option<&TransactionControl>,
 ) -> TransactionOutcome {
     let mut rows: Vec<(&'static str, crate::json::Json)> = Vec::new();
+    if control.is_some_and(TransactionControl::is_cancelled) {
+        return cancelled(rows);
+    }
+    if !window_exists || !pid_start_readable {
+        return TransactionOutcome::refused(Refusal::TargetLost.code(), rows);
+    }
     // 1. Capture through the sidecar.
     let reply: CaptureReply = match sidecar.capture(hwnd, pid, timeout_ms) {
         Ok(reply) => reply,
-        Err(err) => {
-            let code = err.code();
-            push_event(
-                &mut rows,
-                "capture",
-                format!("transport failure: {}", err.describe()),
-            );
-            if code == "timeout" {
-                return TransactionOutcome::refused(Refusal::Timeout.code(), rows);
-            }
-            if code == "hung_broker" {
-                return TransactionOutcome::refused(Refusal::HungBroker.code(), rows);
-            }
-            return TransactionOutcome::failed(err.describe(), rows);
-        }
+        Err(error) => return capture_transport_failure(error, rows, "capture"),
     };
+    if let Some(diagnostic) = &reply.diagnostic {
+        push_event(&mut rows, "capture_diagnostic", diagnostic.to_string());
+    }
+    if control.is_some_and(TransactionControl::is_cancelled) {
+        return cancelled(rows);
+    }
     if let Some(refusal) = Refusal::from_capture_outcome(reply.outcome) {
         push_event(
             &mut rows,
@@ -449,7 +549,10 @@ pub fn run_foreground_transaction(
             return TransactionOutcome::failed("selected capture without data".to_string(), rows);
         }
     };
-    // Range first: it borrows `data`, so the text must be moved out after it.
+    if data.is_password {
+        return TransactionOutcome::refused(Refusal::Protected.code(), rows);
+    }
+    // Resolve the selected range before borrowing the captured text.
     let range = match data.single_range() {
         Some(range) => range,
         None => {
@@ -461,15 +564,44 @@ pub fn run_foreground_transaction(
             return TransactionOutcome::refused(Refusal::Ambiguous.code(), rows);
         }
     };
-    // Borrow, not move: the token still needs `data`'s runtime id and
-    // control signature below.
-    let original = match &data.text {
-        Some(text) => text.clone(),
+    let original = match data.text.as_deref() {
+        Some(text) => text,
         None => {
             return TransactionOutcome::failed("selected capture without text".to_string(), rows);
         }
     };
-    let original_sha256 = crate::sha256::hex_digest_str(&original);
+    if repeat_original.is_some_and(|saved| saved != original) {
+        return TransactionOutcome::refused(Refusal::StaleOriginal.code(), rows);
+    }
+    let Some(original_document) = data
+        .document_text
+        .as_deref()
+        .filter(|_| data.document_complete)
+    else {
+        push_event(
+            &mut rows,
+            "capture",
+            "complete document unavailable".to_string(),
+        );
+        return TransactionOutcome::refused(Refusal::Unsupported.code(), rows);
+    };
+    let transformed = crate::inject::probe_transform(original);
+    let Some(document_expectation) =
+        crate::verify::DocumentExpectation::new(original_document, range, original, &transformed)
+    else {
+        return TransactionOutcome::refused(Refusal::Ambiguous.code(), rows);
+    };
+    if document_expectation.original_units > crate::sidecar::MAX_DOCUMENT_UNITS
+        || document_expectation.expected_units > crate::sidecar::MAX_DOCUMENT_UNITS
+    {
+        push_event(
+            &mut rows,
+            "capture",
+            "document exceeds complete evidence limit".to_string(),
+        );
+        return TransactionOutcome::refused(Refusal::Truncated.code(), rows);
+    }
+    let original_sha256 = crate::sha256::hex_digest_str(original);
     push_event(
         &mut rows,
         "capture",
@@ -483,14 +615,7 @@ pub fn run_foreground_transaction(
             data.automation_id
         ),
     );
-    push_document(
-        &mut rows,
-        "before",
-        "uia",
-        &original,
-        &original_sha256,
-        true,
-    );
+    push_document(&mut rows, "before", "uia", original, &original_sha256, true);
     let token = TargetToken::new(
         pid,
         pid_start_time,
@@ -498,7 +623,8 @@ pub fn run_foreground_transaction(
         data.element_runtime_id.clone(),
         data.control_signature(),
         range,
-        original.clone(),
+        original.to_string(),
+        original_document,
         CaptureMethod::Uia,
         focus_epoch,
         input_epoch,
@@ -508,70 +634,43 @@ pub fn run_foreground_transaction(
     // (`retry_allowed`), the second refusal stands. The live range is
     // re-read on each attempt, so an edit made between attempts is seen.
     let mut checks = 0u32;
-    let before_document_units = loop {
+    loop {
+        if control.is_some_and(TransactionControl::is_cancelled) {
+            return cancelled(rows);
+        }
         checks += 1;
-        // Focused-control identity is re-read from the same UIA authority
-        // the capture used, on every attempt: the check is "the focus is
-        // still on the captured control", so it has to be observed live
-        // rather than remembered.
-        let focused_control = sidecar.focused_signature(hwnd, pid, timeout_ms);
-        let (observed_text, document_units) =
-            match sidecar.read_range(hwnd, pid, range, timeout_ms, &token.original_sha256) {
-                Ok(read) => (read.text, read.document_units_total),
-                Err(_) => (None, None),
+        let observation =
+            match observe_current_selection(sidecar, &token, timeout_ms, &keys_down, trigger_vk) {
+                Ok(observation) => observation,
+                Err(error) => return capture_transport_failure(error, rows, "check"),
             };
-        // Foreground is read live, not remembered: the question is whether the
-        // captured window is *still* the foreground window at decision time, and
-        // only a read at that moment answers it. No foreground window at all is
-        // reported as hwnd 0, which is not the captured window ⇒ `focus_lost`.
-        let foreground = snapshot_foreground();
-        let observation = LiveObservation {
-            keys_down: keys_down.clone(),
-            window_exists,
-            process_alive: pid_start_readable,
-            pid_start_time: pid_start_readable.then_some(pid_start_time),
-            foreground_hwnd: foreground.as_ref().map_or(0, |target| target.hwnd),
-            foreground_pid: foreground.as_ref().map_or(0, |target| target.pid),
-            focused_control,
-            live_text: observed_text,
-        };
         match crate::token::verify_before_injection(&token, &observation) {
             Ok(()) => {
                 push_event(
                     &mut rows,
                     "check",
                     format!(
-                        "attempts={checks} passed focus_epoch={focus_epoch} input_epoch={input_epoch} live_text_sha256={}",
-                        observation.live_text.as_deref().map_or_else(
-                            || "unreadable".to_string(),
-                            crate::sha256::hex_digest_str
-                        )
+                        "attempts={checks} passed focus_epoch={focus_epoch} input_epoch={input_epoch}"
                     ),
                 );
-                break document_units;
+                break;
             }
             Err(refusal) => {
-                if !crate::token::retry_allowed(checks) {
-                    push_event(
-                        &mut rows,
-                        "check",
-                        format!("attempts={checks} refused={}", refusal.reason_code()),
-                    );
-                    return TransactionOutcome::refused(refusal.reason_code(), rows);
-                }
                 push_event(
                     &mut rows,
                     "check",
-                    format!(
-                        "attempts={checks} refused={} retrying once",
-                        refusal.reason_code()
-                    ),
+                    format!("attempts={checks} refused={}", refusal.reason_code(),),
                 );
+                if !crate::token::retry_allowed(checks) {
+                    return TransactionOutcome::refused(refusal.reason_code(), rows);
+                }
             }
         }
-    };
+    }
+    if control.is_some_and(TransactionControl::is_cancelled) {
+        return cancelled(rows);
+    }
     // 3. Exactly one commit attempt via safe clipboard paste (§6a).
-    let transformed = crate::inject::probe_transform(&original);
     let intended_sha256 = crate::sha256::hex_digest_str(&transformed);
     push_document(
         &mut rows,
@@ -584,7 +683,7 @@ pub fn run_foreground_transaction(
 
     // Strictly snapshot prior clipboard and publish transformed text before chord.
     // If strict snapshot refuses, no clipboard mutation occurs.
-    let session = match crate::clip::PasteSession::begin(&transformed) {
+    let mut session = match crate::clip::PasteSession::begin(&transformed) {
         Ok(session) => {
             push_event(
                 &mut rows,
@@ -625,11 +724,74 @@ pub fn run_foreground_transaction(
     let published_seq = session.published_sequence();
     push_clipboard(&mut rows, "publish", published_seq, &[], "published");
 
-    // Mark injected immediately before sending the Ctrl+V paste chord.
-    session.mark_injected();
-
+    // Long clipboard preparation is behind us. Re-prove every captured field.
+    if control.is_some_and(TransactionControl::is_cancelled) {
+        return settled_outcome(&mut session, cancelled(rows));
+    }
+    let mut final_observation =
+        match observe_current_selection(sidecar, &token, timeout_ms, &keys_down, trigger_vk) {
+            Ok(observation) => observation,
+            Err(error) => {
+                return settled_outcome(
+                    &mut session,
+                    capture_transport_failure(error, rows, "final_check"),
+                );
+            }
+        };
+    // Provider proof is complete; native observations are refreshed again
+    // inside the admission closure, after the clipboard ownership proof.
+    if let Err(refusal) = crate::token::verify_before_injection(&token, &final_observation) {
+        push_event(
+            &mut rows,
+            "final_check",
+            format!("refused({}): {}", refusal.reason_code(), refusal.detail(),),
+        );
+        return settled_outcome(
+            &mut session,
+            TransactionOutcome::refused(refusal.reason_code(), rows),
+        );
+    }
     let expected_count = crate::inject::expected_paste_event_count();
-    let inserted = crate::inject::live_send_paste_chord();
+    let mut commit_refusal = None;
+    let inserted = match session.commit_injection(
+        || {
+            refresh_native_observation(&token, &mut final_observation, &keys_down, trigger_vk);
+            if let Err(refusal) = crate::token::verify_before_injection(&token, &final_observation)
+            {
+                commit_refusal = Some(refusal);
+                return false;
+            }
+            control.is_none_or(TransactionControl::claim_injection)
+        },
+        crate::inject::live_send_paste_chord,
+    ) {
+        Ok(Some(inserted)) => inserted,
+        Ok(None) => {
+            if let Some(refusal) = commit_refusal {
+                push_event(
+                    &mut rows,
+                    "final_check",
+                    format!("refused({}): {}", refusal.reason_code(), refusal.detail(),),
+                );
+                return settled_outcome(
+                    &mut session,
+                    TransactionOutcome::refused(refusal.reason_code(), rows),
+                );
+            }
+            return settled_outcome(&mut session, cancelled(rows));
+        }
+        Err(error) => {
+            push_event(
+                &mut rows,
+                "final_check",
+                format!("publication unavailable at commit: {}", error.describe(),),
+            );
+            return settled_outcome(
+                &mut session,
+                TransactionOutcome::refused(Refusal::ClipboardChanged.code(), rows),
+            );
+        }
+    };
     if let Some(resolution) = crate::inject::resolution_for_insertion(expected_count, inserted) {
         session.mark_chord_failed();
         push_event(
@@ -640,43 +802,14 @@ pub fn run_foreground_transaction(
                 resolution.code()
             ),
         );
-        // Finish session even on failed or partial injection to guarantee no stranded clipboard.
-        let finish_res = session.finish();
-        match finish_res {
-            Ok(result) => {
-                let restore_desc = match result.restore {
-                    crate::clip::RestoreDecision::Restore => "restored",
-                    crate::clip::RestoreDecision::SkipNewerCopy => "restore_skipped(newer_copy)",
-                    crate::clip::RestoreDecision::DeferUnobserved => "restore_deferred(unobserved)",
-                };
-                push_event(
-                    &mut rows,
-                    "restore",
-                    format!("receipt={} restore={restore_desc}", result.receipt),
-                );
-                push_clipboard(
-                    &mut rows,
-                    "restore",
-                    published_seq,
-                    &[],
-                    &format!("{restore_desc}; receipt={}", result.receipt),
-                );
-            }
-            Err(err) => {
-                push_event(&mut rows, "restore", format!("error={}", err.describe()));
-                push_clipboard(
-                    &mut rows,
-                    "restore",
-                    published_seq,
-                    &[],
-                    &format!("error: {}", err.describe()),
-                );
-            }
-        }
-        return TransactionOutcome {
-            verdict: resolution.code(),
-            rows,
-        };
+        return settled_outcome(
+            &mut session,
+            TransactionOutcome {
+                verdict: resolution.code(),
+                rows,
+                verified_original: None,
+            },
+        );
     }
     push_event(
         &mut rows,
@@ -684,44 +817,65 @@ pub fn run_foreground_transaction(
         format!("expected_events={expected_count} inserted={inserted} attempted"),
     );
 
-    // 4. SendInput only queues events. Wait for the document to regain its
-    // pre-injection length (this transform preserves UTF-16 length) *and* for
-    // the selected text to match. A partial read is not a final verdict.
-    let expected_paste_text = session.expected_paste_text();
-    let expected_paste_sha256 = crate::sha256::hex_digest_str(expected_paste_text);
-
+    // 4. Wait for the clipboard read and quiet period before UIA read-back:
+    // Edge can still expose the original selection immediately after SendInput.
+    // Restore remains guarded so a newer user copy wins.
+    let paste_result = match finish_paste(&mut session, &mut rows) {
+        Ok(result) => result,
+        Err(error) => {
+            return TransactionOutcome::failed(
+                format!("clipboard settlement failed: {}", error.describe()),
+                rows,
+            );
+        }
+    };
+    // Read the complete document, not the old selected span. Unicode expansion
+    // and target line endings can change replacement length without changing
+    // the immutable surrounding text.
+    let expected_document = document_expectation.expected_document();
+    let expected_document_sha256 = crate::sha256::hex_digest_str(&expected_document);
     let deadline = std::time::Instant::now() + Duration::from_millis(timeout_ms);
     let mut read: Option<crate::sidecar::ReadRangeReply> = None;
     let mut saw_partial = false;
     let mut reads = 0u32;
+    let verified_document = |reply: &crate::sidecar::ReadRangeReply| {
+        reply.document_complete
+            && reply.element_runtime_id == token.element_runtime_id
+            && reply.control_signature.as_ref() == Some(&token.control_signature)
+    };
     let resolution = loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
-            break match read.as_ref().and_then(|reply| reply.text.as_deref()) {
-                Some(text) if !crate::clip::paste_text_matches(expected_paste_text, text) => {
-                    Resolution::Uncertain(crate::state::UncertainReason::ReadbackMismatch)
-                }
-                _ => Resolution::Uncertain(crate::state::UncertainReason::VerifyUnavailable),
+            break if read
+                .as_ref()
+                .filter(|reply| verified_document(reply))
+                .and_then(|reply| reply.document_text.as_deref())
+                .is_some()
+            {
+                Resolution::Uncertain(crate::state::UncertainReason::ReadbackMismatch)
+            } else {
+                Resolution::Uncertain(crate::state::UncertainReason::VerifyUnavailable)
             };
         }
-        let next = sidecar
-            .read_range(
-                hwnd,
-                pid,
-                range,
-                remaining.as_millis().max(1) as u64,
-                &expected_paste_sha256,
-            )
-            .ok();
+        let next = match sidecar.read_range(
+            hwnd,
+            pid,
+            crate::token::SelectionRange::new(0, 0),
+            remaining.as_millis().max(1) as u64,
+            None,
+        ) {
+            Ok(next) => Some(next),
+            Err(error) => {
+                push_event(&mut rows, "verify_read", error.describe());
+                None
+            }
+        };
         reads += 1;
-        let step = readback_step(
-            &original,
-            expected_paste_text,
-            before_document_units,
-            next.as_ref().and_then(|reply| reply.document_units_total),
-            next.as_ref().and_then(|reply| reply.text.as_deref()),
-            &mut saw_partial,
-        );
+        let observed = next
+            .as_ref()
+            .filter(|reply| verified_document(reply))
+            .and_then(|reply| reply.document_text.as_deref());
+        let step = readback_step(&document_expectation, observed, &mut saw_partial);
         read = next;
         if let ReadbackStep::Done(outcome) = step {
             break outcome;
@@ -733,7 +887,10 @@ pub fn run_foreground_transaction(
         );
     };
 
-    let observed = read.as_ref().and_then(|reply| reply.text.as_deref());
+    let observed = read
+        .as_ref()
+        .filter(|reply| verified_document(reply))
+        .and_then(|reply| reply.document_text.as_deref());
     if let Some(read) = read.as_ref()
         && resolution != Resolution::Verified
     {
@@ -741,16 +898,14 @@ pub fn run_foreground_transaction(
             &mut rows,
             "verify_read",
             format!(
-                "read_source={} observed_bytes={} observed_units={} document_units={} \
-                 provider_bytes={} provider_units={} reads={} before_document_units={}",
+                "read_source={} observed_document_bytes={} complete={} document_units={} \
+                 reads={} before_document_units={}",
                 read.read_source.as_deref().unwrap_or("unreported"),
-                read.text.as_deref().map_or(0, str::len),
-                read.text_units.map_or(-1, |units| units as i64),
+                read.document_text.as_deref().map_or(0, str::len),
+                read.document_complete,
                 read.document_units_total.map_or(-1, |units| units as i64),
-                read.provider_text_len.map_or(-1, |len| len as i64),
-                read.provider_text_units.map_or(-1, |units| units as i64),
                 reads,
-                before_document_units.map_or(-1, |units| units as i64),
+                document_expectation.original_units,
             ),
         );
     }
@@ -760,7 +915,7 @@ pub fn run_foreground_transaction(
             "after",
             "uia",
             text,
-            &expected_paste_sha256,
+            &expected_document_sha256,
             resolution == Resolution::Verified,
         ),
         None => push_event(
@@ -770,61 +925,25 @@ pub fn run_foreground_transaction(
         ),
     }
     if let Some(text) = observed
-        && !crate::clip::paste_text_matches(expected_paste_text, text)
+        && !document_expectation.matches(text)
     {
         push_event(
             &mut rows,
             "verify_text",
             format!(
                 "intended={:?} observed={:?}",
-                text_head(expected_paste_text),
+                text_head(&expected_document),
                 text_head(text)
             ),
         );
     }
 
-    let expected_paste_len = expected_paste_text.len();
-    // 5. Finish session on all paths post-publication: wait bounded receipt / quiet period
-    // and restore snapshot under marker+sequence guard so newer copy wins.
-    let finish_res = session.finish();
-    let paste_result = match finish_res {
-        Ok(result) => {
-            let restore_desc = match result.restore {
-                crate::clip::RestoreDecision::Restore => "restored",
-                crate::clip::RestoreDecision::SkipNewerCopy => "restore_skipped(newer_copy)",
-                crate::clip::RestoreDecision::DeferUnobserved => "restore_deferred(unobserved)",
-            };
-            push_event(
-                &mut rows,
-                "restore",
-                format!("receipt={} restore={restore_desc}", result.receipt),
-            );
-            push_clipboard(
-                &mut rows,
-                "restore",
-                published_seq,
-                &[],
-                &format!("{restore_desc}; receipt={}", result.receipt),
-            );
-            Some(result)
-        }
-        Err(err) => {
-            push_event(&mut rows, "restore", format!("error={}", err.describe()));
-            push_clipboard(
-                &mut rows,
-                "restore",
-                published_seq,
-                &[],
-                &format!("error: {}", err.describe()),
-            );
-            None
-        }
-    };
+    let expected_document_len = expected_document.len();
 
     // Exact UIA readback is necessary for verified, but clipboard read receipt
     // never by itself qualifies Verified. If no receipt, do not claim Verified
     // even if transient UIA text matches: report uncertain.
-    let has_receipt = paste_result.as_ref().is_some_and(|r| r.receipt);
+    let has_receipt = paste_result.receipt;
     let final_verdict = if resolution == Resolution::Verified {
         if has_receipt {
             "verified".to_string()
@@ -845,21 +964,24 @@ pub fn run_foreground_transaction(
         "verify",
         format!(
             "{final_verdict} expected_bytes={} observed_bytes={} reads={reads} receipt={has_receipt}",
-            expected_paste_len,
+            expected_document_len,
             observed.map_or(0, str::len)
         ),
     );
     TransactionOutcome {
+        verified_original: if final_verdict == "verified" {
+            data.text
+        } else {
+            None
+        },
         verdict: final_verdict,
         rows,
     }
 }
 
-/// Listener state across activations: the last verified original (for
-/// Shift+F9 repeat), the busy flag, and the activation counter.
+/// Listener state across activations: the verified repeat original and evidence.
 pub struct Listener {
     pub last_verified_original: Option<String>,
-    pub busy: bool,
     pub activations: u64,
     pub evidence_root: PathBuf,
     pub stamp_secs: u64,
@@ -870,7 +992,6 @@ impl Listener {
     pub fn new(evidence_root: PathBuf, stamp_secs: u64, timeout_ms: u64) -> Listener {
         Listener {
             last_verified_original: None,
-            busy: false,
             activations: 0,
             evidence_root,
             stamp_secs,
@@ -878,27 +999,16 @@ impl Listener {
         }
     }
 
-    /// Decide a Shift+F9 repeat against the saved original: a fresh capture
-    /// equal to the saved original proceeds, else `refused(stale_original)`.
-    /// Pure: no side effects.
-    pub fn repeat_decision(&self, fresh_capture: Option<&str>) -> Result<(), &'static str> {
-        match (&self.last_verified_original, fresh_capture) {
-            (Some(saved), Some(fresh)) if fresh == saved => Ok(()),
-            _ => Err("stale_original"),
-        }
-    }
-
     /// Handle one pump activation. Returns the owner-readable line. Live
-    /// desktop/sidecar work happens here; the busy gate and F10 cancel run
-    /// before any capture.
+    /// desktop/sidecar work happens here; admission was already fixed by the
+    /// pump, so queued Busy/cancel reports never become another transaction.
     pub fn handle_activation(
         &mut self,
         activation: &Activation,
         epochs: &crate::focus::Epochs,
-        focus: &crate::focus::FocusPoller,
         sidecar: &mut SidecarClient,
+        control: &TransactionControl,
     ) -> String {
-        let _ = focus;
         self.activations += 1;
         let act = self.activations;
         let dir = activation_dir(&self.evidence_root, self.stamp_secs, act);
@@ -924,9 +1034,8 @@ impl Listener {
                 "",
             ),
         );
-        // Busy gate (§3): never a second capture or injection.
-        if self.busy {
-            let observed = busy_word().to_string();
+        if activation.admission == Admission::Busy {
+            let observed = "busy".to_string();
             finish_activation(
                 &dir,
                 "busy-while-active",
@@ -940,10 +1049,13 @@ impl Listener {
                 dir.display()
             );
         }
-        // F10 cancels: no injection after attempted; here nothing is active
-        // so it records the cancellation honestly.
         if activation.role == BindingRole::Cancel {
-            let observed = "cancelled(no-active-transaction)".to_string();
+            let observed = match activation.admission {
+                Admission::Cancelled => "cancelled(before-inject)",
+                Admission::CancelTooLate => "cancelled(too-late)",
+                _ => "cancelled(no-active-transaction)",
+            }
+            .to_string();
             finish_activation(
                 &dir,
                 "cancel",
@@ -957,15 +1069,10 @@ impl Listener {
                 dir.display()
             );
         }
-        self.busy = true;
         let input_epoch = epochs.activation();
-        let observed = self.run_transaction(activation, epochs, input_epoch, sidecar, &dir, ts);
-        self.busy = false;
-        if observed == "verified" {
-            // The repeat gate needs the original; it is re-read below from
-            // the verified range so F10-cancelled jobs never mint one.
-            let _ = &observed;
-        }
+        let observed =
+            self.run_transaction(activation, epochs, input_epoch, sidecar, &dir, control);
+        control.finish();
         finish_activation(
             &dir,
             match activation.role {
@@ -991,8 +1098,12 @@ impl Listener {
         input_epoch: u64,
         sidecar: &mut SidecarClient,
         dir: &Path,
-        ts: u64,
+        control: &TransactionControl,
     ) -> String {
+        if control.is_cancelled() {
+            return "cancelled(before-inject)".to_string();
+        }
+        let ts = crate::clip::now_ms();
         // Foreground snapshot.
         let target = match snapshot_foreground() {
             Some(target) => target,
@@ -1010,7 +1121,7 @@ impl Listener {
             ),
         );
         // Physical release wait (§5).
-        let trigger_vk = binding_trigger_vk(activation.binding);
+        let trigger_vk = activation.trigger_vk;
         let keys_down = wait_for_release(trigger_vk);
         // Restore captured focus once when it drifted.
         let current = snapshot_foreground()
@@ -1019,15 +1130,9 @@ impl Listener {
         if current != target.hwnd {
             restore_focus_once(target.hwnd);
         }
-        // Shift+F9 repeat gate: fresh capture must equal the saved original.
-        if activation.role == BindingRole::Repeat {
-            let fresh = match sidecar.capture(target.hwnd, target.pid, self.timeout_ms) {
-                Ok(reply) => reply.data.and_then(|data| data.text),
-                Err(_) => None,
-            };
-            if self.repeat_decision(fresh.as_deref()).is_err() {
-                return format!("refused({})", Refusal::StaleOriginal.code());
-            }
+        // Judge repeat against the same capture that will be used to inject.
+        if activation.role == BindingRole::Repeat && self.last_verified_original.is_none() {
+            return format!("refused({})", Refusal::StaleOriginal.code());
         }
         let focus_epoch = epochs.focus();
         let outcome = run_foreground_transaction(
@@ -1044,6 +1149,13 @@ impl Listener {
             input_epoch,
             self.timeout_ms,
             keys_down,
+            trigger_vk,
+            if activation.role == BindingRole::Repeat {
+                self.last_verified_original.as_deref()
+            } else {
+                None
+            },
+            Some(control),
         );
         outcome.persist(dir);
         let _ = append_line(
@@ -1051,18 +1163,10 @@ impl Listener {
             "events.jsonl",
             &event_line(ts, "outcome", &outcome.verdict, self.timeout_ms, ""),
         );
+        if let Some(original) = outcome.verified_original {
+            self.last_verified_original = Some(original);
+        }
         outcome.verdict
-    }
-}
-
-/// Trigger virtual key for the release wait: F9/F10 or the F8 fallback.
-fn binding_trigger_vk(binding: &str) -> u32 {
-    if binding.contains("F10") {
-        0x79
-    } else if binding.contains("F8") {
-        0x77
-    } else {
-        0x78
     }
 }
 
@@ -1112,7 +1216,7 @@ pub fn listen_entry(
         return 1;
     }
     let epochs = crate::focus::Epochs::new();
-    let focus = crate::focus::start_poller(Arc::clone(&epochs));
+    let _focus = crate::focus::start_poller(Arc::clone(&epochs));
     let config = SidecarConfig {
         exe,
         args: Vec::new(),
@@ -1152,7 +1256,9 @@ pub fn listen_entry(
         };
         match activation {
             Ok(activation) => {
-                let line = listener.handle_activation(&activation, &epochs, &focus, &mut sidecar);
+                pump.activation_consumed();
+                let line =
+                    listener.handle_activation(&activation, &epochs, &mut sidecar, &pump.control);
                 println!("{line}");
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
@@ -1165,38 +1271,6 @@ pub fn listen_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn role_expectations_are_documented() {
-        assert_eq!(
-            expectation_for_role(BindingRole::Capture, false),
-            "verified-or-documented-refusal"
-        );
-        assert_eq!(
-            expectation_for_role(BindingRole::Repeat, true),
-            "verified-or-refused(stale_original)"
-        );
-        assert_eq!(
-            expectation_for_role(BindingRole::Repeat, false),
-            "refused(stale_original)"
-        );
-        assert_eq!(
-            expectation_for_role(BindingRole::Cancel, false),
-            "cancelled-before-inject"
-        );
-    }
-
-    #[test]
-    fn activation_label_formats_one_line() {
-        assert_eq!(
-            activation_label(3, "F9", "verified", Verdict::Pass),
-            "act-3 F9 verified verdict=pass"
-        );
-        assert_eq!(
-            activation_label(1, "Shift+F9", "refused(stale_original)", Verdict::Fail),
-            "act-1 Shift+F9 refused(stale_original) verdict=fail"
-        );
-    }
 
     #[test]
     fn a_documented_refusal_is_not_reported_as_a_failure() {
@@ -1249,133 +1323,26 @@ mod tests {
     }
 
     #[test]
-    fn activation_dirs_nest_under_listen_stamp() {
-        let dir = activation_dir(Path::new("evidence"), 123, 4);
+    fn partial_document_waits_then_complete_context_verifies() {
+        let expected = crate::verify::DocumentExpectation::new(
+            "prefix hello suffix",
+            crate::token::SelectionRange::new(7, 12),
+            "hello",
+            "HELLO",
+        )
+        .unwrap();
+        let mut partial = false;
         assert_eq!(
-            dir,
-            PathBuf::from("evidence")
-                .join("p2-123-listen")
-                .join("act-4")
-        );
-    }
-
-    #[test]
-    fn busy_maps_to_busy_word() {
-        assert_eq!(busy_word(), "busy");
-    }
-
-    #[test]
-    fn repeat_gate_needs_matching_fresh_capture() {
-        let mut listener = Listener::new(PathBuf::from("evidence"), 0, 1000);
-        assert_eq!(
-            listener.repeat_decision(Some("hello")),
-            Err("stale_original")
-        );
-        listener.last_verified_original = Some("hello".to_string());
-        assert_eq!(listener.repeat_decision(Some("hello")), Ok(()));
-        assert_eq!(
-            listener.repeat_decision(Some("other")),
-            Err("stale_original")
-        );
-        assert_eq!(listener.repeat_decision(None), Err("stale_original"));
-    }
-
-    #[test]
-    fn partial_notepad_read_waits_for_the_completed_replacement() {
-        let original = "hello world from notepad scratch";
-        let expected = "HELLO WORLD FROM NOTEPAD SCRATCH";
-        let mut saw_partial = false;
-        assert_eq!(
-            readback_step(
-                original,
-                expected,
-                Some(384),
-                Some(360),
-                Some("HELLO WO.مرحبا بالعالم — this l"),
-                &mut saw_partial,
-            ),
+            readback_step(&expected, Some("prefix HE suffix"), &mut partial),
             ReadbackStep::Pending
         );
-        assert!(saw_partial);
+        assert!(partial);
         assert_eq!(
-            readback_step(
-                original,
-                expected,
-                Some(384),
-                Some(384),
-                Some(expected),
-                &mut saw_partial,
-            ),
+            readback_step(&expected, Some("prefix HELLO suffix"), &mut partial),
             ReadbackStep::Done(Resolution::Verified)
         );
-    }
-
-    #[test]
-    fn identical_text_does_not_verify_before_input_is_consumed() {
-        let expected = "HELLO WORLD FROM NOTEPAD SCRATCH";
-        let mut saw_partial = false;
         assert_eq!(
-            readback_step(
-                expected,
-                expected,
-                Some(384),
-                Some(384),
-                Some(expected),
-                &mut saw_partial,
-            ),
-            ReadbackStep::Pending
-        );
-        assert_eq!(
-            readback_step(
-                expected,
-                expected,
-                Some(384),
-                Some(360),
-                Some("HELLO WO.مرحبا بالعالم — this l"),
-                &mut saw_partial,
-            ),
-            ReadbackStep::Pending
-        );
-        assert_eq!(
-            readback_step(
-                expected,
-                expected,
-                Some(384),
-                Some(384),
-                Some(expected),
-                &mut saw_partial,
-            ),
-            ReadbackStep::Done(Resolution::Verified)
-        );
-    }
-
-    #[test]
-    fn matching_text_with_wrong_document_size_cannot_verify() {
-        let original = "hello world from notepad scratch";
-        let expected = "HELLO WORLD FROM NOTEPAD SCRATCH";
-        let mut saw_partial = false;
-        assert_eq!(
-            readback_step(
-                original,
-                expected,
-                Some(384),
-                Some(385),
-                Some(expected),
-                &mut saw_partial,
-            ),
-            ReadbackStep::Done(Resolution::Uncertain(
-                crate::state::UncertainReason::ReadbackMismatch
-            ))
-        );
-        assert_eq!(
-            readback_step(
-                original,
-                expected,
-                Some(384),
-                Some(384),
-                Some("HELLO WORLD RRRRRRRRRRRRRRRRATCH"),
-                &mut saw_partial,
-            ),
+            readback_step(&expected, Some("PREFIX HELLO suffix"), &mut partial),
             ReadbackStep::Done(Resolution::Uncertain(
                 crate::state::UncertainReason::ReadbackMismatch
             ))
@@ -1383,59 +1350,30 @@ mod tests {
     }
 
     #[test]
-    fn multiline_paste_accepts_only_the_actual_document_length() {
-        let original = "first\nsecond";
-        let clipboard = "FIRST\r\nSECOND";
-        let mut saw_partial = false;
+    fn unchanged_noop_document_is_not_proof_of_input_consumption() {
+        let expected = crate::verify::DocumentExpectation::new(
+            "prefix HELLO suffix",
+            crate::token::SelectionRange::new(7, 12),
+            "HELLO",
+            "HELLO",
+        )
+        .unwrap();
+        let mut partial = false;
         assert_eq!(
-            readback_step(
-                original,
-                clipboard,
-                Some(20),
-                Some(21),
-                Some(clipboard),
-                &mut saw_partial,
-            ),
+            readback_step(&expected, None, &mut partial),
+            ReadbackStep::Pending
+        );
+        assert_eq!(
+            readback_step(&expected, Some(expected.original), &mut partial),
+            ReadbackStep::Pending
+        );
+        assert_eq!(
+            readback_step(&expected, Some("prefix H suffix"), &mut partial),
+            ReadbackStep::Pending
+        );
+        assert_eq!(
+            readback_step(&expected, Some(expected.original), &mut partial),
             ReadbackStep::Done(Resolution::Verified)
         );
-        assert_eq!(
-            readback_step(
-                original,
-                clipboard,
-                Some(20),
-                Some(22),
-                Some(clipboard),
-                &mut saw_partial,
-            ),
-            ReadbackStep::Done(Resolution::Uncertain(
-                crate::state::UncertainReason::ReadbackMismatch
-            ))
-        );
-    }
-
-    #[test]
-    fn multiline_target_may_normalize_crlf_back_to_lf() {
-        let original = "first\r\nsecond";
-        let expected = "FIRST\r\nSECOND";
-        let mut saw_partial = false;
-        assert_eq!(
-            readback_step(
-                original,
-                expected,
-                Some(21),
-                Some(20),
-                Some("FIRST\nSECOND"),
-                &mut saw_partial,
-            ),
-            ReadbackStep::Done(Resolution::Verified)
-        );
-    }
-
-    #[test]
-    fn trigger_vk_covers_fallback() {
-        assert_eq!(binding_trigger_vk("F9"), 0x78);
-        assert_eq!(binding_trigger_vk("Shift+F9"), 0x78);
-        assert_eq!(binding_trigger_vk("F10"), 0x79);
-        assert_eq!(binding_trigger_vk("Ctrl+Alt+F8"), 0x77);
     }
 }

@@ -1,9 +1,9 @@
 # Package 2 — issued scope: disposable native capture/clipboard/target probe
 
-Issued 2026-09-29 by the implementation lead. Authority: baseline plan row 2 + the
-"Work package 2 paths" paragraph of [IMPLEMENTATION-PLAN](reference/std-v2/IMPLEMENTATION-PLAN.md),
-[DECISION-BRIEF](reference/std-v2/DECISION-BRIEF.md) §§6–11 (native transaction contract), and the
-native-relevant rows of [AUDIT-RESOLUTION](reference/std-v2/AUDIT-RESOLUTION.md): L16 (restore race),
+Issued 2026-09-29 by the implementation lead. Authority: the current [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md), with original scope provenance in the
+[archived baseline plan](archive/2026-09-30-consolidation/reference/std-v2/IMPLEMENTATION-PLAN.md),
+[DECISION-BRIEF](contracts/DECISION-BRIEF.md) §§6–11 (native transaction contract), and the
+native-relevant rows of [AUDIT-RESOLUTION](archive/2026-09-30-consolidation/reference/std-v2/AUDIT-RESOLUTION.md): L16 (restore race),
 L17 (rich clipboard preservation), L18 (copy attribution / known empty), L19 (Enter-focus gate),
 L20 (unsafe undo), L21 (duplicate paste fallback), L31 (blocking pump), L32 (STA/MTA confusion),
 L53 (hotkey ownership: `RegisterHotKey` only + modifier observation + conflict test), L54 (capture
@@ -12,6 +12,10 @@ before window), L55 (real UIA child with spawned deadline/kill/restart gate).
 This document is the per-task allowlist and interface contract. It is the tie-breaker for parallel
 work: where an implementation detail is not fixed here, the implementing task chooses the boring,
 documented-Win32 option and reports the deviation.
+
+**2026-09-30 continuation amendment:** [P2-CORRECTNESS-PLAN](P2-CORRECTNESS-PLAN.md) governs the active repair, and [REUSE-STRATEGY](REUSE-STRATEGY.md) governs later component selection/production promotion. Keep this dependency graph stable while the repair writer/integrator works. The offline/no-other-crate restriction below is not a permanent production policy. A justified probe substitution requires a separate scoped task after a stable repair checkpoint, explicit manifest/lock ownership and affected requalification; it cannot weaken this transaction contract or silently invalidate another writer's workspace. Record ordinary clipboard and full-document/fallback capabilities before claiming broad usability.
+
+**Compaction pause, 2026-09-30:** latest implementation/contract clarifications and native failures are in [P2-CORRECTNESS-CHECKPOINT](P2-CORRECTNESS-CHECKPOINT.md). The issued transaction contract is preserved, not rewritten around failing code. Reconcile current owner amendments at resumption. Package 2 is unaccepted; no old receipt/success wording substitutes for current proof.
 
 ## 1. Exit criteria (plan row 2)
 
@@ -256,8 +260,8 @@ Owner-assisted (guided by `tools/p2-runbook.ps1`; recorded in the same evidence 
 
 | # | Case | Expected |
 |---|---|---|
-| B1 | Notepad + `fixtures/notepad-scratch.txt`, real selection (mouse + keyboard) | `verified`; document read-back matches; Copy corrected = explicit recovery only |
-| B2 | Edge + `fixtures/browser-scratch.html`, `<textarea>` and `contenteditable` selection | `verified` |
+| B1 | Notepad + `fixtures/notepad-scratch.txt`, real selection (mouse + keyboard) | `verified`; document read-back matches; Copy corrected = explicit recovery only — **passed 2026-09-29**: `p2-1790703838-listen/act-{1..4}`, four `verified/pass` |
+| B2 | Edge + `fixtures/browser-scratch.html`, `<textarea>` and `contenteditable` selection | `verified` — **passed 2026-09-29**: `p2-1790705369-listen/act-1` (textarea `155..211`) and `p2-1790706808-listen/act-1` (contenteditable `125..193`), both `verified/pass` |
 | B3 | Electron fixture (`fixtures/electron/`), `<textarea>` and `contenteditable` selection | `verified` |
 | B4 | IME composition in the target, trigger mid-composition | documented outcome, no partial mutation |
 | B5 | Elevated target (owner-run `runas`) | `refused(elevated)` |

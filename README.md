@@ -1,13 +1,38 @@
 # Stet V2
 
-Give the receiving agent [docs/GOAL.md](docs/GOAL.md). It assigns the complete rewrite and defines when to continue autonomously or request a prepared owner check. [docs/HANDOFF.md](docs/HANDOFF.md) supplies the current starting point.
+Start here: [docs/README.md](docs/README.md) is the single implementation entry point.
+Every Markdown file in this workspace — active, evidence, code-level, archived and
+local-only — is catalogued in the [document map](docs/DOCUMENT-MAP.md).
 
-This folder contains an isolated Rust UI/hotkey feasibility fixture. **P0 is unaccepted; there is no production V2 app yet.** Native capture, model integration and packages 2–9 have not started.
+Looking for a specific fact rather than a file? The [semantic index](docs/SEMANTIC-INDEX.md)
+searches this workspace's code and documents locally, so a session can retrieve the two
+documents that answer a question instead of reading the tree:
 
-- [Owner review](docs/PROJECT-REVIEW.md): assessment, risks and changes to execution.
-- [Current status](docs/STATUS.md): facts and evidence.
-- [Implementation plan](docs/IMPLEMENTATION-PLAN.md): milestones and gates.
-- [Documentation map](docs/README.md): authority, references and transfer limitations.
+```bat
+.semantic-index\search.cmd "what does package 5 deliver and what is its exit evidence" --task search
+```
 
-The approved requirements and historical rewrite documents are included under `docs/reference/`. V1 source, personal profiles, model weights and backend binaries are not bundled. See the [transfer contract](docs/reference/README.md).
+Current work and next step: [STATUS](docs/STATUS.md). Short task list: [TODO](docs/TODO.md).
 
+Phases 0–2 are closed at probe scope with the existing paste path and library reuse; recorded limitations carry into the product work. Production phases follow in [the implementation plan](docs/IMPLEMENTATION-PLAN.md). Use [the reuse strategy](docs/REUSE-STRATEGY.md) for component choices and retain the approved [Proof Workbench](docs/design/ui-draft-proof-workbench.html).
+
+Phase 3 has an [application host under qualification](crates/stet-desktop/README.md) connecting local model setup, fresh native capture, completed review, real clipboard Copy and one Replace attempt. [Current journey work](docs/evidence/p3-journey-2026-10-03.md) tracks verification; the earlier [foundation evidence](docs/evidence/p3-foundation-2026-10-03.md) remains historical.
+
+From this root, build with `cargo build --release --workspace --locked`, then launch `target/release/stet-v2-desktop.exe` with both helper executables beside it. Run `cargo test --workspace --locked` and `cargo clippy --workspace --all-targets --locked -- -D warnings` for the root gates. Tauri remains a candidate until its interaction gates pass. Development data stays under `.runtime`; no V1 profile discovery/import is performed.
+
+## Documentation layout
+
+| Path | Contents |
+|---|---|
+| [docs/](docs/README.md) | Active procedure, state, plan, amendments, reuse policy, contracts, dated evidence and the archive |
+| [.semantic-index/](.semantic-index/README.md) | Local semantic index of code and documents (gitignored build products; query with `search.cmd`, refresh with `rebuild.cmd`) |
+| [crates/](crates/stet-desktop/README.md) | Production composition: `stet-core`, `stet-engine`, `stet-native`, `stet-uia`, `stet-wire`, `stet-desktop` |
+| [spikes/](spikes/p0-native/README.md) | Packages 1 and 2 probes, the Package 3 shell candidate and their evidence |
+| [evidence/](evidence/p3-journey-2026-10-03/HEADLESS-REPORT.md) | Local run artifacts and five reports; gitignored, so absent from a fresh clone |
+| [docs/archive/](docs/archive/README.md) | Superseded documents. Provenance only, never instructions |
+
+Nothing in `docs/archive/` is a task list, a gate or a current instruction. The 2026-09-30
+consolidation moved and re-pointed documents; it deleted none. The original rewrite plan
+and its forty audits survive intact under
+`docs/archive/2026-09-30-consolidation/reference/rewrite/` — superseded in authority,
+retained as evidence.

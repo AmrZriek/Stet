@@ -1,45 +1,29 @@
-# Task ledger
+# Stet V2 task list
 
-Updated 2026-09-29. One active package: **2 (in flight, 22/23 automated rows passing, A9 the only open row)** — Package 1 closed by owner acceptance 2026-09-29 with recorded residuals; unexercised P0 checks are verification debt (see below). [STATUS](STATUS.md) owns facts; [PLAN](IMPLEMENTATION-PLAN.md) owns sequencing; [physical worksheet](P0-ACCEPTANCE.md) owns verification steps. Checked means evidence exists.
+Updated 2026-10-10. Follow [STATUS](STATUS.md); historical test matrices and earlier build identities are evidence, not current tasks.
 
-## Current work
+Current icon-only workspace-release candidate is `792F5B7D…4BBC918`; the approved native icon and header were inspected in the running app. Functional qualification remains tied to `98CB079F…03B90E7` (package-only `535D54E4…88BC5B5` qualified separately), adding stable original/error text nodes and verified-Replace hide/fresh-F9 behavior to the compact `2E579713…1309B013` candidate. Eleven affected desktop tests, frontend node-retention regression, formatting, affected strict Clippy and release passed; final-artifact lifecycle, status highlight and minimum-size reachability checks passed; 202 workspace tests passed with two intentional skips. Earlier 201 workspace tests and independent review remain tied to their build. Helpers/native delivery policy are unchanged. Browser testing hit a Computer Use URL-policy stop; the owner later reported one browser replacement but omitted exact outcome/minimum-size observations. Japanese IME Enter/Escape and explicit Save/Copy passed on BFFE504D. [Current evidence](evidence/p3-journey-2026-10-03.md#resumed-desktop-qualification-2026-10-10).
 
-Execute these rows under [GOAL](GOAL.md): continue to the next unblocked row/package automatically. If a row needs the owner, prepare and bundle the concrete checks, then continue useful independent work in the current package. Do not stop merely because one row is complete.
+- [x] Close phases 0–2 at accepted probe scope: clipboard/target repairs, JSON/SHA library reuse, native tests/builds/protocol and practical document/clipboard postconditions. Retain missing-receipt and unsupported-format limits.
+- [x] Phase 3 foundation: core/backend, exact V1 Full body, complete/stale/edited/single-attempt policy, minimal isolated settings/model setup and review/recovery composition.
+- [x] Audit V1 and port typed content rejection, healthy-backend recovery and retained-original failure presentation; exclude hidden fallbacks and heuristic reconstruction. Current automated gates and independent review pass.
+- [x] Real-engine overflow/smaller-job recovery on the same backend/model epoch; original retained and no proof granted on overflow.
+- [x] Current ordinary native and Electron capture/correction/one-Replace postconditions; edited-proof Enter, Edit/Save/Escape and exact real Copy.
+- [x] Independent seeded prior-clipboard text restoration after a fresh current-build Notepad Replace. Other clipboard formats are not inferred from that exact-text paste.
+- [ ] Ordinary browser capture/correction/one-Replace: owner reports one successful replacement, but exact Delivery/Clipboard line and rendered resulting text remain unspecified. No automated browser assertion ran after the URL-policy stop.
+- [x] Current stale-source refusal: changed source retained, `refused(stale_original)` and clipboard untouched; Discard/fresh capture/correction/one Replace recovered with rendered source confirmed by root.
+- [x] Generation and loading cancellation on the earlier candidate: original retained, no accepted proof or replacement. Isolated real-backend token-limit refusal and fresh short-job recovery now pass on the same backend with the production decoder fix.
+- [x] Fixed-candidate cold-F9/reselect and Ready rerun; current compact one-Replace, active cancellation/exact original retention and successful actual reload/rerun. Root inspected results; intermediate Ready-during-generation after reload was not sampled.
+- [x] Owner-reported mixed-DPI movement/scaling on external 1440p at 100% and laptop 1440p at 150%. The reported excessive footprint is addressed by a compact-size refinement with verified default and minimum-size reachability.
+- [x] Real Japanese IME composition: candidate Enter stays in Edit, composing Escapes remain in Edit, ordinary Escape dismisses unsaved change; explicit Save/Copy exact Unicode result with root visual inspection on BFFE504D.
+- [x] Current compact default-size reachability, RTL/emoji/combining-accent Edit/Save/exact Copy, real 2,399-character review/scroll and exact pointer-selected partial copy. This is bounded-size evidence, not maximum-scale qualification.
+- [x] Minimum-size (620 × 480 client; 622 × 512 with chrome) action/status/Edit reachability via native titlebar Size menu. Luna observed fresh proof Copy/Replace, Rerun/Discard/status and Edit Cancel/Save all visible without scrolling, canceled unchanged, discarded and left Ready. Proof/dialog screenshots were not persisted; root inspected final idle screenshot. Ordinary browser exact postconditions remain open.
+- [x] Qualify final 98CB079F's selection-stability and verified-Replace hide/fresh-F9 lifecycle physically. All required automated gates passed; verified Replace hid the window, distinct new F9 capture completed without Discard, and a visible status highlight survived 1.1 seconds of polling with root screenshot inspection. Saved Ling drops newline markers in three real-engine cases; preserve refusal and retained original, and keep the affected model/task unqualified.
+- [x] Early eight-case integration smoke through differently templated Ling and Swift on the real product engine; Swift reconstructs 8/8 crafted cases. Ling's critical task failures remain unqualified. This closes the bounded integration run, not comparative quality/default qualification.
+- [ ] Phases 4–5: broaden native and engine/protection/context coverage after the safe Phase 3 slice is accepted.
+- [ ] Phases 6–9: complete approved product surfaces/storage, read-only import/rollback, blind comparative evaluation/default judgment and release packaging.
 
-- [x] **P0-01:** Owner chose “Keep Stet v2” (2026-09-27). No relocation or gate waiver.
-- [x] **P0-02 — closed by owner acceptance (2026-09-29):** owner-informal pass covers click/selection and in-monitor dragging (“all fine”); right-click/Shift+F10/dismissal specifics unexercised → verification debt.
-- [x] **P0-03 — closed by owner acceptance:** wheel scrolling confirmed; no scrollbar drawn → product-UI affordance requirement; 100k/edit specifics unexercised → verification debt.
-- [x] **P0-04 — RE-OPENED as an open defect (owner decision 2026-09-29):** owner confirms the **release** build also shows scale-dependent cross-monitor lag and a nearly-screen-size jump; resolution point = V2 window-shell/framework gate before the package-3 review UI (not a Package 2 blocker); closure criteria + candidate paths in [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); min-size floor fixed.
-- [x] **P0-05:** Tray icon/menu (Show fixture proof, Quit) observed; click outcomes not separately reported — carry to the product tray surface.
-- [x] **P0-06:** Not exercised — verification debt (real IME never set up).
-- [x] **P0-07:** 150% scaling confirmed by owner; 100%/200% not exercised — verification debt.
-- [x] **P0-08:** Not exercised — verification debt.
-- [ ] **P0-09 — conditional only:** If delayed character display recurs, capture timing/focus and diagnose. Historical unexplained observation alone does not require an invented fix.
-- [x] **P0-10:** Headless checks pass on the identified revision (26 tests; fmt/check/build); formal physical matrix waived by owner 2026-09-29 — debt recorded.
-- [x] **P0-11:** Closed by owner acceptance 2026-09-29 with recorded residuals (not by the formal matrix).
+[IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) and detailed contracts retain all required exits. Do not transplant V1 silent fallbacks, expand icon work, weaken exact reconstruction or infer passes from missing observations. Diagnose a current product refusal before choosing a native repair.
 
-**Verification debt carried out of P0 (do not claim as passed; check when the relevant surface lands):** Shift+F10/dismissal rows (P0-02a–c; right-click on changed words confirmed by owner, by design), popup-pointer wheel routing + 100k/edit rows (P0-03a–e; wheel-scroll confirmed; scrollbar affordance missing → product UI), tray click outcomes (P0-05), real IME (P0-06), 100%/200% OS scales (P0-07), Escape isolation (P0-08), formal matrix (P0-10). Sources: [worksheet session record](P0-ACCEPTANCE.md), [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md).
 
-**Open defect (not debt):** mixed-DPI cross-monitor lag + the nearly-screen-size jump — **re-opened by owner 2026-09-29 (release build affected)**; resolve at the V2 window-shell/framework gate before package-3 UI; closure criteria in [findings](../spikes/p0-ui-hotkey/evidence/p0-owner-findings-2026-09-29.md); not a Package 2 blocker; measurement tools ready (`drag-timeline.ps1`, `crossing-smoke.ps1`).
-
-**Package 2 is in flight:** Handy-informed Rust clipboard paste (§6a) passes **196 headless tests**, 22/23 automated fixture rows, and owner-run Notepad B1. The original 32-character selection and two whole-document 384-unit edits returned exact logical uppercase UIA read-back with clipboard receipt/restore; the owner also repeated with Spell check, autocorrect and writing tools all enabled, and then all disabled, reporting no line-break loss. Setting-specific activation IDs were not supplied. A9 needs an external foreground lock; B2–B8 are unrun. [Run report](evidence/p2-live-run-2026-09-29.md).
-
-## Later packages
-
-- [ ] **P2 — IN PROGRESS (issued 2026-09-29):** [contract and §6a paste amendment](P2-SCOPE.md); new paste fixture matrix 22/23 passes, A9 unverified due foreground-lock behavior. **B1 passed:** owner selected the original 32-character Notepad phrase and the whole document twice; all four activations verified, visible formatting/spacing preserved, uppercase ASCII intended. **Open:** owner-assisted B2–B8 and A9 with an external foreground lock; no Package 2 acceptance yet. Evidence: [run report](evidence/p2-live-run-2026-09-29.md).
-- [ ] **P3 — blocked by accepted P2:** Safe Full Correction slice, including structural/protocol/native failure and recovery gates.
-- [ ] **P4 — blocked by P3:** Expand native integration and adversarial coverage.
-- [ ] **P5 — blocked by stable slice:** Expand owned engine/protection/context coverage.
-- [ ] **P6 — blocked by stable transaction:** Product surfaces and storage.
-- [ ] **P7 — blocked by V2 schema:** Read-only V1 import and rollback evidence.
-- [ ] **P8 — blocked by integration:** Frozen prompt/model evaluation; no winner without evidence.
-- [ ] **P9 — blocked by release gates:** Packaging/release proposal; no automatic publishing or cutover.
-
-## Documentation review completed
-
-- [x] **DOC-01:** Preserve eight original entry documents; include hashed approved/historical reference snapshots.
-- [x] **DOC-02:** Replace competing root checkpoints with pointers; separate current status from session history.
-- [x] **DOC-03:** Correct stale repair instructions; clarify package 3 safety and early integration smoke.
-- [x] **DOC-04:** Create operator worksheet and source baseline; independently rerun 26 headless tests.
-- [x] **REPO-01 — done 2026-09-29 (owner-authorized):** local-only Git repository at the implementation root (no remote, no publish; `target/` excluded). Commits: `85d0e82` baseline, `20b5327` min-size + findings, `910f7d7` release comparison, `d5f2429` physical drag capture. Never initialize in V1; never rewrite history.
 

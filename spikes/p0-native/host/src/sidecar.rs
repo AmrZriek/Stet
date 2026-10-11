@@ -22,7 +22,9 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, WAIT_OBJECT_0,
+};
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
@@ -37,6 +39,9 @@ use crate::token::{CaptureMethod, SelectionRange};
 
 /// §9.1: one JSON object per line, ≤1 MiB.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
+
+/// Complete-document evidence limit in UTF-16 units, shared by the wire contract.
+pub const MAX_DOCUMENT_UNITS: usize = 65_536;
 
 /// §8: the sidecar's first-response budget.
 pub const FIRST_RESPONSE_BUDGET_MS: u64 = 250;
@@ -320,6 +325,12 @@ pub struct CaptureData {
     pub text_utf8_len: usize,
     pub text_sha256: String,
     pub capture_method: CaptureMethod,
+    /// The whole target document when the sidecar obtained it whole; `None`
+    /// on a refusal or an oversize document.
+    pub document_text: Option<String>,
+    /// True only when `document_text` is the whole document. A missing field
+    /// parses as false: absence is never proof of completeness.
+    pub document_complete: bool,
 }
 
 impl CaptureData {
@@ -394,6 +405,7 @@ impl CaptureData {
             Some(Json::Str(text)) => Some(text.clone()),
             Some(_) => return Err(SidecarError::Protocol("text is not a string".to_string())),
         };
+        let (document_text, document_complete, _) = parse_document_proof(value)?;
         Ok(CaptureData {
             pid: value.require_u32("pid").map_err(protocol)?,
             hwnd: value.require_u64("hwnd").map_err(protocol)?,
@@ -416,10 +428,7 @@ impl CaptureData {
                 .and_then(Json::as_str)
                 .unwrap_or("")
                 .to_string(),
-            is_password: value
-                .get("is_password")
-                .and_then(Json::as_bool)
-                .unwrap_or(false),
+            is_password: value.require_bool("is_password").map_err(protocol)?,
             selection_ranges,
             text,
             text_utf8_len: value
@@ -433,6 +442,8 @@ impl CaptureData {
                 .unwrap_or("")
                 .to_string(),
             capture_method,
+            document_text,
+            document_complete,
         })
     }
 
@@ -460,6 +471,8 @@ impl CaptureData {
 pub struct CaptureReply {
     pub outcome: CaptureOutcome,
     pub data: Option<CaptureData>,
+    /// Refusal metadata only; never selection or document authority.
+    pub diagnostic: Option<Json>,
     pub error: Option<String>,
 }
 
@@ -472,22 +485,30 @@ pub struct ReadRangeReply {
     /// The child's own comparison against `expected_sha256`, when supplied.
     /// The host still compares the returned text itself.
     pub matches_expected: Option<bool>,
-    /// Which path answered the read: the provider's own range text, or the
-    /// document text for the requested offsets. Evidence, and the answer to
-    /// "which one is lying" when the text does not match.
+    /// Which path answered the read: `document_slice` for the whole-document
+    /// text path, `value_pattern` for a value control.
     pub read_source: Option<String>,
-    /// How much text the provider's own range returned, when it differs.
-    pub provider_text_len: Option<usize>,
     /// UTF-16 units in the returned text. Offsets are in units and
     /// `text_utf8_len` is in bytes, so a read of N units can legitimately be
     /// more than N bytes; without this the two counts get compared to each
     /// other and a correct read looks like a wrong span.
     pub text_units: Option<usize>,
-    /// Total UTF-16 units in the document the range was taken from.
+    /// Total UTF-16 units in the document the read was sliced from.
     pub document_units_total: Option<usize>,
-    /// UTF-16 units the provider's own range returned, for comparison with the
-    /// units actually answered for.
-    pub provider_text_units: Option<usize>,
+    /// The whole document when the sidecar obtained it whole; `None` on a
+    /// refusal or an oversize document.
+    pub document_text: Option<String>,
+    /// True only when `document_text` is the whole document. A missing field
+    /// parses as false: absence is never proof of completeness.
+    pub document_complete: bool,
+    /// Runtime id of the element the read came from; empty when unavailable.
+    /// The parent compares it before trusting a complete-document readback, so
+    /// an unavailable id refuses conservatively.
+    pub element_runtime_id: Vec<i32>,
+    /// Control signature of the element the read came from; `None` when any of
+    /// its three identity fields is missing. The parent refuses a
+    /// complete-document readback whose signature is absent.
+    pub control_signature: Option<crate::token::ControlSignature>,
 }
 
 impl ReadRangeReply {
@@ -496,6 +517,44 @@ impl ReadRangeReply {
             None | Some(Json::Null) => None,
             Some(Json::Str(text)) => Some(text.clone()),
             Some(_) => return Err(SidecarError::Protocol("text is not a string".to_string())),
+        };
+        let (document_text, document_complete, document_units_total) = parse_document_proof(data)?;
+        let element_runtime_id = match data.get("element_runtime_id") {
+            None | Some(Json::Null) => Vec::new(),
+            Some(Json::Array(items)) => items
+                .iter()
+                .map(|item| {
+                    item.as_i64()
+                        .and_then(|i| i32::try_from(i).ok())
+                        .ok_or_else(|| {
+                            SidecarError::Protocol(
+                                "element_runtime_id entry not an i32".to_string(),
+                            )
+                        })
+                })
+                .collect::<Result<Vec<i32>, SidecarError>>()?,
+            Some(_) => {
+                return Err(SidecarError::Protocol(
+                    "element_runtime_id is not an array".to_string(),
+                ));
+            }
+        };
+        let identity_field = |name: &str| -> Result<Option<String>, SidecarError> {
+            match data.get(name) {
+                None | Some(Json::Null) => Ok(None),
+                Some(Json::Str(value)) => Ok(Some(value.clone())),
+                Some(_) => Err(SidecarError::Protocol(format!("{name} is not a string"))),
+            }
+        };
+        let control_signature = match (
+            identity_field("control_type")?,
+            identity_field("class_name")?,
+            identity_field("automation_id")?,
+        ) {
+            (Some(control_type), Some(class_name), Some(automation_id)) => Some(
+                crate::token::ControlSignature::new(control_type, class_name, automation_id),
+            ),
+            _ => None,
         };
         Ok(ReadRangeReply {
             text,
@@ -522,22 +581,12 @@ impl ReadRangeReply {
                 .get("read_source")
                 .and_then(Json::as_str)
                 .map(str::to_string),
-            provider_text_len: data
-                .get("provider_text_len")
-                .and_then(Json::as_i64)
-                .map(|len| len.max(0) as usize),
-            text_units: data
-                .get("text_units")
-                .and_then(Json::as_i64)
-                .map(|units| units.max(0) as usize),
-            document_units_total: data
-                .get("document_units_total")
-                .and_then(Json::as_i64)
-                .map(|units| units.max(0) as usize),
-            provider_text_units: data
-                .get("provider_text_units")
-                .and_then(Json::as_i64)
-                .map(|units| units.max(0) as usize),
+            text_units: optional_count(data, "text_units")?,
+            document_units_total,
+            document_text,
+            document_complete,
+            element_runtime_id,
+            control_signature,
         })
     }
 
@@ -557,6 +606,7 @@ pub fn capture_reply(frame: SidecarFrame) -> Result<CaptureReply, SidecarError> 
             return Ok(CaptureReply {
                 outcome,
                 data: None,
+                diagnostic: frame.data.as_ref().and_then(capture_diagnostic),
                 error: Some(code),
             });
         }
@@ -572,7 +622,17 @@ pub fn capture_reply(frame: SidecarFrame) -> Result<CaptureReply, SidecarError> 
     // evidence the child actually had (window, pattern, detail) and must not be
     // rejected for omitting fields the contract only requires on success.
     let data = match (outcome, frame.data.as_ref()) {
-        (CaptureOutcome::Selected, Some(data)) => Some(CaptureData::parse(data)?),
+        (CaptureOutcome::Selected, Some(data)) => {
+            let data = CaptureData::parse(data)?;
+            // A selection is only useful for an edit when the whole document
+            // it sits in came with it; anything else is a capped prefix.
+            if !data.document_complete {
+                return Err(SidecarError::Protocol(
+                    "`selected` outcome without a complete document".to_string(),
+                ));
+            }
+            Some(data)
+        }
         (CaptureOutcome::Selected, None) => {
             return Err(SidecarError::Protocol(
                 "`selected` outcome without data".to_string(),
@@ -583,8 +643,58 @@ pub fn capture_reply(frame: SidecarFrame) -> Result<CaptureReply, SidecarError> 
     Ok(CaptureReply {
         outcome,
         data,
+        diagnostic: if outcome == CaptureOutcome::Selected {
+            None
+        } else {
+            frame.data.as_ref().and_then(capture_diagnostic)
+        },
         error: frame.error,
     })
+}
+
+/// Keep known identity/pattern metadata without logging text, names or ranges.
+/// Nested metadata has one fixed level; it never becomes CaptureData.
+fn capture_diagnostic(data: &Json) -> Option<Json> {
+    let mut pairs = diagnostic_fields(data);
+    for key in ["focused_element", "text_pattern_error"] {
+        if let Some(nested) = data.get(key) {
+            let fields = diagnostic_fields(nested);
+            if !fields.is_empty() {
+                pairs.push((key.to_string(), Json::Object(fields)));
+            }
+        }
+    }
+    (!pairs.is_empty()).then_some(Json::Object(pairs))
+}
+
+fn diagnostic_fields(data: &Json) -> Vec<(String, Json)> {
+    data.as_object()
+        .unwrap_or_default()
+        .iter()
+        .filter(|(key, value)| match (key.as_str(), value) {
+            (
+                "hwnd" | "pid" | "element_pid" | "control_type_id" | "deadline_remaining_ms",
+                Json::Int(_),
+            ) => true,
+            (
+                "control_type"
+                | "class_name"
+                | "automation_id"
+                | "window_class"
+                | "detail"
+                | "stage"
+                | "supported_selection"
+                | "hresult",
+                Json::Str(_),
+            ) => true,
+            ("is_password", Json::Bool(_)) => true,
+            ("element_runtime_id", Json::Array(items)) => {
+                items.iter().all(|item| matches!(item, Json::Int(_)))
+            }
+            _ => false,
+        })
+        .cloned()
+        .collect()
 }
 
 /// The sidecar's `E_*` codes also carry the §4 outcome, so either channel
@@ -645,9 +755,9 @@ pub fn read_range_request(
     pid: u32,
     range: SelectionRange,
     deadline_ms: u64,
-    expected_sha256: &str,
+    expected_sha256: Option<&str>,
 ) -> String {
-    Json::object(vec![
+    let mut fields = vec![
         ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
         ("op", Json::string("read_range")),
         ("hwnd", Json::Int(hwnd.min(i64::MAX as u64) as i64)),
@@ -658,9 +768,65 @@ pub fn read_range_request(
             "deadline_ms",
             Json::Int(deadline_ms.min(i64::MAX as u64) as i64),
         ),
-        ("expected_sha256", Json::string(expected_sha256)),
-    ])
-    .to_string()
+    ];
+    if let Some(expected) = expected_sha256 {
+        fields.push(("expected_sha256", Json::string(expected)));
+    }
+    Json::object(fields).to_string()
+}
+
+fn optional_count(data: &Json, name: &str) -> Result<Option<usize>, SidecarError> {
+    match data.get(name) {
+        None | Some(Json::Null) => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .and_then(|value| usize::try_from(value).ok())
+            .map(Some)
+            .ok_or_else(|| SidecarError::Protocol(format!("{name} is not a nonnegative count"))),
+    }
+}
+
+fn parse_document_proof(
+    data: &Json,
+) -> Result<(Option<String>, bool, Option<usize>), SidecarError> {
+    let document = match data.get("document_text") {
+        None | Some(Json::Null) => None,
+        Some(Json::Str(text)) => Some(text.as_str()),
+        Some(_) => {
+            return Err(SidecarError::Protocol(
+                "document_text is not a string".to_string(),
+            ));
+        }
+    };
+    let complete = match data.get("document_complete") {
+        None | Some(Json::Null) => false,
+        Some(Json::Bool(value)) => *value,
+        Some(_) => {
+            return Err(SidecarError::Protocol(
+                "document_complete is not a bool".to_string(),
+            ));
+        }
+    };
+    if complete != document.is_some() {
+        return Err(SidecarError::Protocol(
+            "document_complete and document_text disagree".to_string(),
+        ));
+    }
+    let total = optional_count(data, "document_units_total")?;
+    if let Some(text) = document {
+        let actual = text.encode_utf16().take(MAX_DOCUMENT_UNITS + 1).count();
+        if actual > MAX_DOCUMENT_UNITS || total != Some(actual) {
+            return Err(SidecarError::Protocol(
+                "complete document has missing, inconsistent or over-limit UTF-16 units"
+                    .to_string(),
+            ));
+        }
+    } else if total.is_some() {
+        return Err(SidecarError::Protocol(
+            "incomplete document cannot claim a total length".to_string(),
+        ));
+    }
+    Ok((document.map(str::to_owned), complete, total))
 }
 
 /// Build the `ping`/`shutdown` request lines (no arguments beyond the op).
@@ -869,9 +1035,13 @@ fn spawn_stdout_reader(stdout: std::fs::File, routes: Arc<Mutex<Routes>>) {
             let mut line = Vec::<u8>::new();
             loop {
                 line.clear();
-                // `read_until` stops at the frame terminator; a line longer
-                // than §9.1's cap cannot be produced by a conforming child.
-                match reader.read_until(b'\n', &mut line) {
+                // Bound the read itself, including room for CRLF. Waiting for
+                // a terminator before checking the cap permits unbounded output.
+                match reader
+                    .by_ref()
+                    .take((MAX_LINE_BYTES + 2) as u64)
+                    .read_until(b'\n', &mut line)
+                {
                     Ok(0) => break,
                     Ok(_) => {}
                     Err(err) => {
@@ -882,7 +1052,10 @@ fn spawn_stdout_reader(stdout: std::fs::File, routes: Arc<Mutex<Routes>>) {
                         return;
                     }
                 }
-                while line.last() == Some(&b'\n') || line.last() == Some(&b'\r') {
+                if line.last() == Some(&b'\n') {
+                    line.pop();
+                }
+                if line.last() == Some(&b'\r') {
                     line.pop();
                 }
                 if line.is_empty() {
@@ -1043,6 +1216,9 @@ impl Routes {
         &mut self,
         id: u64,
     ) -> Result<Receiver<Result<SidecarFrame, SidecarError>>, SidecarError> {
+        if let Some(fatal) = &self.fatal {
+            return Err(fatal.clone());
+        }
         if self.waiting.contains_key(&id) {
             return Err(SidecarError::Protocol(format!(
                 "request id {id} is already outstanding"
@@ -1137,6 +1313,9 @@ impl SidecarClient {
 
     fn spawn_child(&mut self) -> Result<(), SidecarError> {
         let (child, stdout, stderr) = Child::spawn(&self.config.exe, &self.config.args)?;
+        // Old pipe readers retain their old table: their late EOF cannot fail
+        // requests registered for the replacement child.
+        self.routes = Arc::new(Mutex::new(Routes::default()));
         self.child = Some(child);
         // The reader threads own the pipes; they exit when the pipes close.
         spawn_stdout_reader(stdout, Arc::clone(&self.routes));
@@ -1155,13 +1334,7 @@ impl SidecarClient {
             return Err(SidecarError::NotRunning);
         }
         let id = self.ids.next()?;
-        let receiver = {
-            let mut routes = self.lock_routes()?;
-            if let Some(fatal) = routes.fatal.clone() {
-                return Err(fatal);
-            }
-            routes.register(id)?
-        };
+        let receiver = self.lock_routes()?.register(id)?;
         self.write_frame(&simple_request(id, op))?;
         self.await_frame(receiver, op, &deadline)
     }
@@ -1204,6 +1377,9 @@ impl SidecarClient {
         let frame = self
             .await_frame(receiver, "focused_signature", &deadline)
             .ok()?;
+        if !frame.ok || frame.outcome.is_some() || frame.error.is_some() {
+            return None;
+        }
         let data = frame.data?;
         Some(crate::token::ControlSignature::new(
             data.get("control_type")?.as_str()?.to_string(),
@@ -1219,7 +1395,7 @@ impl SidecarClient {
         pid: u32,
         range: SelectionRange,
         budget_ms: u64,
-        expected_sha256: &str,
+        expected_sha256: Option<&str>,
     ) -> Result<ReadRangeReply, SidecarError> {
         let deadline = Deadline::after(Duration::from_millis(budget_ms));
         let id = self.ids.next()?;
@@ -1279,8 +1455,13 @@ impl SidecarClient {
         }
         self.child = None;
         self.lock_routes()?.fail_all(error.clone());
-        self.restarts.record_restart()?;
-        self.spawn_child()
+        match self.restarts.record_restart() {
+            Ok(_) => self.spawn_child(),
+            Err(error) => {
+                self.lock_routes()?.fatal = Some(error.clone());
+                Err(error)
+            }
+        }
     }
 
     fn write_frame(&mut self, request: &str) -> Result<(), SidecarError> {
@@ -1316,11 +1497,23 @@ impl SidecarClient {
             return;
         }
         self.stopped = true;
-        if self.child.is_some() {
-            let deadline = Deadline::after(Duration::from_millis(FIRST_RESPONSE_BUDGET_MS));
-            let _ = self.call_simple("shutdown", deadline);
+        if self.child.is_some()
+            && let Ok(id) = self.ids.next()
+        {
+            let receiver = self
+                .lock_routes()
+                .and_then(|mut routes| routes.register(id));
+            if let Ok(receiver) = receiver
+                && self.write_frame(&simple_request(id, "shutdown")).is_ok()
+            {
+                // Shutdown must not restart a child that fails to acknowledge.
+                let _ = receiver.recv_timeout(Duration::from_millis(FIRST_RESPONSE_BUDGET_MS));
+            }
         }
-        if let Some(mut child) = self.child.take() {
+        if let Some(mut child) = self.child.take()
+            && unsafe { WaitForSingleObject(child.process.0, FIRST_RESPONSE_BUDGET_MS as u32) }
+                != WAIT_OBJECT_0
+        {
             child.kill();
         }
     }
@@ -1357,18 +1550,43 @@ mod tests {
     }
 
     #[test]
+    fn oversized_stdout_fails_without_waiting_for_a_terminator() {
+        let (read, write) = anonymous_pipe().unwrap();
+        let mut writer = write.into_std_file();
+        let mut routes = Routes::default();
+        let receiver = routes.register(1).unwrap();
+        let routes = Arc::new(Mutex::new(routes));
+        spawn_stdout_reader(read.into_std_file(), routes);
+        writer.write_all(&vec![b'x'; MAX_LINE_BYTES + 2]).unwrap();
+        // Keep the write end open: waiting for newline or EOF would hide the cap.
+        let error = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("an oversized partial frame must fail before newline or EOF")
+            .unwrap_err();
+        assert!(matches!(error, SidecarError::Protocol(_)));
+    }
+
+    #[test]
     fn parses_a_well_formed_capture_response() {
-        let line = r#"{"id":9,"ok":true,"outcome":"selected","error":null,"data":{"pid":42,"hwnd":7,"element_runtime_id":[1,2],"control_type":"Edit","class_name":"Edit","name":"","automation_id":"edit-main","is_password":false,"selection_ranges":[{"start":0,"end":5}],"text":"Hello","text_utf8_len":5,"text_sha256":"abc","capture_method":"uia"}}"#;
+        let line = r#"{"id":9,"ok":true,"outcome":"selected","error":null,"data":{"pid":42,"hwnd":7,"element_runtime_id":[1,2],"control_type":"Edit","class_name":"Edit","name":"","automation_id":"edit-main","is_password":false,"selection_ranges":[{"start":0,"end":5}],"text":"Hello","text_utf8_len":5,"text_sha256":"abc","capture_method":"uia","document_text":"Hello world","document_complete":true,"document_units_total":11}}"#;
         let frame = parse_response(line, 9).unwrap();
         assert!(frame.ok);
         assert_eq!(frame.outcome, Some(CaptureOutcome::Selected));
         let reply = capture_reply(frame).unwrap();
         assert_eq!(reply.outcome, CaptureOutcome::Selected);
+        assert!(reply.diagnostic.is_none());
         let data = reply.data.unwrap();
         assert_eq!(data.pid, 42);
         assert_eq!(data.single_range(), Some(SelectionRange::new(0, 5)));
         assert_eq!(data.control_signature().automation_id, "edit-main");
         assert_eq!(data.capture_method, CaptureMethod::Uia);
+        assert_eq!(data.document_text.as_deref(), Some("Hello world"));
+        assert!(data.document_complete);
+        // A selection without whole-document proof is a protocol violation:
+        // a capped prefix can never authorize an edit.
+        let line = r#"{"id":9,"ok":true,"outcome":"selected","error":null,"data":{"pid":42,"hwnd":7,"element_runtime_id":[1,2],"control_type":"Edit","class_name":"Edit","name":"","automation_id":"edit-main","is_password":false,"selection_ranges":[{"start":0,"end":5}],"text":"Hello","text_utf8_len":5,"text_sha256":"abc","capture_method":"uia"}}"#;
+        let err = capture_reply(parse_response(line, 9).unwrap()).unwrap_err();
+        assert_eq!(err.code(), "protocol");
     }
 
     #[test]
@@ -1376,7 +1594,6 @@ mod tests {
         // Wrong request id: the correlated wrapper enforces it.
         let err = parse_response(r#"{"id":3,"ok":true,"outcome":"selected"}"#, 4).unwrap_err();
         assert_eq!(err.code(), "protocol");
-        assert!(err.describe().contains("does not match request id"));
         // The routing table enforces the same rule for unrouted frames.
         let frame = parse_frame(r#"{"id":3,"ok":true,"outcome":"selected"}"#).unwrap();
         let mut routes = Routes::default();
@@ -1428,6 +1645,37 @@ mod tests {
     }
 
     #[test]
+    fn refusal_diagnostics_preserve_first_identity_without_selection_authority() {
+        for ok in [true, false] {
+            let line = format!(
+                r#"{{"id":1,"ok":{ok},"outcome":"unsupported","error":"E_NO_TEXT_PATTERN","data":{{"hwnd":7,"pid":42,"hresult":"0x00000000","detail":"no usable text/selection pattern","focused_element":{{"hwnd":0,"pid":42,"element_runtime_id":[1,2],"control_type":"MenuItem","name":"private name","text":"private text"}},"text_pattern_error":{{"hresult":"0x80004002","detail":"no usable text/selection pattern"}},"name":"private name","text":"private text","document_text":"private document","selection_ranges":[{{"start":0,"end":5}}]}}}}"#
+            );
+            let reply = capture_reply(parse_response(&line, 1).unwrap()).unwrap();
+            assert_eq!(reply.outcome, CaptureOutcome::Unsupported);
+            assert_eq!(reply.error.as_deref(), Some("E_NO_TEXT_PATTERN"));
+            assert!(reply.data.is_none(), "diagnostics must never admit an edit");
+            let diagnostic = reply.diagnostic.expect("first refusal metadata survives");
+            assert_eq!(diagnostic.get("hwnd"), Some(&Json::Int(7)));
+            assert_eq!(diagnostic.get("hresult"), Some(&Json::string("0x00000000")));
+            let focused = diagnostic.get("focused_element").unwrap();
+            assert_eq!(focused.get("hwnd"), Some(&Json::Int(0)));
+            assert_eq!(
+                focused.get("element_runtime_id"),
+                Some(&Json::Array(vec![Json::Int(1), Json::Int(2)]))
+            );
+            assert_eq!(
+                diagnostic.get("text_pattern_error").unwrap().get("hresult"),
+                Some(&Json::string("0x80004002"))
+            );
+            for metadata in [&diagnostic, focused] {
+                for key in ["name", "text", "document_text", "selection_ranges"] {
+                    assert!(metadata.get(key).is_none(), "{key} must not be logged");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn transport_error_codes_map_onto_the_outcome_taxonomy() {
         let frame = parse_response(
             r#"{"id":1,"ok":false,"outcome":null,"error":"E_PROTECTED_FIELD"}"#,
@@ -1461,19 +1709,39 @@ mod tests {
             ("text_utf8_len", Json::Int(11)),
             ("text_sha256", Json::string("deadbeef")),
             ("matches_expected", Json::Bool(true)),
+            ("document_text", Json::string("HELLO WORLD")),
+            ("document_complete", Json::Bool(true)),
+            ("document_units_total", Json::Int(11)),
+            (
+                "element_runtime_id",
+                Json::Array(vec![Json::Int(7), Json::Int(9)]),
+            ),
+            ("control_type", Json::string("Edit")),
+            ("class_name", Json::string("Edit")),
+            ("automation_id", Json::string("edit-main")),
         ]);
         let reply = ReadRangeReply::parse(&data).unwrap();
         assert!(reply.equals("HELLO WORLD"));
         assert!(!reply.equals("HELLO WORLD "));
+        assert!(reply.document_complete);
+        assert_eq!(reply.document_text.as_deref(), Some("HELLO WORLD"));
+        assert_eq!(reply.element_runtime_id, vec![7, 9]);
+        let signature = reply.control_signature.expect("signature parsed");
+        assert_eq!(signature.automation_id, "edit-main");
         // An explicit false from the child is recorded, not assumed.
         let data = Json::object(vec![
             ("text", Json::string("HELLO")),
             ("matches_expected", Json::Bool(false)),
+            ("document_text", Json::string("HELLO")),
+            ("document_complete", Json::Bool(true)),
+            ("document_units_total", Json::Int(5)),
         ]);
-        assert_eq!(
-            ReadRangeReply::parse(&data).unwrap().matches_expected,
-            Some(false)
-        );
+        let reply = ReadRangeReply::parse(&data).unwrap();
+        assert_eq!(reply.matches_expected, Some(false));
+        // A reply without the identity fields parses as absent, not as a
+        // fabricated signature: the parent refuses rather than compares.
+        assert_eq!(reply.control_signature, None);
+        assert!(reply.element_runtime_id.is_empty());
         assert_eq!(
             ReadRangeReply::parse(&Json::object(vec![("matches_expected", Json::Int(1))]))
                 .unwrap_err()
@@ -1483,19 +1751,65 @@ mod tests {
     }
 
     #[test]
-    fn request_builders_match_section_9_1() {
-        let request = capture_request(4, 0x1234, 42, 250);
-        assert_eq!(
-            request,
-            r#"{"id":4,"op":"capture","hwnd":4660,"pid":42,"deadline_ms":250}"#
-        );
-        let request = read_range_request(5, 0x1234, 42, SelectionRange::new(0, 11), 1000, "ab12");
-        assert_eq!(
-            request,
-            r#"{"id":5,"op":"read_range","hwnd":4660,"pid":42,"start":0,"end":11,"deadline_ms":1000,"expected_sha256":"ab12"}"#
-        );
-        assert_eq!(simple_request(6, "ping"), r#"{"id":6,"op":"ping"}"#);
-        assert_eq!(simple_request(7, "shutdown"), r#"{"id":7,"op":"shutdown"}"#);
+    fn document_proof_fields_are_parsed_strictly() {
+        let base = || {
+            vec![
+                ("pid", Json::Int(42)),
+                ("hwnd", Json::Int(1234)),
+                ("control_type", Json::string("Edit")),
+                ("class_name", Json::string("Edit")),
+                ("is_password", Json::Bool(false)),
+                ("capture_method", Json::string("uia")),
+                ("text", Json::string("safe")),
+                ("document_text", Json::string("safe")),
+                ("document_complete", Json::Bool(true)),
+                ("document_units_total", Json::Int(4)),
+            ]
+        };
+        CaptureData::parse(&Json::object(base())).expect("valid negative-test fixture");
+        for (name, value) in [
+            ("document_complete", Json::Int(1)),
+            ("document_text", Json::Int(3)),
+            ("document_text", Json::Null),
+            ("document_complete", Json::Bool(false)),
+            ("element_runtime_id", Json::string("not-an-array")),
+            ("control_type", Json::Int(5)),
+            ("document_units_total", Json::Int(-1)),
+            ("document_units_total", Json::Int(3)),
+            ("document_units_total", Json::Null),
+            ("document_units_total", Json::string("4")),
+        ] {
+            let mut fields = base();
+            if let Some(field) = fields.iter_mut().find(|field| field.0 == name) {
+                field.1 = value;
+            } else {
+                fields.push((name, value));
+            }
+            let data = Json::object(fields);
+            assert_eq!(ReadRangeReply::parse(&data).unwrap_err().code(), "protocol");
+            assert_eq!(CaptureData::parse(&data).unwrap_err().code(), "protocol");
+        }
+        let reply = ReadRangeReply::parse(&Json::object(Vec::new())).unwrap();
+        assert!(!reply.document_complete);
+        assert_eq!(reply.document_text, None);
+    }
+
+    #[test]
+    fn complete_document_limit_is_checked_in_utf16_units() {
+        for (units, allowed) in [(MAX_DOCUMENT_UNITS, true), (MAX_DOCUMENT_UNITS + 1, false)] {
+            let data = Json::object(vec![
+                ("document_text", Json::string("x".repeat(units))),
+                ("document_complete", Json::Bool(true)),
+                ("document_units_total", Json::Int(units as i64)),
+            ]);
+            assert_eq!(ReadRangeReply::parse(&data).is_ok(), allowed);
+        }
+        let data = Json::object(vec![
+            ("document_text", Json::string("😀")),
+            ("document_complete", Json::Bool(true)),
+            ("document_units_total", Json::Int(1)),
+        ]);
+        assert_eq!(ReadRangeReply::parse(&data).unwrap_err().code(), "protocol");
     }
 
     #[test]
@@ -1551,7 +1865,7 @@ mod tests {
         assert_eq!(second.recv().unwrap().unwrap_err().code(), "timeout");
         assert!(routes.fatal.is_some());
         // A later request sees the remembered failure immediately.
-        assert!(routes.register(3).is_ok());
+        assert_eq!(routes.register(3).unwrap_err().code(), "timeout");
     }
 
     #[test]

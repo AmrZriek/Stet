@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Stet V2 — Full Correction</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script></head>
+<body>
+  <header><img class="brand-mark" src="stet-mark.svg" alt=""><strong>Stet</strong><span>Full Correction</span><span class="scope" id="model-state">Model unloaded</span></header>
+  <main>
+    <details id="model-panel" class="model-panel" open><summary id="model-summary">Model setup</summary>
+    <section class="model-setup" aria-label="Local model setup">
+      <div><label for="server">Local server</label><input id="server" type="text" spellcheck="false" placeholder="Select llama-server.exe"><button id="choose-server">Browse server</button></div>
+      <div><label for="model">GGUF model</label><input id="model" type="text" spellcheck="false" placeholder="Select a local GGUF"><button id="choose-model">Browse model</button></div>
+      <div class="toolbar"><button id="load">Load model</button></div>
+    </section>
+    </details>
+    <div class="toolbar"><p class="capture-help" id="capture-help">Select text in your editor, then press F9.</p><span id="size"></span><button id="cancel" disabled hidden>Cancel operation</button><span id="native-state" hidden></span></div>
+    <section class="workbench" aria-label="Correction review">
+      <div class="review-heading"><h1>Review your changes</h1><span id="changes">No correction yet</span></div>
+      <div class="review" id="review" tabindex="0" aria-label="Selectable inline changes" dir="auto"></div>
+      <div class="workbench-foot"><span>Click or right-click a change, or focus it and press Shift+F10.</span><div><button id="copy-all" disabled>Copy corrected</button><button id="replace" class="primary" disabled>Replace selection</button></div></div>
+    </section>
+    <div class="toolbar" id="review-tools" hidden><button id="rerun" disabled>Rerun from original</button><button id="retry" disabled hidden>Retry replacement</button><button id="copy-original" disabled hidden>Copy original</button><button id="discard" disabled>Discard review</button></div>
+    <details id="original-panel" hidden><summary>Captured original</summary><pre id="original" dir="auto"></pre></details>
+    <p id="delivery" hidden></p><p id="status" role="status">Starting…</p>
+    <footer><span id="hotkey"></span><span>Local processing · development build</span></footer>
+  </main>
+  <div class="menu" id="actions" role="menu" aria-label="Change actions" hidden><button role="menuitem" id="keep">Keep original</button><button role="menuitem" id="edit">Edit replacement</button><button role="menuitem" id="copy-change">Copy change</button></div>
+  <dialog id="editor"><form method="dialog"><h2>Edit replacement</h2><label for="replacement">Replacement text</label><textarea id="replacement" dir="auto" spellcheck="false"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button id="save" value="save" class="primary">Save</button></div></form></dialog>
+</body></html>

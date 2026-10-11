@@ -288,17 +288,11 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                 // the popup. Motion and edit actions are ignored so no key press
                 // can retarget or hide an open popup.
                 match action {
-                    Action::Click(point) => {
-                        app.document.perform(Action::Click(point));
-                        app.active = app.cursor_change();
-                        app.close_popup();
-                    }
-                    Action::Drag(point) => {
-                        app.document.perform(Action::Drag(point));
-                        app.active = app.cursor_change();
-                        app.close_popup();
-                    }
-                    Action::SelectWord | Action::SelectLine | Action::SelectAll => {
+                    Action::Click(_)
+                    | Action::Drag(_)
+                    | Action::SelectWord
+                    | Action::SelectLine
+                    | Action::SelectAll => {
                         app.document.perform(action);
                         app.active = app.cursor_change();
                         app.close_popup();
@@ -323,18 +317,8 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                             app.pressed = None;
                         }
                     }
-                    Action::SelectWord => {
-                        app.document.perform(Action::SelectWord);
-                        app.active = app.cursor_change();
-                        app.pressed = None;
-                    }
-                    Action::SelectLine => {
-                        app.document.perform(Action::SelectLine);
-                        app.active = app.cursor_change();
-                        app.pressed = None;
-                    }
-                    Action::SelectAll => {
-                        app.document.perform(Action::SelectAll);
+                    Action::SelectWord | Action::SelectLine | Action::SelectAll => {
+                        app.document.perform(action);
                         app.active = app.cursor_change();
                         app.pressed = None;
                     }

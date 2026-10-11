@@ -1,77 +1,155 @@
 # Implementation plan
 
-Revised 2026-09-28 under the owner's request to review and improve continuation. This replaces the earlier continuation ledger, **preserving the approved product scope, package order and safety gates**. Full later-package contracts remain in the [approved baseline plan](reference/std-v2/IMPLEMENTATION-PLAN.md).
+Revised 2026-10-02. This is the current execution plan for every package. [DECISIONS](DECISIONS.md) records amendments; [REUSE-STRATEGY](REUSE-STRATEGY.md) governs component adoption. Detailed product/native requirements, migration values and evaluation recipes remain in [contracts](contracts/README.md). The older execution plan is archived as provenance.
 
-## Outcome and success
+## Outcome and current state
 
-Deliver a maintainable Rust Stet that captures selected text, corrects it through an owned local backend, presents selectable inline review (or the approved silent mode), and safely replaces the intended selection once or explains recovery. Preserve V1 and user-authored data. Windows ships first; Mac has a shared-policy/native-adapter boundary and a later hardware gate.
+Deliver a maintainable Windows-first Stet with an owned local correction backend, selectable inline review or the approved silent mode, and one safely authorized replacement or explicit recovery. Rust owns native integration and application policy. UI language/framework is an engineering choice. Preserve V1 and user data; Mac release remains a later hardware gate.
 
-The first useful product milestone is package 3's safe Full Correction path. P0 only answers whether the UI and native transaction can support that path. Full UI polish, migration and release are subsequent work. Completion is demonstrated behavior, not code volume, test counts or documents.
+Phases 0–2 are closed at demonstrated probe scope; Phase 3 implementation is under qualification. [STATUS](STATUS.md) owns acceptance, limitations and evidence.
 
-## Current package: 1, UI/hotkey feasibility
+The [P2 checkpoint](P2-CORRECTNESS-CHECKPOINT.md) preserves detailed historical repair evidence. Its current closure section supersedes the older compaction pause and remaining-manual-matrix gate. Resume from STATUS and the next applicable product task.
 
-**State:** repair exists; real interaction remains unverified. Start with P0-02/03 in [TODO](TODO.md), using [P0-ACCEPTANCE](P0-ACCEPTANCE.md).
+The first useful internal milestone is Package 3's Full Correction journey. Complete safety for that supported journey now; expand feature breadth in later packages. No approved final feature, migration value or release gate is removed by staging the internal milestone.
 
-**Write scope:** fixture `src/main.rs`, `src/proof.rs`, `src/hotkeys.rs`, existing tests/fixtures, README/evidence, and current continuation docs. Build output is allowed. Manifest/toolchain/lock changes need a concrete justified task; do not introduce dependencies as a guess. The lead may record a necessary narrow source-file addition. No production scaffold, model, OS clipboard, capture, user config or V1 changes.
+## Completed: phases 0–2 with reuse
 
-### A. Establish one reproducible physical result
+Owner amendment, 2026-10-02: implement useful library substitutions in the current probes, fix actual breakage and close the working scope without another exhaustive edge-case campaign. This supersedes the earlier remaining-manual-matrix prerequisite for probe closure.
 
-1. Inspect source and compare [baseline hashes](evidence/source-baseline-2026-09-28.json). Run format/check/tests/build and identify the exact executable.
-2. Have a physical operator first exercise a visible safe control, then check inline click/selection/menu behavior and small/100k scrolling. Record actual mode/status and expected versus actual result.
-3. If the current repaired UI passes, record it and proceed. If it fails, state one evidenced hypothesis, make the smallest fix, then rerun the affected path and relevant regressions.
-4. The bottom change-button row and preview-local popup have already been removed. Do not redo them. Unit tests that pre-seed state cannot establish the physical event path.
-5. If automated input does not change the control's visible state, stop that input route for this session. It has not measured the feature. Request a physical result instead of increasing injection delays or retrying providers.
+1. Retain the repaired Handy-derived native transaction and its data-preserving guards.
+2. Replace the native JSON and digest implementations with the selected libraries; pin the manifest/lockfile and run affected checks.
+3. One scratch-target paste on the rebuilt binaries confirmed corrected full-document output and matching restored clipboard contents. The coordinator accepted Package 2 at that demonstrated probe scope; the native missing-receipt verdict remains unverified.
+4. Carry unsupported clipboard representations and UI compatibility debt into the applicable product phases. Do not call those cases passed or present the probe as a shipping product.
 
-### B. Diagnose mixed-DPI behavior independently
+## Package 3 shell decision and first real journey
 
-Treat first-drag stall/flicker and title-bar Maximize overflow as distinct failures. With the existing display configuration, capture timestamp, cursor position, window rectangle, monitor identity and window DPI during one ordinary drag both ways; correlate scale events if available. Measure Maximize/restore separately.
+The mixed-DPI drag/jump defect must be resolved on the selected V2 shell before Package 3 review-UI acceptance. The 2026-10-10 owner report confirmed working cross-monitor movement on Tauri at 100%/150%; [STATUS](STATUS.md) records that bounded evidence and the separate compact-window qualification. Package 1 stays historically closed; do not silently reopen all of its work.
 
-Repeated DPI/monitor transitions support a boundary-oscillation hypothesis; stable transitions during the stall would falsify it. Read the pinned source before attributing causality. A related upstream issue does not establish the same bug. No OS setting change, custom unsafe window hook, forced size clamp or disabled Maximize as a speculative fix.
+Iced is the existing candidate. Preserve its fixture and findings. Assess its remaining requirements; if a failed criterion persists or a narrower alternative demonstrably reduces implementation/maintenance cost, run a focused Tauri/web or Slint proof. This supersedes the old Iced/Slint-only rule. The owner has no language preference; choose on evidence without asking them to pick a programming language.
 
-Record each hypothesis, observation and disposition in one evidence report. After **three failed hypotheses**, stop that investigation and ask for the missing context/logs. After each session without a gate closing, explicitly choose the next falsifiable experiment or document why a framework fallback proof is warranted. Do not authorize endless patching by repeatedly rewriting the plan.
+Use the located [Proof Workbench](design/ui-draft-proof-workbench.html) as the visual direction. Keep the approved interaction contracts where the draft differs; no redesign is part of this revision. Framework proof must exercise selectable colored inline changes, change actions, keyboard focus, real IME/RTL/graphemes, representative large text and the previously failed mixed-DPI behavior. Carry forward unexercised P0 checks explicitly; do not claim an HTML mockup proves desktop behavior. No required broad ecosystem bake-off, guessed performance threshold or endless DPI patching.
 
-### C. Make the framework decision with evidence
+Assemble one Full Correction path:
+model ready → fresh target/selection capture → exact span protection → task messages → owned backend → complete output/reconstruction → review → final target validation → one replacement attempt → observed delivery and separate clipboard settlement.
 
-Iced remains first candidate. An observed failed criterion permits assessing the already approved Slint fallback. Before switching, the lead must show a small isolated proof of selectable, colored inline diff with real selection, hit testing, Unicode/IME and the previously failed desktop behavior. Styling alone is insufficient. Record candidate scope and evidence; preserve the iced spike.
+Missing/loading/incompatible model, cancellation, stale jobs, structural/protocol failure, target mismatch, clipboard refusal and uncertain delivery need usable outcomes in this slice. Stream display only; disable mutation/acceptance until a complete eligible correction exists. UI and chat never acquire native replacement authority from displayed text.
 
-If neither candidate can pass, keep P0 unaccepted and present the failed requirements and concrete options to the owner. Do not waive the owner's Maximize requirement or introduce a different framework silently. No calendar deadline or performance threshold has been invented in this review.
+## Delivery packages
 
-### D. Complete and accept P0
+| Package | Deliverable | Exit evidence |
+|---|---|---|
+| 1 — historically accepted | Isolated UI/hotkey proof | Preserve acceptance and residuals; debt lands at the relevant product surface |
+| 2 — accepted at probe scope | Native correctness and library reuse | Rebuilt-binary text/clipboard postconditions, affected regressions and explicit product limitations |
+| 3 | Safe Full Correction journey | Qualified shell; capture/protection/backend/review/one replacement; readiness, cancellation, failure/recovery; early engine smoke |
+| 4 | Expand native coverage | Adversarial focus, process lifetime, formats/races, permissions and provider behavior without weakening Package 3 |
+| 5 | Expand engine/protection/context coverage | Lifecycle, tasks, exact reconstruction, template/tokenizer, overflow and stream completeness |
+| 6 | Product UI and storage | All approved strengths/templates/settings/chat/tray/history, streamed red/green review and effective/capability states |
+| 7 | Read-only V1 import and rollback | Exhaustive value mapping, custom content, history choice, interruption/idempotence and unchanged V1 |
+| 8 | Frozen prompt/model qualification | Prescribed development and held-out evidence; no invented winner or model self-judge release |
+| 9 | Packaging and release proposal | Install/update/rollback, provenance, Windows support and complete release gates; separate publishing/cutover authorization |
 
-Collect tray, real IME, 200% OS scale, Escape isolation and responsive hotkey evidence. The owner controls any display-setting changes. A missing setup is “unverified,” not a pass.
+Package order remains. Packages 4/5 broaden a safe slice; they are not permission to postpone its safety. Detailed feature/migration/release contracts still apply through the task-specific references below. No estimate of percent complete follows from package number.
 
-After relevant fixes, run the required four Rust checks and the physical regression matrix on identified source/binary versions. The lead records each criterion as pass/fail/unverified and an explicit overall verdict. All mandatory criteria must pass. Only then begin package 2.
+Run the prescribed eight-case engine integration smoke as soon as the actual product message path exists, before building every product surface or tuning prompts. Test real backend/template/output/protection behavior; retain archived prompt bodies as baselines. Broader comparative evaluation remains Package 8. Structural integrity is runtime policy; semantic fidelity/voice/repair require evaluation and honest silent-mode expectations.
 
-## Delivery milestones and later work
+## Packages 3–9: concise execution contracts
 
-| Package | Deliverable | Start / exit gate | Required reading |
-|---|---|---|---|
-| 2 | Disposable native capture/clipboard/target probe | Accepted UI P0; issue exact probe files and disposable apps/documents. Exit only with native editor/browser/Electron success and refusal/race/format/deadline evidence | Baseline plan row 2 and native-probe detail; brief §§6–11; relevant audit rows |
-| 3 | Safe Full Correction end to end | Both P0s accepted. Capture → exact protection → owned backend → exact restoration → review → one verified commit or explicit recovery. Missing/loading/ready, cancel, target mismatch and uncertainty must work now | Baseline row 3; REUSE-MAP; brief §§5–15 |
-| 4 | Expand native integration coverage | Package 3 already enforces native safety. Extend adversarial/focus/clipboard/process-lifetime/platform coverage without weakening contracts | Baseline row 4 and audit map |
-| 5 | Expand engine/protection/context coverage | Package 3 already enforces readiness, exact reconstruction and complete output. Expand lifecycle/template/context/chunk cases and task coverage | Baseline row 5; prompt review; brief §§12–16 |
-| 6 | Complete product UI and storage | Stable safe transaction. All strengths/templates/settings/chat/tray/history and requested/effective states work; visual reference guides design | Baseline row 6; brief §§17–22; MIGRATION-MAP surface inventory |
-| 7 | Read-only V1 import and rollback | V2 schema ready. Preserve custom values, unknown keys and history consent; interrupted/corrupt/idempotent import and unchanged V1 hashes | Baseline row 7; full MIGRATION-MAP |
-| 8 | Frozen prompt/model comparison | Integrated engine works. Run prescribed development/held-out comparison; no invented winner | Baseline row 8; EVALUATION-PLAN; PROMPT-ENGINEERING-REVIEW |
-| 9 | Packaging and release proposal | Earlier release gates pass. Prove installer/update/rollback, provenance and Windows desktop support; publish/cutover only with separate authorization | Baseline row 9 and full release checklist |
+Numbers are delivery packages, not the older rewrite tree's P0–P7 phases. Use the table above for order. Each package promotes only tested production behavior; later expansion never excuses a missing safety requirement in the first slice.
 
-These rows are an execution map, not a reduction of the baseline contracts. Read the full corresponding baseline row before issuing each task. Native, structural and protocol safety cannot be deferred from package 3 to packages 4/5. Package 4 broadens native proof; package 5 broadens engine behavior.
+### 3 — A usable Full Correction journey
 
-After the engine path exists, run the prescribed eight-case **integration smoke** at the first applicable integration checkpoint. This detects template/protection/framing errors before building all product surfaces. The frozen prompt/model competition remains package 8; early smoke is not permission to promote a new default.
+**Inputs:** accepted Package 2 capability results, selected-shell proof, [brief §§5–15,19–21](contracts/DECISION-BRIEF.md), [prompt/message contract](contracts/PROMPT-ENGINEERING-REVIEW.md), and selected reuse candidates. Start production in this workspace with only the needed core/server/native/host boundaries. Promote qualified pieces rather than copying the entire probe.
 
-## Work contract for every package
+**Deliver:** the journey described above, minimal local-model selection/setup/loading/error/cancel controls, minimal isolated V2 settings storage, inline review/edit/copy/recovery and a correctly scoped final Replace. Use the qualified V1 Full Correction body under the V2 message/protection path; provisional candidates are not quality winners. Choose the frontend before substantial UI implementation. First slice need not expose every advanced setting or import a real owner profile.
 
-The [full-goal execution contract](GOAL.md) governs continuation. Task/package boundaries are checkpoints, not automatic stopping points. Once required evidence passes, the lead records acceptance and issues the next scoped package without another owner confirmation. Preserve all safety and physical gates. Request owner involvement only for a specific dependency or demonstrably wasteful verification route, after preparing the concrete check and continuing useful independent work where possible.
+**Exit:** real owned-backend correction through the shipping engine; eight-case [integration smoke](contracts/EVALUATION-PLAN.md); ordinary native/browser/Electron workflows in the accepted capability set; rerun/edited-proof identity, stale task/model/result refusal, complete-output admission and single replacement/recovery. Close mixed-DPI and relevant keyboard/IME/selection debt on this shell. A fixture stand-in or headless UI state test alone cannot accept the journey.
 
-Before editing, name one outcome, prerequisites, exact files, hypothesis if debugging, test/desktop evidence and exit criterion. Use one lead and optional independent bounded review when permitted; no computer-use subagents. Lead owns source integration and acceptance. Routine engineering within authorized scope proceeds without asking for repeated approval.
+### 4 — Native coverage and lifecycle expansion
 
-After each task, record source/binary identity, observed platform, commands/results, behavior evidence, failed criteria and next action. Keep detailed attempts in one report. Preserve V1, untracked work and all prior evidence. Avoid permanent deletion and unrelated refactoring.
+**Inputs:** accepted slice plus its recorded limitations. Retain [native contract §§6–11](contracts/DECISION-BRIEF.md) and correctness-cutover invariants in production after the execution-only P2 documents are archived.
 
-Before copying V1 modules or implementing migration, obtain and inspect the required original source/profile under the [transfer contract](reference/README.md). A map is not a source checkout.
+**Deliver:** broaden clipboard representations/races, focus/input/permissions/provider cases, helper containment and conditional undo. Keep hotkey pump, serialized input, OLE STA and windowless UIA MTA ownership explicit. Any promoted desktop helper uses private bounded inherited transport, request/target validation, kill/restart deadlines and process-lifetime circuit breaking.
 
-Production crate boundaries and release commands are already specified in the baseline plan: create only the crates needed by the slice. No empty architecture scaffolding before its gate. Physical tests are explicit opt-in tasks, never hidden in ordinary headless tests.
+**Exit:** lost/recreated target, same-process different control/tab, repeated text/range, elevated/password/terminal/multiple-selection refusal, known-empty versus unsupported, same-text copy attribution, empty/rich/private/delayed clipboard, newer copy wins, hung broker/provider and parent/child crashes. Verify zero/partial/full input accounting, late consumption uncertainty, no replay and live verified-only undo. Use disposable fixtures and current binary identities. Ordinary-clipboard support must meet the required workflows; a refusal list alone does not establish product usability.
 
-## Owner control
+### 5 — Engine, protection, model and context expansion
 
-No product scope was cut by this review. Keep the multi-monitor gate, mandatory inline review, no clean-view toggle/duplicate ledger, read-only migration and separate release approval. If feasibility work shows the intended scope cannot be delivered, present the evidence and a concrete change proposal; do not label a reduced product “complete.”
+**Inputs:** accepted product message path; [brief §§12–16 and clarifications](contracts/DECISION-BRIEF.md); prompt/message contract. Package 3 already enforces readiness, exact restoration and complete output.
 
+**Deliver:** all transformation tasks through one protection/message/reconstruction path; separate chat answering without native edit authority. Notes from prose and editing existing notes are distinct routes. Protect exact original matched bytes, whole links/embeds, frontmatter/code/identifiers/tasks and XML syntax; no parse-reserialize or fuzzy marker repair. Use tested mechanical cleanup that cannot strip literal source content.
+
+**Exit:** Missing/Unloaded/Loading/Ready/Error/Stopping, model switch/restart/cancel and stale results; owned process/health/model/template/tokenizer identity; rendered role/system behavior; partial/malformed SSE and every finish reason. Count actual templated tokens, derive per-slot capacity, reserve output/margin, sequentially chunk only on context overflow and retain separators. Indivisible/ambiguous/too-large/incomplete input yields honest refusal with no partial document commit. Qualify custom binaries/templates explicitly; no generic fallback or reasoning-as-correction. Test large text without conflating scalar, UTF-8 and UTF-16 limits.
+
+### 6 — Product surfaces and storage
+
+**Inputs:** stable task/transaction contracts, [brief §§3,17–22](contracts/DECISION-BRIEF.md), [migration/settings map](contracts/MIGRATION-MAP.md) before schema/UI design, and the chosen visual direction. Design importable storage now; Package 7 qualifies the importer.
+
+**Deliver:** three strengths; Dictation Cleanup, Notes and Professional Tone templates; preserved custom content/My Style; General, Shortcuts, Writing, Models, Chat, About & Diagnostics. Retain editable per-binding action/task and rollback on conflicts, effective/inactive capability states, onboarding/download failures, model controls, all tray actions, history and diagnostics. Implement token-by-token red/green review with complete-result-only actions; stable change IDs and task reruns from captured original. Chat owns composer Enter and never auto-pastes; silent obeys the same gates and explains its limits.
+
+**Exit:** advanced/everyday/novice/keyboard journeys, right-click/Shift+F10/edit/save/cancel/copy, scroll affordance/pointer routing, real IME/RTL/graphemes, large text and tray action results. Fresh profiles default history off; enabled history cap 200; delivery states truthful and history never edit authority. Disabling retains records visibly; explicit clear-history clears RAM undo too. Routine logs omit content/prompts/tokens/user paths/reversible content digests; 2 MiB rotation/three files; content diagnostics opt-in per session with local redacted preview/export. Test atomic/recoverable versioned writes, full disk/read-only/corrupt/future schema. Do not expose unsupported controls as effective.
+
+### 7 — Read-only import and rollback
+
+**Inputs:** stable schema and UI destinations from Package 6; [complete migration map](contracts/MIGRATION-MAP.md). Before implementing, compare relevant defaults/consumer keys against a read-only V1 source revision; historical counts are not a substitute for that check.
+
+**Deliver:** explicit source-profile selection, preview/report, consented separate V2 import, idempotence and recoverable staging. Preserve custom prompts/strengths/templates/grammar/schema/My Style/protected terms, sampling precedence and distinct chat overrides. Identify built-ins by known exact body/version rather than display name. Preserve unknown/unsupported values privately and visibly; do not execute them. Model references are preserved, weights are not copied; history text is not copied when declined.
+
+**Exit:** every source key mapped with per-value transforms/precedence, corrupt/interrupted/write-failure/future-schema cases, missing/custom model paths, repeated import and V1→V2→V1→V2 rehearsal. V1 source profiles remain hash-identical. V2 edits win later re-import unless explicitly replaced; imported history has legacy/unknown delivery and no undo authority. Store startup preference without transferring registration; visible hotkey conflicts, no killing V1. Test crafted profiles first; owner data requires the prescribed consent.
+
+### 8 — Prompt/model qualification
+
+**Inputs:** integration smoke passes on the same public Rust engine as the product; [evaluation plan](contracts/EVALUATION-PLAN.md) and versioned prompt candidates. Evaluator never gains native input authority. Isolated development Python tooling is allowed; acceptance still exercises the Rust engine.
+
+**Deliver:** preregister/freeze the 48-case development screen, at most two finalists per task plus baseline, then minimum 60 new independent confirmation cases. Preserve exact bodies/wrappers/corpus/model/template/backend/settings hashes; separate prompt-only comparisons from full-stack comparisons. Cover task routes, already-good and repair-needed input, voice/facts/negation/instructions-as-data, Notes/XML/RTL and short/near-budget/overflow input. The candidate model matrix includes smallest supported, recommendation, distinct family and stronger feasible control, with explicit unsupported exclusions.
+
+**Exit:** blind human pairs/ties and critical-case adjudication; report repair, unnecessary edits, fidelity, voice, protection, protocol, latency/resources with denominators and the prescribed uncertainty analysis. Automated judges may flag cases, never choose release. Repeats are stability checks, not independent samples. Inconclusive retains baseline; critical failure blocks the affected task/model/default. Prepare the blinded result set before requesting owner judgment. No prompt/model winner inferred from throughput, filenames or weight size. No semantic runtime guard is reintroduced.
+
+### 9 — Installer, updater and release proposal
+
+**Inputs:** all required Windows product/native/engine/migration/evaluation gates closed, with remaining unsupported capabilities explicit. [Brief §§17,23](contracts/DECISION-BRIEF.md) supplies deployment/update policy. Implement update architecture alongside the product surface as needed; qualify the final packaged behavior here.
+
+**Deliver:** per-user Windows host/helpers without Python payload, versioned staging, clean install/update/rollback and a concrete cutover proposal. Preserve profiles/models. Acquire backend/model artifacts separately with explicit source/hash/license/provenance; existing paths are not trust evidence. Record dependency/license inventory and signing status honestly.
+
+**Exit:** Windows 10/11 x64 desktop and clean-machine proof; installer/update interruption, permissions/disk space, downgrade/redirect/hash/HTTPS failures and malicious archive traversal/absolute paths/symlinks/bombs; bounded extraction and rollback. Verify the staged update before switching version directories. No pretend signing or qualification on an untested OS. Publishing/cutover/startup ownership changes are separately authorized after review; no automatic V1 removal.
+
+Mac stays a later macOS 13+ Apple Silicon hardware release: preserve adapter boundaries now, then qualify AppKit/AX/event-tap permissions, login item, backend, signed/notarized DMG and native journeys on real hardware. Missing Mac evidence blocks Mac only. Intel Mac remains deferred.
+
+## Shared runtime and release checks
+
+Jobs freeze task/config/model revision. One active correction/proof and serialized commit/undo owner; repeated hotkeys show Busy. Discarding an unconsumed or failed proof is explicit. Following the owner's 2026-10-10 workflow feedback, verified Replace hides the window and a subsequent fresh F9 capture may supersede the verified proof; retain its recovery text until fresh capture succeeds. Replacement authority remains single-use, and refused/unverified delivery never gains automatic retry. Shared-model chat cancellation/scheduling must not silently terminate the user's chat. Shutdown unregisters hotkeys and closes/cancels/joins bounded workers/children.
+
+The first release owns its loopback backend; no arbitrary external-server attachment, LAN binding or tool/agent execution. Authenticate supported endpoints with an ephemeral secret kept out of logs; handle auto-port conflict versus explicitly fixed port honestly. Keep valid custom executable paths subject to compatibility proof. Model ready precedes selection capture; loading never queues a stale target.
+
+At most one classified transient inference retry may occur before any streamed output. A healthy-server request timeout is not automatically permission to kill it. The existing larger-output-budget completeness retry remains separately bounded by capacity; no partial native commit and no paste retry.
+
+Development data is this root's .runtime unless explicitly selected. Production Windows data/install paths and Mac paths follow MIGRATION-MAP. No personal profile discovery/import as a side effect of tests. Headless tests never inject live input or modify an interactive clipboard.
+
+Once production integration warrants it, required Rust gates are cargo fmt --all -- --check, cargo check --workspace --all-targets --locked, cargo test --workspace --locked, cargo clippy --workspace --all-targets --locked -- -D warnings, and cargo build --release --workspace --locked. Select actual platform packages/features deliberately; never use --all-features to enable desktop tests. If a web frontend is selected, add its actual locked dependency/type/build and behavioral checks at shell choice; do not invent commands for an unselected stack.
+
+The final report links invariant/public-path tests; native/browser/Electron disposable workflows with exact document/clipboard outcomes; complete advanced/everyday/novice/keyboard journeys; model/template/evaluation; migration/unchanged V1 rollback; clean-machine/adversarial update evidence; artifact hashes/licenses/signing/unsupported capabilities. A limitation label cannot excuse a required ordinary automatic workflow. Package number is not percent complete.
+
+## Reuse and production composition
+
+Apply REUSE-STRATEGY and the [V1 reuse map](contracts/REUSE-MAP.md). Prefer suitable libraries for infrastructure; reuse reviewed implementation fragments when needed; own Stet-specific policy. Do not translate V1 managers line for line, transplant the whole probe, or rewrite a verified primitive for originality.
+
+Begin only the needed production boundaries: pure core policy/protection/context/diff, owned backend service, native adapter/helper and host/UI composition. Existing named baseline crates are available boundaries, not a requirement to create empty crates. Pure core imports no UI/OS/network/process implementation. The host coordinates jobs and persistence; adapters own OS handles/threads; backend owns process/HTTP/SSE lifecycle. Server parameter values do not depend on the entire config schema. Tauri frontend transport, if chosen, replaces no native verification policy.
+
+Promote proven probe pieces with caller-level tests and notice/provenance; keep fixture seeds, regression command branches and content-heavy evidence off shipping paths. Preserve probe history. Select exact compatible dependency versions/minimal features when adopting; no upgrade of V1 or baseline source snapshots. Initial substitutions should remove concrete owned code, with typed JSON/digest infrastructure evaluated before speculative stacks.
+
+Separate model/task/config revisions are frozen per job. Late results cannot display or commit into a new job. One correction and one serialized commit/undo owner; no stale queue. Native COM ownership, helper containment and deadlines remain explicit regardless of the runtime/library used.
+
+## Acceptance and execution discipline
+
+Before each task state one observable outcome, exact files, relevant source/version, required tests/desktop proof and stop condition. Use one integrator; delegate only when current authorization permits independent work. Do not change shared manifests/locks while another writer is active. A cheaper worker may execute the bounded task; the lead owns contracts and risky native acceptance.
+
+After three failed hypotheses, stop code changes and reassess evidence; continue read-only diagnosis and ask for context only if missing information blocks a useful next step. A known framework/provider example is a hypothesis input, not proof of the local cause. Do not patch thresholds/timeouts as guesses.
+
+Run focused checks during implementation, then the required workspace checks at the integrated milestone. Tests should exercise public behavior and failure/interleaving boundaries; do not carry tautologies, source assertions, private-widget indexes or production test doubles. Repeat checks only for changed inputs, failures or unresolved concerns.
+
+STATUS contains latest known observations and the next action; TODO tracks completion/debt; README is the startup procedure. Put detailed attempts in one dated report. Update only affected state, record supersession for changed decisions and retain historical source/binary identity. Tests passed on an earlier binary remain earlier evidence.
+
+## Scope and owner control
+
+[continuation rules](README.md#continue-implementation-across-gates) governs implementation continuation across passed gates. This planning revision is documentation/research work and does not start application packages or certify in-progress fixes. Implementation resumes the existing Package 2 work before expansion.
+
+No final feature deletion, weaker native/structural outcome, unsupported-app success, speculative dependency stack, V1 mutation or new model winner is authorized. Preserve user-created data independently of staged UI breadth. Keep the native/browser/Electron ordinary workflow, keyboard/accessibility limits, migration, evaluation and release contracts honest. Publishing, cutover, system changes and deletion retain their separate authorization requirements.

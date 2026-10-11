@@ -84,7 +84,7 @@ reachability remain gates until checked on the rebuilt binary. Other manual
 gates: real Windows tray Show/Quit, native IME/Arabic/grapheme editing,
 200% OS scaling and cross-app Escape isolation. Agents did not change OS
 display settings. See [docs/STATUS.md](../../docs/STATUS.md) for current
-evidence and [docs/HANDOFF.md](../../docs/HANDOFF.md) for next actions;
+evidence and [docs/README.md](../../docs/README.md) for next actions;
 the older [desktop proof report](evidence/desktop-proof-2026-09-27.md)
 and [inline popover report](evidence/inline-popover-fixes-2026-09-26.md)
 are historical observations. Native P0 waits for reviewed UI proof.

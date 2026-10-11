@@ -320,7 +320,7 @@ impl TargetDriver {
     /// A selection applied before the control has processed its activation can
     /// be dropped, and a row that went on to report the resulting empty capture
     /// as `known_empty` would be describing a fixture failure as a domain
-    /// outcome. The fixture reads the selection back through `EM_EXGETSEL` and
+    /// outcome. The fixture reads the selection back through `EM_GETSEL` and
     /// reports what it actually holds.
     pub fn select_verified(&mut self, control: &str, start: i64, end: i64) -> Result<bool, String> {
         let data = self.call(
@@ -586,7 +586,7 @@ fn live_capture_verify(
 ///
 /// An empty capture on such a row is not the row's subject: a control that is
 /// not the active window can still report its own selection through
-/// `EM_EXGETSEL` while UIA reports only a caret, which is what a window left
+/// `EM_GETSEL` while UIA reports only a caret, which is what a window left
 /// active by an earlier row produces in a batch run. The recovery is the
 /// documented one — ask the fixture to focus and re-select, then read again —
 /// bounded, noted in the evidence, and the row's expected word is unchanged.
@@ -630,6 +630,9 @@ fn transaction_needing_selection(
             0,
             options.timeout_ms,
             keys_down.clone(),
+            0,
+            None,
+            None,
         );
         outcome.persist(dir);
         if outcome.verdict != "refused(known_empty)" || attempt >= ATTEMPTS {
@@ -1120,6 +1123,9 @@ fn live_focus_lost(options: &RunOptions, dir: &Path) -> String {
         0,
         options.timeout_ms,
         Vec::new(),
+        0,
+        None,
+        None,
     );
     outcome.persist(dir);
     outcome.verdict
@@ -1152,22 +1158,45 @@ fn live_hung_broker(options: &RunOptions, dir: &Path) -> String {
         Ok(path) => path,
         Err(detail) => return format!("failed(internal): {detail}"),
     };
-    match start_sidecar(&sidecar_path, &["--hang".to_string()], 250) {
-        Ok(_) => {
-            note(
-                dir,
-                ts,
-                "capture",
-                "hanging sidecar answered readiness; unexpected",
-            );
-            "failed(internal): hanging sidecar answered".to_string()
-        }
-        Err(_) => {
-            // Readiness itself hung: kill/restart budget exhausted at spawn.
-            // A full capture against the hanging child exercises the ≤3
-            // restart path when the child stays alive but silent.
-            note(dir, ts, "capture", "readiness hung; refused(hung_broker)");
-            "refused(hung_broker)".to_string()
+    let mut client =
+        match start_sidecar(&sidecar_path, &[], crate::sidecar::FIRST_RESPONSE_BUDGET_MS) {
+            Ok(client) => client,
+            Err(detail) => return format!("failed(internal): {detail}"),
+        };
+    loop {
+        let result = client.call_simple(
+            "hang",
+            Deadline::after(Duration::from_millis(options.timeout_ms)),
+        );
+        match result {
+            Err(err) if err.code() == "timeout" => {
+                note(
+                    dir,
+                    ts,
+                    "capture",
+                    &format!(
+                        "request timed out; child killed; restarts={}",
+                        client.restarts_used()
+                    ),
+                );
+                if let Err(err) = client.call_simple(
+                    "ping",
+                    Deadline::after(Duration::from_millis(options.timeout_ms)),
+                ) {
+                    return format!("failed(internal): restarted child: {}", err.describe());
+                }
+            }
+            Err(err) if err.code() == "hung_broker" => {
+                note(
+                    dir,
+                    ts,
+                    "capture",
+                    "request restart budget exhausted; refused(hung_broker)",
+                );
+                return "refused(hung_broker)".to_string();
+            }
+            Err(err) => return format!("failed(internal): {}", err.describe()),
+            Ok(_) => return "failed(internal): hanging request answered".to_string(),
         }
     }
 }
@@ -1223,8 +1252,22 @@ fn live_hotkey_conflict(dir: &Path) -> String {
         second.status.describe()
     );
     note(dir, ts, "hotkey", &detail);
-    let _ = (second.status.fallback_used, second.is_dead());
-    "fallback-binding".to_string()
+    hotkey_conflict_outcome(&first.status, &second.status).to_string()
+}
+
+fn hotkey_conflict_outcome(
+    first: &crate::hotkey::PumpStatus,
+    second: &crate::hotkey::PumpStatus,
+) -> &'static str {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_F8, VK_F9};
+    if first.fallback_used || first.capture_vk() != Some(VK_F9.0 as u32) {
+        return "unverified(hotkey_conflict-primary-unavailable)";
+    }
+    if second.fallback_used && second.capture_vk() == Some(VK_F8.0 as u32) {
+        "fallback-binding"
+    } else {
+        "failed(hotkey_conflict-fallback-unavailable)"
+    }
 }
 
 fn live_clip_roundtrip(_options: &RunOptions, dir: &Path) -> String {
@@ -1237,16 +1280,43 @@ fn live_clip_roundtrip(_options: &RunOptions, dir: &Path) -> String {
         return format!("failed(internal): {}", err.describe());
     }
     let before = match crate::clip::live_snapshot() {
-        Ok(snapshot) => snapshot,
+        Ok(snapshot) => std::sync::Arc::new(snapshot),
         Err(err) => return format!("failed(internal): {}", err.describe()),
     };
     let published = match crate::clip::live_publish_text("HELLO ROUNDTRIP") {
         Ok(seq) => seq,
         Err(err) => return format!("failed(internal): {}", err.describe()),
     };
-    match crate::clip::live_restore(&before, published) {
+    match crate::clip::live_restore(&before, &published) {
         Ok(crate::clip::RestoreDecision::Restore) => {
-            note(dir, ts, "restore", "snapshot restored byte-identical");
+            let after = match crate::clip::live_snapshot() {
+                Ok(snapshot) => snapshot,
+                Err(err) => return format!("failed(internal): {}", err.describe()),
+            };
+            let identical = before.empty == after.empty
+                && before.blobs.len() == after.blobs.len()
+                && before.blobs.iter().all(|blob| {
+                    after.blobs.iter().any(|other| {
+                        blob.format == other.format
+                            && blob.name == other.name
+                            && blob.bytes == other.bytes
+                    })
+                });
+            if !identical {
+                note(
+                    dir,
+                    ts,
+                    "restore",
+                    "restoration completed but format bytes differed",
+                );
+                return "failed(internal): restored formats differ from snapshot".to_string();
+            }
+            note(
+                dir,
+                ts,
+                "restore",
+                "captured and compared all restored format bytes",
+            );
             "restored-byte-identical".to_string()
         }
         Ok(_) => "restore_skipped(newer_copy)".to_string(),
@@ -1333,7 +1403,7 @@ fn live_clip_delayed(_options: &RunOptions, dir: &Path) -> String {
 fn live_restore_race(_options: &RunOptions, dir: &Path) -> String {
     let ts = crate::clip::now_ms();
     let before = match crate::clip::live_snapshot() {
-        Ok(snapshot) => snapshot,
+        Ok(snapshot) => std::sync::Arc::new(snapshot),
         Err(err) => return format!("failed(internal): {}", err.describe()),
     };
     let published = match crate::clip::live_publish_text("RACE ME") {
@@ -1344,7 +1414,7 @@ fn live_restore_race(_options: &RunOptions, dir: &Path) -> String {
     if let Err(err) = crate::clip::live_seed(crate::clip::SeedMode::SupportedSet) {
         return format!("failed(internal): {}", err.describe());
     }
-    match crate::clip::live_restore(&before, published) {
+    match crate::clip::live_restore(&before, &published) {
         Ok(crate::clip::RestoreDecision::SkipNewerCopy) => {
             note(dir, ts, "restore", "newer copy intact; restore skipped");
             "restore_skipped(newer_copy)".to_string()
@@ -1364,7 +1434,7 @@ fn live_publication(_options: &RunOptions, dir: &Path) -> String {
         dir,
         ts,
         "publish",
-        &format!("seq={seq} with privacy markers"),
+        &format!("seq={} with privacy markers", seq.sequence()),
     );
     "published".to_string()
 }
@@ -1384,45 +1454,181 @@ fn live_partial_input(dir: &Path) -> String {
 }
 
 fn live_pump_budget(options: &RunOptions, dir: &Path) -> String {
+    use crate::hotkey::{Admission, BindingRole};
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_HOTKEY};
+
     let ts = crate::clip::now_ms();
-    // 100 activations while busy: the pump must stay responsive and the
-    // per-stage budgets must be recorded in pump.jsonl.
-    let pump = crate::hotkey::start();
-    for _ in 0..100 {
-        pump.request_tick();
+    if options.timeout_ms == 0 {
+        return "failed(pump-budget-zero)".to_string();
     }
-    let mut worst_ms: u64 = 0;
-    let mut seen = 0u64;
+    let pump = crate::hotkey::start();
+    note(dir, ts, "hotkey", &pump.status.describe());
+    if pump.thread_id == 0
+        || [
+            BindingRole::Capture,
+            BindingRole::Repeat,
+            BindingRole::Cancel,
+        ]
+        .into_iter()
+        .any(|role| {
+            pump.status
+                .role(role)
+                .is_none_or(|binding| !binding.is_active())
+        })
+    {
+        return "failed(pump-registration-unavailable)".to_string();
+    }
+    // This native queue test does not call SendInput or access the clipboard.
+    // As in the interactive regression worker, messages go only to our owned
+    // registered pump. It is not physical-keyboard or consumer acceptance.
     let deadline = std::time::Instant::now() + Duration::from_millis(options.timeout_ms.max(5000));
-    while seen < 100 && std::time::Instant::now() < deadline {
-        match pump.ticks.recv_timeout(Duration::from_millis(50)) {
-            Ok(tick) => {
-                seen += 1;
-                worst_ms = worst_ms.max(tick.roundtrip.as_millis() as u64);
-                let _ = append_line(
-                    dir,
-                    "pump.jsonl",
-                    &crate::report::pump_line(
-                        ts,
-                        tick.roundtrip.as_millis() as u64,
-                        pump.queue_depth(),
-                        0,
-                    ),
-                );
+    let observed = (|| -> Result<PumpBudgetObservation, String> {
+        let post = |id| {
+            unsafe { PostThreadMessageW(pump.thread_id, WM_HOTKEY, WPARAM(id), LPARAM(0)) }
+                .map_err(|error| error.to_string())
+        };
+        post(crate::hotkey::ID_CAPTURE as usize)?;
+        let initial = pump
+            .receiver
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .map_err(|error| error.to_string())?;
+        pump.activation_consumed();
+        if initial.role != BindingRole::Capture || initial.admission != Admission::Run {
+            return Err("initial capture did not establish the active transaction".to_string());
+        }
+        note(
+            dir,
+            initial.tick_ms,
+            "hotkey",
+            "initial capture admitted Run; no transaction executed",
+        );
+        // Leave that transaction active while all 100 messages and their FIFO
+        // pings are handled, without consuming the resulting Busy activations.
+        for index in 0..100 {
+            let id = if index % 2 == 0 {
+                crate::hotkey::ID_CAPTURE
+            } else {
+                crate::hotkey::ID_REPEAT
+            };
+            post(id as usize)?;
+            pump.request_tick();
+        }
+        let mut observation = PumpBudgetObservation {
+            busy_activations: 0,
+            ticks: 0,
+            queued_before_drain: 0,
+            remaining_after_drain: 0,
+            worst_ms: 0,
+            budget_ms: options.timeout_ms,
+        };
+        for expected_depth in 1..=100 {
+            let tick = pump
+                .ticks
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .map_err(|error| error.to_string())?;
+            observation.ticks += 1;
+            observation.worst_ms = observation.worst_ms.max(tick.roundtrip.as_millis() as u64);
+            if tick.queue_depth != expected_depth {
+                return Err(format!(
+                    "FIFO ping expected depth {expected_depth}, got {}",
+                    tick.queue_depth
+                ));
             }
-            Err(_) => break,
+            append_line(
+                dir,
+                "pump.jsonl",
+                &crate::report::pump_line(
+                    tick.tick_ms,
+                    tick.roundtrip.as_millis() as u64,
+                    tick.queue_depth,
+                    0,
+                ),
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        observation.queued_before_drain = pump.queue_depth();
+        pump.control.finish();
+        // Previously queued admissions must stay Busy after completion.
+        for index in 0..100 {
+            let activation = pump
+                .receiver
+                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .map_err(|error| error.to_string())?;
+            let expected_role = if index % 2 == 0 {
+                BindingRole::Capture
+            } else {
+                BindingRole::Repeat
+            };
+            pump.activation_consumed();
+            if activation.role != expected_role || activation.admission != Admission::Busy {
+                return Err(format!(
+                    "queued activation {index} was {:?}/{:?}",
+                    activation.role, activation.admission
+                ));
+            }
+            observation.busy_activations += 1;
+        }
+        observation.remaining_after_drain = pump.queue_depth();
+        if !matches!(
+            pump.receiver.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ) {
+            return Err("unexpected activation/channel after queue drain".to_string());
+        }
+        Ok(observation)
+    })();
+    match observed {
+        Ok(observation) => {
+            note(
+                dir,
+                ts,
+                "hotkey",
+                &format!(
+                    "native queue test: busy={} ticks={} queued={} remaining={} worst={}ms budget={}ms; no input or clipboard",
+                    observation.busy_activations,
+                    observation.ticks,
+                    observation.queued_before_drain,
+                    observation.remaining_after_drain,
+                    observation.worst_ms,
+                    observation.budget_ms,
+                ),
+            );
+            pump_budget_outcome(observation).to_string()
+        }
+        Err(detail) => {
+            note(
+                dir,
+                ts,
+                "hotkey",
+                &format!("native queue test failed: {detail}"),
+            );
+            "failed(pump-budget)".to_string()
         }
     }
-    note(
-        dir,
-        ts,
-        "hotkey",
-        &format!("100-activation pump run: seen={seen} worst={worst_ms}ms"),
-    );
-    if seen > 0 {
-        "pump-observed".to_string()
+}
+
+#[derive(Clone, Copy)]
+struct PumpBudgetObservation {
+    busy_activations: u64,
+    ticks: u64,
+    queued_before_drain: u64,
+    remaining_after_drain: u64,
+    worst_ms: u64,
+    budget_ms: u64,
+}
+
+fn pump_budget_outcome(observation: PumpBudgetObservation) -> &'static str {
+    if observation.busy_activations == 100
+        && observation.ticks == 100
+        && observation.queued_before_drain == 100
+        && observation.remaining_after_drain == 0
+        && observation.budget_ms > 0
+        && observation.worst_ms <= observation.budget_ms
+    {
+        "pump-observed"
     } else {
-        "unverified(pump-silent)".to_string()
+        "failed(pump-budget-incomplete-or-slow)"
     }
 }
 
@@ -1650,6 +1856,133 @@ fn find_console_host_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pump_budget_cannot_pass_self_pings_without_busy_activations() {
+        let observation = PumpBudgetObservation {
+            busy_activations: 0,
+            ticks: 100,
+            queued_before_drain: 0,
+            remaining_after_drain: 0,
+            worst_ms: 0,
+            budget_ms: 1000,
+        };
+        assert_eq!(
+            Verdict::decide("pump-observed", Some(pump_budget_outcome(observation))),
+            Verdict::Fail,
+        );
+    }
+
+    #[test]
+    fn pump_budget_requires_complete_drained_work_within_recorded_budget() {
+        let complete = PumpBudgetObservation {
+            busy_activations: 100,
+            ticks: 100,
+            queued_before_drain: 100,
+            remaining_after_drain: 0,
+            worst_ms: 1000,
+            budget_ms: 1000,
+        };
+        assert_eq!(pump_budget_outcome(complete), "pump-observed");
+        for incomplete in [
+            PumpBudgetObservation {
+                busy_activations: 99,
+                ..complete
+            },
+            PumpBudgetObservation {
+                ticks: 1,
+                ..complete
+            },
+            PumpBudgetObservation {
+                ticks: 99,
+                ..complete
+            },
+            PumpBudgetObservation {
+                queued_before_drain: 99,
+                ..complete
+            },
+            PumpBudgetObservation {
+                remaining_after_drain: 1,
+                ..complete
+            },
+            PumpBudgetObservation {
+                worst_ms: 1001,
+                ..complete
+            },
+            PumpBudgetObservation {
+                worst_ms: 0,
+                budget_ms: 0,
+                ..complete
+            },
+        ] {
+            assert_eq!(
+                Verdict::decide("pump-observed", Some(pump_budget_outcome(incomplete))),
+                Verdict::Fail,
+            );
+        }
+    }
+
+    #[test]
+    fn hotkey_conflict_does_not_pass_a_failed_fallback() {
+        use crate::hotkey::{BindingRole, PumpStatus, Registration};
+        let first = PumpStatus {
+            registrations: vec![Registration::Active {
+                role: BindingRole::Capture,
+                detail: "F9 (MOD_NOREPEAT)",
+                vk: 0x78,
+            }],
+            fallback_used: false,
+            notes: vec![],
+            error: None,
+        };
+        let second = PumpStatus {
+            registrations: vec![Registration::Failed {
+                role: BindingRole::Capture,
+                detail: "Ctrl+Alt+F8 (MOD_NOREPEAT)",
+                error: 1409,
+            }],
+            fallback_used: true,
+            notes: vec!["F9 unavailable (Win32 error 1409)".to_string()],
+            error: Some("no capture binding could be registered".to_string()),
+        };
+        assert_eq!(
+            Verdict::decide(
+                "fallback-binding",
+                Some(hotkey_conflict_outcome(&first, &second))
+            ),
+            Verdict::Fail,
+            "a documented fallback attempt is not a registered fallback",
+        );
+    }
+
+    #[test]
+    fn hotkey_conflict_requires_primary_ownership_and_active_f8_fallback() {
+        use crate::hotkey::{BindingRole, PumpStatus, Registration};
+        let active = |vk, fallback_used| PumpStatus {
+            registrations: vec![Registration::Active {
+                role: BindingRole::Capture,
+                detail: "capture",
+                vk,
+            }],
+            fallback_used,
+            notes: vec![],
+            error: None,
+        };
+        for (first, second, expected) in [
+            (active(0x78, false), active(0x77, true), Verdict::Pass),
+            (active(0x77, true), active(0x77, true), Verdict::Fail),
+            (active(0x78, false), active(0x78, true), Verdict::Fail),
+            (active(0x78, false), active(0x77, false), Verdict::Fail),
+        ] {
+            assert_eq!(
+                Verdict::decide(
+                    "fallback-binding",
+                    Some(hotkey_conflict_outcome(&first, &second))
+                ),
+                expected,
+            );
+        }
+    }
 
     #[test]
     fn registry_covers_a1_through_a23() {

@@ -1,21 +1,7 @@
-//! Minimal strict JSON value, parser and serializer.
-//!
-//! The probe has exactly one dependency (`windows = 0.61.3`), so the wire
-//! protocols of P2-SCOPE §9 and the evidence artifacts of §10 are encoded
-//! with this module. It is deliberately small and strict:
-//!
-//! * Parsing rejects trailing content, duplicate object keys, leading zeros,
-//!   `NaN`/`Infinity`, unescaped control characters and lone UTF-16
-//!   surrogate escapes. All of those are protocol violations under §9
-//!   ("parse strictly and fail loudly with typed errors on violations"), so
-//!   a malformed frame is never guessed at.
-//! * Serialization emits UTF-8 directly (non-ASCII code points are not
-//!   `\u`-escaped); only the characters the JSON grammar requires are
-//!   escaped: `"`, `\`, and U+0000..U+001F.
-//! * Objects keep insertion order in a `Vec`, which keeps evidence output
-//!   stable and diffable.
+//! Wire/evidence JSON backed by serde_json. The existing value API keeps callers stable.
 
-use std::fmt::Write as _;
+#[path = "../../json_codec.rs"]
+mod codec;
 
 /// Maximum nesting depth accepted by the parser. Frames are small,
 /// flat objects; the limit exists so a hostile frame cannot recurse the
@@ -161,378 +147,82 @@ impl Json {
 
 impl std::fmt::Display for Json {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut out = String::new();
-        write_value(&mut out, self);
-        f.write_str(&out)
+        f.write_str(&serde_json::to_string(self).map_err(|_| std::fmt::Error)?)
     }
 }
 
-fn write_value(out: &mut String, value: &Json) {
+impl serde::Serialize for Json {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        match self {
+            Self::Null => serializer.serialize_unit(),
+            Self::Bool(value) => serializer.serialize_bool(*value),
+            Self::Int(value) => serializer.serialize_i64(*value),
+            Self::Float(value) => serializer.serialize_f64(*value),
+            Self::Str(value) => serializer.serialize_str(value),
+            Self::Array(values) => {
+                let mut sequence = serializer.serialize_seq(Some(values.len()))?;
+                for value in values {
+                    sequence.serialize_element(value)?;
+                }
+                sequence.end()
+            }
+            Self::Object(values) => {
+                let mut object = serializer.serialize_map(Some(values.len()))?;
+                for (key, value) in values {
+                    object.serialize_entry(key, value)?;
+                }
+                object.end()
+            }
+        }
+    }
+}
+
+fn from_value(value: serde_json::Value) -> Json {
+    use serde_json::Value;
     match value {
-        Json::Null => out.push_str("null"),
-        Json::Bool(true) => out.push_str("true"),
-        Json::Bool(false) => out.push_str("false"),
-        Json::Int(i) => {
-            let _ = write!(out, "{i}");
-        }
-        Json::Float(f) => {
-            if f.is_finite() {
-                let _ = write!(out, "{f}");
-            } else {
-                // JSON has no NaN/Infinity; the parser refuses them, so the
-                // serializer must never be able to emit them.
-                out.push_str("null");
-            }
-        }
-        Json::Str(s) => write_string(out, s),
-        Json::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_value(out, item);
-            }
-            out.push(']');
-        }
-        Json::Object(entries) => {
-            out.push('{');
-            for (i, (key, item)) in entries.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write_string(out, key);
-                out.push(':');
-                write_value(out, item);
-            }
-            out.push('}');
-        }
+        Value::Null => Json::Null,
+        Value::Bool(value) => Json::Bool(value),
+        Value::Number(value) => match value.as_i64() {
+            Some(value) => Json::Int(value),
+            None => Json::Float(value.as_f64().expect("finite JSON number")),
+        },
+        Value::String(value) => Json::Str(value),
+        Value::Array(values) => Json::Array(values.into_iter().map(from_value).collect()),
+        Value::Object(values) => Json::Object(
+            values
+                .into_iter()
+                .map(|(key, value)| (key, from_value(value)))
+                .collect(),
+        ),
     }
 }
 
-fn write_string(out: &mut String, s: &str) {
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
+fn json_error(input: &str, error: serde_json::Error) -> JsonError {
+    JsonError {
+        offset: codec::error_offset(input, &error),
+        message: error.to_string(),
     }
-    out.push('"');
 }
 
-/// Strict parse of exactly one JSON value occupying the whole input.
 pub fn parse(input: &str) -> Result<Json, JsonError> {
-    let bytes = input.as_bytes();
-    let mut p = Parser {
-        b: bytes,
-        i: 0,
-        depth: 0,
-    };
-    p.skip_ws();
-    let value = p.value()?;
-    p.skip_ws();
-    if p.i != bytes.len() {
-        return Err(p.err("trailing content after JSON value"));
-    }
-    Ok(value)
+    serde_json::from_str::<codec::StrictValue<{ MAX_DEPTH - 1 }>>(input)
+        .map(|value| from_value(value.0))
+        .map_err(|error| json_error(input, error))
 }
 
-/// Parse one JSON value from the front of `input`, returning the value and
-/// the offset one past it. Used by the framed readers, which then check the
-/// remainder is only the frame terminator.
+/// Decode one value and report the first byte following it.
 pub fn parse_prefix(input: &str) -> Result<(Json, usize), JsonError> {
-    let mut p = Parser {
-        b: input.as_bytes(),
-        i: 0,
-        depth: 0,
-    };
-    p.skip_ws();
-    let value = p.value()?;
-    Ok((value, p.i))
-}
-
-struct Parser<'a> {
-    b: &'a [u8],
-    i: usize,
-    depth: usize,
-}
-
-impl Parser<'_> {
-    fn err(&self, message: impl Into<String>) -> JsonError {
-        JsonError {
-            offset: self.i,
-            message: message.into(),
-        }
-    }
-
-    fn peek(&self) -> Option<u8> {
-        self.b.get(self.i).copied()
-    }
-
-    fn skip_ws(&mut self) {
-        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
-            self.i += 1;
-        }
-    }
-
-    fn expect(&mut self, byte: u8) -> Result<(), JsonError> {
-        if self.peek() == Some(byte) {
-            self.i += 1;
-            Ok(())
-        } else {
-            Err(self.err(format!("expected `{}`", byte as char)))
-        }
-    }
-
-    fn literal(&mut self, word: &str, value: Json) -> Result<Json, JsonError> {
-        if self.b[self.i..].starts_with(word.as_bytes()) {
-            self.i += word.len();
-            Ok(value)
-        } else {
-            Err(self.err(format!("expected `{word}`")))
-        }
-    }
-
-    fn value(&mut self) -> Result<Json, JsonError> {
-        if self.depth >= MAX_DEPTH {
-            return Err(self.err(format!("nesting deeper than {MAX_DEPTH}")));
-        }
-        match self.peek() {
-            None => Err(self.err("unexpected end of input")),
-            Some(b'n') => self.literal("null", Json::Null),
-            Some(b't') => self.literal("true", Json::Bool(true)),
-            Some(b'f') => self.literal("false", Json::Bool(false)),
-            Some(b'"') => Ok(Json::Str(self.string()?)),
-            Some(b'[') => self.array(),
-            Some(b'{') => self.object(),
-            Some(b'-' | b'0'..=b'9') => self.number(),
-            Some(c) => Err(self.err(format!("unexpected byte 0x{c:02x}"))),
-        }
-    }
-
-    fn array(&mut self) -> Result<Json, JsonError> {
-        self.expect(b'[')?;
-        self.depth += 1;
-        let mut items = Vec::new();
-        self.skip_ws();
-        if self.peek() == Some(b']') {
-            self.i += 1;
-            self.depth -= 1;
-            return Ok(Json::Array(items));
-        }
-        loop {
-            self.skip_ws();
-            items.push(self.value()?);
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => {
-                    self.i += 1;
-                }
-                Some(b']') => {
-                    self.i += 1;
-                    self.depth -= 1;
-                    return Ok(Json::Array(items));
-                }
-                _ => return Err(self.err("expected `,` or `]` in array")),
-            }
-        }
-    }
-
-    fn object(&mut self) -> Result<Json, JsonError> {
-        self.expect(b'{')?;
-        self.depth += 1;
-        let mut entries: Vec<(String, Json)> = Vec::new();
-        self.skip_ws();
-        if self.peek() == Some(b'}') {
-            self.i += 1;
-            self.depth -= 1;
-            return Ok(Json::Object(entries));
-        }
-        loop {
-            self.skip_ws();
-            if self.peek() != Some(b'"') {
-                return Err(self.err("expected object key string"));
-            }
-            let key = self.string()?;
-            if entries.iter().any(|(k, _)| *k == key) {
-                return Err(self.err(format!("duplicate object key `{key}`")));
-            }
-            self.skip_ws();
-            self.expect(b':')?;
-            self.skip_ws();
-            let value = self.value()?;
-            entries.push((key, value));
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => {
-                    self.i += 1;
-                }
-                Some(b'}') => {
-                    self.i += 1;
-                    self.depth -= 1;
-                    return Ok(Json::Object(entries));
-                }
-                _ => return Err(self.err("expected `,` or `}` in object")),
-            }
-        }
-    }
-
-    fn string(&mut self) -> Result<String, JsonError> {
-        self.expect(b'"')?;
-        let mut out = String::new();
-        loop {
-            let start = self.i;
-            // Fast path: copy a run of plain UTF-8 bytes.
-            while let Some(c) = self.peek() {
-                if c == b'"' || c == b'\\' || c < 0x20 {
-                    break;
-                }
-                self.i += 1;
-            }
-            if self.i > start {
-                let run = std::str::from_utf8(&self.b[start..self.i])
-                    .map_err(|_| self.err("invalid UTF-8 in string"))?;
-                out.push_str(run);
-            }
-            match self.peek() {
-                None => return Err(self.err("unterminated string")),
-                Some(b'"') => {
-                    self.i += 1;
-                    return Ok(out);
-                }
-                Some(b'\\') => {
-                    self.i += 1;
-                    let esc = self.peek().ok_or_else(|| self.err("unterminated escape"))?;
-                    self.i += 1;
-                    match esc {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{08}'),
-                        b'f' => out.push('\u{0c}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let hi = self.hex4()?;
-                            let ch = if (0xD800..0xDC00).contains(&hi) {
-                                // High surrogate: a low surrogate escape must
-                                // follow, per the JSON/RFC 8259 grammar.
-                                if self.peek() == Some(b'\\')
-                                    && self.b.get(self.i + 1) == Some(&b'u')
-                                {
-                                    self.i += 2;
-                                    let lo = self.hex4()?;
-                                    if !(0xDC00..0xE000).contains(&lo) {
-                                        return Err(self.err("high surrogate not followed by low"));
-                                    }
-                                    let cp = 0x10000
-                                        + (((hi as u32) - 0xD800) << 10)
-                                        + ((lo as u32) - 0xDC00);
-                                    char::from_u32(cp)
-                                        .ok_or_else(|| self.err("invalid code point"))?
-                                } else {
-                                    return Err(self.err("lone high surrogate escape"));
-                                }
-                            } else if (0xDC00..0xE000).contains(&hi) {
-                                return Err(self.err("lone low surrogate escape"));
-                            } else {
-                                char::from_u32(hi as u32)
-                                    .ok_or_else(|| self.err("invalid code point"))?
-                            };
-                            out.push(ch);
-                        }
-                        other => {
-                            return Err(self.err(format!("invalid escape `\\{}`", other as char)));
-                        }
-                    }
-                }
-                Some(c) if c < 0x20 => {
-                    return Err(self.err("unescaped control character in string"));
-                }
-                Some(_) => unreachable!("fast path consumed plain bytes"),
-            }
-        }
-    }
-
-    fn hex4(&mut self) -> Result<u16, JsonError> {
-        let slice = self
-            .b
-            .get(self.i..self.i + 4)
-            .ok_or_else(|| self.err("truncated \\u escape"))?;
-        let text = std::str::from_utf8(slice).map_err(|_| self.err("invalid \\u escape"))?;
-        let value =
-            u16::from_str_radix(text, 16).map_err(|_| self.err("invalid \\u escape digits"))?;
-        self.i += 4;
-        Ok(value)
-    }
-
-    fn number(&mut self) -> Result<Json, JsonError> {
-        let start = self.i;
-        if self.peek() == Some(b'-') {
-            self.i += 1;
-        }
-        // Integer part: `0` or [1-9][0-9]* (leading zeros are a violation).
-        match self.peek() {
-            Some(b'0') => {
-                self.i += 1;
-                if matches!(self.peek(), Some(b'0'..=b'9')) {
-                    return Err(self.err("leading zero in number"));
-                }
-            }
-            Some(b'1'..=b'9') => {
-                while matches!(self.peek(), Some(b'0'..=b'9')) {
-                    self.i += 1;
-                }
-            }
-            _ => return Err(self.err("expected digit")),
-        }
-        let mut integral = true;
-        if self.peek() == Some(b'.') {
-            integral = false;
-            self.i += 1;
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.err("expected digit after `.`"));
-            }
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.i += 1;
-            }
-        }
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            integral = false;
-            self.i += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.i += 1;
-            }
-            if !matches!(self.peek(), Some(b'0'..=b'9')) {
-                return Err(self.err("expected digit in exponent"));
-            }
-            while matches!(self.peek(), Some(b'0'..=b'9')) {
-                self.i += 1;
-            }
-        }
-        let text = std::str::from_utf8(&self.b[start..self.i]).expect("ascii digits");
-        if integral && let Ok(i) = text.parse::<i64>() {
-            return Ok(Json::Int(i));
-        }
-        let f = text
-            .parse::<f64>()
-            .map_err(|_| self.err("number out of range"))?;
-        if !f.is_finite() {
-            return Err(self.err("number out of range"));
-        }
-        Ok(Json::Float(f))
-    }
+    let mut stream = serde_json::Deserializer::from_str(input)
+        .into_iter::<codec::StrictValue<{ MAX_DEPTH - 1 }>>();
+    let value = stream
+        .next()
+        .ok_or_else(|| JsonError {
+            offset: input.len(),
+            message: "unexpected end of input".into(),
+        })?
+        .map_err(|error| json_error(input, error))?;
+    Ok((from_value(value.0), stream.byte_offset()))
 }
 
 #[cfg(test)]
@@ -587,30 +277,25 @@ mod tests {
     fn escapes_surrogate_pairs_in_input() {
         let value = round(r#""\ud83d\ude00""#);
         assert_eq!(value.as_str().unwrap(), "\u{1f600}");
-        let err = parse(r#""\ud83d""#).unwrap_err();
-        assert!(err.message.contains("lone high surrogate"), "{err}");
-        let err = parse(r#""\ude00""#).unwrap_err();
-        assert!(err.message.contains("lone low surrogate"), "{err}");
+        assert!(parse(r#""\ud83d""#).is_err());
+        assert!(parse(r#""\ude00""#).is_err());
     }
 
     #[test]
     fn rejects_malformed_frames() {
-        for (input, needle) in [
-            (r#"{"a":1} garbage"#, "trailing content"),
-            (r#"{"a":1,"a":2}"#, "duplicate object key"),
-            ("[1,2", "expected `,` or `]`"),
-            (r#"{"a":01}"#, "leading zero"),
-            (r#"{"a":NaN}"#, "unexpected byte"),
-            (r#""unterminated"#, "unterminated string"),
-            ("", "unexpected end of input"),
-            ("{\"a\": \"\u{1}\"}", "unescaped control character"),
-            (r#""bad\qescape""#, "invalid escape"),
+        for input in [
+            r#"{"a":1} garbage"#,
+            r#"{"a":1,"a":2}"#,
+            "[1,2",
+            r#"{"a":01}"#,
+            r#"{"a":NaN}"#,
+            r#""unterminated"#,
+            "",
+            "{\"a\": \"\u{1}\"}",
+            r#""bad\qescape"#,
         ] {
-            let err = parse(input).unwrap_err();
-            assert!(
-                err.message.contains(needle),
-                "input {input:?} gave {err} (wanted {needle})"
-            );
+            let error = parse(input).expect_err("malformed JSON must be rejected");
+            assert!(error.offset <= input.len());
         }
     }
 
@@ -626,7 +311,12 @@ mod tests {
         assert_eq!(round("2.5"), Json::Float(2.5));
         assert_eq!(round("10").as_i64(), Some(10));
         assert_eq!(round("-3").as_i64(), Some(-3));
-        assert_eq!(parse("1e400").unwrap_err().message, "number out of range");
+        assert!(
+            parse("1e400")
+                .unwrap_err()
+                .message
+                .contains("number out of range")
+        );
         assert_eq!(Json::Float(1.0).as_i64(), Some(1));
     }
 

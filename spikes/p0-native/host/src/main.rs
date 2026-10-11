@@ -2,8 +2,7 @@
 //!
 //! Installed modules:
 //!
-//! * `json` — strict wire/evidence JSON (no serde; the probe has only the
-//!   pinned `windows` dependency).
+//! * `json` — serde_json wire/evidence adapter with bounded strict decoding.
 //! * `sha256` — fingerprints for §5 tokens and §10 evidence.
 //! * `state` — §6 phases, §4 outcome taxonomy, `SendInput` accounting.
 //! * `token` — the §5 target token and the pure pre-injection verification
@@ -18,7 +17,7 @@
 //!   OLE STA thread (pure policy unit-tested without a clipboard).
 //! * `clip_materialize` — the `clip-materialize` helper-process entry for
 //!   delayed-render materialization (caller-enforced 1000 ms budget).
-//! * `inject` — `SendInput` Unicode injection, one commit attempt, event
+//! * `inject` — one native paste chord, Unicode fixture input, event
 //!   accounting, `probe-transform v1`.
 //! * `verify` — post-injection read-back verification plus the single-use
 //!   in-memory undo token.
@@ -41,13 +40,15 @@ pub mod clip_materialize;
 pub mod focus;
 /// §3/§8 thread-scoped global hotkey pump.
 pub mod hotkey;
-/// `SendInput` Unicode injection (§6).
+/// Native paste chord and Unicode fixture input (§6a/§6).
 pub mod inject;
 /// Strict JSON value, parser and serializer for the §9 protocols and §10
 /// evidence artifacts.
 pub mod json;
 /// Hotkey-listening probe entry (`listen`, owner cases B1–B8).
 pub mod listen;
+/// Package-2 correctness regression suite and private station isolation (§8, §11).
+pub mod regression;
 /// The five §10 evidence artifacts.
 pub mod report;
 /// The automatable §11 scenario rows A1–A23.
@@ -78,6 +79,7 @@ fn main() {
                     | "target-launch"
                     | "uia-ping"
                     | "listen"
+                    | "regress"
             )
         )
     {

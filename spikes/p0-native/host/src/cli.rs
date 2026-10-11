@@ -4,8 +4,8 @@
 //! clipboard requires the explicit `--live` acknowledgement flag and
 //! otherwise exits with a clear refusal message. Read-only commands
 //! (`scenarios list`, `clip-dump`, `uia-ping`) and the `clip-materialize`
-//! helper entry run without it. Parsing is hand-rolled (the probe has only
-//! the pinned `windows` dependency) and unit-tested without side effects.
+//! helper entry run without it. CLI argument parsing is unit-tested without
+//! side effects; wire JSON uses serde_json.
 
 use std::path::PathBuf;
 
@@ -55,6 +55,13 @@ subcommands:
                                  hotkey listener (F9/Shift+F9/F10) on the live
                                  desktop; registers global hotkeys and sends
                                  input (--live)
+  regress [--isolated-clipboard] [--case <name>]
+                                 non-clipboard broker/protocol checks plus a
+                                 bounded real interactive hotkey pump by default;
+                                 --case pump_queued_busy_cancel selects that pump;
+                                 --isolated-clipboard runs only fresh private
+                                 clipboard cases (--case <name> selects one);
+                                 no SendInput or interactive clipboard access
 ";
 
 /// Global options shared by every subcommand.
@@ -116,6 +123,11 @@ pub enum Command {
         max_activations: Option<u64>,
         seconds: Option<u64>,
     },
+    Regress {
+        isolated_clipboard: bool,
+        case: Option<String>,
+        worker: bool,
+    },
 }
 
 /// A fully parsed invocation (argv without the program name).
@@ -141,7 +153,8 @@ impl Command {
             | Command::ScenariosRunAll
             | Command::ClipDump { .. }
             | Command::ClipMaterialize
-            | Command::UiaPing { .. } => false,
+            | Command::UiaPing { .. }
+            | Command::Regress { .. } => false,
         }
     }
 
@@ -159,6 +172,7 @@ impl Command {
             Command::TargetLaunch { .. } => "target-launch",
             Command::UiaPing { .. } => "uia-ping",
             Command::Listen { .. } => "listen",
+            Command::Regress { .. } => "regress",
         }
     }
 }
@@ -282,6 +296,14 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
                         })
                     })
                     .transpose()?,
+            }
+        }
+        "regress" => {
+            validate_no_unexpected_flags(tail, &["--isolated-clipboard", "--case", "--worker"])?;
+            Command::Regress {
+                isolated_clipboard: tail.iter().any(|arg| arg == "--isolated-clipboard"),
+                case: optional_flag(tail, "--case")?.map(ToString::to_string),
+                worker: tail.iter().any(|arg| arg == "--worker"),
             }
         }
         other => return Err(format!("unknown subcommand `{other}`; see --help")),
@@ -516,9 +538,9 @@ fn run_command(invocation: &Invocation) -> Result<(), Failure> {
             Ok(())
         }
         Command::ClipPublish { text } => {
-            let seq = crate::clip::live_publish_text(text)
+            let publication = crate::clip::live_publish_text(text)
                 .map_err(|err| Failure::runtime(err.describe()))?;
-            println!("published seq={seq}");
+            println!("published seq={}", publication.sequence());
             Ok(())
         }
         Command::ClipRestore { snapshot } => {
@@ -526,9 +548,11 @@ fn run_command(invocation: &Invocation) -> Result<(), Failure> {
                 .map_err(|err| Failure::runtime(format!("reading snapshot failed: {err}")))?;
             let parsed = crate::json::parse(raw.trim_end())
                 .map_err(|err| Failure::runtime(format!("snapshot is not valid JSON: {err}")))?;
-            let snap = load_snapshot(&parsed)
-                .map_err(|detail| Failure::runtime(format!("snapshot invalid: {detail}")))?;
-            match crate::clip::live_restore(&snap, snap.seq) {
+            let snap = std::sync::Arc::new(
+                load_snapshot(&parsed)
+                    .map_err(|detail| Failure::runtime(format!("snapshot invalid: {detail}")))?,
+            );
+            match crate::clip::live_restore_capture(&snap) {
                 Ok(crate::clip::RestoreDecision::Restore) => {
                     println!("restored seq={}", snap.seq);
                     Ok(())
@@ -622,6 +646,12 @@ fn run_command(invocation: &Invocation) -> Result<(), Failure> {
                 })
             }
         }
+        Command::Regress {
+            isolated_clipboard,
+            case,
+            worker,
+        } => crate::regression::run_regress(*isolated_clipboard, case.as_deref(), *worker)
+            .map_err(Failure::runtime),
     }
 }
 
@@ -1044,5 +1074,35 @@ mod tests {
         assert!(parse(&argv(&["scenarios", "list", "extra"])).is_err());
         assert!(parse(&argv(&["scenarios", "run", "A1", "extra"])).is_err());
         assert!(parse(&argv(&["scenarios", "run"])).is_err());
+    }
+
+    #[test]
+    fn regress_command_parses_flags() {
+        let invocation = parse(&argv(&["regress"])).expect("parses basic regress");
+        assert_eq!(
+            invocation.command,
+            Command::Regress {
+                isolated_clipboard: false,
+                case: None,
+                worker: false,
+            }
+        );
+        assert!(!invocation.command.needs_live());
+
+        let iso = parse(&argv(&[
+            "regress",
+            "--isolated-clipboard",
+            "--case",
+            "empty_rich_roundtrip",
+        ]))
+        .expect("parses isolated regress");
+        assert_eq!(
+            iso.command,
+            Command::Regress {
+                isolated_clipboard: true,
+                case: Some("empty_rich_roundtrip".to_string()),
+                worker: false,
+            }
+        );
     }
 }

@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/stet-core", "crates/stet-engine", "crates/stet-native", "crates/stet-uia", "crates/stet-desktop", "crates/stet-wire"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+regex = { version = "=1.13.1", default-features = false, features = ["std", "perf", "unicode"] }
+serde_json = "=1.0.151"
+reqwest = { version = "=0.13.4", default-features = false, features = ["json"] }
+getrandom = "=0.3.4"
+tokio = { version = "=1.53.1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+tokio-util = { version = "=0.7.19", features = ["rt"] }
+quick-xml = { version = "=0.41.0", default-features = false }
+pulldown-cmark = { version = "=0.13.4", default-features = false }
+
+gguf-rs-lib = { version = "=0.3.0", default-features = false, features = ["std"] }
+sha2 = "=0.10.9"

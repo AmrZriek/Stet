@@ -16,7 +16,6 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-use windows::Win32::UI::Controls::RichEdit::{CHARRANGE, EM_EXGETSEL, EM_EXSETSEL};
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -175,11 +174,8 @@ fn to_wide(text: &str) -> Vec<u16> {
 
 fn control_class(kind: Kind) -> &'static str {
     match kind {
-        // RichEdit 2.0, not a bare `EDIT`: a standard edit exposes no UIA
-        // TextPattern, and on this build `EM_GETSEL` reports only the end of
-        // a selection, so a bare edit cannot give the probe a range at all.
-        // RichEdit does expose TextPattern, which is the documented
-        // accessibility selection path the probe implements first.
+        // RichEdit exposes UIA TextPattern; a standard EDIT generally requires
+        // the ValuePattern + native-selection fallback.
         Kind::Edit => "RICHEDIT50W",
         Kind::Password => "EDIT",
         Kind::List => "LISTBOX",
@@ -427,15 +423,15 @@ impl LiveWindow {
                         // by the first message it does process, and a fixture
                         // that answered "done" without looking would hand the
                         // probe an empty capture with no explanation.
-                        set_edit_selection_ex(control.hwnd, *start as i32, *end as i32);
-                        let mut observed = edit_selection_ex(control.hwnd);
+                        set_edit_selection(control.hwnd, *start as i32, *end as i32);
+                        let mut observed = Some(edit_selection(control.hwnd));
                         for _ in 0..8 {
                             if observed == Some((*start as i32, *end as i32)) {
                                 break;
                             }
                             drain_messages();
-                            set_edit_selection_ex(control.hwnd, *start as i32, *end as i32);
-                            observed = edit_selection_ex(control.hwnd);
+                            set_edit_selection(control.hwnd, *start as i32, *end as i32);
+                            observed = Some(edit_selection(control.hwnd));
                         }
                         selection_verified = observed == Some((*start as i32, *end as i32));
                         selection_observed = observed;
@@ -667,20 +663,19 @@ fn set_text_of(hwnd: HWND, text: &str) -> Result<(), CmdError> {
         .map_err(|error| CmdError::new(E_INTERNAL, format!("SetWindowTextW failed: {error}")))
 }
 
-/// `EM_GETSEL` documents a single pointer to a two-DWORD array in `lParam`
-/// (start first, then end); `wParam` is unused. Passing one pointer per
-/// parameter would make the control write past the second variable.
+/// `EM_GETSEL` fills one DWORD through each parameter, for both EDIT and RichEdit.
 fn edit_selection(hwnd: HWND) -> (i32, i32) {
-    let mut selection: [u32; 2] = [0, 0];
+    let mut start = u32::MAX;
+    let mut end = u32::MAX;
     unsafe {
         let _ = SendMessageW(
             hwnd,
             EM_GETSEL,
-            Some(WPARAM(0)),
-            Some(LPARAM(selection.as_mut_ptr() as isize)),
+            Some(WPARAM((&mut start as *mut u32) as usize)),
+            Some(LPARAM((&mut end as *mut u32) as isize)),
         );
     }
-    (selection[0] as i32, selection[1] as i32)
+    (start as i32, end as i32)
 }
 
 /// `EM_SETSEL`: `wParam` is the start and `lParam` the end character position; `-1` as the
@@ -694,42 +689,6 @@ fn set_edit_selection(hwnd: HWND, start: i32, end: i32) {
             Some(LPARAM(end as isize)),
         );
     }
-}
-
-/// `EM_EXSETSEL`: the RichEdit selection API that takes *both* bounds in one
-/// `CHARRANGE` pair. Applying and reading the selection back through the same
-/// documented API is what lets the fixture verify a selection rather than
-/// assume it took — `EM_SETSEL`'s two scalar arguments are not observable on
-/// this build.
-fn set_edit_selection_ex(hwnd: HWND, start: i32, end: i32) {
-    let ranges = [CHARRANGE {
-        cpMin: start,
-        cpMax: end,
-    }; 2];
-    unsafe {
-        SendMessageW(
-            hwnd,
-            EM_EXSETSEL,
-            None,
-            Some(LPARAM(ranges.as_ptr() as isize)),
-        );
-    }
-}
-
-/// `EM_EXGETSEL`: both selection bounds as the control currently holds them.
-fn edit_selection_ex(hwnd: HWND) -> Option<(i32, i32)> {
-    let mut ranges = [CHARRANGE { cpMin: 0, cpMax: 0 }; 2];
-    let answered = unsafe {
-        SendMessageW(
-            hwnd,
-            EM_EXGETSEL,
-            None,
-            Some(LPARAM(ranges.as_mut_ptr() as isize)),
-        )
-    };
-    // `EM_EXGETSEL` answers TRUE on success; a zero LRESULT leaves the buffer
-    // untouched, so a failure must not be read as "the selection is 0..0".
-    (answered.0 != 0).then_some((ranges[0].cpMin, ranges[1].cpMax))
 }
 
 /// Process every already-queued message without blocking. A control that has

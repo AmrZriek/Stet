@@ -1,0 +1,11 @@
+[package]
+name = "stet-v2-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+regex.workspace = true
+quick-xml.workspace = true
+pulldown-cmark.workspace = true

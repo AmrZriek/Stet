@@ -2,41 +2,63 @@
 //!
 //! Design (all APIs documented in the Win32 reference):
 //!
-//! * Every clipboard call runs on a dedicated OLE STA thread that owns its
-//!   own hidden message-only `HWND` (`CoInitializeEx(APARTMENTTHREADED)` +
-//!   `OleInitialize` + a `PeekMessageW` drain). The host worker and the
-//!   materialization helper never touch the clipboard directly.
+//! * **Strict snapshot in a killable helper.** The whole clipboard read —
+//!   enumeration, classification and `GetClipboardData` for every supported
+//!   representation — runs in the `clip-materialize` child process, never on
+//!   this process's OLE STA thread: `GetClipboardData` on a delayed-rendered
+//!   format synchronously invokes its owner and can block for as long as that
+//!   owner likes. The caller enforces `MATERIALIZE_TIMEOUT_MS` and kills the
+//!   helper, so a hung provider produces a refusal, not a wedged STA. The
+//!   helper never writes to the clipboard. This crate's own clipboard
+//!   mutations (publish, restore, seeds) still run on a dedicated OLE STA
+//!   thread owning a hidden `HWND`.
 //! * Supported detached formats: `CF_UNICODETEXT` (+`CF_LOCALE`), `CF_TEXT`,
 //!   `CF_OEMTEXT`, `HTML Format`, `Rich Text Format`, `CF_DIB`, `CF_DIBV5`,
 //!   `CF_HDROP`, plus recognition of the privacy markers. Every present
 //!   representation must be duplicable, else mutation is refused with
-//!   `refused(unsupported_clipboard_format)` — a handle/private/delayed
-//!   format is never guessed at.
+//!   `refused(unsupported_clipboard_format)` — a handle/private format is
+//!   never guessed at, and a delayed format that does not render within the
+//!   helper budget refuses with `refused(materialization_timeout)`.
 //! * `MAX_SNAPSHOT_BYTES = 32 MiB` aggregate; oversize snapshots are refused
 //!   with `refused(snapshot_too_large)` and the clipboard is untouched.
-//! * Restore race (§7, L16): `GetClipboardSequenceNumber` is recorded at
-//!   publication together with a probe publication marker format; restore
-//!   proceeds only when the live sequence still equals the published one
-//!   *and* the marker is still present, else `restore_skipped(newer_copy)`.
-//!   An unobserved consumption is reported `restore_deferred`, never guessed.
+//! * **Per-publication data identity.** The fixed `StetP0NativeProbeMarker`
+//!   format carries a fresh random 128-bit nonce. A restore first checks the
+//!   live owner and the sequence sampled during publication, then compares
+//!   the nonce while holding the clipboard open. It never fetches marker
+//!   data from a foreign owner or after a sequence change, so foreign delayed
+//!   rendering cannot block this STA. A destroyed owner's already-rendered
+//!   marker is usable only with the original sequence lineage. Otherwise
+//!   restore is skipped/deferred, never authorized by format presence alone.
+//! * **Preallocated writes, honest failure.** Publish and restore allocate
+//!   every `HGLOBAL` before the first `EmptyClipboard`; a failure to allocate
+//!   leaves the clipboard untouched. Once the clipboard has been emptied, a
+//!   failed write is rolled back from an already-prepared copy of the
+//!   snapshot with the same handles (no allocation on the failure path). If
+//!   the rollback itself cannot complete, the failure is reported as
+//!   `restore_failed` *carrying the snapshot bytes*, never as "untouched":
+//!   multi-format `SetClipboardData` is not atomic under persistent OS
+//!   failure and is not claimed to be.
 //! * An empty clipboard is a valid state and is preserved as empty.
 //!
-//! The policy core (format table, cap arithmetic, restore decision, marker)
-//! is pure and unit-tested without a clipboard; the `live_*` functions do
-//! the Win32 work and are only called from `--live` paths.
+//! The policy core (format table, cap arithmetic, restore decisions, nonce
+//! comparison, restore planning, commit retry) is pure and unit-tested without
+//! a clipboard; the `live_*` functions and helper entry do the Win32 work.
+//! The `regression_hooks` module exposes scoped faults/event rendezvous only
+//! after independent validation of the isolated private station and desktop.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 use windows::Win32::Foundation::{
     GetLastError, GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, SetLastError,
     WIN32_ERROR, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFOHEADER, BITMAPV5HEADER};
+use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
-    GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardOwner,
+    GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -65,8 +87,19 @@ pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 /// Registered format names (§7).
 pub const HTML_FORMAT_NAME: &str = "HTML Format";
 pub const RTF_FORMAT_NAME: &str = "Rich Text Format";
-/// Probe publication marker (§7: restore only when the marker is present).
+/// One fixed registered format; the random per-publication identity is DATA,
+/// not another registered name in Win32's finite clipboard-format table.
 pub const MARKER_FORMAT_NAME: &str = "StetP0NativeProbeMarker";
+
+/// A restore must not re-issue another publication's authorization marker.
+pub fn is_probe_marker_name(name: &str) -> bool {
+    name == MARKER_FORMAT_NAME
+}
+
+fn nonce_matches(expected: &[u8; 16], bytes: &[u8]) -> bool {
+    bytes.get(..expected.len()) == Some(expected.as_slice())
+}
+
 /// Privacy markers set on every text publication (§7).
 pub const EXCLUDE_MONITOR_NAME: &str = "ExcludeClipboardContentFromMonitorProcessing";
 pub const INCLUDE_HISTORY_NAME: &str = "CanIncludeInClipboardHistory";
@@ -146,7 +179,7 @@ pub fn classify_format(
     rtf_id: u32,
     marker_id: u32,
 ) -> FormatClass {
-    if id == marker_id {
+    if id == marker_id || name.is_some_and(is_probe_marker_name) {
         return FormatClass::ProbeMarker;
     }
     if is_standard_supported(id) || id == html_id || id == rtf_id {
@@ -183,7 +216,7 @@ pub fn snapshot_size_check(sizes: &[usize]) -> Result<usize, ClipError> {
 /// Pure restore-race decision (§7, L16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreDecision {
-    /// Sequence still matches and the marker is present: restore.
+    /// The sequence and nonce match and the owner is this session (or NULL).
     Restore,
     /// A newer copy won: leave it intact, keep the snapshot in RAM only.
     SkipNewerCopy,
@@ -192,11 +225,30 @@ pub enum RestoreDecision {
     DeferUnobserved,
 }
 
+/// Who owns the clipboard, seen by `GetClipboardOwner`. `Unclaimed` (NULL) is
+/// a real state: the clipboard can hold data with no owner window at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerClaim {
+    /// The window this publication recorded.
+    ThisSession,
+    /// No owner at all.
+    Unclaimed,
+    /// Somebody else's window.
+    Foreign,
+}
+
+/// Pure publication-restore decision. A foreign owner is always a newer copy:
+/// the restore must never touch a clipboard that another window now owns,
+/// whatever the sequence says.
 pub fn decide_restore(
     published_seq: u32,
     current_seq: u32,
     marker_present: bool,
+    owner: OwnerClaim,
 ) -> RestoreDecision {
+    if owner == OwnerClaim::Foreign {
+        return RestoreDecision::SkipNewerCopy;
+    }
     if current_seq != published_seq {
         return RestoreDecision::SkipNewerCopy;
     }
@@ -207,13 +259,57 @@ pub fn decide_restore(
     }
 }
 
+/// Pure capture-restore decision: a `clip-dump` replay may only run while the
+/// clipboard is exactly the captured state, which its sequence number proves.
+/// There is no publication identity to check — and no foreign-owner exemption
+/// is needed either, because taking the clipboard away bumps the sequence.
+pub fn decide_capture_restore(capture_seq: u32, current_seq: u32) -> RestoreDecision {
+    if current_seq == capture_seq {
+        RestoreDecision::Restore
+    } else {
+        RestoreDecision::SkipNewerCopy
+    }
+}
+
 /// Every clipboard failure this engine reports, each with a stable code.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ClipError {
-    UnsupportedFormat { format: u32, name: String },
-    SnapshotTooLarge { total: usize },
-    MaterializationTimeout { format: u32 },
+    UnsupportedFormat {
+        format: u32,
+        name: String,
+    },
+    SnapshotTooLarge {
+        total: usize,
+    },
+    /// The killable helper did not answer inside the materialization budget.
+    /// `format` names the representation when a single one was requested and
+    /// `None` when a whole snapshot read ran out of budget.
+    MaterializationTimeout {
+        format: Option<u32>,
+    },
     ClipboardChanged,
+    /// A publication could not write every representation it promised; the
+    /// clipboard may hold a partial set. `written`/`missing` name them. This
+    /// is only used where no snapshot existed to roll back to.
+    PartialPublication {
+        written: Vec<String>,
+        missing: Vec<String>,
+    },
+    /// The clipboard could not be put back into the state `snapshot` holds:
+    /// `missing` are the representations the system refused after the
+    /// clipboard had already been emptied. The snapshot is carried so the
+    /// bytes are not lost and a bounded retry stays possible; nothing may
+    /// report the clipboard as untouched after this.
+    RestoreFailed {
+        missing: Vec<(u32, String)>,
+        snapshot: Arc<Snapshot>,
+        detail: String,
+    },
+    /// The helper's frame violated the documented protocol. A protocol
+    /// violation is never guessed around.
+    HelperProtocol(String),
+    /// Termination/reaping or synchronous pipe cancellation was not confirmed.
+    HelperCleanup(String),
     Win32(String),
     NotLive,
 }
@@ -223,8 +319,14 @@ impl ClipError {
         match self {
             ClipError::UnsupportedFormat { .. } => "unsupported_clipboard_format",
             ClipError::SnapshotTooLarge { .. } => "snapshot_too_large",
+            // §7 names the killable-helper deadline `materialization_timeout`
+            // for a single format and for the strict snapshot alike.
             ClipError::MaterializationTimeout { .. } => "materialization_timeout",
             ClipError::ClipboardChanged => "clipboard_changed",
+            ClipError::PartialPublication { .. } => "partial_publication",
+            ClipError::RestoreFailed { .. } => "restore_failed",
+            ClipError::HelperProtocol(_) => "helper_protocol",
+            ClipError::HelperCleanup(_) => "helper_cleanup_failed",
             ClipError::Win32(_) => "clipboard_error",
             ClipError::NotLive => "not_live",
         }
@@ -238,10 +340,35 @@ impl ClipError {
             ClipError::SnapshotTooLarge { total } => {
                 format!("clipboard snapshot of {total} bytes exceeds the 32 MiB cap")
             }
-            ClipError::MaterializationTimeout { format } => {
+            ClipError::MaterializationTimeout {
+                format: Some(format),
+            } => {
                 format!("delayed format {format} exceeded the materialization deadline")
             }
+            ClipError::MaterializationTimeout { format: None } => {
+                "the clipboard snapshot exceeded the materialization deadline".to_string()
+            }
             ClipError::ClipboardChanged => "clipboard changed after snapshot".to_string(),
+            ClipError::PartialPublication { written, missing } => format!(
+                "publication wrote [{}] but not [{}]; the clipboard may hold a partial set",
+                written.join(", "),
+                missing.join(", ")
+            ),
+            ClipError::RestoreFailed {
+                missing, detail, ..
+            } => {
+                let names: Vec<&str> = missing.iter().map(|(_, name)| name.as_str()).collect();
+                format!(
+                    "restore could not write [{}] and the snapshot is retained: {detail}",
+                    names.join(", ")
+                )
+            }
+            ClipError::HelperProtocol(detail) => {
+                format!("clipboard helper protocol violation: {detail}")
+            }
+            ClipError::HelperCleanup(detail) => {
+                format!("clipboard helper cleanup failed: {detail}")
+            }
             ClipError::Win32(detail) => format!("clipboard Win32 failure: {detail}"),
             ClipError::NotLive => "clipboard mutation requires --live".to_string(),
         }
@@ -251,6 +378,15 @@ impl ClipError {
 impl std::fmt::Display for ClipError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.describe())
+    }
+}
+
+impl std::fmt::Debug for ClipError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClipError")
+            .field("code", &self.code())
+            .field("detail", &self.describe())
+            .finish()
     }
 }
 
@@ -348,6 +484,54 @@ impl Snapshot {
     }
 }
 
+// One unresolved recovery snapshot, not raw clipboard bytes in logs. A new
+// publication cannot replace the only retained original. Arc clones never
+// copy the blobs when errors cross channels or their receivers disappear.
+static RETAINED_RECOVERY: Mutex<Option<Arc<Snapshot>>> = Mutex::new(None);
+
+pub fn take_retained_recovery() -> Option<Arc<Snapshot>> {
+    shared_lock(&RETAINED_RECOVERY).take()
+}
+
+pub fn retained_recovery_evidence() -> Option<crate::json::Json> {
+    let snapshot = shared_lock(&RETAINED_RECOVERY).as_ref().map(Arc::clone)?;
+    Some(snapshot.to_json())
+}
+
+fn retain_recovery_error(error: &ClipError) {
+    if let ClipError::RestoreFailed { snapshot, .. } = error {
+        shared_lock(&RETAINED_RECOVERY).get_or_insert_with(|| Arc::clone(snapshot));
+    }
+}
+
+fn restore_failure(
+    snapshot: &Arc<Snapshot>,
+    missing: Vec<(u32, String)>,
+    detail: String,
+) -> ClipError {
+    let error = ClipError::RestoreFailed {
+        missing,
+        snapshot: Arc::clone(snapshot),
+        detail,
+    };
+    retain_recovery_error(&error);
+    error
+}
+
+fn preflight_text(text: &str) -> Result<(), ClipError> {
+    if shared_lock(&RETAINED_RECOVERY).is_some() {
+        return Err(ClipError::Win32(
+            "an unresolved clipboard recovery snapshot is retained; take it before another publication".to_string()
+        ));
+    }
+    if text.contains('\0') {
+        return Err(ClipError::Win32(
+            "CF_UNICODETEXT publication refuses embedded NUL before reading or mutating the clipboard".to_string()
+        ));
+    }
+    Ok(())
+}
+
 /// Seeding modes for the scenarios (§11 A15–A18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeedMode {
@@ -387,7 +571,7 @@ impl SeedMode {
     }
 }
 
-/// Wall-clock milliseconds for evidence timestamps.
+/// Monotonic milliseconds since boot. Clipboard lifetimes never use UTC.
 pub fn now_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
@@ -459,18 +643,23 @@ fn sta_entry<T, E>(op: impl FnOnce(HWND) -> Result<T, E>) -> Result<T, E> {
 }
 
 fn win32_error(context: &str) -> ClipError {
-    ClipError::Win32(format!("{context}: OS error"))
+    let code = unsafe { GetLastError() };
+    ClipError::Win32(format!("{context}: OS error {}", code.0))
 }
 
 /// Open the clipboard, waiting out the contention that is normal on a live
 /// desktop. `OpenClipboard` fails while *any* other process holds the clipboard
 /// open, and the documented practice is a bounded retry rather than a failure;
 /// once the budget is spent the refusal is honest.
+///
+/// An invalid `HWND` opens the clipboard ownerless, which is what the
+/// materialization helper does: it may not name a window.
 fn open_clipboard(hwnd: HWND) -> Result<(), ClipError> {
     const ATTEMPTS: u32 = 12;
     const BACKOFF: Duration = Duration::from_millis(25);
+    let opener = if hwnd.is_invalid() { None } else { Some(hwnd) };
     for attempt in 1..=ATTEMPTS {
-        match unsafe { OpenClipboard(Some(hwnd)) } {
+        match unsafe { OpenClipboard(opener) } {
             Ok(()) => return Ok(()),
             Err(_) if attempt < ATTEMPTS => std::thread::sleep(BACKOFF),
             Err(_) => return Err(win32_error("OpenClipboard")),
@@ -484,9 +673,566 @@ pub fn sequence_now() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
-/// Read one format's raw bytes. `None` means delayed rendering (a null
-/// handle): the caller must refuse or materialize through the helper.
-fn read_format_bytes(hwnd: HWND, format: u32) -> Result<Option<Vec<u8>>, ClipError> {
+/// A fresh nonce carried by the fixed marker format, never by a registered
+/// per-session name. RNG or registration failure refuses before publication.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicationIdentity {
+    nonce: [u8; 16],
+    marker_format: u32,
+}
+
+impl PublicationIdentity {
+    pub fn new() -> Result<PublicationIdentity, ClipError> {
+        static MARKER: LazyLock<Result<u32, ClipError>> =
+            LazyLock::new(|| register_format(MARKER_FORMAT_NAME));
+        Ok(PublicationIdentity {
+            nonce: random_nonce()?,
+            marker_format: MARKER.clone()?,
+        })
+    }
+
+    pub fn marker_format(&self) -> u32 {
+        self.marker_format
+    }
+
+    pub fn marker_name(&self) -> &'static str {
+        MARKER_FORMAT_NAME
+    }
+}
+
+fn register_format(name: &str) -> Result<u32, ClipError> {
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let id = unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) };
+    if id == 0 {
+        Err(win32_error("RegisterClipboardFormatW"))
+    } else {
+        Ok(id)
+    }
+}
+
+fn random_nonce() -> Result<[u8; 16], ClipError> {
+    let mut nonce = [0u8; 16];
+    let status = unsafe { BCryptGenRandom(None, &mut nonce, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+    if status.0 < 0 {
+        return Err(ClipError::Win32(format!(
+            "BCryptGenRandom refused publication: NTSTATUS 0x{:08X}",
+            status.0 as u32
+        )));
+    }
+    Ok(nonce)
+}
+
+/// One representation whose bytes are already copied into a global-memory
+/// block that `SetClipboardData` can take ownership of. Dropping an
+/// untransferred `Prepared` frees the block, so a failure path can neither
+/// leak nor double-free: ownership moves exactly once.
+struct Prepared {
+    format: u32,
+    name: String,
+    handle: HGLOBAL,
+    /// The system took ownership; dropping must not free the block.
+    transferred: bool,
+}
+
+// Movable global-memory blocks have no thread affinity. Prepared uniquely
+// owns each untransferred handle; a Mutex serializes cross-thread use.
+unsafe impl Send for Prepared {}
+
+impl Prepared {
+    fn new(format: u32, name: String, bytes: &[u8]) -> Result<Prepared, ClipError> {
+        if regression_hooks::fail_alloc(format, &name) {
+            return Err(win32_error("GlobalAlloc(injected regression fault)"));
+        }
+        unsafe {
+            // A zero-length movable block is a valid discarded HGLOBAL.
+            // Preserve its size; allocating one byte would change the raw
+            // representation and expose uninitialized padding.
+            let global =
+                GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|_| win32_error("GlobalAlloc"))?;
+            if !bytes.is_empty() {
+                let ptr = GlobalLock(global);
+                if ptr.is_null() {
+                    let _ = GlobalFree(Some(global));
+                    return Err(win32_error("GlobalLock"));
+                }
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+                let _ = GlobalUnlock(global);
+            }
+            Ok(Prepared {
+                format,
+                name,
+                handle: global,
+                transferred: false,
+            })
+        }
+    }
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        if !self.transferred {
+            let _ = unsafe { GlobalFree(Some(self.handle)) };
+        }
+    }
+}
+
+/// How many times one representation is offered to the clipboard before it is
+/// reported unrestorable. The retry is allocation-free: it is the same block,
+/// offered again.
+const COMMIT_ATTEMPTS: u32 = 2;
+
+/// What [`commit_prepared`] managed to hand over.
+struct CommitOutcome {
+    /// Representations the system never accepted; still owned by the caller,
+    /// so dropping them frees their blocks.
+    failed: Vec<Prepared>,
+}
+
+/// Hand every prepared representation to `set`, retrying each one at most
+/// [`COMMIT_ATTEMPTS`] times. `set` returns `true` only when the system took
+/// ownership of the handle.
+fn commit_prepared(
+    prepared: Vec<Prepared>,
+    mut set: impl FnMut(&Prepared) -> bool,
+) -> CommitOutcome {
+    let mut failed = Vec::new();
+    for mut item in prepared {
+        let mut accepted = false;
+        for _ in 0..COMMIT_ATTEMPTS {
+            if set(&item) {
+                accepted = true;
+                break;
+            }
+        }
+        if accepted {
+            item.transferred = true;
+        } else {
+            failed.push(item);
+        }
+    }
+    CommitOutcome { failed }
+}
+
+/// Offer one prepared representation to the *open* clipboard. The regression
+/// fault hook is consulted first so the isolated harness can force a
+/// deterministic refusal; it is inert without `STET_P0_TEST_*` variables.
+fn set_clipboard_data(prepared: &Prepared) -> bool {
+    if regression_hooks::fail_commit(prepared.format, &prepared.name) {
+        return false;
+    }
+    unsafe { SetClipboardData(prepared.format, Some(HANDLE(prepared.handle.0))).is_ok() }
+}
+
+/// One representation a restore will write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoreEntry {
+    pub format: u32,
+    pub name: String,
+    pub size: usize,
+}
+
+/// What a restore will write, and which snapshot representations it refuses
+/// to re-issue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestorePlan {
+    pub entries: Vec<RestoreEntry>,
+    pub total_bytes: usize,
+    /// Probe publication markers found in the snapshot. Never re-issued: a
+    /// restore must not carry a publication identity it did not create.
+    pub skipped_markers: Vec<(u32, String)>,
+}
+
+/// Pure restore planning: everything except probe markers, in capture order.
+pub fn restore_plan(snapshot: &Snapshot) -> RestorePlan {
+    let mut entries = Vec::new();
+    let mut skipped_markers = Vec::new();
+    let mut total_bytes = 0usize;
+    for blob in &snapshot.blobs {
+        if is_probe_marker_name(&blob.name) {
+            skipped_markers.push((blob.format, blob.name.clone()));
+            continue;
+        }
+        total_bytes = total_bytes.saturating_add(blob.bytes.len());
+        entries.push(RestoreEntry {
+            format: blob.format,
+            name: blob.name.clone(),
+            size: blob.bytes.len(),
+        });
+    }
+    RestorePlan {
+        entries,
+        total_bytes,
+        skipped_markers,
+    }
+}
+
+/// Allocate every block a restore writes, before anything is emptied: a
+/// failure here leaves the clipboard exactly as it was. Blocks are freed by
+/// `Drop` if the caller never hands them over.
+fn prepare_restore(snapshot: &Snapshot) -> Result<Vec<Prepared>, ClipError> {
+    let mut prepared = Vec::with_capacity(snapshot.blobs.len());
+    for blob in &snapshot.blobs {
+        if is_probe_marker_name(&blob.name) {
+            continue;
+        }
+        prepared.push(Prepared::new(blob.format, blob.name.clone(), &blob.bytes)?);
+    }
+    Ok(prepared)
+}
+
+/// Narrow fault/interleaving seams, explicitly enabled only after validation
+/// of the private regression station AND current thread desktop. Environment
+/// variables alone never activate faults or hold a gate.
+pub mod regression_hooks {
+    use super::*;
+    use windows::Win32::Foundation::{
+        CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, WAIT_OBJECT_0,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetEvent};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, QS_ALLINPUT,
+    };
+
+    pub const GATE_AFTER_SNAPSHOT: &str = "after_snapshot";
+    pub const GATE_BEFORE_RESTORE: &str = "before_restore";
+    pub const GATE_AFTER_PUBLICATION_CLOSE: &str = "after_publication_close";
+    static ENABLED: AtomicBool = AtomicBool::new(false);
+    static LAST_HELPER_PID: AtomicU32 = AtomicU32::new(0);
+
+    fn validate_private_station() -> Result<(), ClipError> {
+        if !std::env::var("STET_EXPECTED_WINDOW_STATION").is_ok_and(|name| !name.trim().is_empty())
+        {
+            return Err(ClipError::Win32(
+                "regression hooks require an explicit private window station".to_string(),
+            ));
+        }
+        crate::regression::validate_helper_station().map_err(ClipError::Win32)
+    }
+
+    pub fn enable_for_regression() -> Result<(), ClipError> {
+        validate_private_station()?;
+        ENABLED.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn enabled() -> bool {
+        ENABLED.load(Ordering::SeqCst) && validate_private_station().is_ok()
+    }
+
+    fn require_enabled() -> Result<(), ClipError> {
+        if !ENABLED.load(Ordering::SeqCst) {
+            return Err(ClipError::Win32(
+                "regression hooks were not enabled".to_string(),
+            ));
+        }
+        validate_private_station()
+    }
+
+    /// Observed immediately from a successfully spawned std::process::Child.
+    /// Not production telemetry: no state is recorded unless hooks are enabled
+    /// on the independently validated private regression station/desktop.
+    pub fn note_helper_spawn(pid: u32) {
+        if enabled() {
+            LAST_HELPER_PID.store(pid, Ordering::SeqCst);
+        }
+    }
+
+    pub fn last_helper_pid() -> Option<u32> {
+        if !enabled() {
+            return None;
+        }
+        let pid = LAST_HELPER_PID.load(Ordering::SeqCst);
+        (pid != 0).then_some(pid)
+    }
+
+    struct FaultRule {
+        matcher: Matcher,
+        remaining: Option<u32>,
+    }
+
+    enum Matcher {
+        Id(u32),
+        Name(String),
+        Prefix(String),
+    }
+
+    impl Matcher {
+        fn matches(&self, format: u32, name: &str) -> bool {
+            match self {
+                Matcher::Id(id) => *id == format,
+                Matcher::Name(want) => want == name,
+                Matcher::Prefix(prefix) => name.starts_with(prefix),
+            }
+        }
+    }
+
+    struct Faults {
+        active: bool,
+        allocation: Vec<FaultRule>,
+        commit: Vec<FaultRule>,
+    }
+
+    static FAULTS: Mutex<Faults> = Mutex::new(Faults {
+        active: false,
+        allocation: Vec::new(),
+        commit: Vec::new(),
+    });
+
+    /// Drop clears faults; install only AFTER deterministic initial seeding.
+    pub struct FaultScope {
+        _private: (),
+    }
+
+    impl Drop for FaultScope {
+        fn drop(&mut self) {
+            let mut faults = shared_lock(&FAULTS);
+            faults.allocation.clear();
+            faults.commit.clear();
+            faults.active = false;
+        }
+    }
+
+    pub fn set_faults(allocation: &str, commit: &str) -> Result<FaultScope, ClipError> {
+        require_enabled()?;
+        let allocation = parse_rules(allocation)?;
+        let commit = parse_rules(commit)?;
+        let mut faults = shared_lock(&FAULTS);
+        if faults.active {
+            return Err(ClipError::Win32(
+                "a regression fault scope is already active".to_string(),
+            ));
+        }
+        *faults = Faults {
+            active: true,
+            allocation,
+            commit,
+        };
+        Ok(FaultScope { _private: () })
+    }
+
+    fn parse_rules(raw: &str) -> Result<Vec<FaultRule>, ClipError> {
+        if raw.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        raw.split(',')
+            .map(|spec| {
+                parse_rule(spec.trim()).ok_or_else(|| {
+                    ClipError::Win32(format!("invalid clipboard regression fault rule `{spec}`"))
+                })
+            })
+            .collect()
+    }
+
+    /// Exact id/name or fault-selector prefix*, with @once/@always.
+    fn parse_rule(spec: &str) -> Option<FaultRule> {
+        let (body, remaining) = match spec.rsplit_once('@') {
+            Some((body, "once")) => (body, Some(1)),
+            Some((body, "always")) => (body, None),
+            Some(_) => return None,
+            None => (spec, None),
+        };
+        if body.is_empty() {
+            return None;
+        }
+        let matcher = if let Ok(id) = body.parse::<u32>() {
+            if id == 0 {
+                return None;
+            }
+            Matcher::Id(id)
+        } else if let Some(prefix) = body.strip_suffix('*') {
+            if prefix.is_empty() {
+                return None;
+            }
+            Matcher::Prefix(prefix.to_string())
+        } else {
+            Matcher::Name(body.to_string())
+        };
+        Some(FaultRule { matcher, remaining })
+    }
+
+    fn fires(rules: &mut [FaultRule], format: u32, name: &str) -> bool {
+        for rule in rules {
+            if !rule.matcher.matches(format, name) {
+                continue;
+            }
+            match &mut rule.remaining {
+                Some(0) => continue,
+                Some(left) => {
+                    *left -= 1;
+                    return true;
+                }
+                None => return true,
+            }
+        }
+        false
+    }
+
+    pub fn fail_alloc(format: u32, name: &str) -> bool {
+        enabled() && fires(&mut shared_lock(&FAULTS).allocation, format, name)
+    }
+
+    pub fn fail_commit(format: u32, name: &str) -> bool {
+        enabled() && fires(&mut shared_lock(&FAULTS).commit, format, name)
+    }
+
+    struct EventHandle(usize);
+
+    impl EventHandle {
+        fn duplicate(handle: HANDLE) -> Result<Self, ClipError> {
+            let mut duplicate = HANDLE::default();
+            unsafe {
+                DuplicateHandle(
+                    GetCurrentProcess(),
+                    handle,
+                    GetCurrentProcess(),
+                    &mut duplicate,
+                    0,
+                    false,
+                    DUPLICATE_SAME_ACCESS,
+                )
+                .map_err(|_| win32_error("DuplicateHandle(regression event)"))?;
+            }
+            Ok(Self(duplicate.0 as usize))
+        }
+
+        fn raw(&self) -> HANDLE {
+            HANDLE(self.0 as *mut _)
+        }
+    }
+
+    impl Drop for EventHandle {
+        fn drop(&mut self) {
+            let _ = unsafe { CloseHandle(self.raw()) };
+        }
+    }
+
+    struct EventGate {
+        entered: EventHandle,
+        release: EventHandle,
+    }
+
+    static AFTER_SNAPSHOT: Mutex<Option<Arc<EventGate>>> = Mutex::new(None);
+    static BEFORE_RESTORE: Mutex<Option<Arc<EventGate>>> = Mutex::new(None);
+    static AFTER_PUBLICATION_CLOSE: Mutex<Option<Arc<EventGate>>> = Mutex::new(None);
+
+    fn gate_slot(name: &str) -> Result<&'static Mutex<Option<Arc<EventGate>>>, ClipError> {
+        match name {
+            GATE_AFTER_SNAPSHOT => Ok(&AFTER_SNAPSHOT),
+            GATE_BEFORE_RESTORE => Ok(&BEFORE_RESTORE),
+            GATE_AFTER_PUBLICATION_CLOSE => Ok(&AFTER_PUBLICATION_CLOSE),
+            _ => Err(ClipError::Win32(format!(
+                "unknown clipboard regression gate `{name}`"
+            ))),
+        }
+    }
+
+    pub struct GateScope {
+        slot: &'static Mutex<Option<Arc<EventGate>>>,
+    }
+
+    impl Drop for GateScope {
+        fn drop(&mut self) {
+            if let Some(value) = shared_lock(self.slot).take() {
+                // Abort/early-return cleanup releases an already waiting hook.
+                // Its Arc keeps the duplicate HANDLEs alive through the wait.
+                let _ = unsafe { SetEvent(value.release.raw()) };
+            }
+        }
+    }
+
+    /// The gate owns duplicate HANDLEs through any in-flight hook. Signal
+    /// `entered`, perform the interleaving, then signal `release`.
+    pub fn set_gate(name: &str, entered: HANDLE, release: HANDLE) -> Result<GateScope, ClipError> {
+        require_enabled()?;
+        if entered.is_invalid() || release.is_invalid() {
+            return Err(ClipError::Win32(
+                "regression gate requires two event handles".to_string(),
+            ));
+        }
+        let slot = gate_slot(name)?;
+        let mut value = shared_lock(slot);
+        if value.is_some() {
+            return Err(ClipError::Win32(
+                "a regression gate scope is already active".to_string(),
+            ));
+        }
+        *value = Some(Arc::new(EventGate {
+            entered: EventHandle::duplicate(entered)?,
+            release: EventHandle::duplicate(release)?,
+        }));
+        Ok(GateScope { slot })
+    }
+
+    pub fn gate(name: &str, budget_ms: u64) -> Result<(), ClipError> {
+        if !ENABLED.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        validate_private_station()?;
+        let value = shared_lock(gate_slot(name)?).as_ref().map(Arc::clone);
+        let Some(value) = value else {
+            return Ok(());
+        };
+        unsafe {
+            SetEvent(value.entered.raw())
+                .map_err(|_| win32_error("SetEvent(regression gate entered)"))?;
+            let started = now_ms();
+            loop {
+                let remaining = budget_ms.saturating_sub(now_ms().wrapping_sub(started));
+                let result = MsgWaitForMultipleObjectsEx(
+                    Some(&[value.release.raw()]),
+                    remaining.min(u64::from(u32::MAX - 1)) as u32,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
+                if result == WAIT_OBJECT_0 {
+                    break;
+                }
+                if result.0 == WAIT_OBJECT_0.0 + 1 && remaining != 0 {
+                    // EmptyClipboard synchronously notifies the live owner.
+                    // The rendezvous must service that message while another
+                    // fixture writes, without extending its original budget.
+                    drain_messages();
+                    continue;
+                }
+                return Err(ClipError::Win32(format!(
+                    "regression gate `{name}` did not release within {budget_ms} ms (wait {})",
+                    result.0
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Advance this session to its exact lifetime boundary without sleeping.
+    /// Wrapping arithmetic also works on a fresh-boot small GetTickCount64.
+    pub fn expire_session(session: &PasteSession) -> Result<(), ClipError> {
+        require_enabled()?;
+        shared_lock(&session.shared.state).published_ms = now_ms().wrapping_sub(MAX_PASTE_MS);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn invalid_fault_rules_are_errors_not_silently_skipped() {
+            for raw in ["*", "0", "13,", "13@sometimes", ",CF_UNICODETEXT"] {
+                assert!(parse_rules(raw).is_err(), "invalid rule accepted: {raw}");
+            }
+        }
+    }
+}
+
+/// Read one format's raw bytes, enforcing the aggregate snapshot cap before
+/// allocating the detached copy. `None` means no usable handle was returned
+/// (a delayed format the system could not render for the caller, or no data
+/// for that format).
+///
+/// This runs in the helper process only. On the host side a delayed format
+/// would let its owner decide how long `GetClipboardData` takes; the helper
+/// is killed at the materialization deadline instead.
+fn read_format_bytes(format: u32, snapshot_bytes: usize) -> Result<Option<Vec<u8>>, ClipError> {
     unsafe {
         let handle = match GetClipboardData(format) {
             Ok(handle) => handle,
@@ -496,7 +1242,12 @@ fn read_format_bytes(hwnd: HWND, format: u32) -> Result<Option<Vec<u8>>, ClipErr
             return Ok(None);
         }
         let global = HGLOBAL(handle.0);
+        SetLastError(WIN32_ERROR(0));
         let size = GlobalSize(global);
+        if size == 0 && GetLastError().0 != 0 {
+            return Err(win32_error("GlobalSize"));
+        }
+        snapshot_size_check(&[snapshot_bytes, size])?;
         if size == 0 {
             return Ok(Some(Vec::new()));
         }
@@ -506,12 +1257,14 @@ fn read_format_bytes(hwnd: HWND, format: u32) -> Result<Option<Vec<u8>>, ClipErr
         }
         let bytes = std::slice::from_raw_parts(ptr as *const u8, size).to_vec();
         let _ = GlobalUnlock(global);
-        let _ = hwnd;
         Ok(Some(bytes))
     }
 }
 
 fn format_display_name(format: u32) -> String {
+    if let Some((_, name)) = static_format_ids().iter().find(|(id, _)| *id == format) {
+        return (*name).to_string();
+    }
     unsafe {
         let mut wide = [0u16; 256];
         let len = windows::Win32::System::DataExchange::GetClipboardFormatNameW(format, &mut wide);
@@ -523,39 +1276,81 @@ fn format_display_name(format: u32) -> String {
     }
 }
 
-/// Snapshot the clipboard on the STA thread (§7). Refuses with
-/// `unsupported_clipboard_format` when any present representation cannot be
-/// safely duplicated, and with `snapshot_too_large` over the 32 MiB cap.
-/// Never mutates the clipboard.
+/// Snapshot the clipboard through the killable `clip-materialize` helper
+/// (§7). Refuses with `unsupported_clipboard_format` when any present
+/// representation cannot be duplicated (including a delayed format that
+/// cannot render), with `snapshot_too_large` over the 32 MiB cap, and with
+/// `materialization_timeout` when the helper outlives its budget. The helper
+/// never writes; this process's STA thread never runs a provider call.
 pub fn live_snapshot() -> Result<Snapshot, ClipError> {
-    run_on_sta_thread(|hwnd| unsafe {
-        open_clipboard(hwnd)?;
-        let result = live_snapshot_open(hwnd);
-        let _ = CloseClipboard();
-        result
-    })
+    let exe = std::env::current_exe().map_err(|err| {
+        ClipError::Win32(format!("locating the materialize helper failed: {err}"))
+    })?;
+    crate::clip_materialize::request_snapshot(&exe, crate::clip_materialize::MATERIALIZE_TIMEOUT_MS)
 }
 
-fn live_snapshot_open(hwnd: HWND) -> Result<Snapshot, ClipError> {
+/// Helper side: read the whole clipboard into a detached [`Snapshot`].
+///
+/// Opens the clipboard ownerless, never writes, and is killed by the caller
+/// past the materialization budget — which is the point: `GetClipboardData`
+/// on a delayed format synchronously asks another process to render.
+pub fn helper_snapshot() -> Result<Snapshot, ClipError> {
     unsafe {
-        let seq = GetClipboardSequenceNumber();
-        if CountClipboardFormats() == 0 {
-            return Ok(Snapshot::empty(seq));
+        open_clipboard(HWND::default())?;
+        let result = helper_snapshot_open();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+/// A first-pass sequence change is legitimate delayed materialization, not
+/// an external copy: OpenClipboard still excludes other clipboard opens.
+/// Re-read once to collect newly synthesized formats and a coherent settled
+/// payload. Every returned sequence is sampled AFTER retrieval while locked.
+fn helper_snapshot_open() -> Result<Snapshot, ClipError> {
+    for _attempt in 0..2 {
+        let before = unsafe { GetClipboardSequenceNumber() };
+        let (blobs, synthesised) = read_clipboard_formats()?;
+        let after = unsafe { GetClipboardSequenceNumber() };
+        if after == before {
+            return Ok(Snapshot {
+                seq: after,
+                empty: blobs.is_empty(),
+                blobs,
+                synthesised,
+            });
         }
-        let html_id = RegisterClipboardFormatW(w!("HTML Format"));
-        let rtf_id = RegisterClipboardFormatW(w!("Rich Text Format"));
-        let marker_id = marker_id();
+    }
+    Err(ClipError::HelperProtocol(
+        "the provider did not produce a stable complete snapshot under the clipboard lock"
+            .to_string(),
+    ))
+}
+
+type DetachedFormats = (Vec<FormatBlob>, Vec<(u32, String)>);
+
+/// Enumerate, classify and read every supported representation of the open
+/// clipboard. The helper process owns this path; the host never calls it.
+fn read_clipboard_formats() -> Result<DetachedFormats, ClipError> {
+    unsafe {
+        let html_id = register_format(HTML_FORMAT_NAME)?;
+        let rtf_id = register_format(RTF_FORMAT_NAME)?;
+        let marker_id = register_format(MARKER_FORMAT_NAME)?;
         let mut formats = Vec::new();
         let mut current = 0u32;
         loop {
+            SetLastError(WIN32_ERROR(0));
             current = EnumClipboardFormats(current);
             if current == 0 {
+                if GetLastError().0 != 0 {
+                    return Err(win32_error("EnumClipboardFormats"));
+                }
                 break;
             }
             formats.push(current);
         }
         if formats.is_empty() {
-            return Ok(Snapshot::empty(seq));
+            return Ok((Vec::new(), Vec::new()));
         }
         // Windows materialises a `CF_BITMAP` beside a DIB placed on the
         // clipboard (measured on this build), and a GDI object is not a
@@ -570,7 +1365,7 @@ fn live_snapshot_open(hwnd: HWND) -> Result<Snapshot, ClipError> {
             .any(|id| *id == CF_DIB.0 as u32 || *id == CF_DIBV5.0 as u32);
         let mut synthesised: Vec<(u32, String)> = Vec::new();
         let mut blobs = Vec::new();
-        let mut sizes = Vec::new();
+        let mut total_bytes = 0usize;
         for format in formats {
             let name = format_display_name(format);
             let class = classify_format(format, Some(&name), html_id, rtf_id, marker_id);
@@ -584,9 +1379,9 @@ fn live_snapshot_open(hwnd: HWND) -> Result<Snapshot, ClipError> {
                     return Err(ClipError::UnsupportedFormat { format, name });
                 }
             }
-            match read_format_bytes(hwnd, format) {
+            match read_format_bytes(format, total_bytes) {
                 Ok(Some(bytes)) => {
-                    sizes.push(bytes.len());
+                    total_bytes += bytes.len();
                     blobs.push(FormatBlob {
                         format,
                         name,
@@ -594,20 +1389,15 @@ fn live_snapshot_open(hwnd: HWND) -> Result<Snapshot, ClipError> {
                     });
                 }
                 Ok(None) => {
-                    // Delayed rendering: a null handle may invoke another
-                    // process, so never materialize on the STA thread.
+                    // The system would not hand over a handle for this
+                    // representation (a delayed format that did not render,
+                    // or no data): never guess at it.
                     return Err(ClipError::UnsupportedFormat { format, name });
                 }
                 Err(err) => return Err(err),
             }
         }
-        snapshot_size_check(&sizes)?;
-        Ok(Snapshot {
-            seq,
-            blobs,
-            synthesised,
-            empty: false,
-        })
+        Ok((blobs, synthesised))
     }
 }
 
@@ -828,7 +1618,6 @@ pub fn publish_supported_set() -> Result<(), ClipError> {
             write_blob(CF_DIBV5.0 as u32, &dibv5)?;
             write_blob(CF_HDROP.0 as u32, &hdrop)?;
             write_privacy_markers()?;
-            write_probe_marker()?;
             Ok(())
         })();
         let _ = CloseClipboard();
@@ -836,99 +1625,420 @@ pub fn publish_supported_set() -> Result<(), ClipError> {
     })
 }
 
-/// Publish `text` as `CF_UNICODETEXT` (+`CF_LOCALE`) with the three privacy
-/// markers and the probe publication marker. Returns the publication
-/// sequence number for the restore race.
-pub fn live_publish_text(text: &str) -> Result<u32, ClipError> {
+/// Publish eager text with the privacy markers and a nonce-data marker.
+/// Snapshot and preallocate both publication and rollback before mutation.
+/// Failed rollback retains the complete original in RAM and reports failure.
+pub fn live_publish_text(text: &str) -> Result<Publication, ClipError> {
+    preflight_text(text)?;
+    let snapshot = Arc::new(live_snapshot()?);
+    let identity = PublicationIdentity::new()?;
     let owned: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    run_on_sta_thread(move |hwnd| unsafe {
+    let identity_for_write = identity.clone();
+    let snapshot_for_write = Arc::clone(&snapshot);
+    let (seq, owner, restore_handles) = run_on_sta_thread(move |hwnd| unsafe {
+        let prepared = prepare_text_publication(&identity_for_write, &owned)?;
+        let rollback = prepare_restore(&snapshot_for_write)?;
         open_clipboard(hwnd)?;
-        let result = (|| -> Result<u32, ClipError> {
-            EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
-            write_blob(CF_UNICODETEXT.0 as u32, wide_bytes(&owned))?;
-            // `CF_LOCALE`: 4-byte LCID; en-US is the probe's fixed locale.
-            write_blob(CF_LOCALE.0 as u32, &0x0409u32.to_le_bytes())?;
-            write_privacy_markers()?;
-            write_probe_marker()?;
-            Ok(GetClipboardSequenceNumber())
-        })();
-        let _ = CloseClipboard();
-        result
+        let published = if GetClipboardSequenceNumber() != snapshot_for_write.seq {
+            Err(ClipError::ClipboardChanged)
+        } else {
+            match publish_prepared(prepared) {
+                Ok(()) => Ok(rollback),
+                Err(err @ ClipError::PartialPublication { .. }) => {
+                    match rollback_into_open_clipboard(rollback, &snapshot_for_write) {
+                        Ok(()) => Err(err),
+                        Err(restore_err) => Err(restore_err),
+                    }
+                }
+                Err(err) => Err(err),
+            }
+        };
+        if CloseClipboard().is_err() {
+            return Err(restore_failure(
+                &snapshot_for_write,
+                Vec::new(),
+                "CloseClipboard(publication) failed; original retained".to_string(),
+            ));
+        }
+        let rollback = published?;
+        let seq = finalize_publication(hwnd, &identity_for_write, &snapshot_for_write)?;
+        Ok((seq, hwnd.0 as isize, rollback))
     })?;
-    // The sequence a later process observes is read *after* this call returns:
-    // closing the clipboard and releasing the owner each advance it, so a value
-    // read inside the call is already stale by the time this process exits —
-    // and comparing a stale value with the live one refuses every restore as
-    // `newer_copy`.
-    Ok(sequence_now())
+    Ok(Publication {
+        seq,
+        marker_format: identity.marker_format,
+        nonce: identity.nonce,
+        owner,
+        original: snapshot,
+        restore_handles: Arc::new(Mutex::new(Some(restore_handles))),
+    })
 }
 
-/// Put the snapshotted representations back into the *open* clipboard.
-///
-/// The probe's own marker is re-issued rather than restored, so a marker left
-/// over from an earlier publication can never authorize a later restore.
-unsafe fn restore_open(snapshot: &Snapshot) -> Result<RestoreDecision, ClipError> {
-    unsafe {
-        EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
-        if !snapshot.empty {
-            for blob in &snapshot.blobs {
-                if blob.name == MARKER_FORMAT_NAME {
-                    continue;
-                }
-                write_blob(blob.format, &blob.bytes)?;
-            }
-        }
-        Ok(RestoreDecision::Restore)
+/// One standalone publication: its locked sequence, marker data nonce and
+/// the HWND that owned it when written. A destroyed owner is accepted only
+/// with unchanged sequence and matching already-rendered marker data.
+/// Hand this value to [`live_restore`]; fields are private to the engine.
+#[derive(Clone)]
+pub struct Publication {
+    seq: u32,
+    marker_format: u32,
+    nonce: [u8; 16],
+    owner: isize,
+    original: Arc<Snapshot>,
+    restore_handles: Arc<Mutex<Option<Vec<Prepared>>>>,
+}
+
+impl std::fmt::Debug for Publication {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Publication")
+            .field("sequence", &self.seq)
+            .field("marker_format", &self.marker_format)
+            .field("owner", &self.owner)
+            .finish_non_exhaustive()
     }
 }
 
-/// §7 L16: restore only while the clipboard still holds exactly what this
-/// session left there — the probe marker is present *and* the sequence number
-/// is the one this session last caused. A newer copy always wins: the restore
-/// is skipped and the snapshot dies with the session.
+impl Publication {
+    /// The clipboard sequence number this publication left behind.
+    pub fn sequence(&self) -> u32 {
+        self.seq
+    }
+}
+
+/// Every representation a standalone text publication writes, prepared
+/// before the first `EmptyClipboard`.
+fn prepare_text_publication(
+    identity: &PublicationIdentity,
+    unicode: &[u16],
+) -> Result<Vec<Prepared>, ClipError> {
+    let mut prepared = Vec::with_capacity(6);
+    prepared.push(Prepared::new(
+        F_UNICODETEXT,
+        "CF_UNICODETEXT".to_string(),
+        wide_bytes(unicode),
+    )?);
+    prepared.push(Prepared::new(
+        F_LOCALE,
+        "CF_LOCALE".to_string(),
+        &0x0409u32.to_le_bytes(),
+    )?);
+    prepared.extend(prepare_markers(identity)?);
+    Ok(prepared)
+}
+
+/// The three §7 privacy markers plus this publication's unique marker.
+fn prepare_markers(identity: &PublicationIdentity) -> Result<Vec<Prepared>, ClipError> {
+    Ok(vec![
+        Prepared::new(
+            register_format(EXCLUDE_MONITOR_NAME)?,
+            EXCLUDE_MONITOR_NAME.to_string(),
+            &0u32.to_le_bytes(),
+        )?,
+        Prepared::new(
+            register_format(INCLUDE_HISTORY_NAME)?,
+            INCLUDE_HISTORY_NAME.to_string(),
+            &0u32.to_le_bytes(),
+        )?,
+        Prepared::new(
+            register_format(UPLOAD_CLOUD_NAME)?,
+            UPLOAD_CLOUD_NAME.to_string(),
+            &0u32.to_le_bytes(),
+        )?,
+        Prepared::new(
+            identity.marker_format(),
+            identity.marker_name().to_string(),
+            &identity.nonce,
+        )?,
+    ])
+}
+
+/// Empty the open clipboard and hand over every prepared representation.
+/// The final sequence is sealed only after closing and rechecking ownership,
+/// because CloseClipboard can add synthesized formats and advance it.
+unsafe fn publish_prepared(prepared: Vec<Prepared>) -> Result<(), ClipError> {
+    let all_names: Vec<String> = prepared.iter().map(|item| item.name.clone()).collect();
+    unsafe { EmptyClipboard() }.map_err(|_| win32_error("EmptyClipboard"))?;
+    let outcome = commit_prepared(prepared, set_clipboard_data);
+    if !outcome.failed.is_empty() {
+        let missing: Vec<String> = outcome
+            .failed
+            .iter()
+            .map(|item| item.name.clone())
+            .collect();
+        let written: Vec<String> = all_names
+            .into_iter()
+            .filter(|name| !missing.contains(name))
+            .collect();
+        return Err(ClipError::PartialPublication { written, missing });
+    }
+    Ok(())
+}
+
+/// Seal the sequence after CloseClipboard's own synthesized-format writes.
+/// The unique owner window must remain alive through both ownership checks.
+/// A foreign copy in this gap loses authorization; never adopt its sequence
+/// or retrieve a possibly delayed marker from a foreign owner.
+unsafe fn finalize_publication(
+    hwnd: HWND,
+    identity: &PublicationIdentity,
+    snapshot: &Arc<Snapshot>,
+) -> Result<u32, ClipError> {
+    unsafe {
+        regression_hooks::gate(regression_hooks::GATE_AFTER_PUBLICATION_CLOSE, 5_000)
+            .map_err(|err| restore_failure(snapshot, Vec::new(), err.describe()))?;
+        if hwnd.is_invalid() || owner_claim(hwnd.0 as isize) != OwnerClaim::ThisSession {
+            return Err(ClipError::ClipboardChanged);
+        }
+        open_clipboard(hwnd)
+            .map_err(|err| restore_failure(snapshot, Vec::new(), err.describe()))?;
+        let result = (|| {
+            if owner_claim(hwnd.0 as isize) != OwnerClaim::ThisSession
+                || !marker_nonce_matches(identity.marker_format, &identity.nonce)?
+            {
+                Err(ClipError::ClipboardChanged)
+            } else {
+                Ok(GetClipboardSequenceNumber())
+            }
+        })();
+        if CloseClipboard().is_err() {
+            return Err(restore_failure(
+                snapshot,
+                Vec::new(),
+                "CloseClipboard(publication seal) failed; original retained".to_string(),
+            ));
+        }
+        result.map_err(|err| match err {
+            ClipError::ClipboardChanged => err,
+            _ => restore_failure(snapshot, Vec::new(), err.describe()),
+        })
+    }
+}
+
+/// Put the snapshot's representations back into the *open* clipboard.
+///
+/// Every block is allocated before `EmptyClipboard`, so a failed allocation
+/// leaves the clipboard exactly as it was. Once the clipboard has been
+/// emptied, a representation the system refuses is reported as
+/// [`ClipError::RestoreFailed`] carrying the snapshot — a partial restore is
+/// never called "untouched", and multi-format `SetClipboardData` is not
+/// claimed to be atomic under persistent OS failure.
+unsafe fn restore_open(
+    snapshot: &Arc<Snapshot>,
+    prepared: Vec<Prepared>,
+) -> Result<RestoreDecision, ClipError> {
+    if unsafe { EmptyClipboard() }.is_err() {
+        return Err(restore_failure(
+            snapshot,
+            prepared
+                .iter()
+                .map(|item| (item.format, item.name.clone()))
+                .collect(),
+            win32_error("EmptyClipboard(restore)").describe(),
+        ));
+    }
+    let outcome = commit_prepared(prepared, set_clipboard_data);
+    if outcome.failed.is_empty() {
+        return Ok(RestoreDecision::Restore);
+    }
+    let missing: Vec<(u32, String)> = outcome
+        .failed
+        .iter()
+        .map(|item| (item.format, item.name.clone()))
+        .collect();
+    Err(restore_failure(
+        snapshot,
+        missing,
+        "the clipboard had already been emptied and could not be fully put back".to_string(),
+    ))
+}
+
+/// What a restore must still observe before it may overwrite the clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RestoreGuard {
+    /// Owner/sequence are checked before the nonce is fetched under lock.
+    /// A NULL owner is accepted only with unchanged publication sequence.
+    Publication {
+        marker_format: u32,
+        nonce: [u8; 16],
+        expected_seq: u32,
+        owner: isize,
+    },
+    /// The clipboard must still be exactly the captured state (a `clip-dump`
+    /// replay). A capture carries no publication identity, so none is
+    /// claimed; taking the clipboard away bumps the sequence.
+    Capture { seq: u32 },
+}
+
+/// Fast metadata-only observation. Marker presence is only a candidate for
+/// the later locked nonce comparison, never authorization by itself.
+/// No provider retrieval is reachable from this unlocked fast path.
+fn observe_guard(guard: &RestoreGuard) -> (u32, bool, OwnerClaim) {
+    let current = unsafe { GetClipboardSequenceNumber() };
+    match guard {
+        RestoreGuard::Publication {
+            marker_format,
+            owner,
+            ..
+        } => {
+            let present = unsafe { IsClipboardFormatAvailable(*marker_format).is_ok() };
+            (current, present, owner_claim(*owner))
+        }
+        RestoreGuard::Capture { .. } => (current, false, OwnerClaim::Unclaimed),
+    }
+}
+
+/// Attribute the owner. A real NULL owner is distinct from an API failure;
+/// the latter fails closed rather than inviting a foreign marker read.
+fn owner_claim(expected: isize) -> OwnerClaim {
+    unsafe { SetLastError(WIN32_ERROR(0)) };
+    match unsafe { GetClipboardOwner() } {
+        Err(_) if unsafe { GetLastError().0 } == 0 => OwnerClaim::Unclaimed,
+        Err(_) => OwnerClaim::Foreign,
+        Ok(hwnd) if hwnd.is_invalid() => OwnerClaim::Unclaimed,
+        Ok(hwnd) if expected != 0 && hwnd.0 as isize == expected => OwnerClaim::ThisSession,
+        Ok(_) => OwnerClaim::Foreign,
+    }
+}
+
+/// The pure decision for one guard observation.
+fn decide_guard(
+    guard: &RestoreGuard,
+    current_seq: u32,
+    marker_present: bool,
+    owner: OwnerClaim,
+) -> RestoreDecision {
+    match guard {
+        RestoreGuard::Publication { expected_seq, .. } => {
+            decide_restore(*expected_seq, current_seq, marker_present, owner)
+        }
+        RestoreGuard::Capture { seq } => decide_capture_restore(*seq, current_seq),
+    }
+}
+
+/// Called only under OpenClipboard after owner + sequence authorization.
+/// Our marker was eagerly written as HGLOBAL, so neither the live owner nor
+/// an unchanged-sequence NULL owner can invoke a foreign delayed provider.
+unsafe fn marker_nonce_matches(marker_format: u32, nonce: &[u8; 16]) -> Result<bool, ClipError> {
+    let Ok(handle) = (unsafe { GetClipboardData(marker_format) }) else {
+        return Ok(false);
+    };
+    let global = HGLOBAL(handle.0);
+    if handle.is_invalid() || unsafe { GlobalSize(global) } < nonce.len() {
+        return Ok(false);
+    }
+    let ptr = unsafe { GlobalLock(global) };
+    if ptr.is_null() {
+        return Err(win32_error("GlobalLock(publication marker)"));
+    }
+    let matches = nonce_matches(nonce, unsafe {
+        std::slice::from_raw_parts(ptr as *const u8, nonce.len())
+    });
+    let _ = unsafe { GlobalUnlock(global) };
+    Ok(matches)
+}
+
+/// Re-observe under the clipboard lock, rejecting foreign owners and changed
+/// sequences BEFORE any GetClipboardData call. Another session may use the
+/// same registered format, but its data nonce cannot authorize our restore.
+unsafe fn decide_locked_guard(guard: &RestoreGuard) -> Result<RestoreDecision, ClipError> {
+    let (current, present, owner) = observe_guard(guard);
+    let candidate = decide_guard(guard, current, present, owner);
+    if candidate != RestoreDecision::Restore {
+        return Ok(candidate);
+    }
+    if let RestoreGuard::Publication {
+        marker_format,
+        nonce,
+        ..
+    } = guard
+        && !unsafe { marker_nonce_matches(*marker_format, nonce)? }
+    {
+        return Ok(RestoreDecision::SkipNewerCopy);
+    }
+    Ok(RestoreDecision::Restore)
+}
+
+/// Restore only while the clipboard still holds the publication's owner,
+/// locked sequence and data nonce. The interleaving gate precedes opening the
+/// clipboard; locked authorization repeats after a competing copy can win.
 unsafe fn restore_guarded(
     hwnd: HWND,
-    snapshot: &Snapshot,
-    expected_seq: u32,
+    snapshot: &Arc<Snapshot>,
+    guard: &RestoreGuard,
+    prepared: Vec<Prepared>,
 ) -> Result<RestoreDecision, ClipError> {
     unsafe {
-        let current = GetClipboardSequenceNumber();
-        let marker_present = IsClipboardFormatAvailable(marker_id()).is_ok();
-        match decide_restore(expected_seq, current, marker_present) {
-            RestoreDecision::Restore => {}
-            decision => return Ok(decision),
+        let (current, marker, owner) = observe_guard(guard);
+        let decision = decide_guard(guard, current, marker, owner);
+        if decision != RestoreDecision::Restore {
+            return Ok(decision);
         }
-        open_clipboard(hwnd)?;
+        regression_hooks::gate(regression_hooks::GATE_BEFORE_RESTORE, 5_000)
+            .map_err(|err| restore_failure(snapshot, Vec::new(), err.describe()))?;
+        open_clipboard(hwnd).map_err(|err| {
+            restore_failure(
+                snapshot,
+                prepared
+                    .iter()
+                    .map(|item| (item.format, item.name.clone()))
+                    .collect(),
+                err.describe(),
+            )
+        })?;
         // A newer copy may arrive between the first check and obtaining the
         // clipboard lock. Re-check while nobody else can replace its contents.
-        let locked_decision = decide_restore(
-            expected_seq,
-            GetClipboardSequenceNumber(),
-            IsClipboardFormatAvailable(marker_id()).is_ok(),
-        );
-        let result = if locked_decision == RestoreDecision::Restore {
-            restore_open(snapshot)
-        } else {
-            Ok(locked_decision)
+        let result = match decide_locked_guard(guard) {
+            Ok(RestoreDecision::Restore) => restore_open(snapshot, prepared),
+            Ok(decision) => Ok(decision),
+            Err(err) => Err(restore_failure(snapshot, Vec::new(), err.describe())),
         };
-        let _ = CloseClipboard();
+        if CloseClipboard().is_err() {
+            return Err(restore_failure(
+                snapshot,
+                Vec::new(),
+                "CloseClipboard failed; restore completion is unconfirmed and the original is retained".to_string(),
+            ));
+        }
         result
     }
 }
 
-/// Restore `snapshot` only when the live sequence still equals
-/// `published_seq` and the probe marker is present; else report
-/// `restore_skipped(newer_copy)` via [`RestoreDecision`].
-pub fn live_restore(snapshot: &Snapshot, published_seq: u32) -> Result<RestoreDecision, ClipError> {
-    let owned = snapshot.clone();
-    run_on_sta_thread(move |hwnd| unsafe { restore_guarded(hwnd, &owned, published_seq) })
+/// Restore `snapshot` only while owner + locked sequence + marker DATA nonce
+/// still authorize `publication`. A competing publication with the same
+/// registered marker format can never authorize this one's restore.
+pub fn live_restore(
+    snapshot: &Arc<Snapshot>,
+    publication: &Publication,
+) -> Result<RestoreDecision, ClipError> {
+    let guard = RestoreGuard::Publication {
+        marker_format: publication.marker_format,
+        nonce: publication.nonce,
+        expected_seq: publication.seq,
+        owner: publication.owner,
+    };
+    if snapshot.as_ref() != publication.original.as_ref() {
+        return Err(restore_failure(
+            &publication.original,
+            Vec::new(),
+            "restore snapshot differs from the preallocated publication original".to_string(),
+        ));
+    }
+    let prepared = shared_lock(&publication.restore_handles)
+        .take()
+        .ok_or(ClipError::ClipboardChanged)?;
+    let owned = Arc::clone(snapshot);
+    run_on_sta_thread(move |hwnd| unsafe { restore_guarded(hwnd, &owned, &guard, prepared) })
 }
 
-/// The probe's publication marker id. The literal repeats
-/// [`MARKER_FORMAT_NAME`] on purpose: `w!` takes a literal, and a name that
-/// drifted from the id would make every restore refuse itself.
-fn marker_id() -> u32 {
-    unsafe { RegisterClipboardFormatW(w!("StetP0NativeProbeMarker")) }
+/// Restore a `clip-dump` capture only while the clipboard is still exactly
+/// the captured state (same sequence), which is what the dump proves.
+pub fn live_restore_capture(snapshot: &Arc<Snapshot>) -> Result<RestoreDecision, ClipError> {
+    let guard = RestoreGuard::Capture { seq: snapshot.seq };
+    let owned = Arc::clone(snapshot);
+    run_on_sta_thread(move |hwnd| unsafe {
+        let prepared = prepare_restore(&owned)?;
+        restore_guarded(hwnd, &owned, &guard, prepared)
+    })
 }
 
 /// Write the three §7 privacy markers: presence plus an explicit DWORD 0, so
@@ -942,14 +2052,6 @@ fn write_privacy_markers() -> Result<(), ClipError> {
     write_blob(history, &0u32.to_le_bytes())?;
     write_blob(cloud, &0u32.to_le_bytes())?;
     Ok(())
-}
-
-/// Write the probe publication marker (§7: restore only while it is present).
-/// The payload is the sequence observed immediately before the write, which is
-/// the same value every publication has always carried.
-fn write_probe_marker() -> Result<(), ClipError> {
-    let seq_before = unsafe { GetClipboardSequenceNumber() };
-    write_blob(marker_id(), &seq_before.to_le_bytes())
 }
 
 /// Wide slice as the bytes `SetClipboardData` takes for a text format.
@@ -973,9 +2075,8 @@ pub const RECEIPT_QUIET_MS: u64 = 200;
 /// keystroke does not strand the text there.
 pub const MAX_PASTE_MS: u64 = 8_000;
 
-/// Cap for a chord that never landed. No legitimate read can follow a chord
-/// that was never sent, so the snapshot goes back promptly instead of waiting
-/// out [`MAX_PASTE_MS`].
+/// Short settlement cap after zero or partial chord insertion. Partial input
+/// can already contain Ctrl/V down, so this cap is not proof of no consumption.
 pub const CHORD_FAILED_MS: u64 = 500;
 
 /// Owner poll interval. The quiet period is only observed this coarsely.
@@ -994,7 +2095,7 @@ pub struct WaitInputs {
     /// read has been seen — including when the only reads so far predate the
     /// chord.
     pub since_last_receipt_ms: Option<u64>,
-    /// The chord never landed, so no legitimate read can follow.
+    /// SendInput inserted fewer than the four chord events.
     pub chord_failed: bool,
     /// Another process took the clipboard away from this session.
     pub ownership_lost: bool,
@@ -1025,8 +2126,8 @@ pub fn decide_wait(inputs: WaitInputs) -> WaitDecision {
     {
         return WaitDecision::Finish;
     }
-    // Otherwise the wait is bounded. A chord that never landed cannot be
-    // followed by a legitimate read, so it gets the short bound.
+    // A failed/partial chord uses the short settlement cap. This is a time
+    // bound, not proof that a partial chord cannot cause a delayed read.
     let budget = if inputs.chord_failed {
         CHORD_FAILED_MS
     } else {
@@ -1042,25 +2143,23 @@ pub fn decide_wait(inputs: WaitInputs) -> WaitDecision {
 /// the caller.
 #[derive(Debug)]
 struct PasteState {
-    /// Wall clock at publication. Every bound is measured from here, so the
-    /// total time the transcript can occupy the clipboard is capped however
-    /// long the caller spends in between.
+    /// Monotonic GetTickCount64 at publication. Caps include time the caller
+    /// spends validating the final UIA capture before attempting injection.
     published_ms: u64,
-    /// Wall clock of `mark_injected`. Only reads at or after this instant are
-    /// evidence that the *target* read: a clipboard manager reacting to the
-    /// publication is a third party, and counting it would settle the
-    /// transaction before the target ever saw the text.
+    /// Monotonic injection mark. Pre-mark requests are never made receipts
+    /// retroactively, including requests in the same clock tick.
     injected_ms: Option<u64>,
-    /// The chord never landed.
+    /// Zero or partial chord insertion.
     chord_failed: bool,
-    /// Wall clocks of every render request this owner answered, counted reads
-    /// and eager third parties alike — the filter is `injected_ms`, not this
-    /// list.
+    /// Monotonic times of eligible render requests.
     receipts: Vec<u64>,
     /// Another process took clipboard ownership.
     ownership_lost: bool,
     /// The session was dropped without being finished.
     cancelled: bool,
+    /// Set under this SAME mutex before the owner performs native restoration.
+    /// Admission and SendInput cannot overlap our own settle/restore.
+    settling: bool,
 }
 
 impl PasteState {
@@ -1072,14 +2171,24 @@ impl PasteState {
             receipts: Vec::new(),
             ownership_lost: false,
             cancelled: false,
+            settling: false,
         }
     }
 
+    fn can_inject(&self, now: u64) -> bool {
+        !self.settling
+            && self.injected_ms.is_none()
+            && decide_wait(self.inputs(now)) == WaitDecision::KeepWaiting
+    }
+
     fn record_receipt(&mut self, at: u64) {
+        if self.injected_ms.is_none() {
+            return;
+        }
         self.receipts.push(at);
     }
 
-    /// The most recent read that counts as evidence the target read.
+    /// The most recent eligible consumer render request.
     fn last_counted_receipt(&self) -> Option<u64> {
         let injected = self.injected_ms?;
         self.receipts
@@ -1095,7 +2204,7 @@ impl PasteState {
 
     fn inputs(&self, now: u64) -> WaitInputs {
         WaitInputs {
-            elapsed_since_publish_ms: now.saturating_sub(self.published_ms),
+            elapsed_since_publish_ms: now.wrapping_sub(self.published_ms),
             since_last_receipt_ms: self
                 .last_counted_receipt()
                 .map(|last| now.saturating_sub(last)),
@@ -1114,6 +2223,13 @@ struct PasteShared {
     /// The same text as NUL-terminated UTF-16 for `CF_UNICODETEXT`.
     text: Vec<u16>,
     state: Mutex<PasteState>,
+    /// Random marker DATA distinguishes publication races; clipboard data is
+    /// public and does not authenticate against a malicious same-session app.
+    identity: PublicationIdentity,
+    /// The window that owns (or owned) this session's publication, recorded
+    /// so the guard can attribute the live owner even after a panic leaves a
+    /// fresh STA thread doing the settle.
+    owner_hwnd: AtomicIsize,
     /// The sequence number this session last caused. Rendering a delayed format
     /// is a clipboard write of *ours*, so the restore guard compares against
     /// the value left by the last such write rather than the one from
@@ -1122,7 +2238,11 @@ struct PasteShared {
     expected_seq: AtomicU32,
     /// The §7 snapshot, held until the transaction settles: every failure
     /// after publication has to be able to put the user's clipboard back.
-    snapshot: Mutex<Option<Snapshot>>,
+    snapshot: Mutex<Option<Arc<Snapshot>>>,
+    /// Preallocated before publication: used for rollback OR final restore.
+    restore_handles: Mutex<Option<Vec<Prepared>>>,
+    /// The promised Unicode handle is allocated before the initial empty.
+    render_handle: Mutex<Option<Prepared>>,
 }
 
 /// Lock that recovers from poisoning. A panic elsewhere must not turn into a
@@ -1220,15 +2340,13 @@ pub struct PasteResult {
 /// The session owns a dedicated thread holding the hidden window that owns the
 /// publication, and that thread is the only one that can answer a
 /// `WM_RENDERFORMAT` — so the owner stays alive for the whole transaction and
-/// pumps messages while the caller is free to do anything else, UIA
-/// verification included:
+/// pumps messages until the paste is consumed and a quiet period elapses:
 ///
 /// ```text
-/// let session = PasteSession::begin(&transformed)?;   // snapshot + publish
-/// session.mark_injected();                            // only now do reads count
-/// inject::live_send_paste_chord();                    // exactly one chord
-/// ... verify the document over UIA, on the calling thread ...
-/// let result = session.finish()?;                     // bounded wait, guarded restore
+/// let mut session = PasteSession::begin(&transformed)?; // snapshot + publish
+/// session.commit_injection(admit, inject::live_send_paste_chord)?; // one chord
+/// let result = session.finish()?;                      // bounded wait, guarded restore
+/// ... verify the document over UIA using session.expected_paste_text() ...
 /// ```
 ///
 /// The publication is a *delayed-render promise*: nothing is on the clipboard
@@ -1250,6 +2368,7 @@ impl PasteSession {
     /// a refusal to paste with the clipboard exactly as it was. Returns once
     /// the publication is on the clipboard and the owner is pumping.
     pub fn begin(text: &str) -> Result<Self, ClipError> {
+        preflight_text(text)?;
         let paste_text = clipboard_text(text);
         let mut units: Vec<u16> = paste_text.encode_utf16().collect();
         units.push(0); // CF_UNICODETEXT is NUL-terminated.
@@ -1257,8 +2376,12 @@ impl PasteSession {
             paste_text,
             text: units,
             state: Mutex::new(PasteState::new(now_ms())),
+            identity: PublicationIdentity::new()?,
+            owner_hwnd: AtomicIsize::new(0),
             expected_seq: AtomicU32::new(0),
             snapshot: Mutex::new(None),
+            restore_handles: Mutex::new(None),
+            render_handle: Mutex::new(None),
         });
         let (published_tx, published_rx) = mpsc::channel::<Result<(), ClipError>>();
         let (settled_tx, settled_rx) = mpsc::channel::<Result<PasteResult, ClipError>>();
@@ -1274,9 +2397,12 @@ impl PasteSession {
         };
         match published_rx.recv() {
             Ok(Ok(())) => Ok(session),
-            // The clipboard was never mutated on either error path, so this is
-            // a plain refusal.
-            Ok(Err(err)) => Err(err),
+            // Publication may have failed after EmptyClipboard. A failed
+            // rollback is returned honestly as RestoreFailed with the bytes.
+            Ok(Err(err)) => {
+                retain_recovery_error(&err);
+                Err(err)
+            }
             Err(_) => Err(ClipError::Win32(
                 "paste owner thread exited before publishing".to_string(),
             )),
@@ -1320,18 +2446,80 @@ impl PasteSession {
         &self.shared.paste_text
     }
 
-    /// Start counting reads. Call this immediately before sending the chord:
-    /// a target that reads while the chord is still being held is the normal
-    /// case, and a read observed before this point is an eager third party
-    /// (clipboard manager, antivirus) reacting to the publication itself.
+    /// Native fixture receipt mark only. Production injection must use
+    /// [`Self::commit_injection`] so expiry or our own restoration cannot
+    /// race the admission decision and SendInput.
     pub fn mark_injected(&self) {
         shared_lock(&self.shared.state).injected_ms = Some(now_ms());
     }
 
-    /// The chord did not land (`SendInput` inserted fewer events than the four
-    /// the paste chord is made of). No legitimate read can follow it, so the
-    /// wait drops to [`CHORD_FAILED_MS`] and the user's clipboard comes back
-    /// promptly instead of after the full [`MAX_PASTE_MS`].
+    /// Commit one admitted chord only while this publication is live.
+    ///
+    /// The state mutex covers expiry/settling, owner/sequence/nonce proof,
+    /// the admission CAS, the injection mark and SendInput's
+    /// return. Both closures must be bounded and must not re-enter this session.
+    /// Our owner uses the same mutex to mark settling before restoration.
+    /// A foreign copy or OS input race AFTER this final proof is unavoidable;
+    /// this is not a claim of atomic Win32 clipboard/input delivery.
+    pub fn commit_injection(
+        &self,
+        admit: impl FnOnce() -> bool,
+        send: impl FnOnce() -> usize,
+    ) -> Result<Option<usize>, ClipError> {
+        let mut state = shared_lock(&self.shared.state);
+        let expected = self.shared.expected_seq.load(Ordering::SeqCst);
+        let owner = self.shared.owner_hwnd.load(Ordering::SeqCst);
+        if !state.can_inject(now_ms()) || owner_claim(owner) != OwnerClaim::ThisSession {
+            state.cancelled = true;
+            return Err(ClipError::ClipboardChanged);
+        }
+        let guard = RestoreGuard::Publication {
+            marker_format: self.shared.identity.marker_format,
+            nonce: self.shared.identity.nonce,
+            expected_seq: expected,
+            owner,
+        };
+        if let Err(err) = open_clipboard(HWND::default()) {
+            state.cancelled = true;
+            return Err(err);
+        }
+        let authorized = unsafe { decide_locked_guard(&guard) };
+        // The target must be able to open the clipboard upon input. Release
+        // the native lock here; the state mutex still prevents OUR restore.
+        let closed = unsafe { CloseClipboard() };
+        let authorized = match authorized {
+            Ok(decision) => decision,
+            Err(err) => {
+                state.cancelled = true;
+                return Err(err);
+            }
+        };
+        if closed.is_err() {
+            state.cancelled = true;
+            return Err(win32_error("CloseClipboard(injection proof)"));
+        }
+        if authorized != RestoreDecision::Restore
+            || !state.can_inject(now_ms())
+            || owner_claim(owner) != OwnerClaim::ThisSession
+            || unsafe { GetClipboardSequenceNumber() } != expected
+        {
+            state.cancelled = true;
+            return Err(ClipError::ClipboardChanged);
+        }
+        if !admit() {
+            state.cancelled = true;
+            return Ok(None);
+        }
+        state.injected_ms = Some(now_ms());
+        let count = send();
+        if count < 4 {
+            state.chord_failed = true;
+        }
+        Ok(Some(count))
+    }
+
+    /// Shorten settlement after zero or partial chord insertion. Partial input
+    /// may still trigger a paste; its outcome stays uncertain and is never replayed.
     pub fn mark_chord_failed(&self) {
         shared_lock(&self.shared.state).chord_failed = true;
     }
@@ -1352,7 +2540,12 @@ impl PasteSession {
     /// publication, so restoring it is what returns the user's copy, and the
     /// honest verdict is the missing receipt, not a guessed one. Dropping the
     /// session instead of finishing settles the same way.
-    pub fn finish(mut self) -> Result<PasteResult, ClipError> {
+    pub fn finish(&mut self) -> Result<PasteResult, ClipError> {
+        if self.owner.is_none() {
+            return Err(ClipError::Win32(
+                "paste session already finished".to_string(),
+            ));
+        }
         let outcome = self
             .settled
             .recv()
@@ -1373,8 +2566,10 @@ impl Drop for PasteSession {
         // A session that is dropped instead of finished is a cancel: the owner
         // settles on its next tick and puts the snapshot back. The clipboard
         // is never left holding a promise whose owner has gone.
-        shared_lock(&self.shared.state).cancelled = true;
-        self.join_owner();
+        if self.owner.is_some() {
+            shared_lock(&self.shared.state).cancelled = true;
+            self.join_owner();
+        }
     }
 }
 
@@ -1402,6 +2597,9 @@ fn paste_owner(
             run_on_sta_thread(move |hwnd| unsafe { settle(hwnd, &recovery) })
         }
     };
+    if let Err(err) = &outcome {
+        retain_recovery_error(err);
+    }
     let _ = settled.send(outcome);
 }
 
@@ -1450,38 +2648,38 @@ unsafe fn transaction_body(
     published: &mpsc::Sender<Result<(), ClipError>>,
 ) -> Result<PasteResult, ClipError> {
     unsafe {
-        // §7: the strict snapshot, with the clipboard open and before any
-        // mutation. A delayed representation from another process is never
-        // materialised here — that is what `unsupported_clipboard_format`
-        // means on this path.
-        let snapshot = match open_clipboard(hwnd).and_then(|()| {
-            let taken = live_snapshot_open(hwnd);
-            let _ = CloseClipboard();
-            taken
-        }) {
+        shared.owner_hwnd.store(hwnd.0 as isize, Ordering::SeqCst);
+        // §7: the strict snapshot runs in the killable helper, before this
+        // process writes anything. A delayed provider can stall the helper
+        // (bounded by its budget), never this STA thread, and the snapshot is
+        // refused rather than partially read. The gate after it lets the
+        // isolated regression copy something newer in the window between
+        // snapshot and publication; in a normal run the gate is inert.
+        let snapshot = match live_snapshot() {
             Ok(snapshot) => snapshot,
             Err(err) => {
                 let _ = published.send(Err(err.clone()));
                 return Err(err);
             }
         };
-        *shared_lock(&shared.snapshot) = Some(snapshot);
+        if let Err(err) = regression_hooks::gate(regression_hooks::GATE_AFTER_SNAPSHOT, 5_000) {
+            let _ = published.send(Err(err.clone()));
+            return Err(err);
+        }
+        *shared_lock(&shared.snapshot) = Some(Arc::new(snapshot));
         let snapshot = shared_lock(&shared.snapshot);
         let published_result = snapshot
             .as_ref()
             .ok_or_else(|| ClipError::Win32("clipboard snapshot missing".to_string()))
-            .and_then(|saved| publish_paste_text(hwnd, saved));
+            .and_then(|saved| publish_paste_text(hwnd, saved, shared));
         drop(snapshot);
         if let Err(err) = published_result {
             let _ = published.send(Err(err.clone()));
             return Err(err);
         }
-        // Read *after* the clipboard is closed: closing and releasing the owner
-        // each advance the sequence, so a value read inside publication is
-        // already stale and would refuse every later restore as `newer_copy`.
-        shared
-            .expected_seq
-            .store(GetClipboardSequenceNumber(), Ordering::SeqCst);
+        // Publication is sealed under a second clipboard lock after Windows
+        // finishes synthesizing formats on close. The live owner and nonce
+        // must still match; no later unlocked sequence is adopted here.
         shared_lock(&shared.state).published_ms = now_ms();
         let _ = published.send(Ok(()));
 
@@ -1515,41 +2713,124 @@ unsafe fn transaction_body(
 /// publishing fewer representations is what makes the receipt trustworthy —
 /// a consumer that pastes asks for `CF_UNICODETEXT`, and Windows answers by
 /// sending this owner a `WM_RENDERFORMAT`.
-unsafe fn publish_paste_text(hwnd: HWND, snapshot: &Snapshot) -> Result<(), ClipError> {
+///
+/// Marker blocks and the rollback set are allocated before `EmptyClipboard`.
+/// A failure after that is rolled back from those already-allocated blocks
+/// (bounded, allocation-free); if the rollback itself cannot complete, the
+/// honest `restore_failed` — carrying the snapshot — replaces the original
+/// error instead of claiming the clipboard was untouched.
+unsafe fn publish_paste_text(
+    hwnd: HWND,
+    snapshot: &Arc<Snapshot>,
+    shared: &PasteShared,
+) -> Result<u32, ClipError> {
     unsafe {
+        let markers = prepare_markers(&shared.identity)?;
+        let rollback = prepare_restore(snapshot)?;
+        let render = Prepared::new(
+            F_UNICODETEXT,
+            "CF_UNICODETEXT".to_string(),
+            wide_bytes(&shared.text),
+        )?;
         open_clipboard(hwnd)?;
         let mut emptied = false;
-        let result = (|| -> Result<(), ClipError> {
+        let result = (|| -> Result<u32, ClipError> {
             // A newer user copy between snapshot and publication must win.
+            // Checked while the clipboard is held open, so nothing can slip
+            // between this check and the mutation it guards.
             if GetClipboardSequenceNumber() != snapshot.seq {
                 return Err(ClipError::ClipboardChanged);
             }
             EmptyClipboard().map_err(|_| win32_error("EmptyClipboard"))?;
             emptied = true;
             register_delayed_format(CF_UNICODETEXT.0 as u32)?;
-            write_privacy_markers()?;
-            write_probe_marker()?;
-            Ok(())
+            let all_names: Vec<String> = markers.iter().map(|item| item.name.clone()).collect();
+            let outcome = commit_prepared(markers, set_clipboard_data);
+            if !outcome.failed.is_empty() {
+                let missing: Vec<String> = outcome
+                    .failed
+                    .iter()
+                    .map(|item| item.name.clone())
+                    .collect();
+                let written: Vec<String> = all_names
+                    .into_iter()
+                    .filter(|name| !missing.contains(name))
+                    .collect();
+                return Err(ClipError::PartialPublication { written, missing });
+            }
+            Ok(GetClipboardSequenceNumber())
         })();
-        let result = if result.is_err() && emptied {
-            // Still holding the clipboard lock: nobody else can have copied
-            // over our partial publication. Restore before releasing it.
-            restore_open(snapshot).map(|_| ()).and(result)
-        } else {
-            result
+        let result = match result {
+            Ok(seq) => {
+                *shared_lock(&shared.restore_handles) = Some(rollback);
+                *shared_lock(&shared.render_handle) = Some(render);
+                Ok(seq)
+            }
+            Err(err) if emptied => match rollback_into_open_clipboard(rollback, snapshot) {
+                Ok(()) => Err(err),
+                Err(restore_err) => Err(restore_err),
+            },
+            Err(err) => Err(err),
         };
-        let _ = CloseClipboard();
-        result
+        if CloseClipboard().is_err() {
+            return Err(restore_failure(
+                snapshot,
+                Vec::new(),
+                "CloseClipboard(paste publication) failed; original retained".to_string(),
+            ));
+        }
+        result?;
+        let seq = finalize_publication(hwnd, &shared.identity, snapshot)?;
+        shared.expected_seq.store(seq, Ordering::SeqCst);
+        Ok(seq)
     }
+}
+
+/// Put the snapshot back into the still-open clipboard after the publication
+/// emptied it. The blocks were allocated before the first `EmptyClipboard`,
+/// so this path allocates nothing; anything that still fails is reported
+/// through `restore_failed`, with the snapshot retained.
+unsafe fn rollback_into_open_clipboard(
+    rollback: Vec<Prepared>,
+    snapshot: &Arc<Snapshot>,
+) -> Result<(), ClipError> {
+    let emptied = unsafe { EmptyClipboard().is_ok() };
+    let outcome = if emptied {
+        commit_prepared(rollback, set_clipboard_data)
+    } else {
+        CommitOutcome { failed: rollback }
+    };
+    if emptied && outcome.failed.is_empty() {
+        return Ok(());
+    }
+    let missing: Vec<(u32, String)> = outcome
+        .failed
+        .iter()
+        .map(|item| (item.format, item.name.clone()))
+        .collect();
+    Err(restore_failure(
+        snapshot,
+        missing,
+        if emptied {
+            "the failed publication could not be rolled back: representations were refused"
+                .to_string()
+        } else {
+            "the failed publication could not be rolled back: EmptyClipboard refused".to_string()
+        },
+    ))
 }
 
 /// The terminal step: the receipt verdict, then the guarded restore. Runs on
 /// the owner thread while its window is still alive, or — after a panic, when
-/// that thread is gone — on a fresh STA thread, which the same marker and
-/// sequence guard covers.
+/// that thread is gone — on a fresh STA thread; the stored publication owner
+/// keeps the same marker/owner/sequence guard authoritative either way.
 unsafe fn settle(hwnd: HWND, shared: &PasteShared) -> Result<PasteResult, ClipError> {
     unsafe {
-        let receipt = shared_lock(&shared.state).has_counted_receipt();
+        let receipt = {
+            let mut state = shared_lock(&shared.state);
+            state.settling = true;
+            state.has_counted_receipt()
+        };
         let snapshot = shared_lock(&shared.snapshot);
         let Some(snapshot) = snapshot.as_ref() else {
             // Publication never happened, so there is nothing of the user's on
@@ -1559,11 +2840,40 @@ unsafe fn settle(hwnd: HWND, shared: &PasteShared) -> Result<PasteResult, ClipEr
                 restore: RestoreDecision::DeferUnobserved,
             });
         };
-        let expected = shared.expected_seq.load(Ordering::SeqCst);
-        Ok(PasteResult {
-            receipt,
-            restore: restore_guarded(hwnd, snapshot, expected)?,
-        })
+        let guard = RestoreGuard::Publication {
+            marker_format: shared.identity.marker_format,
+            nonce: shared.identity.nonce,
+            expected_seq: shared.expected_seq.load(Ordering::SeqCst),
+            owner: shared.owner_hwnd.load(Ordering::SeqCst),
+        };
+        let prepared = shared_lock(&shared.restore_handles).take();
+        let Some(prepared) = prepared else {
+            return Err(restore_failure(
+                snapshot,
+                restore_plan(snapshot)
+                    .entries
+                    .into_iter()
+                    .map(|entry| (entry.format, entry.name))
+                    .collect(),
+                "the publication has no preallocated restoration handles".to_string(),
+            ));
+        };
+        let restore = match restore_guarded(hwnd, snapshot, &guard, prepared) {
+            Ok(restore) => restore,
+            Err(err @ ClipError::RestoreFailed { .. }) => return Err(err),
+            Err(err) => {
+                return Err(restore_failure(
+                    snapshot,
+                    restore_plan(snapshot)
+                        .entries
+                        .into_iter()
+                        .map(|entry| (entry.format, entry.name))
+                        .collect(),
+                    err.describe(),
+                ));
+            }
+        };
+        Ok(PasteResult { receipt, restore })
     }
 }
 
@@ -1612,8 +2922,8 @@ unsafe extern "system" fn paste_owner_proc(
                     if GetClipboardOwner()
                         .map(|owner| owner == hwnd)
                         .unwrap_or(false)
+                        && render_prepared(&shared)
                     {
-                        let _ = write_blob(CF_UNICODETEXT.0 as u32, wide_bytes(&shared.text));
                         shared
                             .expected_seq
                             .store(GetClipboardSequenceNumber(), Ordering::SeqCst);
@@ -1623,11 +2933,13 @@ unsafe extern "system" fn paste_owner_proc(
                 LRESULT(0)
             }
             WM_DESTROYCLIPBOARD => {
-                // Somebody else took the clipboard. The publication is already
-                // gone, so there is nothing left to wait for or to restore
-                // over.
+                // EmptyClipboard removed this publication, including when
+                // our own restore keeps the same HWND as clipboard owner.
                 if let Some(shared) = shared {
                     shared_lock(&shared.state).ownership_lost = true;
+                    // Do not let WM_RENDERALLFORMATS on window teardown write
+                    // the obsolete promised text over the restored snapshot.
+                    shared_lock(&shared.render_handle).take();
                 }
                 LRESULT(0)
             }
@@ -1644,26 +2956,44 @@ unsafe extern "system" fn paste_owner_proc(
     }
 }
 
-/// Answer one render request. Windows sends it only when a consumer actually
-/// asks for the data, which is the one signal a paste can honestly be timed
-/// on — the request itself is the receipt, and the bytes follow.
+/// Transfer the preallocated promised block. On failure it remains owned and
+/// available for another real provider request; no allocation follows Empty.
+unsafe fn render_prepared(shared: &PasteShared) -> bool {
+    let mut slot = shared_lock(&shared.render_handle);
+    let Some(mut prepared) = slot.take() else {
+        return false;
+    };
+    if set_clipboard_data(&prepared) {
+        prepared.transferred = true;
+        true
+    } else {
+        *slot = Some(prepared);
+        false
+    }
+}
+
+/// Render the promised Unicode representation. A receipt requires a successful
+/// render requested after injection was marked; it does not identify the reader.
 unsafe fn render_request(shared: &Arc<PasteShared>, format: u32) {
     unsafe {
-        shared_lock(&shared.state).record_receipt(now_ms());
         if format != CF_UNICODETEXT.0 as u32 {
             // Only the Unicode text was promised. Answering some other format
             // would be a substitute the consumer never asked to be trusted
             // with.
             return;
         }
+        let receipt_at = {
+            let state = shared_lock(&shared.state);
+            state.injected_ms.map(|_| now_ms())
+        };
         // The clipboard is open — the system opened it on our behalf for this
         // request, which is exactly the delayed-rendering contract.
-        if write_blob(CF_UNICODETEXT.0 as u32, wide_bytes(&shared.text)).is_err() {
-            // A failed render leaves the format empty. The read still happened,
-            // and the transaction still settles on the quiet period or the cap;
-            // the caller sees a receipt with no text behind it, which is what
-            // it was.
+        if !render_prepared(shared) {
+            // A failed render cannot prove that any text was consumed.
             return;
+        }
+        if let Some(at) = receipt_at {
+            shared_lock(&shared.state).record_receipt(at);
         }
         // Rendering is a clipboard write of ours, so the guard has to expect
         // the sequence this write produced.
@@ -1738,15 +3068,13 @@ unsafe fn paste_owner_window(shared: &Arc<PasteShared>) -> HWND {
     }
 }
 
-/// Destroy the owner window and release the reference it held. The state
-/// pointer is cleared first, so nothing dispatched while the window dies can
-/// reach freed data.
+/// Destroy the owner window while its reference is still available to
+/// `WM_RENDERALLFORMATS`, then release it. If destruction fails, the live
+/// window must retain its reference rather than point at freed state.
 unsafe fn destroy_owner_window(hwnd: HWND) {
     unsafe {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const PasteShared;
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        let _ = DestroyWindow(hwnd);
-        if !ptr.is_null() {
+        if DestroyWindow(hwnd).is_ok() && !ptr.is_null() {
             drop(Arc::from_raw(ptr));
         }
     }
@@ -2078,7 +3406,11 @@ mod tests {
 
     #[test]
     fn cap_arithmetic_refuses_oversize() {
-        assert!(snapshot_size_check(&[1, 2, 3]).is_ok());
+        assert_eq!(snapshot_size_check(&[1, 2, 3]), Ok(6));
+        assert_eq!(
+            snapshot_size_check(&[MAX_SNAPSHOT_BYTES - 1, 1]),
+            Ok(MAX_SNAPSHOT_BYTES)
+        );
         assert_eq!(
             snapshot_size_check(&[MAX_SNAPSHOT_BYTES, 1]),
             Err(ClipError::SnapshotTooLarge {
@@ -2091,16 +3423,154 @@ mod tests {
 
     #[test]
     fn restore_race_newer_copy_wins() {
-        assert_eq!(decide_restore(10, 10, true), RestoreDecision::Restore);
-        assert_eq!(decide_restore(10, 11, true), RestoreDecision::SkipNewerCopy);
         assert_eq!(
-            decide_restore(10, 11, false),
+            decide_restore(10, 10, true, OwnerClaim::ThisSession),
+            RestoreDecision::Restore
+        );
+        assert_eq!(
+            decide_restore(10, 10, true, OwnerClaim::Unclaimed),
+            RestoreDecision::Restore
+        );
+        assert_eq!(
+            decide_restore(10, 11, true, OwnerClaim::ThisSession),
             RestoreDecision::SkipNewerCopy
         );
         assert_eq!(
-            decide_restore(10, 10, false),
+            decide_restore(10, 11, false, OwnerClaim::ThisSession),
+            RestoreDecision::SkipNewerCopy
+        );
+        assert_eq!(
+            decide_restore(10, 10, false, OwnerClaim::ThisSession),
             RestoreDecision::DeferUnobserved
         );
+        // A foreign owner is a newer copy whatever the sequence says: another
+        // window's clipboard is never touched.
+        assert_eq!(
+            decide_restore(10, 10, true, OwnerClaim::Foreign),
+            RestoreDecision::SkipNewerCopy
+        );
+        assert_eq!(
+            decide_restore(10, 10, false, OwnerClaim::Foreign),
+            RestoreDecision::SkipNewerCopy
+        );
+    }
+
+    #[test]
+    fn capture_restore_needs_the_capture_sequence() {
+        // A dump replay may run only while the clipboard is exactly the
+        // captured state; any change bumps the sequence and wins.
+        assert_eq!(decide_capture_restore(7, 7), RestoreDecision::Restore);
+        assert_eq!(decide_capture_restore(7, 8), RestoreDecision::SkipNewerCopy);
+    }
+
+    #[test]
+    fn marker_nonce_does_not_authorize_a_different_publication() {
+        let expected = [0x19; 16];
+        assert!(nonce_matches(&expected, &expected));
+        assert!(!nonce_matches(&expected, &[0x20; 16]));
+        assert!(!nonce_matches(&expected, &[0x19; 15]));
+        assert_eq!(
+            decide_restore(
+                7,
+                7,
+                nonce_matches(&expected, &[0x20; 16]),
+                OwnerClaim::Unclaimed
+            ),
+            RestoreDecision::DeferUnobserved
+        );
+        assert_eq!(
+            decide_restore(7, 8, true, OwnerClaim::Unclaimed),
+            RestoreDecision::SkipNewerCopy
+        );
+        assert_eq!(
+            decide_restore(7, 7, true, OwnerClaim::Foreign),
+            RestoreDecision::SkipNewerCopy
+        );
+    }
+
+    #[test]
+    fn restore_plan_skips_probe_markers_and_sums_the_rest() {
+        let snapshot = Snapshot {
+            seq: 9,
+            empty: false,
+            synthesised: Vec::new(),
+            blobs: vec![
+                FormatBlob {
+                    format: 13,
+                    name: "CF_UNICODETEXT".to_string(),
+                    bytes: vec![1, 2, 3],
+                },
+                FormatBlob {
+                    format: 0xC0FF,
+                    name: MARKER_FORMAT_NAME.to_string(),
+                    bytes: vec![9; 16],
+                },
+                FormatBlob {
+                    format: 8,
+                    name: "CF_DIB".to_string(),
+                    bytes: vec![7; 10],
+                },
+            ],
+        };
+        let plan = restore_plan(&snapshot);
+        assert_eq!(
+            plan.entries
+                .iter()
+                .map(|entry| (entry.format, entry.size))
+                .collect::<Vec<_>>(),
+            vec![(13, 3), (8, 10)]
+        );
+        assert_eq!(plan.total_bytes, 13);
+        assert_eq!(
+            plan.skipped_markers
+                .iter()
+                .map(|(_, name)| name.clone())
+                .collect::<Vec<_>>(),
+            vec![MARKER_FORMAT_NAME.to_string()]
+        );
+        assert!(restore_plan(&Snapshot::empty(1)).entries.is_empty());
+    }
+
+    #[test]
+    fn commit_retries_each_representation_at_most_twice() {
+        let prepared = vec![
+            Prepared::new(13, "CF_UNICODETEXT".to_string(), b"a").expect("alloc"),
+            Prepared::new(8, "CF_DIB".to_string(), b"bb").expect("alloc"),
+        ];
+        let mut attempts = std::collections::HashMap::new();
+        let outcome = commit_prepared(prepared, |item| {
+            let count = attempts.entry(item.format).or_insert(0u32);
+            *count += 1;
+            match item.format {
+                // The first attempt is refused; the bounded retry accepts it.
+                13 => *count >= 2,
+                // Refused every time: it must be reported, never dropped.
+                _ => false,
+            }
+        });
+        assert_eq!(attempts.get(&13), Some(&2));
+        assert_eq!(attempts.get(&8), Some(&2));
+        assert_eq!(
+            outcome
+                .failed
+                .iter()
+                .map(|item| item.format)
+                .collect::<Vec<_>>(),
+            vec![8]
+        );
+    }
+
+    #[test]
+    fn commit_never_retries_beyond_the_bound_on_persistent_refusal() {
+        let prepared = vec![Prepared::new(13, "CF_UNICODETEXT".to_string(), b"a").expect("alloc")];
+        let mut calls = 0u32;
+        let outcome = commit_prepared(prepared, |_| {
+            calls += 1;
+            false
+        });
+        assert_eq!(calls, COMMIT_ATTEMPTS);
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].format, 13);
     }
 
     #[test]
@@ -2241,32 +3711,6 @@ mod tests {
     }
 
     #[test]
-    fn payload_builders_are_deterministic() {
-        assert_eq!(
-            build_ansi_text(SUPPORTED_SET_TEXT),
-            build_ansi_text(SUPPORTED_SET_TEXT)
-        );
-        assert_eq!(
-            build_html_format(SUPPORTED_SET_TEXT),
-            build_html_format(SUPPORTED_SET_TEXT)
-        );
-        assert_eq!(build_rtf(SUPPORTED_SET_TEXT), build_rtf(SUPPORTED_SET_TEXT));
-        assert_eq!(build_dib(), build_dib());
-        assert_eq!(build_dibv5(), build_dibv5());
-        assert_eq!(
-            build_hdrop(SUPPORTED_SET_PATH),
-            build_hdrop(SUPPORTED_SET_PATH)
-        );
-        // The A15 comparison is per-format sha256: pin that the two bitmap
-        // payloads differ only in their header, never in the pixels.
-        assert_eq!(fingerprint(&build_dib()[40..]), fingerprint(&PROBE_PIXELS));
-        assert_eq!(
-            fingerprint(&build_dibv5()[124..]),
-            fingerprint(&PROBE_PIXELS)
-        );
-    }
-
-    #[test]
     fn the_wait_ends_on_a_quiet_read_not_earlier() {
         let fresh = WaitInputs::default();
         assert_eq!(decide_wait(fresh), WaitDecision::KeepWaiting);
@@ -2306,7 +3750,7 @@ mod tests {
             }),
             WaitDecision::Finish
         );
-        // A chord that never landed cannot be followed by a legitimate read.
+        // Zero or partial chord insertion uses the explicit short cap.
         assert_eq!(
             decide_wait(WaitInputs {
                 elapsed_since_publish_ms: CHORD_FAILED_MS,
@@ -2346,6 +3790,22 @@ mod tests {
     }
 
     #[test]
+    fn admission_closes_at_expiry_or_settlement_and_cannot_replay() {
+        let mut state = PasteState::new(1_000);
+        assert!(state.can_inject(1_000 + MAX_PASTE_MS - 1));
+        assert!(!state.can_inject(1_000 + MAX_PASTE_MS));
+        state.settling = true;
+        assert!(!state.can_inject(1_001));
+        state.settling = false;
+        state.injected_ms = Some(1_001);
+        assert!(!state.can_inject(1_002));
+        state.injected_ms = None;
+        state.cancelled = true;
+        assert!(!state.can_inject(1_002));
+        assert!(!state.has_counted_receipt());
+    }
+
+    #[test]
     fn a_read_before_the_chord_is_a_third_party_and_never_a_receipt() {
         let mut state = PasteState::new(1_000);
         // A clipboard manager reacting to the publication itself.
@@ -2366,6 +3826,22 @@ mod tests {
             decide_wait(state.inputs(1_600 + RECEIPT_QUIET_MS)),
             WaitDecision::Finish
         );
+    }
+
+    #[test]
+    fn a_pre_chord_read_in_the_same_clock_tick_never_becomes_a_receipt() {
+        let mut state = PasteState::new(1_000);
+        state.record_receipt(1_500);
+        state.injected_ms = Some(1_500);
+        assert!(!state.has_counted_receipt());
+        assert_eq!(state.inputs(1_700).since_last_receipt_ms, None);
+        assert_eq!(decide_wait(state.inputs(1_700)), WaitDecision::KeepWaiting);
+
+        // A read that arrives after the mark counts even in the same tick.
+        state.record_receipt(1_500);
+        assert!(state.has_counted_receipt());
+        assert_eq!(state.inputs(1_700).since_last_receipt_ms, Some(200));
+        assert_eq!(decide_wait(state.inputs(1_700)), WaitDecision::Finish);
     }
 
     #[test]

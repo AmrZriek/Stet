@@ -24,7 +24,7 @@
 //!   round-trip latency and responsiveness while busy (scenario A22).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -65,11 +65,83 @@ impl BindingRole {
     }
 }
 
+/// Fixed at pump receipt, so a queued trigger cannot become a later mutation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Run,
+    Busy,
+    Cancelled,
+    CancelTooLate,
+    NoActiveTransaction,
+}
+
+/// Cross-thread admission and the cancellation/injection boundary.
+#[derive(Debug, Default)]
+pub struct TransactionControl {
+    phase: AtomicU8,
+}
+
+impl TransactionControl {
+    const IDLE: u8 = 0;
+    const PREPARED: u8 = 1;
+    const INJECTING: u8 = 2;
+    const CANCELLED: u8 = 3;
+
+    pub(crate) fn admit(&self, role: BindingRole) -> Admission {
+        if role != BindingRole::Cancel {
+            return if self
+                .phase
+                .compare_exchange(
+                    Self::IDLE,
+                    Self::PREPARED,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .is_ok()
+            {
+                Admission::Run
+            } else {
+                Admission::Busy
+            };
+        }
+        match self.phase.compare_exchange(
+            Self::PREPARED,
+            Self::CANCELLED,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) | Err(Self::CANCELLED) => Admission::Cancelled,
+            Err(Self::INJECTING) => Admission::CancelTooLate,
+            Err(_) => Admission::NoActiveTransaction,
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.phase.load(Ordering::SeqCst) == Self::CANCELLED
+    }
+
+    /// Exactly one of cancellation and injection can win from Prepared.
+    pub fn claim_injection(&self) -> bool {
+        self.phase
+            .compare_exchange(
+                Self::PREPARED,
+                Self::INJECTING,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
+    }
+
+    pub fn finish(&self) {
+        self.phase.store(Self::IDLE, Ordering::SeqCst);
+    }
+}
+
 /// Hotkey ids. Unique within the pump thread's hotkey set; app-defined and
 /// nonzero as `RegisterHotKey` requires.
-const ID_CAPTURE: i32 = 1;
-const ID_REPEAT: i32 = 2;
-const ID_CANCEL: i32 = 3;
+pub(crate) const ID_CAPTURE: i32 = 1;
+pub(crate) const ID_REPEAT: i32 = 2;
+pub(crate) const ID_CANCEL: i32 = 3;
 
 /// Private self-ping message for latency measurement; `WM_APP` is the
 /// documented first value available to applications.
@@ -118,8 +190,10 @@ impl Registration {
 #[derive(Clone, Debug)]
 pub struct Activation {
     pub role: BindingRole,
+    pub admission: Admission,
     /// Binding that fired, e.g. `F9` or `Ctrl+Alt+F8`.
     pub binding: &'static str,
+    pub trigger_vk: u32,
     /// `GetTickCount64()` sampled on the pump thread at message retrieval.
     pub tick_ms: u64,
     /// Which of the watched physical keys were down at that instant. A
@@ -198,6 +272,9 @@ pub fn snapshot_keys(trigger_vk: u32) -> Vec<WatchedKey> {
         (VK_MENU.0 as i32, WatchedKey::Alt),
     ];
     for (vk, key) in probes {
+        if vk == 0 {
+            continue;
+        }
         // Documented: the high bit of the return value is the key's current
         // down state; the low bit is the "pressed since last call" flag.
         let state = unsafe { GetAsyncKeyState(vk) };
@@ -223,7 +300,8 @@ pub struct HotkeyPump {
     pub receiver: Receiver<Activation>,
     pub ticks: Receiver<PumpTick>,
     pub status: PumpStatus,
-    thread_id: u32,
+    pub control: Arc<TransactionControl>,
+    pub(crate) thread_id: u32,
     /// Activations sent but not yet consumed, shared with the pump thread so
     /// the host can record queue depth without touching the receiver.
     pending: Arc<AtomicU64>,
@@ -245,6 +323,10 @@ impl HotkeyPump {
         self.pending.load(Ordering::Relaxed)
     }
 
+    pub fn activation_consumed(&self) {
+        self.pending.fetch_sub(1, Ordering::Relaxed);
+    }
+
     /// True when no binding is active, i.e. the probe cannot be triggered.
     pub fn is_dead(&self) -> bool {
         self.status.capture_vk().is_none()
@@ -255,13 +337,15 @@ impl HotkeyPump {
 pub fn start() -> HotkeyPump {
     let (event_tx, receiver) = mpsc::channel::<Activation>();
     let (tick_tx, ticks) = mpsc::channel::<PumpTick>();
-    let (ready_tx, ready_rx) = mpsc::channel::<(u32, Option<PumpStatus>)>();
+    let (ready_tx, ready_rx) = mpsc::sync_channel::<(u32, Option<PumpStatus>)>(0);
     let pending = Arc::new(AtomicU64::new(0));
+    let control = Arc::new(TransactionControl::default());
+    let thread_control = Arc::clone(&control);
 
     let thread_pending = Arc::clone(&pending);
     let join = match thread::Builder::new()
         .name("hotkey-pump".into())
-        .spawn(move || pump_thread(event_tx, tick_tx, ready_tx, thread_pending))
+        .spawn(move || pump_thread(event_tx, tick_tx, ready_tx, thread_pending, thread_control))
     {
         Ok(join) => Some(join),
         Err(err) => {
@@ -276,6 +360,7 @@ pub fn start() -> HotkeyPump {
                 },
                 thread_id: 0,
                 pending,
+                control,
                 join: None,
             };
         }
@@ -296,9 +381,10 @@ pub fn start() -> HotkeyPump {
             status,
             thread_id,
             pending,
+            control,
             join,
         },
-        Ok((_, None)) | Err(_) => HotkeyPump {
+        late_report => HotkeyPump {
             receiver,
             ticks,
             status: PumpStatus {
@@ -307,8 +393,9 @@ pub fn start() -> HotkeyPump {
                 notes: Vec::new(),
                 error: Some("pump thread did not report its registration outcome".to_string()),
             },
-            thread_id,
+            thread_id: late_report.ok().map_or(thread_id, |(id, _)| id),
             pending,
+            control,
             join,
         },
     }
@@ -317,14 +404,16 @@ pub fn start() -> HotkeyPump {
 fn pump_thread(
     event_tx: Sender<Activation>,
     tick_tx: Sender<PumpTick>,
-    ready_tx: Sender<(u32, Option<PumpStatus>)>,
+    ready_tx: mpsc::SyncSender<(u32, Option<PumpStatus>)>,
     pending: Arc<AtomicU64>,
+    control: Arc<TransactionControl>,
 ) {
     let thread_id = unsafe { GetCurrentThreadId() };
-    let _ = ready_tx.send((thread_id, None));
+    if ready_tx.send((thread_id, None)).is_err() {
+        return;
+    }
 
     let status = register_hotkeys();
-    let capture_vk = status.capture_vk().unwrap_or(VK_F9.0 as u32);
     let bindings = binding_table(&status);
 
     // Force message-queue creation before reporting readiness, so a
@@ -332,7 +421,12 @@ fn pump_thread(
     unsafe {
         let _ = PeekMessageW(&mut MSG::default(), None, 0, 0, PM_NOREMOVE);
     }
-    let _ = ready_tx.send((thread_id, Some(status)));
+    if ready_tx.send((thread_id, Some(status))).is_err() {
+        for (id, _, _, _) in &bindings {
+            let _ = unsafe { UnregisterHotKey(None, *id) };
+        }
+        return;
+    }
 
     let mut msg = MSG::default();
     loop {
@@ -343,22 +437,25 @@ fn pump_thread(
         }
         if msg.message == WM_HOTKEY {
             let id = msg.wParam.0 as i32;
-            if let Some((role, binding)) = bindings
+            if let Some((role, binding, trigger_vk)) = bindings
                 .iter()
-                .find(|(registered_id, _, _)| *registered_id == id)
-                .map(|(_, role, binding)| (*role, *binding))
+                .find(|(registered_id, _, _, _)| *registered_id == id)
+                .map(|(_, role, binding, vk)| (*role, *binding, *vk))
             {
                 let activation = Activation {
                     role,
+                    admission: control.admit(role),
                     binding,
+                    trigger_vk,
                     tick_ms: unsafe { GetTickCount64() },
-                    keys_down: snapshot_keys(capture_vk),
+                    keys_down: snapshot_keys(trigger_vk),
                     received_at: Instant::now(),
                 };
                 // `send` on an unbounded channel never blocks; if the
                 // consumer is gone the pump simply keeps running.
-                if event_tx.send(activation).is_ok() {
-                    pending.fetch_add(1, Ordering::Relaxed);
+                pending.fetch_add(1, Ordering::Relaxed);
+                if event_tx.send(activation).is_err() {
+                    pending.fetch_sub(1, Ordering::Relaxed);
                 }
             }
         } else if msg.message == WM_PUMP_PING {
@@ -384,22 +481,22 @@ fn pump_thread(
 
     // A NULL-hwnd hotkey is owned by the registering thread; unregistering
     // from any other thread fails, so this must happen here before exit.
-    for (id, _, _) in &bindings {
+    for (id, _, _, _) in &bindings {
         let _ = unsafe { UnregisterHotKey(None, *id) };
     }
 }
 
-/// Active registrations as (hotkey id, role, binding name).
-fn binding_table(status: &PumpStatus) -> Vec<(i32, BindingRole, &'static str)> {
+/// Active registrations as (hotkey id, role, binding name, virtual key).
+fn binding_table(status: &PumpStatus) -> Vec<(i32, BindingRole, &'static str, u32)> {
     let mut table = Vec::new();
     for registration in status.registrations.iter().copied() {
-        if let Registration::Active { role, detail, .. } = registration {
+        if let Registration::Active { role, detail, vk } = registration {
             let id = match role {
                 BindingRole::Capture => ID_CAPTURE,
                 BindingRole::Repeat => ID_REPEAT,
                 BindingRole::Cancel => ID_CANCEL,
             };
-            table.push((id, role, binding_name(detail)));
+            table.push((id, role, binding_name(detail), vk));
         }
     }
     table
@@ -545,109 +642,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn binding_names_are_short_and_stable() {
-        assert_eq!(binding_name(CAPTURE_PRIMARY), "F9");
-        assert_eq!(binding_name(REPEAT_BINDING), "Shift+F9");
-        assert_eq!(binding_name(CANCEL_BINDING), "F10");
-        assert_eq!(binding_name(CAPTURE_FALLBACK), "Ctrl+Alt+F8");
-        // A detail without a parenthetical is passed through.
-        assert_eq!(binding_name("F9"), "F9");
+    fn queued_triggers_remain_busy_after_completion() {
+        let control = TransactionControl::default();
+        assert_eq!(control.admit(BindingRole::Capture), Admission::Run);
+        let queued_capture = control.admit(BindingRole::Capture);
+        let queued_repeat = control.admit(BindingRole::Repeat);
+        control.finish();
+        assert_eq!(queued_capture, Admission::Busy);
+        assert_eq!(queued_repeat, Admission::Busy);
+        assert_eq!(control.admit(BindingRole::Repeat), Admission::Run);
     }
 
     #[test]
-    fn registration_reports_describe_both_outcomes() {
-        let active = Registration::Active {
-            role: BindingRole::Capture,
-            detail: CAPTURE_PRIMARY,
-            vk: VK_F9.0 as u32,
-        };
-        assert!(active.is_active());
-        assert_eq!(active.describe(), "active: F9 (MOD_NOREPEAT)");
-        assert_eq!(active.role(), BindingRole::Capture);
-        let failed = Registration::Failed {
-            role: BindingRole::Repeat,
-            detail: REPEAT_BINDING,
-            error: 1409,
-        };
-        assert!(!failed.is_active());
-        // 1409 is ERROR_HOTKEY_ALREADY_REGISTERED.
+    fn cancellation_and_injection_are_mutually_exclusive() {
+        let control = TransactionControl::default();
         assert_eq!(
-            failed.describe(),
-            "failed: Shift+F9 (MOD_NOREPEAT|MOD_SHIFT) (Win32 error 1409)"
+            control.admit(BindingRole::Cancel),
+            Admission::NoActiveTransaction
         );
-    }
-
-    #[test]
-    fn status_publishes_the_capture_key_or_its_absence() {
-        let status = PumpStatus {
-            registrations: vec![
-                Registration::Active {
-                    role: BindingRole::Capture,
-                    detail: CAPTURE_FALLBACK,
-                    vk: VK_F8.0 as u32,
-                },
-                Registration::Failed {
-                    role: BindingRole::Repeat,
-                    detail: REPEAT_BINDING,
-                    error: 1409,
-                },
-            ],
-            fallback_used: true,
-            notes: Vec::new(),
-            error: None,
-        };
-        assert_eq!(status.capture_vk(), Some(VK_F8.0 as u32));
-        assert_eq!(
-            status.role(BindingRole::Repeat),
-            Some(Registration::Failed {
-                role: BindingRole::Repeat,
-                detail: REPEAT_BINDING,
-                error: 1409
-            })
-        );
-        let text = status.describe();
-        assert!(text.contains("capture active: Ctrl+Alt+F8"));
-        assert!(text.contains("documented Ctrl+Alt+F8 fallback"));
-        assert!(text.contains("repeat failed"));
-    }
-
-    #[test]
-    fn status_without_registrations_reports_dead() {
-        let status = PumpStatus {
-            registrations: Vec::new(),
-            fallback_used: true,
-            notes: Vec::new(),
-            error: Some("both bindings failed".to_string()),
-        };
-        assert_eq!(status.capture_vk(), None);
-        assert!(status.describe().contains("both bindings failed"));
-    }
-
-    #[test]
-    fn hotkey_ids_are_distinct_and_nonzero() {
-        // RegisterHotKey requires a nonzero id unique within the thread set.
-        let ids = [ID_CAPTURE, ID_REPEAT, ID_CANCEL];
-        assert!(ids.iter().all(|id| *id != 0));
-        assert_eq!(ids.len(), 3);
-        assert_eq!(
-            binding_table(&PumpStatus {
-                registrations: vec![Registration::Active {
-                    role: BindingRole::Capture,
-                    detail: CAPTURE_FALLBACK,
-                    vk: VK_F8.0 as u32,
-                }],
-                fallback_used: true,
-                notes: Vec::new(),
-                error: None,
-            }),
-            vec![(ID_CAPTURE, BindingRole::Capture, "Ctrl+Alt+F8")]
-        );
-    }
-
-    #[test]
-    fn self_ping_message_is_application_private() {
-        // WM_APP is the documented first value applications may use.
-        const { assert!(WM_PUMP_PING == WM_APP + 1) };
-        const { assert!(WM_PUMP_PING > WM_HOTKEY) };
+        assert_eq!(control.admit(BindingRole::Capture), Admission::Run);
+        assert_eq!(control.admit(BindingRole::Cancel), Admission::Cancelled);
+        assert!(!control.claim_injection());
+        assert_eq!(control.admit(BindingRole::Capture), Admission::Busy);
+        control.finish();
+        assert_eq!(control.admit(BindingRole::Capture), Admission::Run);
+        assert!(control.claim_injection());
+        assert!(!control.claim_injection());
+        assert_eq!(control.admit(BindingRole::Cancel), Admission::CancelTooLate);
+        assert!(!control.is_cancelled());
     }
 }

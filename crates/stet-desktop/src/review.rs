@@ -1,0 +1,132 @@
+//! Similar supplies Unicode word boundaries and diff computation; Stet owns edits.
+use serde_json::{Value, json};
+use similar::{ChangeTag, TextDiff};
+
+pub struct Segment {
+    pub original: String,
+    pub corrected: String,
+    pub changed: bool,
+    pub restored: bool,
+}
+
+pub struct Review {
+    segments: Vec<Segment>,
+}
+
+impl Review {
+    pub fn new(original: &str, corrected: &str) -> Self {
+        let diff = TextDiff::configure().diff_unicode_words(original, corrected);
+        let mut segments: Vec<Segment> = Vec::new();
+        for change in diff.iter_all_changes() {
+            let changed = change.tag() != ChangeTag::Equal;
+            if segments
+                .last()
+                .is_none_or(|segment| segment.changed != changed)
+            {
+                segments.push(Segment {
+                    original: String::new(),
+                    corrected: String::new(),
+                    changed,
+                    restored: false,
+                });
+            }
+            let segment = segments.last_mut().expect("one segment per diff group");
+            match change.tag() {
+                ChangeTag::Equal => {
+                    segment.original.push_str(change.value());
+                    segment.corrected.push_str(change.value());
+                }
+                ChangeTag::Delete => segment.original.push_str(change.value()),
+                ChangeTag::Insert => segment.corrected.push_str(change.value()),
+            }
+        }
+        Self { segments }
+    }
+
+    pub fn snapshot(&self) -> Value {
+        Value::Array(
+            self.segments
+                .iter()
+                .enumerate()
+                .map(|(index, segment)| {
+                    if segment.changed {
+                        json!({"id": index + 1, "original": segment.original,
+                    "text": if segment.restored { &segment.original } else { &segment.corrected },
+                    "restored": segment.restored})
+                    } else {
+                        json!({"text": segment.corrected})
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    pub fn text(&self) -> String {
+        self.segments
+            .iter()
+            .map(|segment| {
+                if segment.restored {
+                    segment.original.as_str()
+                } else {
+                    segment.corrected.as_str()
+                }
+            })
+            .collect()
+    }
+
+    pub fn change(&mut self, id: usize, replacement: Option<String>) -> Result<(), String> {
+        let segment = id
+            .checked_sub(1)
+            .and_then(|index| self.segments.get_mut(index))
+            .filter(|segment| segment.changed)
+            .ok_or("Unknown change")?;
+        match replacement {
+            Some(text) => {
+                segment.corrected = text;
+                segment.restored = false;
+            }
+            None => segment.restored = true,
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn arbitrary_diff_reconstructs_both_inputs_and_preserves_unicode() {
+        let original = "I recieved a note. مرحبا café 🧑🏽‍💻!";
+        let corrected = "I received a note. مرحبا café 🧑🏽‍💻!";
+        let mut review = Review::new(original, corrected);
+        assert_eq!(review.text(), corrected);
+        let ids: Vec<_> = review
+            .snapshot()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|segment| segment["id"].as_u64())
+            .collect();
+        for id in ids {
+            review.change(id as usize, None).unwrap();
+        }
+        assert_eq!(review.text(), original);
+    }
+    #[test]
+    fn insertion_deletion_and_explicit_edits_are_exact() {
+        let mut review = Review::new("one two", "one three two");
+        assert_eq!(review.text(), "one three two");
+        let id = review
+            .snapshot()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|segment| segment["id"].as_u64())
+            .unwrap() as usize;
+        review.change(id, Some("edited ".into())).unwrap();
+        assert_eq!(review.text(), "one edited two");
+        let deletion = Review::new("one three two", "one two");
+        assert_eq!(deletion.text(), "one two");
+        assert!(review.change(0, None).is_err());
+    }
+}
