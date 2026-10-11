@@ -1675,9 +1675,8 @@ fn logical_chars(text: &str) -> impl Iterator<Item = char> + '_ {
 /// normalised that did not need it, and a single-line paste is untouched.
 ///
 /// This is the *clipboard* representation only. The `intended` evidence row
-/// stays in terms of the logical text, a read-back is compared with
-/// [`paste_text_matches`], and the document-length bound is
-/// [`newline_penalty_units`].
+/// stays in terms of the logical text, and a read-back is compared with
+/// [`paste_text_matches`].
 pub fn clipboard_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in logical_chars(text) {
@@ -1695,30 +1694,6 @@ pub fn clipboard_text(text: &str) -> String {
 /// difference — a dropped, duplicated or re-cased unit — still fails.
 pub fn paste_text_matches(expected: &str, readback: &str) -> bool {
     expected == readback || logical_chars(expected).eq(logical_chars(readback))
-}
-
-/// How many UTF-16 units a paste of `text` can add to the document it lands
-/// in: one per line break the clipboard representation had to rewrite, and
-/// nothing at all for single-line or already-CRLF text.
-///
-/// A per-character Unicode injection cannot change the document's length,
-/// which is what let the read-back treat "same length" as "the paste
-/// completed". A clipboard paste brings its own line endings, so the length
-/// may grow by at most this much and by no less than zero — the caller bounds
-/// the read-back with it instead of demanding exact equality.
-pub fn newline_penalty_units(text: &str) -> usize {
-    let mut bytes = text.bytes().peekable();
-    let mut count = 0;
-    while let Some(byte) = bytes.next() {
-        match byte {
-            b'\r' if bytes.peek() == Some(&b'\n') => {
-                bytes.next();
-            }
-            b'\r' | b'\n' => count += 1,
-            _ => {}
-        }
-    }
-    count
 }
 
 /// What the transaction observed. `receipt` is *not* proof that the target
@@ -2866,20 +2841,5 @@ mod tests {
         assert!(!paste_text_matches("HELLO", "HELL"));
         assert!(!paste_text_matches("a\r\nb", "a\r\nb\r\n"));
         assert!(!paste_text_matches("a\r\nb", "A\r\nB"));
-    }
-
-    #[test]
-    fn the_paste_can_only_grow_the_document_by_the_normalised_breaks() {
-        assert_eq!(newline_penalty_units("single line"), 0);
-        assert_eq!(newline_penalty_units("already\r\nwindows"), 0);
-        assert_eq!(newline_penalty_units("one\nbreak"), 1);
-        assert_eq!(newline_penalty_units("three\nline\nbreaks"), 2);
-        // The bound is an upper bound on the growth a paste can cause, which
-        // is what the read-back's document-length check has to allow.
-        assert_eq!(
-            clipboard_text("three\nline\nbreaks").encode_utf16().count()
-                - "three\nline\nbreaks".encode_utf16().count(),
-            newline_penalty_units("three\nline\nbreaks")
-        );
     }
 }

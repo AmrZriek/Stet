@@ -43,6 +43,16 @@ impl CaptureMethod {
             _ => None,
         }
     }
+
+    /// Whether the text came from §6's single clipboard fallback rather
+    /// than a direct accessibility read. A `ClipboardCapture` token proves
+    /// only how the text was obtained, never that a replacement was
+    /// authorised: the range and the whole document still have to be
+    /// verified before injection, and a fallback capture is the case most
+    /// likely to be unable to satisfy that.
+    pub fn is_fallback(self) -> bool {
+        matches!(self, CaptureMethod::ClipboardCapture)
+    }
 }
 
 /// A half-open UTF-16 selection range, as UIA reports it. UIA text ranges
@@ -837,6 +847,38 @@ mod tests {
             }
         }
         assert!(TargetToken::from_json(&broken).is_err());
+    }
+
+    #[test]
+    fn capture_methods_round_trip_on_the_wire() {
+        assert_eq!(CaptureMethod::Uia.code(), "uia");
+        assert_eq!(CaptureMethod::ClipboardCapture.code(), "clipboard_capture");
+        for method in [CaptureMethod::Uia, CaptureMethod::ClipboardCapture] {
+            assert_eq!(CaptureMethod::parse(method.code()), Some(method));
+        }
+        assert!(!CaptureMethod::Uia.is_fallback());
+        assert!(CaptureMethod::ClipboardCapture.is_fallback());
+        // Strict: near-misses are errors, never a defaulted method.
+        for word in ["Uia", "clipboard", "", "clipboardCapture"] {
+            assert_eq!(CaptureMethod::parse(word), None, "{word}");
+        }
+    }
+
+    #[test]
+    fn a_clipboard_capture_token_survives_json_and_stays_distinguishable() {
+        let fallback = TargetToken {
+            capture_method: CaptureMethod::ClipboardCapture,
+            ..token()
+        };
+        assert!(fallback.capture_method.is_fallback());
+        let value = fallback.to_json();
+        assert_eq!(
+            value
+                .get("capture_method")
+                .and_then(|method| method.as_str()),
+            Some("clipboard_capture")
+        );
+        assert_eq!(TargetToken::from_json(&value).unwrap(), fallback);
     }
 
     #[test]

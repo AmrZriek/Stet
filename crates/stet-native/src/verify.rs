@@ -1,8 +1,11 @@
 //! Post-injection verification (§6) and the single-use undo token.
 //!
 //! Native verification requires a complete document: exact unchanged prefix
-//! and suffix, with permitted line-ending conversion only in the replacement.
-//! A matching selected substring or a matching total length is not proof.
+//! and suffix, with the replacement matching the inserted text modulo the
+//! line-ending style a clipboard paste legitimately rewrites. A matching
+//! selected substring or a matching total length is
+//! not proof, and no caller may re-derive the verdict: [`decide_verification`]
+//! is the only place it is made.
 //!
 //! Only `verified` creates an in-memory undo token: single use, ≤5 minutes,
 //! and the live range must still match before the undo text is returned.
@@ -14,13 +17,42 @@ use crate::token::SelectionRange;
 /// §6: undo tokens expire after 5 minutes.
 pub const UNDO_TTL_MS: u64 = 5 * 60 * 1000;
 
-/// Pure verification decision: byte equality on the observed text.
-/// `None` (no read-back) and mismatches are `uncertain`, never `verified`.
-pub fn decide_verification(observed: Option<&str>, expected: &str) -> Resolution {
-    match observed {
-        Some(text) if text == expected => Resolution::Verified,
-        Some(_) => Resolution::Uncertain(UncertainReason::ReadbackMismatch),
-        None => Resolution::Uncertain(UncertainReason::NoReadback),
+/// Pure verification decision for one complete-document read-back.
+///
+/// This is the *single* place the verdict is made: a caller compares an
+/// observed document with [`DocumentExpectation`] and reads the resolution
+/// here, rather than re-deriving it from substring or length checks.
+///
+/// The document must match the expectation apart from the line-ending style
+/// a clipboard paste legitimately rewrites: `CF_UNICODETEXT` carries CRLF
+/// ([`crate::clip::clipboard_text`]), so a replacement written with LF or CR
+/// may read back as CRLF and must still verify. `None` (no read-back) is
+/// `NoReadback` and every other difference — a changed prefix or suffix, a
+/// dropped, duplicated or re-cased unit, or growth outside the replaced
+/// range — is `ReadbackMismatch`. Neither ever returns `Verified`.
+pub fn decide_verification(
+    observed: Option<&str>,
+    expected: &DocumentExpectation<'_>,
+) -> Resolution {
+    let Some(middle) = observed.and_then(|document| {
+        document
+            .strip_prefix(expected.prefix)
+            .and_then(|rest| rest.strip_suffix(expected.suffix))
+    }) else {
+        // No read-back at all, or a prefix/suffix that is not the document's.
+        return match observed {
+            Some(_) => Resolution::Uncertain(UncertainReason::ReadbackMismatch),
+            None => Resolution::Uncertain(UncertainReason::NoReadback),
+        };
+    };
+    // The prefix and suffix above are byte-identical, so nothing outside the
+    // replacement changed. Inside it, the middle must carry the replacement's
+    // characters, allowing only the line-ending style differences a clipboard
+    // paste legitimately causes.
+    if crate::clip::paste_text_matches(expected.replacement, middle) {
+        Resolution::Verified
+    } else {
+        Resolution::Uncertain(UncertainReason::ReadbackMismatch)
     }
 }
 
@@ -77,11 +109,10 @@ impl<'a> DocumentExpectation<'a> {
         })
     }
 
+    /// Whether this read-back proves the edit. Not a decision the caller may
+    /// re-derive: the verdict is made once, in [`decide_verification`].
     pub fn matches(&self, observed: &str) -> bool {
-        observed
-            .strip_prefix(self.prefix)
-            .and_then(|middle| middle.strip_suffix(self.suffix))
-            .is_some_and(|middle| crate::clip::paste_text_matches(self.replacement, middle))
+        decide_verification(Some(observed), self).is_verified()
     }
 
     pub fn expected_document(&self) -> String {
@@ -155,19 +186,115 @@ mod tests {
     use super::*;
 
     #[test]
-    fn match_is_verified_mismatch_is_uncertain() {
+    fn the_single_decision_accepts_only_line_endings_inside_the_replacement() {
+        // The captured document is Windows-native CRLF: the clipboard rewrite
+        // adds nothing. The replacement carries one break, so the paste may
+        // read back with that break as CRLF and nothing else may differ.
+        let expected = DocumentExpectation::new(
+            "p\r\nfirst\r\nsecond\r\ns",
+            SelectionRange::new(3, 16),
+            "first\r\nsecond",
+            "FIRST\r\nSECOND",
+        )
+        .unwrap();
+        for accepted in ["p\r\nFIRST\r\nSECOND\r\ns", "p\r\nFIRST\rSECOND\r\ns"] {
+            assert_eq!(
+                decide_verification(Some(accepted), &expected),
+                Resolution::Verified,
+                "{accepted:?}"
+            );
+            assert!(expected.matches(accepted), "{accepted:?}");
+        }
+        // The same growth in the prefix or the suffix is outside the range.
+        for wrong in ["p\r\r\nFIRST\r\nSECOND\r\ns", "p\r\nFIRST\r\nSECOND\r\r\ns"] {
+            assert_eq!(
+                decide_verification(Some(wrong), &expected),
+                Resolution::Uncertain(UncertainReason::ReadbackMismatch),
+                "{wrong:?}"
+            );
+            assert!(!expected.matches(wrong), "{wrong:?}");
+        }
+        // A duplicated break inside the replacement is a different logical
+        // text, not a CRLF rewrite.
+        for wrong in [
+            "p\r\nFIRST\r\r\nSECOND\r\ns",
+            "p\r\nFIRST\r\n\r\nSECOND\r\ns",
+        ] {
+            assert_eq!(
+                decide_verification(Some(wrong), &expected),
+                Resolution::Uncertain(UncertainReason::ReadbackMismatch),
+                "{wrong:?}"
+            );
+            assert!(!expected.matches(wrong), "{wrong:?}");
+        }
+        // No read-back is uncertain, never verified.
         assert_eq!(
-            decide_verification(Some("HELLO"), "HELLO"),
-            Resolution::Verified
-        );
-        assert_eq!(
-            decide_verification(Some("HELLO!"), "HELLO"),
-            Resolution::Uncertain(UncertainReason::ReadbackMismatch)
-        );
-        assert_eq!(
-            decide_verification(None, "HELLO"),
+            decide_verification(None, &expected),
             Resolution::Uncertain(UncertainReason::NoReadback)
         );
+        // A dropped replacement is still a mismatch.
+        assert_eq!(
+            decide_verification(Some("p\r\nFIRST\r\ns"), &expected),
+            Resolution::Uncertain(UncertainReason::ReadbackMismatch)
+        );
+    }
+
+    #[test]
+    fn line_endings_may_change_for_every_break_in_the_replacement() {
+        // Two breaks in the replacement: each may read back as CRLF.
+        let wide = DocumentExpectation::new(
+            "x\r\nA\r\nB\r\nC\r\ny",
+            SelectionRange::new(3, 10),
+            "A\r\nB\r\nC",
+            "P\r\nQ\r\nR",
+        )
+        .unwrap();
+        assert_eq!(
+            decide_verification(Some("x\r\nP\rQ\rR\r\ny"), &wide),
+            Resolution::Verified
+        );
+        // An extra break in the suffix's line ending is a real difference.
+        assert_eq!(
+            decide_verification(Some("x\r\nP\rQ\rR\r\r\ny"), &wide),
+            Resolution::Uncertain(UncertainReason::ReadbackMismatch)
+        );
+        assert!(!wide.matches("x\r\nP\rQ\rR\r\r\ny"));
+    }
+
+    #[test]
+    fn every_other_document_difference_still_refuses() {
+        let expected = DocumentExpectation::new(
+            "prefix 😀 hello\r\nsuffix",
+            SelectionRange::new(10, 15),
+            "hello",
+            "Hello",
+        )
+        .unwrap();
+        assert_eq!(
+            decide_verification(Some("prefix 😀 Hello\r\nsuffix"), &expected),
+            Resolution::Verified
+        );
+        for wrong in [
+            // The replacement was not applied.
+            "prefix 😀 hello\r\nsuffix",
+            // A changed prefix or suffix.
+            "Prefix 😀 Hello\r\nsuffix",
+            "prefix 😀 Hello\r\nSuffix",
+            // A dropped or duplicated unit.
+            "prefix 😀 Hllo\r\nsuffix",
+            "prefix 😀 Hello Hello\r\nsuffix",
+            // A re-cased unit.
+            "prefix 😀 hELLO\r\nsuffix",
+            // Line-ending growth outside the replacement.
+            "prefix 😀 Hello\nsuffix",
+        ] {
+            assert_eq!(
+                decide_verification(Some(wrong), &expected),
+                Resolution::Uncertain(UncertainReason::ReadbackMismatch),
+                "{wrong:?}"
+            );
+            assert!(!expected.matches(wrong), "{wrong:?}");
+        }
     }
 
     #[test]

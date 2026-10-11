@@ -24,5 +24,4 @@ stet-v2-engine = { path = "../stet-engine" }
 stet-v2-native = { path = "../stet-native" }
 similar = { version = "=3.2.0", features = ["unicode"] }
 rfd = "=0.16.0"
-clipboard-win = "=5.4.1"
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_Storage_FileSystem"] }

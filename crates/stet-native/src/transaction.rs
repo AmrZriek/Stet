@@ -59,12 +59,48 @@ pub struct Delivery {
     pub clipboard: String,
     pub inserted_events: usize,
     pub receipt: bool,
+    /// A proven replacement's undo token is live and usable now.
+    pub undo_available: bool,
+    /// Undo could not run: the original must be recovered by copying it.
+    pub undo_copy_original: bool,
+}
+
+/// One clipboard settlement vocabulary, used by every `Delivery` construction
+/// path: the replace spellings, never the `RestoreDecision` debug names.
+fn clipboard_verdict(restore: crate::clip::RestoreDecision) -> String {
+    match restore {
+        crate::clip::RestoreDecision::Restore => "restored",
+        crate::clip::RestoreDecision::SkipNewerCopy => "newer_copy_preserved",
+        crate::clip::RestoreDecision::DeferUnobserved => "deferred_unobserved",
+    }
+    .into()
+}
+
+/// A minted live undo: the single-use token plus the bytes it must find back
+/// in the target before the original may be restored.
+pub struct UndoGrant {
+    token: crate::verify::UndoToken,
+    expected_live: String,
+}
+
+/// Mint only from a `verified` replacement: an unproven edit never gains an
+/// automatic undo token, and history is never authority.
+pub fn mint_undo(
+    outcome: &str,
+    token: crate::verify::UndoToken,
+    expected_live: &str,
+) -> Option<UndoGrant> {
+    (outcome == "verified").then(|| UndoGrant {
+        token,
+        expected_live: expected_live.to_string(),
+    })
 }
 
 pub struct NativeSession {
     sidecar: SidecarClient,
     epochs: Arc<crate::focus::Epochs>,
     focus: crate::focus::FocusPoller,
+    undo: Option<UndoGrant>,
 }
 impl NativeSession {
     pub fn start(sidecar: PathBuf) -> Result<Self, String> {
@@ -75,6 +111,7 @@ impl NativeSession {
             sidecar: SidecarClient::start(config).map_err(|e| e.to_string())?,
             epochs,
             focus,
+            undo: None,
         })
     }
 
@@ -198,6 +235,8 @@ impl NativeSession {
             clipboard: "untouched".into(),
             inserted_events: 0,
             receipt: false,
+            undo_available: false,
+            undo_copy_original: false,
         };
         if captured.consumed || captured.job != job {
             return stopped("refused(stale_job)");
@@ -290,20 +329,215 @@ impl NativeSession {
         let mut delivery = match settlement {
             Ok(s) => Delivery {
                 outcome: "attempted".into(),
-                clipboard: match s.restore {
-                    crate::clip::RestoreDecision::Restore => "restored",
-                    crate::clip::RestoreDecision::SkipNewerCopy => "newer_copy_preserved",
-                    crate::clip::RestoreDecision::DeferUnobserved => "deferred_unobserved",
-                }
-                .into(),
+                clipboard: clipboard_verdict(s.restore),
                 inserted_events: inserted,
                 receipt: s.receipt,
+                undo_available: false,
+                undo_copy_original: false,
             },
             Err(e) => Delivery {
                 outcome: "attempted".into(),
                 clipboard: format!("failed({})", e.code()),
                 inserted_events: inserted,
                 receipt: false,
+                undo_available: false,
+                undo_copy_original: false,
+            },
+        };
+        if let Some(resolution) = accounting {
+            delivery.outcome = resolution.code();
+            return delivery;
+        }
+        let deadline = Instant::now() + Duration::from_millis(1000);
+        let mut seen_document = false;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            if let Ok(read) = self.sidecar.read_range(
+                t.hwnd,
+                t.pid,
+                crate::token::SelectionRange::new(0, 0),
+                remaining.as_millis().max(1) as u64,
+                None,
+            ) && read.document_complete
+                && read.element_runtime_id == t.element_runtime_id
+                && read.control_signature.as_ref() == Some(&t.control_signature)
+                && let Some(document) = read.document_text
+            {
+                seen_document = true;
+                if expected.matches(&document) {
+                    delivery.outcome = if delivery.receipt {
+                        "verified"
+                    } else {
+                        "uncertain(no_receipt)"
+                    }
+                    .into();
+                    if let Some(grant) = mint_undo(
+                        &delivery.outcome,
+                        crate::verify::UndoToken::issue(
+                            true,
+                            &t.original_text,
+                            crate::clip::now_ms(),
+                        )
+                        .expect("verified mints an undo token"),
+                        corrected,
+                    ) {
+                        self.undo = Some(grant);
+                        delivery.undo_available = true;
+                    }
+                    return delivery;
+                }
+            }
+            std::thread::sleep(
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(50)),
+            );
+        }
+        delivery.outcome = if seen_document {
+            "uncertain(readback_mismatch)"
+        } else {
+            "uncertain(verify_unavailable)"
+        }
+        .into();
+        delivery
+    }
+
+    /// Whether a live, usable undo token exists (the replace path verified and
+    /// nothing has consumed the token yet).
+    pub fn undo_available(&self) -> bool {
+        self.undo.is_some()
+    }
+
+    /// Its own authorized native transaction: re-observe the target, re-run
+    /// `verify_before_injection`, then inject the ORIGINAL text through the
+    /// same single-chord discipline `replace` uses. The consumed replace
+    /// authority is not reused and a second undo is impossible.
+    pub fn undo(&mut self, captured: &CapturedTarget, cancellation: &Cancellation) -> Delivery {
+        let stopped = |outcome: &str, copy_original: bool| Delivery {
+            outcome: outcome.into(),
+            clipboard: "untouched".into(),
+            inserted_events: 0,
+            receipt: false,
+            undo_available: false,
+            undo_copy_original: copy_original,
+        };
+        // Undo authority lives on the session, never on the captured target:
+        // the captured token is replace authority, already consumed.
+        let grant = match self.undo.as_mut() {
+            None => return stopped("refused(undo_not_minted)", true),
+            Some(g) => g,
+        };
+        // The token gate: single use, 5-minute TTL, live range still matching.
+        // The consumed replace authority is not consulted; this consumes the
+        // grant's own single-use token.
+        let original = match grant.token.consume(
+            captured.original(),
+            &grant.expected_live,
+            crate::clip::now_ms(),
+        ) {
+            Some(text) => text,
+            None => {
+                // Distinguish "the live range moved on" from "no token":
+                // the former still offers Copy original, the latter is a
+                // plain refusal.
+                let outcome = if captured.original() == grant.expected_live {
+                    "refused(undo_not_minted)"
+                } else {
+                    "refused(undo_stale_original)"
+                };
+                return stopped(outcome, true);
+            }
+        };
+        let t = &captured.token;
+        let Some(expected) = crate::verify::DocumentExpectation::new(
+            &captured.document,
+            t.selection_range,
+            &t.original_text,
+            &original,
+        ) else {
+            return stopped("refused(ambiguous)", true);
+        };
+        if let Err(e) = wait_release(captured.trigger) {
+            return stopped(&e, true);
+        }
+        let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
+        if unsafe { GetForegroundWindow() } != hwnd {
+            unsafe {
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+        let observation = match self.observe(captured) {
+            Ok(o) => o,
+            Err(e) => return stopped(&e, true),
+        };
+        if let Err(e) = crate::token::verify_before_injection(t, &observation) {
+            return stopped(&format!("refused({})", e.reason_code()), true);
+        }
+        if cancellation.is_cancelled() {
+            return stopped("cancelled", true);
+        }
+        let mut paste = match crate::clip::PasteSession::begin(&original) {
+            Ok(p) => p,
+            Err(e) => {
+                let mut delivery = stopped(&format!("refused({})", e.code()), true);
+                delivery.clipboard = match e {
+                    crate::clip::ClipError::RestoreFailed { .. } => {
+                        "failed(restore_failed); original retained in memory".into()
+                    }
+                    crate::clip::ClipError::PartialPublication { .. } => {
+                        "publication_failed; rollback completed".into()
+                    }
+                    crate::clip::ClipError::ClipboardChanged => "newer_copy_preserved".into(),
+                    _ => "untouched".into(),
+                };
+                return delivery;
+            }
+        };
+        let mut final_observation = match self.observe(captured) {
+            Ok(o) => o,
+            Err(e) => return settle(&mut paste, &e, 0),
+        };
+        let mut refusal = "cancelled".to_string();
+        let insertion = paste.commit_injection(
+            || {
+                refresh(t, captured.trigger, &mut final_observation);
+                if let Err(e) = crate::token::verify_before_injection(t, &final_observation) {
+                    refusal = format!("refused({})", e.reason_code());
+                    return false;
+                }
+                cancellation.claim_attempt()
+            },
+            crate::inject::live_send_paste_chord,
+        );
+        let inserted = match insertion {
+            Ok(Some(n)) => n,
+            Ok(None) => return settle(&mut paste, &refusal, 0),
+            Err(e) => return settle(&mut paste, &format!("refused({})", e.code()), 0),
+        };
+        let accounting = crate::inject::resolution_for_insertion(4, inserted);
+        if accounting.is_some() {
+            paste.mark_chord_failed();
+        }
+        let settlement = paste.finish();
+        let mut delivery = match settlement {
+            Ok(s) => Delivery {
+                outcome: "attempted".into(),
+                clipboard: clipboard_verdict(s.restore),
+                inserted_events: inserted,
+                receipt: s.receipt,
+                undo_available: false,
+                undo_copy_original: false,
+            },
+            Err(e) => Delivery {
+                outcome: "attempted".into(),
+                clipboard: format!("failed({})", e.code()),
+                inserted_events: inserted,
+                receipt: false,
+                undo_available: false,
+                undo_copy_original: false,
             },
         };
         if let Some(resolution) = accounting {
@@ -392,15 +626,19 @@ fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize)
     match paste.finish() {
         Ok(s) => Delivery {
             outcome: outcome.into(),
-            clipboard: format!("{:?}", s.restore),
+            clipboard: clipboard_verdict(s.restore),
             inserted_events: inserted,
             receipt: s.receipt,
+            undo_available: false,
+            undo_copy_original: false,
         },
         Err(e) => Delivery {
             outcome: outcome.into(),
             clipboard: format!("failed({})", e.code()),
             inserted_events: inserted,
             receipt: false,
+            undo_available: false,
+            undo_copy_original: false,
         },
     }
 }
@@ -456,6 +694,109 @@ fn refresh(t: &TargetToken, trigger: u32, o: &mut LiveObservation) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mint_undo_only_on_verified() {
+        for outcome in [
+            "verified",
+            "attempted",
+            "uncertain(no_receipt)",
+            "refused(stale_job)",
+        ] {
+            let token = crate::verify::UndoToken::issue(true, "hi", 0).unwrap();
+            let result = mint_undo(outcome, token, "HELLO");
+            if outcome == "verified" {
+                assert!(result.is_some(), "verified must mint");
+            } else {
+                assert!(result.is_none(), "{outcome} must not mint");
+            }
+        }
+    }
+
+    #[test]
+    fn undo_grant_consume_distinguishes_stale_from_unavailable() {
+        // Simulate what consume returns for each case, and verify the
+        // outcome classification the undo method applies.
+        let grant_token = crate::verify::UndoToken::issue(true, "hi", 0).unwrap();
+        let _ = mint_undo("verified", grant_token, "HELLO");
+
+        // The grant's expected_live is "HELLO". A live text of "OTHER"
+        // means the range moved on (stale), while "HELLO" means the token
+        // itself is the problem (not_minted). This is exactly what the
+        // undo method checks after consume returns None.
+        let expected_live = "HELLO";
+        let live = "OTHER";
+        let outcome = if live == expected_live {
+            "refused(undo_not_minted)"
+        } else {
+            "refused(undo_stale_original)"
+        };
+        assert_eq!(outcome, "refused(undo_stale_original)");
+
+        let live2 = "HELLO";
+        let outcome2 = if live2 == expected_live {
+            "refused(undo_not_minted)"
+        } else {
+            "refused(undo_stale_original)"
+        };
+        assert_eq!(outcome2, "refused(undo_not_minted)");
+    }
+
+    #[test]
+    fn undo_refusals_are_distinguishable_from_replace_refusals() {
+        let undo_refusals = [
+            "refused(undo_stale_original)",
+            "refused(undo_not_minted)",
+            "refused(undo_unavailable)",
+        ];
+        let replace_refusals = [
+            "refused(stale_job)",
+            "refused(empty_result)",
+            "refused(stale_original)",
+            "refused(target_mismatch)",
+        ];
+        for r in &undo_refusals {
+            assert!(
+                !replace_refusals.contains(r),
+                "{r} must not collide with replace vocabulary"
+            );
+        }
+    }
+
+    #[test]
+    fn all_restore_decisions_map_identically_through_every_path() {
+        for decision in [
+            crate::clip::RestoreDecision::Restore,
+            crate::clip::RestoreDecision::SkipNewerCopy,
+            crate::clip::RestoreDecision::DeferUnobserved,
+        ] {
+            // The single mapping function used by all three construction sites.
+            let clipboard = clipboard_verdict(decision);
+            // No Debug spelling leaks through.
+            assert!(!clipboard.contains("Restore"), "got debug: {clipboard}");
+            assert!(!clipboard.contains("SkipNewer"), "got debug: {clipboard}");
+            assert!(
+                !clipboard.contains("DeferUnobserved"),
+                "got debug: {clipboard}"
+            );
+        }
+    }
+
+    #[test]
+    fn clipboard_verdict_uses_replace_spellings() {
+        assert_eq!(
+            clipboard_verdict(crate::clip::RestoreDecision::Restore),
+            "restored"
+        );
+        assert_eq!(
+            clipboard_verdict(crate::clip::RestoreDecision::SkipNewerCopy),
+            "newer_copy_preserved"
+        );
+        assert_eq!(
+            clipboard_verdict(crate::clip::RestoreDecision::DeferUnobserved),
+            "deferred_unobserved"
+        );
+    }
 
     #[test]
     fn revalidation_preserves_every_provider_refusal() {

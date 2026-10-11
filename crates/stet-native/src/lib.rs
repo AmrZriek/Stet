@@ -28,7 +28,9 @@ mod transaction;
 mod verify;
 
 pub use focus::Epochs as NativeEpochs;
-pub use transaction::{Cancellation, CapturedTarget, Delivery, NativeSession, copy_to_clipboard};
+pub use transaction::{
+    Cancellation, CapturedTarget, Delivery, NativeSession, UndoGrant, copy_to_clipboard, mint_undo,
+};
 
 #[doc(hidden)]
 pub fn clipboard_helper_entry() -> i32 {

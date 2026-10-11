@@ -35,7 +35,10 @@ function render(value) {
   $("review-tools").hidden = data.job === 0;
   $("original-panel").hidden = data.job === 0;
   $("retry").hidden = data.delivery === null || data.delivery.outcome === "verified" || data.corrected === null;
-  $("rerun").hidden = data.delivery !== null;
+  // §8: Undo exists only while the verified replacement's single-use token is
+  // live (≤5 min, unchanged range). When it is not, Copy original is the path.
+  $("undo").hidden = data.delivery === null || !data.undoAvailable;
+  $("undo").disabled = data.busy || !data.undoAvailable;
   $("copy-original").hidden = data.delivery === null && data.corrected !== null;
   $("capture-help").textContent = data.retryArmed
     ? "Reselect the original text in your editor, then press F9 to retry."
@@ -78,7 +81,7 @@ async function poll() {
   try { render(await invoke("inspect")); } catch (error) { tell(`Application unavailable: ${error}`); }
   finally { polling = false; }
 }
-for (const [id, action] of [["choose-server", "choose_server"], ["choose-model", "choose_model"], ["cancel", "cancel"], ["rerun", "rerun"], ["retry", "retry"], ["discard", "discard"]]) $(id).onclick = () => act(action);
+for (const [id, action] of [["choose-server", "choose_server"], ["choose-model", "choose_model"], ["cancel", "cancel"], ["rerun", "rerun"], ["retry", "retry"], ["undo", "undo"], ["discard", "discard"]]) $(id).onclick = () => act(action, {revision:data.revision});
 $("load").onclick = () => act("load", {server:$("server").value, model:$("model").value});
 $("replace").onclick = () => act("replace", {revision:data.revision});
 async function copy(source, selection = null, job = data.job, revision = data.revision) {

@@ -71,19 +71,18 @@ pub enum MaterializeOutcome {
     TimedOut,
 }
 
-/// Pure deadline decision used by the caller: anything at or past the
-/// budget is a timeout (a zero budget means "do not start").
+/// Pure deadline decision used by the caller: only an answer that arrived
+/// inside the budget completes; anything else — an answer at or past the
+/// budget, no answer at all, or a zero budget ("do not start") — is a
+/// timeout. With exactly two outcomes there is no honest third state for
+/// "still waiting", so an unanswered wait is reported as a timeout.
 pub fn decide_wait(elapsed_ms: u64, budget_ms: u64, answered: bool) -> MaterializeOutcome {
     if answered && elapsed_ms < budget_ms {
         MaterializeOutcome::Completed
-    } else if answered && elapsed_ms >= budget_ms {
-        // An answer that arrives after the budget is still a timeout: the
-        // caller has already killed the helper and refused the job.
-        MaterializeOutcome::TimedOut
-    } else if elapsed_ms >= budget_ms {
-        MaterializeOutcome::TimedOut
     } else {
-        MaterializeOutcome::Completed
+        // An answer past the budget is still a timeout: the caller has
+        // already killed the helper and refused the job.
+        MaterializeOutcome::TimedOut
     }
 }
 
@@ -1092,6 +1091,18 @@ mod tests {
             decide_wait(MATERIALIZE_TIMEOUT_MS - 1, MATERIALIZE_TIMEOUT_MS, true),
             MaterializeOutcome::Completed
         );
+    }
+
+    #[test]
+    fn wait_decision_refuses_unanswered_and_zero_budget() {
+        // An unanswered request inside its budget has not completed.
+        assert_eq!(
+            decide_wait(10, MATERIALIZE_TIMEOUT_MS, false),
+            MaterializeOutcome::TimedOut
+        );
+        // A zero budget never completes, answered or not.
+        assert_eq!(decide_wait(0, 0, false), MaterializeOutcome::TimedOut);
+        assert_eq!(decide_wait(0, 0, true), MaterializeOutcome::TimedOut);
     }
 
     #[test]

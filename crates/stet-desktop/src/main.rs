@@ -100,6 +100,21 @@ fn delivery_reason(outcome: &str) -> &'static str {
         "Check the result in your editor before starting another replacement. Copy corrected remains available for recovery."
     }
 }
+/// §8 status vocabulary for the undo transaction. A refusal always leaves
+/// Copy original as the recovery path.
+fn undo_reason(outcome: &str) -> &'static str {
+    if outcome == "verified" {
+        "Undo verified. The original text is back."
+    } else if outcome.starts_with("refused(undo_stale_original)") {
+        "The original range changed since the replacement. Copy original to recover it."
+    } else if outcome.starts_with("refused(undo_not_minted)") {
+        "No live undo token. Copy original to recover the text."
+    } else if outcome.starts_with("refused(") {
+        "Undo was refused. Copy original remains available for recovery."
+    } else {
+        "Check the result in your editor. Copy original remains available for recovery."
+    }
+}
 
 fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> {
     let mut shared = controller
@@ -129,13 +144,16 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     if request.job != shared.view["job"].as_u64().unwrap_or(0) {
         return Err("This review is stale. Refresh the current job.".into());
     }
-    if matches!(request.name.as_str(), "edit" | "replace")
+    if matches!(request.name.as_str(), "edit" | "replace" | "undo")
         && request.args["revision"] != shared.view["revision"]
     {
         return Err("The proof changed. Review the current result before acting.".into());
     }
     if matches!(request.name.as_str(), "edit" | "replace") && shared.view["eligible"] != true {
         return Err("No eligible correction. Rerun from the original to recover.".into());
+    }
+    if request.name == "undo" && shared.view["undoAvailable"] != true {
+        return Err("No live undo. Copy original remains available for recovery.".into());
     }
     if matches!(
         request.name.as_str(),
@@ -193,6 +211,7 @@ fn action(state: State<Controller>, name: String, job: u64, args: Value) -> Resu
             | "retry_capture"
             | "discard"
             | "cancel"
+            | "undo"
     ) {
         return Err("Unknown action".into());
     }
@@ -201,7 +220,6 @@ fn action(state: State<Controller>, name: String, job: u64, args: Value) -> Resu
 
 #[tauri::command]
 fn clipboard_copy(
-    app: tauri::AppHandle,
     state: State<Controller>,
     job: u64,
     revision: u64,
@@ -235,40 +253,11 @@ fn clipboard_copy(
     if text.contains('\0') || text.chars().count() > 100_000 {
         return Err("Clipboard text is unsupported".into());
     }
-    let privacy_formats = [
-        "ExcludeClipboardContentFromMonitorProcessing",
-        "CanIncludeInClipboardHistory",
-        "CanUploadToCloudClipboard",
-    ]
-    .map(|name| {
-        clipboard_win::raw::register_format(name)
-            .ok_or_else(|| format!("Clipboard privacy format unavailable: {name}"))
-    })
-    .into_iter()
-    .collect::<Result<Vec<_>, _>>()?;
-    let owner = app
-        .get_webview_window("main")
-        .ok_or("Copy window unavailable")?
-        .hwnd()
-        .map_err(|error| format!("Copy window unavailable: {error}"))?;
-    if owner.0.is_null() {
-        return Err("Copy window unavailable".into());
-    }
-    let _clipboard = clipboard_win::Clipboard::new_for(owner.0)
-        .map_err(|error| format!("Clipboard unavailable: {error}"))?;
-    // Establish privacy before any text is published under this clipboard lock.
-    clipboard_win::empty().map_err(|error| format!("Copy preparation failed: {error}"))?;
-    for format in privacy_formats {
-        clipboard_win::raw::set_without_clear(format.get(), &[0_u8; 4])
-            .map_err(|error| format!("Copy privacy publication failed: {error}"))?;
-    }
-    clipboard_win::raw::set_string_with(text, clipboard_win::options::NoClear)
-        .map_err(|error| format!("Copy failed: {error}"))?;
-    let observed: String = clipboard_win::get(clipboard_win::formats::Unicode)
-        .map_err(|error| format!("Copied, but verification failed: {error}"))?;
-    if observed != text {
-        return Err("Copied, but clipboard contents differ".into());
-    }
+    // The native publisher owns the data-loss discipline (§ clip.rs):
+    // snapshot, preallocate every representation, then commit — a failure
+    // anywhere leaves the clipboard intact or rolled back, never empty. It
+    // also writes the §7 privacy markers this copy previously fumbled.
+    stet_v2_native::copy_to_clipboard(text).map_err(|error| format!("Copy failed: {error}"))?;
     Ok(text.chars().count())
 }
 
@@ -302,15 +291,27 @@ fn proof_view(
     eligible: bool,
 ) {
     set(shared, |view| {
-        view["job"] = job.identity().job.into();
-        view["original"] = job.original().into();
-        view["corrected"] = job.corrected().map(Value::from).unwrap_or(Value::Null);
-        view["segments"] = review
+        let corrected = job.corrected().map(Value::from).unwrap_or(Value::Null);
+        let segments = review
             .as_ref()
             .map(|review| review.snapshot())
             .unwrap_or_else(|| json!([]));
+        // The revision is the proof's identity, not an activity counter: it
+        // moves only when what the user is reviewing actually changed, so a
+        // worker error or a settled delivery never invalidates a legitimate
+        // pending edit or replace as "The proof changed".
+        let changed = view["job"] != job.identity().job
+            || view["original"] != job.original()
+            || view["corrected"] != corrected
+            || view["segments"] != segments;
+        view["job"] = job.identity().job.into();
+        view["original"] = job.original().into();
+        view["corrected"] = corrected;
+        view["segments"] = segments;
         view["eligible"] = (eligible && view["cancelled"] != true).into();
-        view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
+        if changed {
+            view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
+        }
     });
 }
 
@@ -490,6 +491,8 @@ fn worker(
                         view["job"] = next_job.into();
                         view["delivery"] = Value::Null;
                         view["retryArmed"] = false.into();
+                        view["undoAvailable"] = false.into();
+                        view["undoCopyOriginal"] = false.into();
                         view["stream"] = "".into();
                         view["status"] =
                             "Correcting captured text… Partial output is display only.".into();
@@ -606,8 +609,33 @@ fn worker(
                     let delivery =
                         session.replace(target, proof.identity().job, &text, &native_cancel);
                     set(&shared, |view| {
-                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt});
+                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original});
+                        // The session mints the token only on `verified`;
+                        // mirror it at top level for the enqueue guard and UI.
+                        view["undoAvailable"] = delivery.undo_available.into();
+                        view["undoCopyOriginal"] = delivery.undo_copy_original.into();
                         view["status"] = delivery_reason(&delivery.outcome).into();
+                    });
+                    proof_view(&shared, proof, &review, false);
+                }
+                "undo" => {
+                    // §8: undo is its own authorized native transaction. It
+                    // never touches the model backend; the token was minted
+                    // only if the replacement verified.
+                    if !attempted {
+                        return Err("No attempted replacement to undo".into());
+                    }
+                    let proof = job.as_mut().ok_or("No completed correction")?;
+                    let session = native.as_mut().ok_or("Native helper unavailable")?;
+                    let target = captured.as_mut().ok_or("No native target authority")?;
+                    let delivery = session.undo(target, &native_cancel);
+                    set(&shared, |view| {
+                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original});
+                        // The undo token is single-use: this delivery reports
+                        // whether Copy original is the recovery path.
+                        view["undoAvailable"] = delivery.undo_available.into();
+                        view["undoCopyOriginal"] = delivery.undo_copy_original.into();
+                        view["status"] = undo_reason(&delivery.outcome).into();
                     });
                     proof_view(&shared, proof, &review, false);
                 }
@@ -665,9 +693,22 @@ fn worker(
                         view["segments"] = json!([]);
                         view["stream"] = "".into();
                         view["delivery"] = Value::Null;
+                        view["undoAvailable"] = false.into();
+                        view["undoCopyOriginal"] = false.into();
                         view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
                         view["status"] =
                             "Review discarded. Select a fresh target and press F9.".into();
+                    });
+                }
+                "cancel" => {
+                    // The tokens were already cancelled in `enqueue`; this arm
+                    // only settles the operation. The worker never inspects
+                    // in-flight work again, so the outcome below reports what
+                    // actually happened: the owned operation stopped on its
+                    // own terms (its settle path already reported), and this
+                    // status is purely informational.
+                    set(&shared, |view| {
+                        view["status"] = "Cancellation settled. Nothing is in flight.".into();
                     });
                 }
                 _ => return Err("Unknown operation".into()),
@@ -779,6 +820,7 @@ fn main() {
     let shared = Arc::new(Mutex::new(Shared {
         view: json!({"server":settings.server, "model":settings.model, "modelState":"Unloaded", "nativeReady":false,
             "job":0, "revision":0, "operation":0, "retryArmed":false, "pathsRevision":0, "segments":[], "original":"", "corrected":null, "stream":"", "delivery":null,
+            "undoAvailable":false, "undoCopyOriginal":false,
             "eligible":false, "busy":false, "cancelled":false, "status":warning.unwrap_or_else(|| "Choose a local server and model, then Load model.".into()), "hotkey":"Starting…"}),
         cancel: CancellationToken::new(),
         native_cancel: Cancellation::default(),
@@ -1083,6 +1125,95 @@ mod operation_tests {
         assert_eq!(shared.view["eligible"], false);
         assert_eq!(shared.view["operation"], 4);
         assert!(!shared.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn undo_requires_a_live_token_and_a_current_revision() {
+        // Without a minted token the undo never reaches the worker, whatever
+        // the revision claims.
+        let (controller, receiver) = fixture(json!({
+            "job":7,"revision":9,"operation":3,"busy":false,"eligible":false,
+            "undoAvailable":false
+        }));
+        assert!(
+            enqueue(
+                &controller,
+                Request {
+                    name: "undo".into(),
+                    job: 7,
+                    args: json!({"revision":9}),
+                }
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        // A stale revision is refused even when the token is live.
+        let (controller, receiver) = fixture(json!({
+            "job":7,"revision":9,"operation":3,"busy":false,"eligible":false,
+            "undoAvailable":true
+        }));
+        assert!(
+            enqueue(
+                &controller,
+                Request {
+                    name: "undo".into(),
+                    job: 7,
+                    args: json!({"revision":8}),
+                }
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        // The live case dispatches exactly one undo.
+        assert!(
+            enqueue(
+                &controller,
+                Request {
+                    name: "undo".into(),
+                    job: 7,
+                    args: json!({"revision":9}),
+                }
+            )
+            .is_ok()
+        );
+        assert_eq!(receiver.try_recv().unwrap().name, "undo");
+    }
+
+    #[test]
+    fn proof_view_bumps_the_revision_only_when_the_proof_changed() {
+        // The settle paths (replace delivery, worker error) present the SAME
+        // proof again; that must not move the revision, or a pending edit or
+        // replace is spuriously told "the proof changed".
+        let (controller, _receiver) = fixture(json!({
+            "job":7,"revision":9,"operation":3,"busy":false,"eligible":false,
+            "original":"","corrected":null,"segments":[],"cancelled":false
+        }));
+        let job = CorrectionJob::new(
+            Identity {
+                job: 7,
+                model: 1,
+                config: 1,
+            },
+            full_correction("alpha beta", &[]).unwrap(),
+        );
+        let review: Option<review::Review> = None;
+        proof_view(&controller.shared, &job, &review, false);
+        let settled = controller.shared.lock().unwrap().view["revision"]
+            .as_u64()
+            .unwrap();
+        proof_view(&controller.shared, &job, &review, false);
+        assert_eq!(
+            controller.shared.lock().unwrap().view["revision"],
+            settled,
+            "the same proof presented again must not bump the revision"
+        );
+        assert!(settled > 9, "a genuinely new proof moves the revision");
     }
 
     #[test]

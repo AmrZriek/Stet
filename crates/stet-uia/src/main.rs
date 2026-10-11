@@ -128,12 +128,18 @@ fn main() {
                 continue;
             }
         };
+        // §9.1: `hang` stays silent so the host's deadline/kill/restart path
+        // resolves it; `answers` documents the policy.
+        if !answers(&request) {
+            continue;
+        }
         let answer = match request {
             Request::Ping => Answer::info(jobj(vec![
                 ("pid", juint(pid as u64)),
                 ("uptime_ms", juint(started.elapsed().as_millis() as u64)),
             ])),
-            Request::Slow { .. } | Request::Hang => Answer::failed(ErrorCode::BadRequest, None),
+            Request::Hang => Answer::failed(ErrorCode::BadRequest, None),
+            Request::Slow { .. } => Answer::failed(ErrorCode::BadRequest, None),
             Request::Shutdown => {
                 if !emit(&mut writer, id, Answer::info(Json::Null)) {
                     std::process::exit(4);
@@ -152,10 +158,54 @@ fn main() {
     }
 }
 
+/// Whether a request must produce a response line. The loop is a single-threaded
+/// in-order reader, so this gate is the whole answer/no-answer policy: `hang` is the
+/// one op that must stay silent (§9.1 "never answers — deadline/kill/restart test").
+/// The broker neither terminates nor answers it; it stays blocked on the next read
+/// with the response still pending, so the host's deadline/kill/restart path is what
+/// resolves it, and a later request on the same connection is still answered.
+fn answers(request: &Request) -> bool {
+    !matches!(request, Request::Hang)
+}
+
 fn emit(writer: &mut impl Write, id: Option<u64>, answer: Answer) -> bool {
     let line = response_line(id, answer.ok, answer.outcome, answer.error, answer.data);
     writer
         .write_all(line.as_bytes())
         .and_then(|()| writer.flush())
         .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(text: &str) -> Request {
+        let value = Json::parse(text).expect("request parses as JSON");
+        Request::parse(&value).expect("request parses as a known op")
+    }
+
+    #[test]
+    fn hang_is_never_answered() {
+        // §9.1: `hang` never answers — it exists only to exercise the host's
+        // deadline/kill/restart path, so an answer line would defeat the test.
+        assert!(!answers(&parsed(r#"{"id":7,"op":"hang"}"#)));
+    }
+
+    #[test]
+    fn every_other_request_is_still_answered() {
+        // The hang test must not wedge the broker: the request after a `hang`
+        // on the same connection still gets its response.
+        for text in [
+            r#"{"id":8,"op":"ping"}"#,
+            r#"{"id":9,"op":"slow","ms":5}"#,
+            r#"{"id":10,"op":"shutdown"}"#,
+            r#"{"id":11,"op":"dump_element","hwnd":1,"pid":2,"deadline_ms":1}"#,
+            r#"{"id":12,"op":"read_range","hwnd":1,"pid":2,"start":0,"end":0,"deadline_ms":1}"#,
+            r#"{"id":13,"op":"focused_signature","hwnd":1,"pid":2,"deadline_ms":1}"#,
+            r#"{"id":14,"op":"capture","hwnd":1,"pid":2,"deadline_ms":1}"#,
+        ] {
+            assert!(answers(&parsed(text)), "{text} must still be answered");
+        }
+    }
 }
