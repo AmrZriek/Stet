@@ -137,7 +137,17 @@ fn engine_reason(error: &EngineError) -> String {
                 CorrectionError::NotComplete => "No complete correction is available",
                 CorrectionError::Protection(_) => "The result failed protected-text validation",
             };
-            format!("{detail} ({error:?}). Rerun from original, or copy the original for recovery.")
+            let guidance = if matches!(
+                error,
+                CorrectionError::Protection(ProtectionError::MarkerMismatch)
+            ) {
+                // Observed on the saved small local models: they delete a protected marker,
+                // usually the one standing in for a line break, so multiline selections fail.
+                " This usually happens on multiline selections, where the model drops a protected marker instead of preserving it; try a single-line selection or a different model."
+            } else {
+                ""
+            };
+            format!("{detail} ({error:?}).{guidance} Rerun from original, or copy the original for recovery.")
         },
         EngineError::ContextOverflow => "The selection and task exceed this model's context capacity. Copy the original if needed, then discard this review and select less text; nothing was truncated.".into(),
         EngineError::Protocol => "The server returned an incomplete or unsupported response. Reload the model before trying again.".into(),
