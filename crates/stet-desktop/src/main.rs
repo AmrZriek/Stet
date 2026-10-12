@@ -779,8 +779,8 @@ fn correct(
         view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
         view["status"] = "Correcting… Streaming text cannot be copied or replaced.".into();
     });
-    runtime
-        .block_on(
+    let result =
+        runtime.block_on(
             backend.correct_cancelable(job, identity, cancel.clone(), |chunk| {
                 if cancel.is_cancelled() {
                     return false;
@@ -792,17 +792,18 @@ fn correct(
                 });
                 true
             }),
+        );
+    log_run(
+        backend,
+        job,
+        result.as_ref().map_err(engine_reason),
+    );
+    result.map_err(|error| {
+        format!(
+            "Correction stopped: {} Original retained; no replacement attempted.",
+            engine_reason(&error)
         )
-        .map_err(|error| {
-            format!(
-                "Correction stopped: {} Original retained; no replacement attempted.",
-                engine_reason(&error)
-            )
-        })?;
-    if cancel.is_cancelled() {
-        job.cancel();
-        return Err("Correction cancelled. Original retained; no replacement attempted.".into());
-    }
+    })?;
     *review = Some(review::Review::new(
         job.original(),
         job.corrected().ok_or("No admitted complete output")?,
@@ -813,6 +814,41 @@ fn correct(
             "Correction complete. Review, copy or replace the captured selection once.".into()
     });
     Ok(())
+}
+
+/// One JSON line per correction attempt — admitted or rejected — appended to
+/// `.runtime/p3-desktop/corrections.jsonl`. The engine keeps this evidence in
+/// RAM only (`last_run`), so without this file a rejected run's raw model
+/// output is unrecoverable. Local diagnostic for development builds.
+fn log_run(backend: &OwnedBackend, job: &CorrectionJob, outcome: Result<&Value, String>) {
+    use std::io::Write as _;
+    let entry = json!({
+        "ts": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        "job": job.identity().job,
+        "outcome": if outcome.is_ok() {
+            "admitted"
+        } else {
+            "rejected"
+        },
+        "reason": match outcome {
+            Ok(_) => Value::Null,
+            // The engine's enum codes only; user content stays in evidence.
+            Err(reason) => Value::from(reason),
+        },
+        "evidence": backend.last_run.clone().unwrap_or(Value::Null),
+    });
+    let path = settings::directory().join("corrections.jsonl");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = serde_json::to_writer(&mut file, &entry);
+        let _ = file.write_all(b"\n");
+    }
 }
 
 fn main() {
