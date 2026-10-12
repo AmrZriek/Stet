@@ -248,7 +248,8 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
         return Err("Discard the current review before capturing or changing the model.".into());
     }
     if request.name == "capture" && shared.view["modelState"] == "Unloaded" {
-        // A cold trigger loads only: no target or selection survives startup.
+        // A cold trigger has no loaded model: load the selected files first, then run the
+        // capture this same press asked for instead of demanding a second press.
         request.name = "load_on_capture".into();
         request.args = json!({"server":shared.view["server"], "model":shared.view["model"]});
     }
@@ -447,10 +448,12 @@ fn worker(
             Ok(state) => (state.cancel.clone(), state.native_cancel.clone()),
             Err(_) => break,
         };
-        let result: Result<(), String> = (|| {
-            match request.name.as_str() {
+        // A cold F9 arrives as `load_on_capture`: this pass loads the selected model and
+        // then runs the capture that press asked for, so one press is enough.
+        let mut pass = |operation: &str| -> Result<(), String> {
+            match operation {
                 "choose_server" | "choose_model" => {
-                    let server = request.name == "choose_server";
+                    let server = operation == "choose_server";
                     let selected = rfd::FileDialog::new()
                         .set_title(if server {
                             "Choose llama-server.exe"
@@ -508,7 +511,7 @@ fn worker(
                         view["status"] =
                             "Loading the selected local model… Cancel is available.".into();
                     });
-                    if request.name == "load_on_capture" {
+                    if operation == "load_on_capture" {
                         show_status_without_focus(&app);
                     }
                     let loaded = runtime
@@ -798,7 +801,15 @@ fn worker(
                 _ => return Err("Unknown operation".into()),
             }
             Ok(())
-        })();
+        };
+        let mut operation = request.name.clone();
+        let mut result = pass(&operation);
+        if result.is_ok() && operation == "load_on_capture" {
+            operation = "capture".to_owned();
+            result = pass(&operation);
+        }
+        // The pass closure holds the mutable borrows the report below needs.
+        drop(pass);
         let success = result.is_ok();
         if let Err(error) = result {
             if let Some(proof) = &job {
@@ -824,7 +835,7 @@ fn worker(
                 .into();
         });
         let replacement_verified = success
-            && request.name == "replace"
+            && operation == "replace"
             && shared
                 .lock()
                 .is_ok_and(|state| state.view["delivery"]["outcome"] == "verified");
@@ -832,7 +843,7 @@ fn worker(
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.hide();
             }
-        } else if status_without_focus(&request.name, success) {
+        } else if status_without_focus(&operation, success) {
             show_status_without_focus(&app);
         } else {
             show(&app);

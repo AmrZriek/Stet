@@ -54,6 +54,57 @@ fn protects_whole_links_code_paths_and_original_case_terms() {
 }
 
 #[test]
+fn line_breaks_are_literal_and_the_structure_must_survive() {
+    let source = "teh first line.\nThe second line.\n";
+    let document = full_correction(source, &[]).unwrap();
+    // Breaks reach the model as real breaks, never as a token it can delete.
+    assert_eq!(document.masked(), source);
+    // A chat template trims the trailing break run; the original's own run is known text.
+    assert_eq!(
+        document
+            .reconstruct("The first line.\nThe second line.")
+            .unwrap(),
+        "The first line.\nThe second line.\n"
+    );
+    // A merged, split or invented break changes the document and is refused, not repaired.
+    for bad in [
+        "The first line. The second line.\n",
+        "The first line.\nThe second line.\n\n",
+        "The first line.\nThe\nsecond line.\n",
+    ] {
+        assert_eq!(
+            document.reconstruct(bad),
+            Err(ProtectionError::MarkerMismatch),
+            "{bad}"
+        );
+    }
+    // Spacing around a marker is the model's own business: the syntax fingerprint tracks
+    // tokens, not the whitespace between them.
+    let atoms = full_correction(
+        "See teh guide at https://example.test/a for this.\n\n`my_variable` stays put.\n",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        atoms.masked(),
+        "See teh guide at __STET_0_0__ for this.__STET_0_1__ stays put.\n"
+    );
+    assert_eq!(
+        atoms
+            .reconstruct("See the guide at __STET_0_0__ for this. __STET_0_1__ stays put.\n")
+            .unwrap(),
+        "See the guide at https://example.test/a for this. \n\n`my_variable` stays put.\n"
+    );
+    // A CRLF source corrected with LF breaks is admitted: the delivery layer owns the
+    // applied line-ending style, so only the break structure has to survive.
+    let crlf = full_correction("teh first\r\nsecond\r\n", &[]).unwrap();
+    assert_eq!(
+        crlf.reconstruct("The first\nsecond").unwrap(),
+        "The first\nsecond\r\n"
+    );
+}
+
+#[test]
 fn markers_cannot_be_dropped_duplicated_reordered_changed_or_invented() {
     let document = full_correction("`one` and `two`", &[]).unwrap();
     for bad in [

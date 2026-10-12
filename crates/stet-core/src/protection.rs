@@ -125,7 +125,9 @@ impl ProtectedDocument {
         Ok(())
     }
 
-    /// Every marker must survive once, in order. No fuzzy repair or semantic gate.
+    /// Every marker must survive once, in order, and the text must come back with its own
+    /// line breaks: a model that merges or splits lines changes the document, so that is
+    /// refused rather than repaired. No fuzzy repair or semantic gate.
     pub fn reconstruct(&self, output: &str) -> Result<String, ProtectionError> {
         if output.trim().is_empty() {
             return Err(ProtectionError::EmptyOutput);
@@ -148,6 +150,22 @@ impl ProtectedDocument {
             return Err(ProtectionError::MarkerMismatch);
         }
         result.push_str(&output[offset..]);
+        // A chat template trims the trailing break run, and the original's own run is known
+        // text rather than model output, so a shorter run is restored instead of refused.
+        // A longer run is the model's own doing and stays a structure change.
+        let trailing = self.original.len() - self.original.trim_end_matches(['\r', '\n']).len();
+        if line_breaks(&result[result.trim_end_matches(['\r', '\n']).len()..])
+            > line_breaks(&self.original[self.original.len() - trailing..])
+        {
+            return Err(ProtectionError::MarkerMismatch);
+        }
+        if trailing > 0 {
+            result.truncate(result.trim_end_matches(['\r', '\n']).len());
+            result.push_str(&self.original[self.original.len() - trailing..]);
+        }
+        if line_breaks(&result) != line_breaks(&self.original) {
+            return Err(ProtectionError::MarkerMismatch);
+        }
         if let Some(expected) = &self.syntax
             && &syntax_signature(&result)? != expected
         {
@@ -155,6 +173,12 @@ impl ProtectedDocument {
         }
         Ok(result)
     }
+}
+
+/// Counting `\n` compares CRLF and LF alike: the delivery layer owns the applied
+/// line-ending style, so only the break structure has to survive the model.
+fn line_breaks(text: &str) -> usize {
+    text.bytes().filter(|byte| *byte == b'\n').count()
 }
 
 // Narrow V1 inline-hazard adaptation: text_utils.py _INLINE_HAZARD_RE.
@@ -277,8 +301,30 @@ fn syntax_signature(source: &str) -> Result<Vec<String>, ProtectionError> {
     spans.sort_by_key(|span| (span.start, span.end));
     Ok(spans
         .into_iter()
-        .map(|span| source[span].to_owned())
+        .map(|span| signature_token(&source[span]))
         .collect())
+}
+
+/// The signature is a fingerprint of the source's syntax tokens, not of its spacing: the
+/// model owns spacing (and the delivery layer owns line-ending style), while the applied
+/// break structure is verified separately. Every construct whose internal whitespace is
+/// meaningful is also masked as an atom and restored verbatim, so collapsing runs here
+/// costs no protection.
+fn signature_token(span: &str) -> String {
+    let mut token = String::new();
+    let mut spaced = false;
+    for character in span.chars() {
+        if character.is_whitespace() {
+            spaced = true;
+            continue;
+        }
+        if spaced && !token.is_empty() {
+            token.push(' ');
+        }
+        spaced = false;
+        token.push(character);
+    }
+    token
 }
 
 /// Full Correction preserves source-offset Markdown atoms and XML lexical syntax.
@@ -298,9 +344,12 @@ pub fn full_correction(
     }
     let mut spans: Vec<_> = HAZARDS.find_iter(original).map(|m| m.range()).collect();
     spans.extend(markdown_spans(original)?);
-    static LITERALS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\r?\n|\\[^\r\n]|#[\p{L}\p{N}_/-]+").expect("literal syntax atoms")
-    });
+    // Line breaks are deliberately NOT masked into marker tokens. Measured on the saved
+    // Ling artifact: the model deletes a break token outright (merging the paragraphs)
+    // while it preserves the text's real line breaks, so the break structure is passed
+    // through literally and verified by break count in `reconstruct`.
+    static LITERALS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\[^\r\n]|#[\p{L}\p{N}_/-]+").expect("literal syntax atoms"));
     spans.extend(LITERALS.find_iter(original).map(|m| m.range()));
     spans.extend(xml_spans(original)?);
     if original.starts_with("---\n") || original.starts_with("---\r\n") {
@@ -344,6 +393,16 @@ pub fn full_correction(
             }
         }
     }
+    // A span that holds nothing but line breaks must stay in the prompt as real breaks:
+    // masking it hides the break inside a marker the model deletes outright, which is
+    // exactly what the saved Ling artifact does. `reconstruct` verifies the breaks instead.
+    fn break_only(text: &str) -> bool {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|character| character == '\r' || character == '\n')
+    }
+    spans.retain(|span| !original.get(span.clone()).is_some_and(break_only));
     let mut document = ProtectedDocument::from_spans(original, spans)?;
     document.syntax = Some(syntax_signature(original)?);
     Ok(document)

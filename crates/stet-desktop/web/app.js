@@ -45,7 +45,7 @@ function render(value) {
     : data.delivery?.outcome === "verified" ? "Replacement verified. Select new text in your editor and press F9."
     : data.job && data.corrected !== null ? "Review the correction, then Replace selection. Discard review to capture new text."
     : data.job ? (data.busy ? "Correction in progress. The original is retained below." : "No complete correction. Rerun from original, or discard to capture new text.")
-    : data.modelState === "Loading" ? "Loading the model. When ready, select text in your editor and press F9 again."
+    : data.modelState === "Loading" ? "Loading the model, then correcting your selection. Keep the text selected; Cancel is available."
     : "Select text in your editor, then press F9.";
   $("replace").disabled = data.busy || !data.eligible;
   $("retry").disabled = data.busy || data.delivery === null || data.corrected === null;
