@@ -95,6 +95,20 @@ fn line_breaks_are_literal_and_the_structure_must_survive() {
             .unwrap(),
         "See the guide at https://example.test/a for this. \n\n`my_variable` stays put.\n"
     );
+    // Trailing whitespace is never masked - a marker the model can drop is worse than none -
+    // and a chat template trims it from the reply, so the original's own tail is restored.
+    let tail = full_correction("teh cat sat. \nThe dog ran fast.\n ", &[]).unwrap();
+    assert_eq!(tail.masked(), "teh cat sat. \nThe dog ran fast.\n ");
+    assert_eq!(
+        tail.reconstruct("The cat sat.\nThe dog ran fast.").unwrap(),
+        "The cat sat.\nThe dog ran fast.\n "
+    );
+    // Breaks the model adds to the tail are its own structure change and stay refused.
+    assert_eq!(
+        tail.reconstruct("The cat sat.\nThe dog ran fast.\n\n"),
+        Err(ProtectionError::MarkerMismatch)
+    );
+
     // A CRLF source corrected with LF breaks is admitted: the delivery layer owns the
     // applied line-ending style, so only the break structure has to survive.
     let crlf = full_correction("teh first\r\nsecond\r\n", &[]).unwrap();

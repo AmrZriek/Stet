@@ -150,19 +150,17 @@ impl ProtectedDocument {
             return Err(ProtectionError::MarkerMismatch);
         }
         result.push_str(&output[offset..]);
-        // A chat template trims the trailing break run, and the original's own run is known
-        // text rather than model output, so a shorter run is restored instead of refused.
-        // A longer run is the model's own doing and stays a structure change.
-        let trailing = self.original.len() - self.original.trim_end_matches(['\r', '\n']).len();
-        if line_breaks(&result[result.trim_end_matches(['\r', '\n']).len()..])
-            > line_breaks(&self.original[self.original.len() - trailing..])
-        {
+        // The model never sees the selection's trailing whitespace: a chat template trims it
+        // and the reply arrives without it. The original's own tail is known text, so it is
+        // restored verbatim instead of refused - while breaks the model *added* to the tail
+        // are its own structure change and stay refused.
+        let original_tail = &self.original[self.original.trim_end().len()..];
+        let result_tail = result.trim_end().len();
+        if line_breaks(&result[result_tail..]) > line_breaks(original_tail) {
             return Err(ProtectionError::MarkerMismatch);
         }
-        if trailing > 0 {
-            result.truncate(result.trim_end_matches(['\r', '\n']).len());
-            result.push_str(&self.original[self.original.len() - trailing..]);
-        }
+        result.truncate(result_tail);
+        result.push_str(original_tail);
         if line_breaks(&result) != line_breaks(&self.original) {
             return Err(ProtectionError::MarkerMismatch);
         }
@@ -393,16 +391,16 @@ pub fn full_correction(
             }
         }
     }
-    // A span that holds nothing but line breaks must stay in the prompt as real breaks:
-    // masking it hides the break inside a marker the model deletes outright, which is
-    // exactly what the saved Ling artifact does. `reconstruct` verifies the breaks instead.
-    fn break_only(text: &str) -> bool {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|character| character == '\r' || character == '\n')
+    // A span holding nothing but whitespace stays in the prompt as real characters: there is
+    // no syntax in it to protect, and a marker the model can drop is worse than none. The
+    // saved Ling artifact drops exactly those - the mid-text break markers that refused the
+    // owner's first multiline selection, and the trailing " \n" of the second - so breaks and
+    // trailing whitespace stay literal and `reconstruct` verifies the applied break structure
+    // instead of trusting a token.
+    fn whitespace_only(text: &str) -> bool {
+        !text.is_empty() && text.chars().all(char::is_whitespace)
     }
-    spans.retain(|span| !original.get(span.clone()).is_some_and(break_only));
+    spans.retain(|span| !original.get(span.clone()).is_some_and(whitespace_only));
     let mut document = ProtectedDocument::from_spans(original, spans)?;
     document.syntax = Some(syntax_signature(original)?);
     Ok(document)
