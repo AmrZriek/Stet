@@ -20,8 +20,82 @@ use stet_v2_core::{
 };
 use stet_v2_engine::{BackendConfig, BackendState, EngineError, OwnedBackend};
 use stet_v2_native::{Cancellation, CapturedTarget, NativeSession};
-use tauri::{Manager, State};
+use tauri::{LogicalSize, Manager, State};
+use tauri_utils::config::WindowConfig;
 use tokio_util::sync::CancellationToken;
+
+/// The window declared in `tauri.conf.json`.
+const MAIN_WINDOW: &str = "main";
+
+/// Inner size for a window opening on a monitor, in logical pixels: the configured size,
+/// shrunk to that monitor's work area. A work area smaller than the configured minimum wins
+/// over the minimum — a window must never open larger than the screen it opens on.
+fn fit_to_work_area(desired: (f64, f64), min: (f64, f64), work: (f64, f64)) -> (f64, f64) {
+    fn axis(desired: f64, min: f64, work: f64) -> f64 {
+        if !work.is_finite() || work <= 0.0 {
+            return min;
+        }
+        desired.min(work).max(min.min(work))
+    }
+    (
+        axis(desired.0, min.0, work.0),
+        axis(desired.1, min.1, work.1),
+    )
+}
+
+/// Work-area size left for the inner window once the decorated frame is allowed for. The
+/// clamp constrains the inner size, so the frame (caption, borders, invisible resize edges)
+/// must come off the work area first or the outer window can still overflow a short screen.
+fn usable_work_area(work: (f64, f64), frame: (f64, f64)) -> (f64, f64) {
+    ((work.0 - frame.0).max(1.0), (work.1 - frame.1).max(1.0))
+}
+
+/// Sizes and centers the main window for the monitor it opened on. `set_size` converts
+/// logical pixels with the window's own scale factor, so the page's CSS viewport is the
+/// configured size even on a display scaled above 100%.
+fn fit_window(window: &tauri::WebviewWindow, config: &WindowConfig) {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    // The window already exists, so its decorated-frame thickness is measurable.
+    let frame = window
+        .outer_size()
+        .ok()
+        .zip(window.inner_size().ok())
+        .map_or((0.0, 0.0), |(outer, inner)| {
+            (
+                f64::from(outer.width.saturating_sub(inner.width)) / scale,
+                f64::from(outer.height.saturating_sub(inner.height)) / scale,
+            )
+        });
+    let work_area = monitor.work_area().size;
+    let (width, height) = fit_to_work_area(
+        (config.width, config.height),
+        (
+            config.min_width.unwrap_or(config.width),
+            config.min_height.unwrap_or(config.height),
+        ),
+        usable_work_area(
+            (
+                f64::from(work_area.width) / scale,
+                f64::from(work_area.height) / scale,
+            ),
+            frame,
+        ),
+    );
+    let _ = window.set_min_size(Some(LogicalSize::new(
+        width.min(config.min_width.unwrap_or(0.0)),
+        height.min(config.min_height.unwrap_or(0.0)),
+    )));
+    let _ = window.set_size(LogicalSize::new(width, height));
+    let _ = window.center();
+}
 
 struct Shared {
     view: Value,
@@ -793,11 +867,7 @@ fn correct(
                 true
             }),
         );
-    log_run(
-        backend,
-        job,
-        result.as_ref().map_err(engine_reason),
-    );
+    log_run(backend, job, result.as_ref().map_err(engine_reason));
     result.map_err(|error| {
         format!(
             "Correction stopped: {} Original retained; no replacement attempted.",
@@ -875,6 +945,16 @@ fn main() {
         .manage(controller)
         .invoke_handler(tauri::generate_handler![inspect, action, clipboard_copy])
         .setup(move |app| {
+            let main = app.get_webview_window(MAIN_WINDOW).zip(
+                app.config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|config| config.label == MAIN_WINDOW),
+            );
+            if let Some((window, config)) = main {
+                fit_window(&window, config);
+            }
             let handle = app.handle().clone();
             let worker_shared = shared.clone();
             std::thread::spawn(move || worker(handle, worker_shared, receiver, settings));
@@ -960,6 +1040,68 @@ fn main() {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::{fit_to_work_area, usable_work_area};
+
+    const DESIRED: (f64, f64) = (760.0, 560.0);
+    const MIN: (f64, f64) = (620.0, 480.0);
+
+    #[test]
+    fn a_work_area_that_fits_keeps_the_configured_window_size() {
+        // 2560x1440 at 100% reports a 2560x1392 work area; 2560x1440 at 150% reports 1706x912.
+        assert_eq!(
+            fit_to_work_area(DESIRED, MIN, (2560.0, 1392.0)),
+            (760.0, 560.0)
+        );
+        assert_eq!(
+            fit_to_work_area(DESIRED, MIN, (1706.0, 912.0)),
+            (760.0, 560.0)
+        );
+    }
+
+    #[test]
+    fn a_shorter_work_area_shrinks_the_window_but_not_below_the_minimum() {
+        // 1366x768 at 150% leaves 911x480 logical: only the height gives way.
+        assert_eq!(
+            fit_to_work_area(DESIRED, MIN, (911.0, 480.0)),
+            (760.0, 480.0)
+        );
+    }
+
+    #[test]
+    fn a_work_area_below_the_minimum_wins_over_the_minimum() {
+        assert_eq!(
+            fit_to_work_area(DESIRED, MIN, (640.0, 400.0)),
+            (640.0, 400.0)
+        );
+    }
+
+    #[test]
+    fn an_unusable_work_area_reading_keeps_the_minimum_window() {
+        assert_eq!(fit_to_work_area(DESIRED, MIN, (0.0, f64::NAN)), MIN);
+    }
+
+    #[test]
+    fn the_decorated_frame_never_pushes_the_window_past_the_work_area() {
+        // A 1366x768 display at 150% leaves ~911x485 logical; Windows 11 frames measured
+        // here are ~16x39 at 96 dpi plus invisible resize borders.
+        for work in [(911.0, 485.0), (1024.0, 560.0), (2560.0, 1392.0)] {
+            for frame in [(16.0, 39.0), (0.0, 0.0), (32.0, 78.0)] {
+                let (width, height) = fit_to_work_area(DESIRED, MIN, usable_work_area(work, frame));
+                assert!(
+                    width + frame.0 <= work.0 + f64::EPSILON,
+                    "work {work:?} frame {frame:?} inner {width}"
+                );
+                assert!(
+                    height + frame.1 <= work.1 + f64::EPSILON,
+                    "work {work:?} frame {frame:?} inner {height}"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
