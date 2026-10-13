@@ -76,6 +76,14 @@ impl ProtectedDocument {
         })
     }
 
+    /// Marker token and the exact text it stands for, in document order. Diagnostics only:
+    /// admission always goes through `reconstruct`.
+    pub fn protected(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.atoms
+            .iter()
+            .map(|(marker, span)| (marker.as_str(), &self.original[span.clone()]))
+    }
+
     pub fn original(&self) -> &str {
         &self.original
     }

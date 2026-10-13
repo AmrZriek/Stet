@@ -911,6 +911,11 @@ fn correct(
 /// `.runtime/p3-desktop/corrections.jsonl`. The engine keeps this evidence in
 /// RAM only (`last_run`), so without this file a rejected run's raw model
 /// output is unrecoverable. Local diagnostic for development builds.
+///
+/// Each line names the `build` that wrote it and carries the untruncated
+/// `original`, because a record that omits them cannot be replayed: a stale
+/// build's refusal was once read as a fresh one, and the masked prompt in
+/// `evidence` hides exactly the spans the model dropped.
 fn log_run(backend: &OwnedBackend, job: &CorrectionJob, outcome: Result<&Value, String>) {
     use std::io::Write as _;
     let entry = json!({
@@ -918,6 +923,8 @@ fn log_run(backend: &OwnedBackend, job: &CorrectionJob, outcome: Result<&Value, 
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0),
+        "build": build_identity(),
+        "original": job.original(),
         "job": job.identity().job,
         "outcome": if outcome.is_ok() {
             "admitted"
@@ -940,6 +947,22 @@ fn log_run(backend: &OwnedBackend, job: &CorrectionJob, outcome: Result<&Value, 
         let _ = serde_json::to_writer(&mut file, &entry);
         let _ = file.write_all(b"\n");
     }
+}
+
+/// Byte length and modification time of the running executable: enough to tell two
+/// development builds apart without a hashing dependency.
+fn build_identity() -> Value {
+    let metadata = std::env::current_exe()
+        .ok()
+        .and_then(|path| std::fs::metadata(path).ok());
+    json!({
+        "exe_bytes": metadata.as_ref().map(std::fs::Metadata::len),
+        "exe_modified": metadata
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|age| age.as_secs()),
+    })
 }
 
 fn main() {
@@ -1204,6 +1227,19 @@ mod operation_tests {
             );
             assert!(receiver.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn build_identity_names_the_running_executable() {
+        // A record whose build is unknown reads as a fresh failure: byte length and mtime
+        // must both be present or the record cannot be attributed to a build.
+        let identity = build_identity();
+        assert!(
+            identity["exe_bytes"]
+                .as_u64()
+                .is_some_and(|bytes| bytes > 0)
+        );
+        assert!(identity["exe_modified"].as_u64().is_some_and(|age| age > 0));
     }
 
     #[test]
