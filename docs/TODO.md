@@ -18,8 +18,7 @@ Current workspace-release candidate is identified on the STATUS build line; the 
 - [x] Real-engine overflow/smaller-job recovery on the same backend/model epoch; original retained and no proof granted on overflow.
 - [x] Current ordinary native and Electron capture/correction/one-Replace postconditions; edited-proof Enter, Edit/Save/Escape and exact real Copy.
 - [x] Independent seeded prior-clipboard text restoration after a fresh current-build Notepad Replace. Other clipboard formats are not inferred from that exact-text paste.
-- [ ] Ordinary browser capture/correction/one-Replace: owner reports one successful replacement, but exact Delivery/Clipboard line and rendered resulting text remain unspecified. No automated browser assertion ran after the URL-policy stop.
-- [ ] Physical owner verification of the 2026-10-13 hardening build (`694BC54C…3A5E58C3`, 12,718,080 bytes, identified on the STATUS build line). The two observations that actually close the ordinary-browser gate are still missing: the exact **Delivery/Clipboard line** the UI shows and the **rendered resulting text** in the browser. Also verify F10 cancel message, explicit Copy failure safety (clipboard never left empty), §8 Undo after a verified Replace (button appears, restores original, single-use, Copy-original fallback after refusal/TTL), a failed edit not reporting "The proof changed" afterwards, that a cold F9 still loads and corrects in one press, and that the window opens centered and fitting on the 150%-scale display. Already observed on this build: a two-paragraph browser selection that previously refused `MarkerMismatch` now admits (record ts `1791895197` — zero markers in the sent prompt, trailing whitespace restored from the original), but the model returned that selection unchanged, so a run whose model edit is visible is still needed.
+- [ ] **Owner testing — see [the consolidated list](#owner-testing--needs-your-hands) below.** Phase 3 physical gates (ordinary-browser postconditions plus the hardening verification) and the Phase 4 hardware-observed gates are all collected there; the Phase 3 build reference stays `694BC54C…3A5E58C3` / 12,718,080 bytes.
 - [x] Current stale-source refusal: changed source retained, `refused(stale_original)` and clipboard untouched; Discard/fresh capture/correction/one Replace recovered with rendered source confirmed by root.
 - [x] Generation and loading cancellation on the earlier candidate: original retained, no accepted proof or replacement. Isolated real-backend token-limit refusal and fresh short-job recovery now pass on the same backend with the production decoder fix.
 - [x] Fixed-candidate cold-F9/reselect and Ready rerun; current compact one-Replace, active cancellation/exact original retention and successful actual reload/rerun. Root inspected results; intermediate Ready-during-generation after reload was not sampled.
@@ -30,6 +29,72 @@ Current workspace-release candidate is identified on the STATUS build line; the 
 - [x] Qualify final 98CB079F's selection-stability and verified-Replace hide/fresh-F9 lifecycle physically. All required automated gates passed; verified Replace hid the window, distinct new F9 capture completed without Discard, and a visible status highlight survived 1.1 seconds of polling with root screenshot inspection. Saved Ling drops newline markers in three real-engine cases; preserve refusal and retained original, and keep the affected model/task unqualified.
 - [x] Early eight-case integration smoke through differently templated Ling and Swift on the real product engine; Swift reconstructs 8/8 crafted cases. Ling's critical task failures remain unqualified. This closes the bounded integration run, not comparative quality/default qualification.
 - [ ] Phases 4–5: broaden native and engine/protection/context coverage after the safe Phase 3 slice is accepted.
+
+## Owner testing — needs your hands
+
+One batch, run in one sitting. Everything automated is already green
+(241 workspace tests, strict workspace Clippy, fmt); what is left here is
+observation on real hardware that no test can supply. Do the **rebuild note**
+first, then the two lists.
+
+### Rebuild note — read before testing
+
+The working tree has changed since the Phase 3 build you last tested. The
+shipping `stet-v2-desktop.exe` on disk is still the 12,718,080-byte artifact
+`694BC54C…3A5E58C3` (mtime 2026-10-13 11:32), and **it is byte-identical to the
+record your last admitted correction names**. My later work was test-only plus a
+`stet-native` change that routes `GetForegroundWindow` through an env-overridable
+seam whose default path calls the real Win32 API, so behaviour is unchanged but
+the bytes will differ once you rebuild. Two options:
+
+- **Test the existing artifact now** — it is still on disk and matches your last
+  record, so Phase 3 observations stay comparable. Do this if you want the
+  Phase 3 answers first.
+- **Rebuild, then test both lists together** — `cargo build --workspace
+  --release`, then stamp the new bytes/length on the STATUS build line so the
+  next correction record names its own build (the reason the 2026-10-13 session
+  misread a stale failure as a fresh one).
+
+### Phase 3 — physical gates
+
+- [ ] Ordinary browser capture, correction and one Replace. The exact
+      **Delivery/Clipboard line** the UI shows and the **rendered resulting
+      text** in the browser are still unspecified. One successful replacement
+      was reported, but no automated browser assertion ran after the URL-policy
+      stop.
+- [ ] A correction run whose **model edit is visible**. Already observed on the
+      hardening build: a two-paragraph browser selection that previously
+      refused `MarkerMismatch` now admits (record ts `1791895197`, zero markers
+      in the sent prompt, trailing whitespace restored from the original) — but
+      the model returned that selection unchanged, so "it ran" is not yet "it
+      corrected".
+- [ ] F10 cancel message confirms nothing was written.
+- [ ] Explicit Copy failure safety: the clipboard is never left empty.
+- [ ] §8 Undo after a verified Replace: the button appears, restores the
+      original, is single-use, and falls back to Copy-original after a
+      refusal or TTL expiry.
+- [ ] A failed edit does **not** report "The proof changed" afterwards.
+- [ ] Cold F9 still loads and corrects in one press.
+- [ ] Window opens centered and fitting on the 150%-scale display.
+
+### Phase 4 — hardware-observed only
+
+The automated driver (`cargo test -p stet-native-tests`) proves the production
+path's *verdict* under each fault; these are the same conditions on real
+hardware, which the stand-in simulates but cannot prove.
+
+- [ ] Run the automated batch: `cargo test -p stet-native-tests`, then
+      `STET_GATE_CLIPBOARD=1 cargo test -p stet-native-tests -- --ignored`.
+- [ ] A **real** lost target mid-replacement (close the target window between
+      capture and Replace): `refused(target_lost)` / uncertain, original
+      retained, nothing committed.
+- [ ] A **real** elevated or password target: refused before any injection, with
+      nothing written to the document or the clipboard.
+- [ ] A **real** sidecar crash or hang mid-flight: uncertain, original retained.
+- [ ] A **real** `CF_DIB`/`CF_HDROP` clipboard round-trip (seed a real image or
+      file-list clipboard). The structure validators are unit-proven and the P2
+      trials only ever exercised plain text/locale, so this is the one gate with
+      no evidence at all.
 
 ### Phase 4 code-complete batch (2026-10-14) — automated only, testable in one run
 
@@ -92,9 +157,9 @@ the seam/stand-in reproduce the fault conditions, they do not create real window
 
 Run the owner batch: `cargo test -p stet-native-tests` (G1–G3, no desktop mutation)
 then `STET_GATE_CLIPBOARD=1 cargo test -p stet-native-tests -- --ignored` (G4–G5,
-mutates the clipboard). What remains genuinely owner-observed: the gates' *user-facing*
-behavior on real windows (a real lost target, a real elevated app, a real crash), which
-the stand-in simulates but does not prove on hardware.
+mutates the clipboard). The hardware-observed leftovers — a real lost target, a real
+elevated app, a real crash, and a real `CF_DIB`/`CF_HDROP` round-trip — are listed with
+the rest of the owner work under [Owner testing](#owner-testing--needs-your-hands).
 
 - [ ] Phases 6–9: complete approved product surfaces/storage, read-only import/rollback, blind comparative evaluation/default judgment and release packaging.
 
