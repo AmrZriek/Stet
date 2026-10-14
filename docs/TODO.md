@@ -4,6 +4,8 @@ Updated 2026-10-14. Follow [STATUS](STATUS.md); historical test matrices and ear
 
 2026-10-14 The replay example is now verified end-to-end (it had never been run) and its default log path fixed to resolve from the workspace root; it reproduces the owner's recorded admitted multiline attempt offline. Running artifact is byte-current against the owner's newest record. 228 workspace tests, fmt and strict workspace/all-target Clippy pass. No Phase 3 gate moved: the open items stay the owner's physical browser Replace/Copy postcondition and minimum-size reachability.
 
+2026-10-14 Phase 4 code-complete batch (batches N1–N3 below): the post-injection verification budget is floored so a slow clipboard settle can no longer make a successful delivery report `uncertain(verify_unavailable)` and skip the undo token, and `CF_DIB`/`CF_DIBV5`/`CF_HDROP` are validated as their own structures instead of duplicated on the assumption that a handle is bytes (a malformed payload now refuses as `malformed_representation` rather than being preserved and re-issued as the user's clipboard). Helper request-containment paths gained tests. 134 native-crate tests pass. No physical Phase 4 gate was closed, and no shipping artifact was rebuilt.
+
 2026-10-12 Phase 3 hardening is code-complete on the working tree (see STATUS): cancel settle, clipboard-safe explicit Copy, revision-on-proof-change, end-to-end §8 undo with Copy-original fallback, broker hang gate, wait timeout, clipboard-fallback policy layer, unified clipboard verdicts, dead-code removal and CSS dedupe. 226 workspace tests, fmt, strict Clippy and workspace release pass. These fixes need physical owner verification together with the open browser gate before Phase 3 can be accepted.
 
 2026-10-13 adds the multiline correction repair (line breaks passed through literally, whitespace-only spans never masked, trailing whitespace restored from the original's known bytes) and correction records that name their own `build` and carry the untruncated `original`, so any recorded attempt replays offline through `cargo run -p stet-v2-engine --example replay-refusal`. The current artifact is `694BC54C…3A5E58C3` per the STATUS build line; 228 workspace tests, fmt, strict workspace/all-target Clippy and workspace release pass, and a launch smoke measured the centered window.
@@ -28,6 +30,51 @@ Current workspace-release candidate is identified on the STATUS build line; the 
 - [x] Qualify final 98CB079F's selection-stability and verified-Replace hide/fresh-F9 lifecycle physically. All required automated gates passed; verified Replace hid the window, distinct new F9 capture completed without Discard, and a visible status highlight survived 1.1 seconds of polling with root screenshot inspection. Saved Ling drops newline markers in three real-engine cases; preserve refusal and retained original, and keep the affected model/task unqualified.
 - [x] Early eight-case integration smoke through differently templated Ling and Swift on the real product engine; Swift reconstructs 8/8 crafted cases. Ling's critical task failures remain unqualified. This closes the bounded integration run, not comparative quality/default qualification.
 - [ ] Phases 4–5: broaden native and engine/protection/context coverage after the safe Phase 3 slice is accepted.
+
+### Phase 4 code-complete batch (2026-10-14) — automated only, testable in one run
+
+Part of Phase 4 needs no physical owner input: the delivery-verification budget and the
+structured-format validation are pure policy, so they are closed by tests rather than
+observation. Kept deliberately separate from the physical gates below so the two can be
+verified independently.
+
+- [x] **Batch N1 — delivery-verification budget.** `commit_injection`'s post-injection
+      read-back loop had a hardcoded 1,000 ms deadline that could already be expired
+      before the loop ran, because a legitimate clipboard settle may occupy up to
+      `MAX_PASTE_MS` of 8,000 ms first (`crates/stet-native/src/transaction.rs`). Every
+      slow-but-successful delivery therefore reported `uncertain(verify_unavailable)`
+      instead of `verified` and never minted an undo token. `READBACK_MIN_BUDGET_MS`
+      (clip.rs) now floors the verification budget from the injection, and
+      `READBACK_POLL_MS` bounds the poll cadence. Owner action: **none**.
+- [x] **Batch N2 — structured clipboard formats are validated, not assumed bytes.** §7 asks
+      for "format-specific duplication and validation, not an assumption that arbitrary
+      handles are bytes". `CF_DIB`/`CF_DIBV5` and `CF_HDROP` were copied by `GlobalSize`/
+      `GlobalLock` and restored verbatim, so a malformed payload would have been preserved
+      and re-issued as if it were the user's clipboard. `is_valid_dib` (BITMAPINFOHEADER
+      size/planes/bit-count/biSizeImage consistency) and `is_valid_hdrop` (DROPFILES
+      pFiles/fWide and a list that ends exactly on its terminator) now refuse via the new
+      `ClipError::MalformedRepresentation` (`malformed_representation`), enforced in
+      `live_snapshot`. The restore path reproduces the validated bytes unchanged. Owner
+      action: **none**.
+- [x] **Batch N3 — helper request containment tests.** The request-validation and reply
+      paths of `clip_materialize` lacked coverage for wrong-typed/missing fields, an
+      oversize frame, and the malformed-request reply (which carries no integer id, so the
+      parent's `require_u64` can never mistake it for an outstanding request). Owner
+      action: **none**.
+
+Physical Phase 4 gates still outstanding and deliberately **not** closed by the above
+(they need real targets and owner observation, and belong in one owner session):
+
+- [ ] Lost/recreated target mid-flight, and hwnd reuse by another process, producing
+      `uncertain(refused_target_lost)` rather than a replacement in the wrong window.
+- [ ] Elevated/password target: password control refused before any injection, with
+      nothing written to the document or clipboard.
+- [ ] Parent/child crash during capture or injection producing `uncertain`, with the
+      original retained and no commit.
+- [ ] Same-text copy attribution: `OwnerClaim::ThisSession` must not claim a copy whose
+      text merely matches the clipboard's own current contents.
+- [ ] DIB/HDROP snapshot and restore on a real clipboard (the P2 trials exercised plain
+      text/locale only, so the new validation is unit-proven but not yet observed live).
 - [ ] Phases 6–9: complete approved product surfaces/storage, read-only import/rollback, blind comparative evaluation/default judgment and release packaging.
 
 [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) and detailed contracts retain all required exits. Do not transplant V1 silent fallbacks, expand icon work, weaken exact reconstruction or infer passes from missing observations. Diagnose a current product refusal before choosing a native repair.

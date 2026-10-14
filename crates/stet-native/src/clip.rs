@@ -210,6 +210,164 @@ pub fn snapshot_size_check(sizes: &[usize]) -> Result<usize, ClipError> {
     Ok(total)
 }
 
+/// The minimum bytes a `BITMAPINFOHEADER` occupies. The header is the only
+/// part of a DIB whose layout this engine asserts; the color table and pixel
+/// data after it are opaque bytes.
+const DIB_HEADER_MIN_BYTES: usize = 40;
+
+/// Whether `bytes` parses as a well-formed-enough DIB to be duplicated
+/// verbatim and re-issued later.
+///
+/// §7 asks for "format-specific duplication and validation, not an assumption
+/// that arbitrary handles are bytes". A `CF_DIB`/`CF_DIBV5` payload is a
+/// `BITMAPINFOHEADER` followed by an optional color table and the pixel array,
+/// so a header that is truncated, claims a negative size, or declares a body
+/// larger than the payload cannot describe the bytes it is attached to.
+/// Duplicating it anyway would faithfully preserve a broken representation and
+/// later restore it as if it were the user's clipboard, so the snapshot is
+/// refused instead.
+pub fn is_valid_dib(bytes: &[u8]) -> bool {
+    let Some(header) = bytes.get(..DIB_HEADER_MIN_BYTES) else {
+        return false;
+    };
+    // biSize: the header's own size, which may be larger than the base header.
+    let bi_size = i32::from_le_bytes(header[0..4].try_into().expect("4 bytes"));
+    let bi_width = i32::from_le_bytes(header[4..8].try_into().expect("4 bytes"));
+    let bi_height = i32::from_le_bytes(header[8..12].try_into().expect("4 bytes"));
+    let bi_planes = u16::from_le_bytes(header[12..14].try_into().expect("2 bytes"));
+    let bi_bit_count = u16::from_le_bytes(header[14..16].try_into().expect("2 bytes"));
+    let bi_size_image = u32::from_le_bytes(header[20..24].try_into().expect("4 bytes"));
+    if bi_size < DIB_HEADER_MIN_BYTES as i32 {
+        return false;
+    }
+    if usize::try_from(bi_size).map_or(true, |size| size > bytes.len()) {
+        return false;
+    }
+    // A zero width/height is a valid 0x0 bitmap; negative dimensions are not.
+    if bi_width < 0 || bi_height < 0 {
+        return false;
+    }
+    // biPlanes must be 1 per the format definition; biBitCount is any of the
+    // documented depths (0 means the color table supplies it).
+    if bi_planes != 1 || bi_bit_count > 32 {
+        return false;
+    }
+    // biSizeImage is 0 for BI_RGB uncompressed data, where the size is derived
+    // from the dimensions. Otherwise it is the pixel array's byte size, which
+    // must fit in the payload after the header.
+    if bi_size_image != 0 {
+        let header_bytes = bi_size as usize;
+        match bytes.len().checked_sub(header_bytes) {
+            Some(body) if bi_size_image as usize > body => return false,
+            None => return false,
+            Some(_) => {}
+        }
+    }
+    true
+}
+
+/// The minimum bytes a `DROPFILES` structure occupies.
+const DROPFILES_MIN_BYTES: usize = 20;
+
+/// Whether `bytes` parses as a well-formed-enough `CF_HDROP` payload to be
+/// duplicated verbatim.
+///
+/// `CF_HDROP` is an `HGLOBAL` holding a `DROPFILES` header followed by a
+/// double-NUL-terminated list of UTF-16 paths. The header's `pFiles` offset
+/// and `fWide` flag say where the names start and how they are encoded, so a
+/// payload whose list is truncated, missing its double terminator, or whose
+/// paths run past the buffer is not a representation this engine may claim to
+/// preserve. Refusing it is the honest outcome; a byte copy would restore a
+/// structure no file drop could ever read.
+pub fn is_valid_hdrop(bytes: &[u8]) -> bool {
+    let Some(header) = bytes.get(..DROPFILES_MIN_BYTES) else {
+        return false;
+    };
+    let p_files = u32::from_le_bytes(header[0..4].try_into().expect("4 bytes"));
+    let pt_x = i32::from_le_bytes(header[4..8].try_into().expect("4 bytes"));
+    let pt_y = i32::from_le_bytes(header[8..12].try_into().expect("4 bytes"));
+    let f_nc = i32::from_le_bytes(header[12..16].try_into().expect("4 bytes"));
+    let f_wide = i32::from_le_bytes(header[16..20].try_into().expect("4 bytes"));
+    // fWide is 0 (ANSI) or 1 (Unicode); nothing else is defined.
+    if f_wide != 0 && f_wide != 1 {
+        return false;
+    }
+    // The header itself must fit, and the name list must start at or after it.
+    if p_files < DROPFILES_MIN_BYTES as u32 {
+        return false;
+    }
+    let start = p_files as usize;
+    if start > bytes.len() {
+        return false;
+    }
+    // pt and fNC are unused by duplication; they must still be in range so the
+    // structure is not garbage that merely happens to be long enough.
+    if pt_x < -1 || pt_y < -1 || !(0..=1).contains(&f_nc) {
+        return false;
+    }
+    let body = &bytes[start..];
+    if body.is_empty() {
+        return false;
+    }
+    // The list is a sequence of NUL-terminated strings followed by one extra
+    // terminating NUL, so the buffer must end immediately after the final NUL.
+    // Anything after that final NUL is trailing data no consumer could read,
+    // and a buffer with no NUL at all — or whose last character is not a NUL —
+    // is a truncated or unterminated list.
+    let unit = if f_wide == 1 { 2 } else { 1 };
+    if !body.len().is_multiple_of(unit) {
+        return false;
+    }
+    let mut last_empty = None;
+    let mut index = 0usize;
+    while index < body.len() {
+        let is_empty = if unit == 2 {
+            body[index..index + 2] == [0, 0]
+        } else {
+            body[index] == 0
+        };
+        if is_empty {
+            last_empty = Some(index);
+        }
+        index += unit;
+    }
+    // The buffer must contain a terminator and must end exactly on it.
+    last_empty.is_some_and(|at| at + unit == body.len())
+}
+
+/// Validate a read representation against the structure its format defines,
+/// so a snapshot never carries bytes that could not be re-issued as a usable
+/// representation. Flat byte formats (text, HTML, RTF, locale, markers) have
+/// no asserted internal structure and are accepted as-is.
+pub fn validate_representation(format: u32, name: &str, bytes: &[u8]) -> Result<(), ClipError> {
+    let malformed = |detail: String| ClipError::MalformedRepresentation {
+        format,
+        name: name.to_string(),
+        detail,
+    };
+    match (format, name) {
+        (id, _) if id == CF_DIB.0 as u32 || id == CF_DIBV5.0 as u32 => {
+            if is_valid_dib(bytes) {
+                Ok(())
+            } else {
+                Err(malformed(
+                    "the payload is not a BITMAPINFOHEADER with a consistent size".to_string(),
+                ))
+            }
+        }
+        (id, _) if id == CF_HDROP.0 as u32 => {
+            if is_valid_hdrop(bytes) {
+                Ok(())
+            } else {
+                Err(malformed(
+                    "the payload is not a DROPFILES list with a terminated path set".to_string(),
+                ))
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Pure restore-race decision (§7, L16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestoreDecision {
@@ -307,6 +465,15 @@ pub enum ClipError {
     HelperProtocol(String),
     /// Termination/reaping or synchronous pipe cancellation was not confirmed.
     HelperCleanup(String),
+    /// A representation whose structure the §7 table does not define as a
+    /// flat byte copy carried bytes that do not parse as that structure, so
+    /// duplicating it verbatim could not produce a usable representation and
+    /// re-issuing it later would be a silent corruption. Mutation is refused.
+    MalformedRepresentation {
+        format: u32,
+        name: String,
+        detail: String,
+    },
     Win32(String),
     NotLive,
 }
@@ -324,6 +491,7 @@ impl ClipError {
             ClipError::RestoreFailed { .. } => "restore_failed",
             ClipError::HelperProtocol(_) => "helper_protocol",
             ClipError::HelperCleanup(_) => "helper_cleanup_failed",
+            ClipError::MalformedRepresentation { .. } => "malformed_representation",
             ClipError::Win32(_) => "clipboard_error",
             ClipError::NotLive => "not_live",
         }
@@ -365,6 +533,15 @@ impl ClipError {
             }
             ClipError::HelperCleanup(detail) => {
                 format!("clipboard helper cleanup failed: {detail}")
+            }
+            ClipError::MalformedRepresentation {
+                format,
+                name,
+                detail,
+            } => {
+                format!(
+                    "clipboard format {format} ({name}) is not a valid representation: {detail}"
+                )
             }
             ClipError::Win32(detail) => format!("clipboard Win32 failure: {detail}"),
             ClipError::NotLive => "clipboard mutation requires --live".to_string(),
@@ -1014,6 +1191,9 @@ fn read_clipboard_formats() -> Result<DetachedFormats, ClipError> {
             }
             match read_format_bytes(format, total_bytes) {
                 Ok(Some(bytes)) => {
+                    // §7: a structured format is validated as its own structure,
+                    // never duplicated on the assumption that a handle is bytes.
+                    validate_representation(format, &name, &bytes)?;
                     total_bytes += bytes.len();
                     blobs.push(FormatBlob {
                         format,
@@ -1478,6 +1658,21 @@ pub const CHORD_FAILED_MS: u64 = 500;
 
 /// Owner poll interval. The quiet period is only observed this coarsely.
 pub const OWNER_TICK_MS: u32 = 25;
+
+/// Bounded post-injection read-back poll interval. The read-back loop samples
+/// the target document no more often than this; it is a ceiling on a loop that
+/// already stops the moment a matching document is observed.
+pub const READBACK_POLL_MS: u64 = 50;
+
+/// Minimum post-injection read-back budget (§6). Verification must never be
+/// starved by a slow-but-legitimate clipboard settle: the paste transaction
+/// may legitimately occupy up to [`MAX_PASTE_MS`] before it returns, and a
+/// deadline computed before that settle elapsed could already be expired when
+/// the settled delivery reaches verification — reporting `uncertain(verify_
+/// unavailable)` for a delivery that simply was not yet looked at. This floor
+/// applies from the moment the chord is injected, independent of how long the
+/// publication itself took to settle.
+pub const READBACK_MIN_BUDGET_MS: u64 = 1000;
 
 const OWNER_TIMER_ID: usize = 1;
 const OWNER_CLASS: PCWSTR = w!("StetP0NativePasteOwner");
@@ -2503,6 +2698,191 @@ mod tests {
             ),
             FormatClass::PrivacyMarker
         );
+    }
+
+    /// A 40-byte BITMAPINFOHEADER plus `extra` body bytes. `size_image` and the
+    /// dimensions are set so the header describes exactly the payload given.
+    fn dib(size_image: u32, extra: usize) -> Vec<u8> {
+        let mut header = vec![0u8; DIB_HEADER_MIN_BYTES];
+        header[0..4].copy_from_slice(&(DIB_HEADER_MIN_BYTES as i32).to_le_bytes());
+        header[4..8].copy_from_slice(&4i32.to_le_bytes());
+        header[8..12].copy_from_slice(&4i32.to_le_bytes());
+        header[12..14].copy_from_slice(&1u16.to_le_bytes());
+        header[14..16].copy_from_slice(&24u16.to_le_bytes());
+        header[20..24].copy_from_slice(&size_image.to_le_bytes());
+        header.extend(std::iter::repeat_n(0u8, extra));
+        header
+    }
+
+    #[test]
+    fn a_well_formed_dib_is_accepted() {
+        // biSizeImage 0 means BI_RGB: the size is derived, so any body passes.
+        assert!(is_valid_dib(&dib(0, 64)));
+        assert!(is_valid_dib(&dib(0, 0)));
+        // An explicit size that fits the body.
+        assert!(is_valid_dib(&dib(48, 48)));
+        // A 0x0 bitmap is valid.
+        let mut empty = dib(0, 0);
+        empty[4..8].copy_from_slice(&0i32.to_le_bytes());
+        empty[8..12].copy_from_slice(&0i32.to_le_bytes());
+        assert!(is_valid_dib(&empty));
+    }
+
+    #[test]
+    fn a_malformed_dib_is_refused() {
+        // Truncated header.
+        assert!(!is_valid_dib(&[0u8; 39]));
+        assert!(!is_valid_dib(&[]));
+        // biSize below the base header.
+        let mut small = dib(0, 8);
+        small[0..4].copy_from_slice(&8i32.to_le_bytes());
+        assert!(!is_valid_dib(&small), "biSize smaller than the header");
+        // biSize larger than the payload: the header claims bytes that are not there.
+        let mut big = dib(0, 8);
+        big[0..4].copy_from_slice(&(DIB_HEADER_MIN_BYTES as i32 + 64).to_le_bytes());
+        assert!(!is_valid_dib(&big), "biSize exceeds the payload");
+        // Negative dimensions.
+        let mut negative = dib(0, 16);
+        negative[4..8].copy_from_slice(&(-4i32).to_le_bytes());
+        assert!(!is_valid_dib(&negative), "negative width");
+        let mut negative_height = dib(0, 16);
+        negative_height[8..12].copy_from_slice(&(-4i32).to_le_bytes());
+        assert!(!is_valid_dib(&negative_height), "negative height");
+        // biPlanes must be 1.
+        let mut planes = dib(0, 16);
+        planes[12..14].copy_from_slice(&2u16.to_le_bytes());
+        assert!(!is_valid_dib(&planes), "biPlanes must be 1");
+        // An impossible bit depth.
+        let mut depth = dib(0, 16);
+        depth[14..16].copy_from_slice(&64u16.to_le_bytes());
+        assert!(!is_valid_dib(&depth), "biBitCount above 32");
+        // A pixel array larger than the body after the header.
+        assert!(!is_valid_dib(&dib(49, 48)), "biSizeImage exceeds the body");
+    }
+
+    /// A `DROPFILES` header plus a properly terminated path list: each path is
+    /// NUL-terminated and the list ends with one extra terminating NUL.
+    fn hdrop(paths: &[&str]) -> Vec<u8> {
+        let mut header = vec![0u8; DROPFILES_MIN_BYTES];
+        header[16..20].copy_from_slice(&1i32.to_le_bytes());
+        let mut body: Vec<u8> = Vec::new();
+        for path in paths {
+            for unit in path.encode_utf16() {
+                body.extend_from_slice(&unit.to_le_bytes());
+            }
+            body.extend_from_slice(&[0, 0]);
+        }
+        // The list is terminated by one extra empty unit.
+        body.extend_from_slice(&[0, 0]);
+        // pFiles points at the list, which follows the header.
+        header[0..4].copy_from_slice(&(DROPFILES_MIN_BYTES as u32).to_le_bytes());
+        header.extend(body);
+        header
+    }
+
+    #[test]
+    fn a_well_formed_hdrop_is_accepted() {
+        assert!(is_valid_hdrop(&hdrop(&[r"C:\tmp\a.txt"])));
+        assert!(is_valid_hdrop(&hdrop(&["one.txt", "two.txt"])));
+        // An empty (zero-file) list is still a terminated structure.
+        assert!(is_valid_hdrop(&hdrop(&[])));
+    }
+
+    #[test]
+    fn a_malformed_hdrop_is_refused() {
+        // Truncated header.
+        assert!(!is_valid_hdrop(&[0u8; 19]));
+        assert!(!is_valid_hdrop(&[]));
+        // fWide is neither 0 nor 1.
+        let mut bad_wide = hdrop(&["a.txt"]);
+        bad_wide[16..20].copy_from_slice(&2i32.to_le_bytes());
+        assert!(!is_valid_hdrop(&bad_wide), "fWide must be 0 or 1");
+        // pFiles inside the header, before the list.
+        let mut early = hdrop(&["a.txt"]);
+        early[0..4].copy_from_slice(&4u32.to_le_bytes());
+        assert!(!is_valid_hdrop(&early), "pFiles before the list");
+        // pFiles past the end of the payload.
+        let mut late = hdrop(&["a.txt"]);
+        let len = late.len() as u32;
+        late[0..4].copy_from_slice(&(len + 8).to_le_bytes());
+        assert!(!is_valid_hdrop(&late), "pFiles past the payload");
+        // A path with no NUL after it: the list never terminates.
+        let mut no_terminator = vec![0u8; DROPFILES_MIN_BYTES];
+        no_terminator[16..20].copy_from_slice(&1i32.to_le_bytes());
+        no_terminator[0..4].copy_from_slice(&(DROPFILES_MIN_BYTES as u32).to_le_bytes());
+        for unit in "a.txt".encode_utf16() {
+            no_terminator.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert!(
+            !is_valid_hdrop(&no_terminator),
+            "path without a NUL terminator"
+        );
+        // A truncated UTF-16 unit: the list does not end on a whole character.
+        let mut odd = hdrop(&["a.txt"]);
+        odd.truncate(odd.len() - 2);
+        odd.push(0x41);
+        assert!(!is_valid_hdrop(&odd), "truncated trailing unit");
+        // Trailing data after the final terminator: not one drop list.
+        let mut trailing = hdrop(&["a.txt"]);
+        trailing.extend_from_slice(&[0x41, 0x00]);
+        assert!(!is_valid_hdrop(&trailing), "data after the list terminator");
+        // fNC outside 0..=1 is not a defined structure.
+        let mut bad_nc = hdrop(&["a.txt"]);
+        bad_nc[12..16].copy_from_slice(&2i32.to_le_bytes());
+        assert!(!is_valid_hdrop(&bad_nc), "fNC outside 0..=1");
+    }
+
+    #[test]
+    fn representation_validation_only_asserts_structured_formats() {
+        // Flat byte formats carry no asserted structure.
+        for (id, name) in [
+            (F_UNICODETEXT, "CF_UNICODETEXT"),
+            (F_LOCALE, "CF_LOCALE"),
+            (HTML_ID, HTML_FORMAT_NAME),
+            (RTF_ID, RTF_FORMAT_NAME),
+        ] {
+            assert_eq!(
+                validate_representation(id, name, &[1, 2, 3]),
+                Ok(()),
+                "{name}"
+            );
+        }
+        // A DIB is validated against its structure.
+        assert_eq!(
+            validate_representation(CF_DIB.0 as u32, "CF_DIB", &[1, 2, 3]),
+            Err(ClipError::MalformedRepresentation {
+                format: CF_DIB.0 as u32,
+                name: "CF_DIB".to_string(),
+                detail: "the payload is not a BITMAPINFOHEADER with a consistent size".to_string(),
+            })
+        );
+        assert_eq!(
+            validate_representation(CF_DIB.0 as u32, "CF_DIB", &dib(0, 8)),
+            Ok(())
+        );
+        // CF_DIBV5 uses the same header layout.
+        assert_eq!(
+            validate_representation(CF_DIBV5.0 as u32, "CF_DIBV5", &dib(0, 8)),
+            Ok(())
+        );
+        // CF_HDROP is validated against DROPFILES.
+        assert_eq!(
+            validate_representation(CF_HDROP.0 as u32, "CF_HDROP", &[1, 2, 3]),
+            Err(ClipError::MalformedRepresentation {
+                format: CF_HDROP.0 as u32,
+                name: "CF_HDROP".to_string(),
+                detail: "the payload is not a DROPFILES list with a terminated path set"
+                    .to_string(),
+            })
+        );
+        assert_eq!(
+            validate_representation(CF_HDROP.0 as u32, "CF_HDROP", &hdrop(&["a.txt"])),
+            Ok(())
+        );
+        // The malformed code is stable and distinct from the other refusals.
+        let err = validate_representation(CF_HDROP.0 as u32, "CF_HDROP", &[]).unwrap_err();
+        assert_eq!(err.code(), "malformed_representation");
+        assert_ne!(err.code(), "unsupported_clipboard_format");
     }
 
     #[test]

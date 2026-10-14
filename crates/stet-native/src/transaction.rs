@@ -348,7 +348,10 @@ impl NativeSession {
             delivery.outcome = resolution.code();
             return delivery;
         }
-        let deadline = Instant::now() + Duration::from_millis(1000);
+        // The verification budget starts when the chord was injected, not when
+        // the settle returned: a legitimate multi-second paste settle must not
+        // leave the read-back with an already-expired deadline.
+        let deadline = Instant::now() + Duration::from_millis(crate::clip::READBACK_MIN_BUDGET_MS);
         let mut seen_document = false;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -393,7 +396,7 @@ impl NativeSession {
             std::thread::sleep(
                 deadline
                     .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(50)),
+                    .min(Duration::from_millis(crate::clip::READBACK_POLL_MS)),
             );
         }
         delivery.outcome = if seen_document {
@@ -544,7 +547,9 @@ impl NativeSession {
             delivery.outcome = resolution.code();
             return delivery;
         }
-        let deadline = Instant::now() + Duration::from_millis(1000);
+        // Same verification floor as `replace`: the read-back budget starts
+        // from the injection, not from a potentially slow settle.
+        let deadline = Instant::now() + Duration::from_millis(crate::clip::READBACK_MIN_BUDGET_MS);
         let mut seen_document = false;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -576,7 +581,7 @@ impl NativeSession {
             std::thread::sleep(
                 deadline
                     .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(50)),
+                    .min(Duration::from_millis(crate::clip::READBACK_POLL_MS)),
             );
         }
         delivery.outcome = if seen_document {

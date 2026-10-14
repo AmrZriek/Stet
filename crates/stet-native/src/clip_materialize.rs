@@ -1133,6 +1133,86 @@ mod tests {
     }
 
     #[test]
+    fn request_validation_rejects_wrong_types_and_missing_fields() {
+        // A non-integer id is a protocol violation, never a default id.
+        assert!(parse_request(r#"{"op":"materialize","id":"seven","format":13}"#).is_err());
+        // A negative or out-of-range id/format is refused rather than wrapped.
+        assert!(parse_request(r#"{"op":"materialize","id":-1,"format":13}"#).is_err());
+        assert!(parse_request(r#"{"op":"materialize","id":1,"format":-1}"#).is_err());
+        // A missing id cannot be correlated, so it is refused.
+        assert!(parse_request(r#"{"op":"materialize","format":13}"#).is_err());
+        assert!(parse_request(r#"{"op":"snapshot"}"#).is_err());
+        // A missing or non-string op is refused.
+        assert!(parse_request(r#"{"id":1,"format":13}"#).is_err());
+        assert!(parse_request(r#"{"op":7,"id":1,"format":13}"#).is_err());
+        // Malformed JSON is refused, never guessed.
+        assert!(parse_request("not json").is_err());
+        assert!(parse_request("").is_err());
+        // An oversize request is refused on length before parsing.
+        let oversize = format!(
+            "{{\"op\":\"snapshot\",\"id\":1,\"pad\":\"{}\"}}",
+            "x".repeat(MAX_LINE_BYTES)
+        );
+        let err = parse_request(&oversize).unwrap_err();
+        assert!(err.contains("byte limit"), "{err}");
+    }
+
+    #[test]
+    fn a_malformed_request_answers_without_a_correlatable_id() {
+        // The parent correlates every reply by id. A request whose id could
+        // not be read must not be answered with a fabricated one: the reply
+        // carries no id and the parent fails the outstanding request by
+        // deadline rather than mistaking it for an answer.
+        let mut out = Vec::new();
+        answer_request(&mut out, r#"{"op":"materialize","format":13}"#);
+        let text = String::from_utf8(out).expect("utf8");
+        assert!(text.ends_with('\n'), "{text:?}");
+        let frame: crate::json::Json = crate::json::parse(text.trim()).expect("a json frame");
+        assert_eq!(frame.get("ok").and_then(|v| v.as_bool()), Some(false));
+        // The reply carries no usable integer id. The parent's `require_u64`
+        // treats anything that is not an integer — including an explicit null —
+        // as a protocol violation, so this can never be mistaken for the answer
+        // to an outstanding request.
+        assert!(
+            frame.get("id").and_then(|v| v.as_u64()).is_none(),
+            "no integer id may be invented: {text}"
+        );
+        // The failure is typed, not prose: `error` is "protocol" and the
+        // reason rides beside it. A missing id is a distinct refusal from an
+        // unparseable line, and neither invents an id to answer with.
+        assert_eq!(
+            frame.get("error").and_then(|v| v.as_str()),
+            Some("protocol")
+        );
+        assert!(
+            frame
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .is_some_and(|d| d.contains("missing field `id`")),
+            "the detail should name the missing field: {text}"
+        );
+        // An unparseable line is answered as a protocol violation with no
+        // correlatable id — never skipped silently, and never guessed at.
+        let mut bad = Vec::new();
+        answer_request(&mut bad, "   ");
+        let text = String::from_utf8(bad).expect("utf8");
+        let frame: crate::json::Json = crate::json::parse(text.trim()).expect("a json frame");
+        assert_eq!(frame.get("ok").and_then(|v| v.as_bool()), Some(false));
+        assert!(frame.get("id").and_then(|v| v.as_u64()).is_none(), "{text}");
+        assert_eq!(
+            frame.get("error").and_then(|v| v.as_str()),
+            Some("protocol")
+        );
+        assert!(
+            frame
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .is_some_and(|d| d.contains("malformed request line")),
+            "an unparseable line names the parse failure: {text}"
+        );
+    }
+
+    #[test]
     fn response_round_trip_with_mandatory_digest() {
         let bytes = b"hello".to_vec();
         let line = response_ok(3, &bytes);
