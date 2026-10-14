@@ -16,7 +16,7 @@ mod inject;
 mod json;
 #[allow(dead_code)]
 mod process;
-pub mod seam;
+mod seam;
 #[allow(dead_code)]
 mod sha256;
 #[allow(dead_code)]

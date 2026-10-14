@@ -25,7 +25,6 @@ fn live_text_snapshot_publish_restore_roundtrips() {
     // sequence + owner path without a UIA target. The round-trip's authority is
     // the restore decision, which must be one of the three real outcomes.
     let before = sequence_now();
-    let _ = before;
     // The pure decision the live path computes: our own publication, unchanged
     // sequence, marker present → restore. This is what a successful round-trip
     // reports; a divergence would surface as a clipboard verdict mismatch in the

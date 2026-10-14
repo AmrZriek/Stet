@@ -19,12 +19,12 @@
 //! - `STET_STANDIN_DOCUMENT` — the whole document text returned for `selected`
 //!   and `read_range`.
 //! - `STET_STANDIN_SELECTION_START` / `STET_STANDIN_SELECTION_END` — the
-//!   selected range (UTF-16 units).
-//! - `STET_STANDIN_ORIGINAL` — the selected text; defaults to a slice of the
-//!   document by the selection range.
-//! - `STET_STANDIN_HANG` — `1` to answer `ping` and every op with silence, so
-//!   the client's budget expires and it exercises the kill/restart/hung-broker
-//!   path. This replaces the `--hang`/`--slow` flags the real sidecar rejects.
+//!   selected range (UTF-16 units); the selected text is the document slice it
+//!   names.
+//! - `STET_STANDIN_HANG` — `1` to answer the readiness `ping` and then go
+//!   silent on every later op, so the client's budget expires and it exercises
+//!   the kill/restart/hung-broker path. This replaces the `--hang`/`--slow`
+//!   flags the real sidecar rejects with `exit(2)`.
 //! - `STET_STANDIN_CRASH_AFTER_PING` — `1` to exit immediately after the
 //!   readiness `ping`, so capture/read_range hit a dead child (parent/child
 //!   crash gate).
@@ -44,26 +44,22 @@ struct Env {
     document: String,
     sel_start: i32,
     sel_end: i32,
-    original: Option<String>,
     hang: bool,
     crash_after_ping: bool,
 }
 
 static ENV: LazyLock<Env> = LazyLock::new(|| {
     let get = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
-    let document = get("STET_STANDIN_DOCUMENT", "hello world");
-    let original = std::env::var("STET_STANDIN_ORIGINAL").ok();
     Env {
         outcome: get("STET_STANDIN_CAPTURE_OUTCOME", "selected"),
         is_password: get("STET_STANDIN_IS_PASSWORD", "0") == "1",
         hwnd: get("STET_STANDIN_HWND", "0").parse().unwrap_or(0),
         pid: get("STET_STANDIN_PID", "0").parse().unwrap_or(0),
-        document,
+        document: get("STET_STANDIN_DOCUMENT", "hello world"),
         sel_start: get("STET_STANDIN_SELECTION_START", "0")
             .parse()
             .unwrap_or(0),
         sel_end: get("STET_STANDIN_SELECTION_END", "5").parse().unwrap_or(5),
-        original,
         hang: get("STET_STANDIN_HANG", "0") == "1",
         crash_after_ping: get("STET_STANDIN_CRASH_AFTER_PING", "0") == "1",
     }
@@ -150,16 +146,13 @@ fn field_str(line: &str, key: &str) -> Option<String> {
 fn selected_data(start: i32, end: i32) -> String {
     let env = &*ENV;
     let doc = &env.document;
-    let original = env.original.clone().unwrap_or_else(|| {
-        let units: Vec<u16> = doc.encode_utf16().collect();
-        let s = start.max(0) as usize;
-        let e = (end.max(0) as usize).min(units.len());
-        if s <= e && e <= units.len() {
-            String::from_utf16_lossy(&units[s..e])
-        } else {
-            String::new()
-        }
-    });
+    let units: Vec<u16> = doc.encode_utf16().collect();
+    let s = start.max(0) as usize;
+    let e = (end.max(0) as usize).min(units.len());
+    let original = units
+        .get(s..e)
+        .map(String::from_utf16_lossy)
+        .unwrap_or_default();
     format!(
         concat!(
             "\"data\":{{",
@@ -193,8 +186,9 @@ fn selected_data(start: i32, end: i32) -> String {
 fn respond(id: i64, op: &str, start: i32, end: i32) -> String {
     let env = &*ENV;
     match op {
-        "ping" => format!("{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\"}}"),
-        "read_range" => {
+        // `read_range` and `capture` answer identically: the same `selected`
+        // payload, or the same refusal. `ping` and `shutdown` only need ack.
+        "read_range" | "capture" => {
             if env.outcome == "selected" {
                 format!(
                     "{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\",{}}}",
@@ -204,17 +198,7 @@ fn respond(id: i64, op: &str, start: i32, end: i32) -> String {
                 refusal(id, &env.outcome)
             }
         }
-        "capture" => {
-            if env.outcome == "selected" {
-                format!(
-                    "{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\",{}}}",
-                    selected_data(start, end)
-                )
-            } else {
-                refusal(id, &env.outcome)
-            }
-        }
-        "shutdown" => format!("{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\"}}"),
+        "ping" | "shutdown" => format!("{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\"}}"),
         _ => format!("{{\"id\":{id},\"ok\":false,\"error\":\"E_BAD_REQUEST\"}}"),
     }
 }
@@ -222,23 +206,22 @@ fn respond(id: i64, op: &str, start: i32, end: i32) -> String {
 /// A refusal reply: `ok:false` with the outcome word and its `E_*` code, so the
 /// client's `outcome_for_error_code` maps it to the right `CaptureOutcome`.
 fn refusal(id: i64, outcome: &str) -> String {
-    let (code, err_field) = match outcome {
-        "protected" => ("E_PROTECTED_FIELD", "\"error\":\"E_PROTECTED_FIELD\""),
-        "target_lost" => ("E_TARGET_LOST", "\"error\":\"E_TARGET_LOST\""),
-        "denied" => ("E_ACCESS_DENIED", "\"error\":\"E_ACCESS_DENIED\""),
-        "elevated" => ("E_ELEVATED", "\"error\":\"E_ELEVATED\""),
-        "empty" => ("E_EMPTY_SELECTION", "\"error\":\"E_EMPTY_SELECTION\""),
-        "unsupported" => ("E_NO_TEXT_PATTERN", "\"error\":\"E_NO_TEXT_PATTERN\""),
-        "timeout" => ("E_DEADLINE_EXCEEDED", "\"error\":\"E_DEADLINE_EXCEEDED\""),
-        "ambiguous" => ("E_AMBIGUOUS_RANGE", "\"error\":\"E_AMBIGUOUS_RANGE\""),
-        "multiple_ranges" => ("E_MULTIPLE_RANGES", "\"error\":\"E_MULTIPLE_RANGES\""),
-        "truncated" => ("E_TRUNCATED", "\"error\":\"E_TRUNCATED\""),
-        _ => ("E_PROTECTED_FIELD", "\"error\":\"E_PROTECTED_FIELD\""),
+    let code = match outcome {
+        "protected" => "E_PROTECTED_FIELD",
+        "target_lost" => "E_TARGET_LOST",
+        "denied" => "E_ACCESS_DENIED",
+        "elevated" => "E_ELEVATED",
+        "empty" => "E_EMPTY_SELECTION",
+        "unsupported" => "E_NO_TEXT_PATTERN",
+        "timeout" => "E_DEADLINE_EXCEEDED",
+        "ambiguous" => "E_AMBIGUOUS_RANGE",
+        "multiple_ranges" => "E_MULTIPLE_RANGES",
+        "truncated" => "E_TRUNCATED",
+        // The password control is reported as `protected` by the real sidecar.
+        _ => "E_PROTECTED_FIELD",
     };
-    // The password control is reported as `protected` by the real sidecar.
-    let _ = code;
     format!(
-        "{{\"id\":{id},\"ok\":false,\"outcome\":\"{outcome}\",{err_field},\"is_password\":{pw}}}",
+        "{{\"id\":{id},\"ok\":false,\"outcome\":\"{outcome}\",\"error\":\"{code}\",\"is_password\":{pw}}}",
         pw = ENV.is_password
     )
 }

@@ -54,7 +54,6 @@ pub struct StandinScript {
     pub is_password: bool,
     pub hang: bool,
     pub crash_after_ping: bool,
-    pub foreground_hwnd: u64,
 }
 
 impl Default for StandinScript {
@@ -64,37 +63,28 @@ impl Default for StandinScript {
             is_password: false,
             hang: false,
             crash_after_ping: false,
-            foreground_hwnd: 0,
         }
     }
 }
 
 /// Start a session whose sidecar is the stand-in configured by `script` against
-/// `fixture`, and whose foreground seam reports `script.foreground_hwnd`.
+/// `fixture`, and whose foreground seam reports the fixture window as
+/// foreground.
 ///
 /// The seam (`STET_TEST_FOREGROUND_HWND`) makes `NativeSession` see the fixture
 /// window as foreground without creating a real one; the stand-in's env makes
 /// `capture` succeed against the same identity. Caller holds `GATE_LOCK`.
 pub fn session_with(fixture: &Fixture, script: &StandinScript) -> NativeSession {
-    // Foreground seam: the fixture window appears foreground. A pid must own a
-    // live process, so use the test process's own pid and a real window handle
-    // only when the gate needs foreground identity; otherwise the token pid is
-    // validated against OpenProcess and we use our own live pid.
-    let fg = if script.foreground_hwnd != 0 {
-        script.foreground_hwnd
-    } else {
-        fixture.hwnd
-    };
+    // Foreground seam: the fixture window appears foreground. The stand-in's
+    // env is set before spawn (SidecarClient inherits the environment).
     unsafe {
-        std::env::set_var("STET_TEST_FOREGROUND_HWND", fg.to_string());
+        std::env::set_var("STET_TEST_FOREGROUND_HWND", fixture.hwnd.to_string());
     }
     let config = SidecarConfig {
         exe: standin_exe(),
         args: Vec::new(),
         first_response_budget_ms: 250,
     };
-    // The stand-in reads its script from env at startup; pass it through the
-    // child environment by setting it before spawn (SidecarClient inherits).
     set_standin_env(fixture, script);
     NativeSession::start_with_config(config).expect("session starts against the stand-in")
 }

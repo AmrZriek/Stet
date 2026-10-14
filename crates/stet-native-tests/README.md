@@ -3,8 +3,8 @@
 These drive the **real** production path in `stet-native` (not the
 `spikes/p0-native` probe, which owns parallel copies and imports nothing from
 `stet-native`). Each test spawns the test-only sidecar stand-in
-(`stet-native/examples/standin_sidecar.rs`), points a `NativeSession` at it, and
-asserts the delivery/clipboard outcome the Phase 4 contract requires.
+(`src/bin/standin_sidecar.rs` in this crate), points a `NativeSession` at it,
+and asserts the delivery/clipboard outcome the Phase 4 contract requires.
 
 Nothing here touches the shipping artifacts, and no test sends real `SendInput`
 or writes to a real clipboard unless the clipboard gate explicitly opts in

@@ -1,6 +1,6 @@
 # Document map — every Markdown file in this workspace
 
-Updated 2026-10-09. Navigation only. This file says what each document is, where it
+Updated 2026-10-14. Navigation only. This file says what each document is, where it
 lives and when to open it. It owns no requirement, decision, gate, plan or evidence.
 Where it disagrees with a document it links, that document wins.
 
@@ -116,6 +116,7 @@ baselines.
 |---|---|
 | [../crates/stet-desktop/README.md](../crates/stet-desktop/README.md) | Package 3 application host under qualification; the real Full Correction composition |
 | [../crates/stet-native/README.md](../crates/stet-native/README.md) | Production native boundary promoted from the qualified Package 2 host |
+| [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Phase 4 physical-gate integration tests driving the real stet-native path (batches G1–G5) |
 | [../spikes/p0-native/README.md](../spikes/p0-native/README.md) | Package 2 disposable native capture/clipboard/target probe |
 | [../spikes/p0-ui-hotkey/README.md](../spikes/p0-ui-hotkey/README.md) | Package 1 Iced UI/hotkey fixture proof |
 | [../spikes/p3-shell/README.md](../spikes/p3-shell/README.md) | Package 3 isolated Tauri 2.11.5/WebView2 shell candidate; fixture, not the product |
@@ -369,10 +370,10 @@ stated policy.
 | `docs/contracts/` | 6 |
 | `docs/evidence/` | 8 |
 | `docs/archive/` | 83 |
-| `crates/` | 2 |
+| `crates/` | 3 |
 | `spikes/` | 20 |
 | `evidence/` (gitignored) | 5 |
-| **First-party total** | **136** |
+| **First-party total** | **137** |
 | Third-party Markdown in disposable browser profiles | 32, excluded |
 
 ## 10. Maintenance
