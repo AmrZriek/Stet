@@ -366,14 +366,15 @@ stated policy.
 | Location | Markdown files |
 |---|---|
 | Root | 1 |
-| `docs/` active procedure/state/plan, this map included | 11 |
+| `docs/` active procedure/state/plan, this map included | 12 |
 | `docs/contracts/` | 6 |
-| `docs/evidence/` | 8 |
+| `docs/evidence/` | 9 |
 | `docs/archive/` | 83 |
+| `docs/design/` | 3 |
 | `crates/` | 3 |
-| `spikes/` | 20 |
+| `spikes/` | 11 |
 | `evidence/` (gitignored) | 5 |
-| **First-party total** | **137** |
+| **First-party total** | **128** |
 | Third-party Markdown in disposable browser profiles | 32, excluded |
 
 ## 10. Maintenance
