@@ -34,3 +34,6 @@ node_modules/
 /.semantic-index/*.json
 /.semantic-index/*.txt
 
+# Scratch copy of docs/TODO.md; not a project document
+.todo_base.md
+
