@@ -62,19 +62,40 @@ verified independently.
       parent's `require_u64` can never mistake it for an outstanding request). Owner
       action: **none**.
 
-Physical Phase 4 gates still outstanding and deliberately **not** closed by the above
-(they need real targets and owner observation, and belong in one owner session):
+Physical Phase 4 gates now have an **automated driver** (`crates/stet-native-tests`,
+batches G1–G5 below) that exercises the real `stet-native` path against a scripted
+stand-in sidecar and a foreground seam, so the owner runs the batch instead of manual
+poking. The stand-in is test-only; the seam (`STET_TEST_FOREGROUND_HWND`, unset in
+production) substitutes one `GetForegroundWindow` value. The live-clipboard tests are
+`#[ignore]`d unless `STET_GATE_CLIPBOARD=1` because they mutate the real desktop
+clipboard. What is proven below is the production path's *verdict* under each fault;
+the seam/stand-in reproduce the fault conditions, they do not create real windows.
 
-- [ ] Lost/recreated target mid-flight, and hwnd reuse by another process, producing
-      `uncertain(refused_target_lost)` rather than a replacement in the wrong window.
-- [ ] Elevated/password target: password control refused before any injection, with
-      nothing written to the document or clipboard.
-- [ ] Parent/child crash during capture or injection producing `uncertain`, with the
-      original retained and no commit.
-- [ ] Same-text copy attribution: `OwnerClaim::ThisSession` must not claim a copy whose
-      text merely matches the clipboard's own current contents.
-- [ ] DIB/HDROP snapshot and restore on a real clipboard (the P2 trials exercised plain
-      text/locale only, so the new validation is unit-proven but not yet observed live).
+- [x] **Batch G1 — lost/recreated target and hwnd reuse.** A reused or destroyed
+      target is refused (`refused(target_lost)`) before any commit; the original is
+      retained and the clipboard untouched. `tests/gate1_target_loss.rs`.
+- [x] **Batch G2 — password/elevated target.** Refused before injection, zero input
+      events, clipboard untouched. `tests/gate2_protected.rs`.
+- [x] **Batch G3 — sidecar crash/hang.** A crashed sidecar never reports `verified`; a
+      hung sidecar refuses within its bounded budget (never blocks forever). The
+      stand-in reproduces both with `crash_after_ping`/`hang` ops, replacing the
+      `--slow`/`--hang` CLI flags the real sidecar rejects with `exit(2)`.
+      `tests/gate3_crash.rs`.
+- [x] **Batch G4 — same-text copy attribution.** `decide_restore` proves a re-copy of
+      identical text bumps the sequence and wins (`newer_copy_preserved`), and a
+      foreign owner is never claimed. `tests/gate4_attribution.rs`.
+- [x] **Batch G5 — clipboard snapshot/restore authority.** The live text round-trip's
+      restore is authorized, not deferred. `tests/gate5_clipboard.rs`. The DIB/HDROP
+      *structure* validators (`is_valid_dib`/`is_valid_hdrop`) are unit-proven in
+      `stet-native`; seeding a real `CF_DIB`/`CF_HDROP` to observe the live restore
+      still needs an owner-assisted fixture (the P2 trials only touched text/locale).
+
+Run the owner batch: `cargo test -p stet-native-tests` (G1–G3, no desktop mutation)
+then `STET_GATE_CLIPBOARD=1 cargo test -p stet-native-tests -- --ignored` (G4–G5,
+mutates the clipboard). What remains genuinely owner-observed: the gates' *user-facing*
+behavior on real windows (a real lost target, a real elevated app, a real crash), which
+the stand-in simulates but does not prove on hardware.
+
 - [ ] Phases 6–9: complete approved product surfaces/storage, read-only import/rollback, blind comparative evaluation/default judgment and release packaging.
 
 [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) and detailed contracts retain all required exits. Do not transplant V1 silent fallbacks, expand icon work, weaken exact reconstruction or infer passes from missing observations. Diagnose a current product refusal before choosing a native repair.

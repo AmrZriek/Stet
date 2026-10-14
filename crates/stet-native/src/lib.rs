@@ -14,7 +14,9 @@ mod focus;
 mod inject;
 #[allow(dead_code)]
 mod json;
+#[allow(dead_code)]
 mod process;
+pub mod seam;
 #[allow(dead_code)]
 mod sha256;
 #[allow(dead_code)]
@@ -28,9 +30,15 @@ mod transaction;
 mod verify;
 
 pub use focus::Epochs as NativeEpochs;
+pub use sidecar::{SidecarClient, SidecarConfig, SidecarError};
 pub use transaction::{
     Cancellation, CapturedTarget, Delivery, NativeSession, UndoGrant, copy_to_clipboard, mint_undo,
 };
+
+/// Clipboard restore decision surface, re-exported so the physical-gate tests
+/// can assert the newer-copy / same-text attribution rule against a live
+/// clipboard. Production callers use `NativeSession`; tests use these.
+pub use clip::{OwnerClaim, RestoreDecision, decide_restore, sequence_now};
 
 #[doc(hidden)]
 pub fn clipboard_helper_entry() -> i32 {

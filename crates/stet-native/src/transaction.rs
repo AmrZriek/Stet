@@ -13,7 +13,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+    GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
 };
 
 /// May be signalled from the hotkey/UI thread without taking the native mutex.
@@ -105,6 +105,12 @@ pub struct NativeSession {
 impl NativeSession {
     pub fn start(sidecar: PathBuf) -> Result<Self, String> {
         let config = SidecarConfig::resolve(Some(sidecar)).map_err(|e| e.to_string())?;
+        Self::start_with_config(config)
+    }
+
+    /// Same as [`Self::start`] with a caller-built config, so a harness can
+    /// pass sidecar arguments. Production always uses [`Self::start`].
+    pub fn start_with_config(config: SidecarConfig) -> Result<Self, String> {
         let epochs = crate::focus::Epochs::new();
         let focus = crate::focus::start_poller(Arc::clone(&epochs))?;
         Ok(Self {
@@ -127,7 +133,7 @@ impl NativeSession {
         while self.focus.changes.try_recv().is_ok() {}
         let focus_epoch = self.epochs.focus();
         let input_epoch = self.epochs.input();
-        let hwnd = unsafe { GetForegroundWindow() };
+        let hwnd = crate::seam::foreground();
         if hwnd.is_invalid() {
             return Err("refused(target_lost)".into());
         }
@@ -142,7 +148,7 @@ impl NativeSession {
         }
         let start = process_start(pid).ok_or("refused(target_lost)")?;
         wait_release(trigger)?;
-        if unsafe { GetForegroundWindow() } != hwnd || process_start(pid) != Some(start) {
+        if crate::seam::foreground() != hwnd || process_start(pid) != Some(start) {
             return Err("refused(target_lost)".into());
         }
         let reply = self
@@ -267,7 +273,7 @@ impl NativeSession {
             return stopped(&e);
         }
         let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
-        if unsafe { GetForegroundWindow() } != hwnd {
+        if crate::seam::foreground() != hwnd {
             unsafe {
                 let _ = SetForegroundWindow(hwnd);
             }
@@ -467,7 +473,7 @@ impl NativeSession {
             return stopped(&e, true);
         }
         let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
-        if unsafe { GetForegroundWindow() } != hwnd {
+        if crate::seam::foreground() != hwnd {
             unsafe {
                 let _ = SetForegroundWindow(hwnd);
             }
@@ -683,7 +689,7 @@ fn wait_release(trigger: u32) -> Result<(), String> {
 }
 fn refresh(t: &TargetToken, trigger: u32, o: &mut LiveObservation) {
     o.keys_down = keys(trigger);
-    let foreground = unsafe { GetForegroundWindow() };
+    let foreground = crate::seam::foreground();
     let mut pid = 0;
     unsafe {
         GetWindowThreadProcessId(foreground, Some(&mut pid));

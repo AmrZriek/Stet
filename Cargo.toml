@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/stet-core", "crates/stet-engine", "crates/stet-native", "crates/stet-uia", "crates/stet-desktop", "crates/stet-wire"]
+members = ["crates/stet-core", "crates/stet-engine", "crates/stet-native", "crates/stet-native-tests", "crates/stet-uia", "crates/stet-desktop", "crates/stet-wire"]
 
 [workspace.package]
 version = "0.1.0"
