@@ -9,6 +9,9 @@
 //! usage: replay-refusal <llama-server.exe> <model.gguf> [record index, default last]
 //!
 //! `STET_REPLAY_LOG` points the loop at an archived record file instead of the live log.
+//! The default is resolved from the current directory, so the documented command works
+//! from the workspace root; running the built executable directly resolves it relative
+//! to that invocation instead.
 use serde_json::Value;
 use std::{path::PathBuf, time::Duration};
 use stet_v2_core::{
@@ -17,10 +20,7 @@ use stet_v2_core::{
 };
 use stet_v2_engine::{BackendConfig, OwnedBackend};
 
-const LOG: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../.runtime/p3-desktop/corrections.jsonl"
-);
+const LOG: &str = ".runtime/p3-desktop/corrections.jsonl";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,7 +30,10 @@ fn main() {
     }
     let records = load_log();
     let Some(record) = pick(&records, args.get(2)) else {
-        eprintln!("no record in {LOG} carries an `original`; run a build that logs it");
+        eprintln!(
+            "no record in {} carries a non-empty `original`; run the app to produce one",
+            log_path().display()
+        );
         std::process::exit(2);
     };
     let original = record["original"].as_str().unwrap_or_default();

@@ -1,6 +1,8 @@
 # Stet V2 task list
 
-Updated 2026-10-13. Follow [STATUS](STATUS.md); historical test matrices and earlier build identities are evidence, not current tasks.
+Updated 2026-10-14. Follow [STATUS](STATUS.md); historical test matrices and earlier build identities are evidence, not current tasks.
+
+2026-10-14 The replay example is now verified end-to-end (it had never been run) and its default log path fixed to resolve from the workspace root; it reproduces the owner's recorded admitted multiline attempt offline. Running artifact is byte-current against the owner's newest record. 228 workspace tests, fmt and strict workspace/all-target Clippy pass. No Phase 3 gate moved: the open items stay the owner's physical browser Replace/Copy postcondition and minimum-size reachability.
 
 2026-10-12 Phase 3 hardening is code-complete on the working tree (see STATUS): cancel settle, clipboard-safe explicit Copy, revision-on-proof-change, end-to-end §8 undo with Copy-original fallback, broker hang gate, wait timeout, clipboard-fallback policy layer, unified clipboard verdicts, dead-code removal and CSS dedupe. 226 workspace tests, fmt, strict Clippy and workspace release pass. These fixes need physical owner verification together with the open browser gate before Phase 3 can be accepted.
 
