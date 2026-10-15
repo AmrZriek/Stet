@@ -9,9 +9,7 @@
 //! usage: replay-refusal <llama-server.exe> <model.gguf> [record index, default last]
 //!
 //! `STET_REPLAY_LOG` points the loop at an archived record file instead of the live log.
-//! The default is resolved from the current directory, so the documented command works
-//! from the workspace root; running the built executable directly resolves it relative
-//! to that invocation instead.
+//! The default uses the same workspace root as the desktop writer, regardless of cwd.
 use serde_json::Value;
 use std::{path::PathBuf, time::Duration};
 use stet_v2_core::{
@@ -20,7 +18,10 @@ use stet_v2_core::{
 };
 use stet_v2_engine::{BackendConfig, OwnedBackend};
 
-const LOG: &str = ".runtime/p3-desktop/corrections.jsonl";
+const LOG: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../.runtime/p3-desktop/corrections.jsonl"
+);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -149,5 +150,29 @@ fn pick<'a>(records: &'a [Value], index: Option<&String>) -> Option<&'a Value> {
             .ok()
             .and_then(|index| replayable.get(index).copied()),
         None => replayable.last().copied(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn default_log_is_the_desktop_writer_path() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let resolved = std::path::Path::new(super::LOG).components().fold(
+            std::path::PathBuf::new(),
+            |mut path, c| {
+                if c == std::path::Component::ParentDir {
+                    path.pop();
+                } else {
+                    path.push(c.as_os_str());
+                }
+                path
+            },
+        );
+        assert_eq!(resolved, root.join(".runtime/p3-desktop/corrections.jsonl"));
     }
 }

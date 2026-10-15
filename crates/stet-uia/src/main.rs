@@ -150,6 +150,9 @@ fn main() {
             Request::Capture(args) => uia::capture(&automation, &args),
             Request::FocusedSignature(args) => uia::focused_signature(&automation, &args),
             Request::ReadRange(args) => uia::read_range(&automation, &args),
+            Request::SelectRange { range, runtime_id } => {
+                uia::select_range(&automation, &range, &runtime_id)
+            }
             Request::DumpElement(_) => Answer::failed(ErrorCode::BadRequest, None),
         };
         if running && !emit(&mut writer, id, answer) {

@@ -166,6 +166,10 @@ pub enum Request {
     /// window, for §5's pre-injection check. Same arguments as `capture`.
     FocusedSignature(CaptureArgs),
     ReadRange(ReadRangeArgs),
+    SelectRange {
+        range: ReadRangeArgs,
+        runtime_id: Vec<i32>,
+    },
     DumpElement(DumpArgs),
     Ping,
     Slow {
@@ -217,7 +221,7 @@ impl Request {
                 pid: required_u32(value, "pid")?,
                 deadline: Deadline::from_ms(required_u64(value, "deadline_ms")?),
             })),
-            "read_range" => {
+            "read_range" | "select_range" => {
                 let start = required_i64(value, "start")?;
                 let end = required_i64(value, "end")?;
                 if start < 0 || end < start {
@@ -256,7 +260,7 @@ impl Request {
                     }
                     None => None,
                 };
-                Ok(Request::ReadRange(ReadRangeArgs {
+                let range = ReadRangeArgs {
                     hwnd: required_i64(value, "hwnd")?,
                     pid: required_u32(value, "pid")?,
                     start,
@@ -264,7 +268,32 @@ impl Request {
                     deadline: Deadline::from_ms(required_u64(value, "deadline_ms")?),
                     expected_sha256,
                     expected_text,
-                }))
+                };
+                if op == "read_range" {
+                    return Ok(Request::ReadRange(range));
+                }
+                if start == end || range.expected_sha256.is_none() || range.expected_text.is_none()
+                {
+                    return Err(RequestError::bad(
+                        "select_range needs nonempty bounds, expected document digest and text",
+                    ));
+                }
+                let Some(Json::Arr(items)) = value.get("element_runtime_id") else {
+                    return Err(RequestError::bad("select_range needs element_runtime_id"));
+                };
+                let runtime_id: Result<Vec<i32>, _> = items
+                    .iter()
+                    .map(|item| {
+                        item.as_i64()
+                            .and_then(|v| i32::try_from(v).ok())
+                            .ok_or_else(|| RequestError::bad("invalid runtime id"))
+                    })
+                    .collect();
+                let runtime_id = runtime_id?;
+                if runtime_id.is_empty() {
+                    return Err(RequestError::bad("empty runtime id"));
+                }
+                Ok(Request::SelectRange { range, runtime_id })
             }
             "dump_element" => Ok(Request::DumpElement(DumpArgs {
                 hwnd: required_i64(value, "hwnd")?,
@@ -801,5 +830,33 @@ mod tests {
             parsed.get("error").and_then(Json::as_str),
             Some("E_RESPONSE_TOO_LARGE")
         );
+    }
+}
+
+#[cfg(test)]
+mod undo_protocol_tests {
+    use super::*;
+    #[test]
+    fn selection_requires_complete_undo_authority() {
+        let good = format!(
+            r#"{{"op":"select_range","hwnd":123,"pid":42,"start":2,"end":9,"deadline_ms":1000,"expected_sha256":"{}","expected_text":"teh cat","element_runtime_id":[1,2]}}"#,
+            "a".repeat(64)
+        );
+        assert!(matches!(
+            Request::parse(&Json::parse(&good).unwrap()),
+            Ok(Request::SelectRange { .. })
+        ));
+        for bad in [
+            good.replace("[1,2]", "[]"),
+            good.replace("[1,2]", "[1.5]"),
+            good.replace("\"end\":9", "\"end\":2"),
+            good.replace(&"a".repeat(64), "bad digest"),
+        ] {
+            assert!(
+                Json::parse(&bad)
+                    .ok()
+                    .is_none_or(|value| Request::parse(&value).is_err())
+            );
+        }
     }
 }

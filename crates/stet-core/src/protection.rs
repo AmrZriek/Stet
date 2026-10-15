@@ -158,8 +158,7 @@ impl ProtectedDocument {
             return Err(ProtectionError::MarkerMismatch);
         }
         result.push_str(&output[offset..]);
-        // The model never sees the selection's trailing whitespace: a chat template trims it
-        // and the reply arrives without it. The original's own tail is known text, so it is
+        // A chat template may trim the reply's trailing whitespace. The original's own tail is known text, so it is
         // restored verbatim instead of refused - while breaks the model *added* to the tail
         // are its own structure change and stay refused.
         let original_tail = &self.original[self.original.trim_end().len()..];
@@ -169,7 +168,7 @@ impl ProtectedDocument {
         }
         result.truncate(result_tail);
         result.push_str(original_tail);
-        if line_breaks(&result) != line_breaks(&self.original) {
+        if break_runs(&result) != break_runs(&self.original) {
             return Err(ProtectionError::MarkerMismatch);
         }
         if let Some(expected) = &self.syntax
@@ -181,10 +180,29 @@ impl ProtectedDocument {
     }
 }
 
-/// Counting `\n` compares CRLF and LF alike: the delivery layer owns the applied
-/// line-ending style, so only the break structure has to survive the model.
+/// Match the paste layer's definition, including standalone CR.
 fn line_breaks(text: &str) -> usize {
-    text.bytes().filter(|byte| *byte == b'\n').count()
+    stet_v2_wire::logical_chars(text)
+        .filter(|ch| *ch == '\n')
+        .count()
+}
+
+/// Keep the ordered runs of separators (including blank lines), not just a total.
+fn break_runs(text: &str) -> Vec<usize> {
+    let mut runs = Vec::new();
+    let mut count = 0;
+    for ch in stet_v2_wire::logical_chars(text) {
+        if ch == '\n' {
+            count += 1;
+        } else if !ch.is_whitespace() && count != 0 {
+            runs.push(count);
+            count = 0;
+        }
+    }
+    if count != 0 {
+        runs.push(count);
+    }
+    runs
 }
 
 // Narrow V1 inline-hazard adaptation: text_utils.py _INLINE_HAZARD_RE.
@@ -353,7 +371,7 @@ pub fn full_correction(
     // Line breaks are deliberately NOT masked into marker tokens. Measured on the saved
     // Ling artifact: the model deletes a break token outright (merging the paragraphs)
     // while it preserves the text's real line breaks, so the break structure is passed
-    // through literally and verified by break count in `reconstruct`.
+    // through literally and verified by logical separator runs in `reconstruct`.
     static LITERALS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\\[^\r\n]|#[\p{L}\p{N}_/-]+").expect("literal syntax atoms"));
     spans.extend(LITERALS.find_iter(original).map(|m| m.range()));
@@ -403,7 +421,7 @@ pub fn full_correction(
     // no syntax in it to protect, and a marker the model can drop is worse than none. The
     // saved Ling artifact drops exactly those - the mid-text break markers that refused the
     // owner's first multiline selection, and the trailing " \n" of the second - so breaks and
-    // trailing whitespace stay literal and `reconstruct` verifies the applied break structure
+    // trailing whitespace stay literal and `reconstruct` verifies the applied separator runs
     // instead of trusting a token.
     fn whitespace_only(text: &str) -> bool {
         !text.is_empty() && text.chars().all(char::is_whitespace)

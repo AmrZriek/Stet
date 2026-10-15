@@ -396,3 +396,22 @@ fn retry_requires_new_job_same_configuration_and_retains_review_once() {
         Err(CorrectionError::AlreadyAttempted)
     );
 }
+
+#[test]
+fn logical_breaks_and_paragraph_separator_order_are_preserved() {
+    let doc = full_correction("first line.\nsecond line.", &[]).unwrap();
+    assert_eq!(
+        doc.reconstruct("first line.\r\r\nsecond line."),
+        Err(ProtectionError::MarkerMismatch)
+    );
+    let doc = full_correction("first line.\rsecond line.", &[]).unwrap();
+    assert_eq!(
+        doc.reconstruct("first line.\nsecond line.").unwrap(),
+        "first line.\nsecond line."
+    );
+    let doc = full_correction("one.\n\ntwo.\nthree.", &[]).unwrap();
+    assert_eq!(
+        doc.reconstruct("one.\ntwo.\n\nthree."),
+        Err(ProtectionError::MarkerMismatch)
+    );
+}

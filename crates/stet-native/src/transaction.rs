@@ -12,9 +12,7 @@ use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
-};
+use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
 /// May be signalled from the hotkey/UI thread without taking the native mutex.
 #[derive(Clone, Default)]
@@ -33,6 +31,21 @@ impl Cancellation {
             .compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     }
+}
+
+/// The final paste authorization: expiry cannot be extended by snapshot or UIA work.
+fn admit_paste(
+    cancel: &Cancellation,
+    expires_at: Option<u64>,
+    now_ms: u64,
+) -> Result<(), &'static str> {
+    if expires_at.is_some_and(|expires| now_ms > expires) {
+        return Err("refused(undo_not_minted)");
+    }
+    if !cancel.claim_attempt() {
+        return Err("cancelled");
+    }
+    Ok(())
 }
 
 /// Immutable target identity is private, unique to this captured job.
@@ -76,23 +89,40 @@ fn clipboard_verdict(restore: crate::clip::RestoreDecision) -> String {
     .into()
 }
 
-/// A minted live undo: the single-use token plus the bytes it must find back
-/// in the target before the original may be restored.
-pub struct UndoGrant {
+/// Undo authority is bound to the observed POST-replacement document/range.
+struct UndoGrant {
     token: crate::verify::UndoToken,
-    expected_live: String,
+    target: CapturedTarget,
 }
 
-/// Mint only from a `verified` replacement: an unproven edit never gains an
-/// automatic undo token, and history is never authority.
-pub fn mint_undo(
-    outcome: &str,
-    token: crate::verify::UndoToken,
-    expected_live: &str,
+fn mint_undo(
+    captured: &CapturedTarget,
+    expected: &crate::verify::DocumentExpectation<'_>,
+    observed: &str,
+    now_ms: u64,
 ) -> Option<UndoGrant> {
-    (outcome == "verified").then(|| UndoGrant {
-        token,
-        expected_live: expected_live.to_string(),
+    if !expected.matches(observed) {
+        return None;
+    }
+    let live_text = expected.replacement_in(observed)?;
+    let mut token = captured.token.clone();
+    token.selection_range.end = token
+        .selection_range
+        .start
+        .checked_add(i32::try_from(live_text.encode_utf16().count()).ok()?)?;
+    token.original_text = live_text.to_owned();
+    token.original_sha256 = crate::sha256::hex_digest_str(live_text);
+    token.original_document_sha256 = crate::sha256::hex_digest_str(observed);
+    token.captured_at_ms = now_ms;
+    Some(UndoGrant {
+        token: crate::verify::UndoToken::issue(true, captured.original(), now_ms)?,
+        target: CapturedTarget {
+            job: captured.job,
+            token,
+            document: observed.to_owned(),
+            trigger: captured.trigger,
+            consumed: false,
+        },
     })
 }
 
@@ -101,6 +131,7 @@ pub struct NativeSession {
     epochs: Arc<crate::focus::Epochs>,
     focus: crate::focus::FocusPoller,
     undo: Option<UndoGrant>,
+    platform: crate::seam::Platform,
 }
 impl NativeSession {
     pub fn start(sidecar: PathBuf) -> Result<Self, String> {
@@ -118,7 +149,64 @@ impl NativeSession {
             epochs,
             focus,
             undo: None,
+            platform: crate::seam::Platform::default(),
         })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn start_for_test(
+        config: SidecarConfig,
+        window: std::sync::Arc<std::sync::Mutex<crate::seam::TestWindow>>,
+    ) -> Result<Self, String> {
+        let mut session = Self::start_with_config(config)?;
+        session.platform.fixture = Some(window);
+        Ok(session)
+    }
+
+    /// Seed a verified post-state only in an explicitly simulated session, so
+    /// integration tests can drive undo up to its disabled injection boundary.
+    #[cfg(feature = "test-support")]
+    pub fn seed_verified_undo_for_test(
+        &mut self,
+        original: &str,
+    ) -> Result<CapturedTarget, String> {
+        if !self.platform.simulated() {
+            return Err("requires a simulated session".into());
+        }
+        let post = self.capture(1, 0x78)?;
+        let reverse = crate::verify::DocumentExpectation::new(
+            &post.document,
+            post.token.selection_range,
+            post.original(),
+            original,
+        )
+        .ok_or("invalid fixture")?;
+        let pre_document = reverse.expected_document();
+        let mut token = post.token.clone();
+        token.selection_range.end = token.selection_range.start
+            + i32::try_from(original.encode_utf16().count()).map_err(|e| e.to_string())?;
+        token.original_text = original.into();
+        token.original_sha256 = crate::sha256::hex_digest_str(original);
+        token.original_document_sha256 = crate::sha256::hex_digest_str(&pre_document);
+        let pre = CapturedTarget {
+            job: post.job,
+            token,
+            document: pre_document,
+            trigger: post.trigger,
+            consumed: true,
+        };
+        let expected = crate::verify::DocumentExpectation::new(
+            &pre.document,
+            pre.token.selection_range,
+            pre.original(),
+            post.original(),
+        )
+        .ok_or("invalid fixture")?;
+        self.undo = mint_undo(&pre, &expected, &post.document, crate::clip::now_ms());
+        if self.undo.is_none() {
+            return Err("post-state did not verify".into());
+        }
+        Ok(pre)
     }
 
     /// Share once with the pump; increment on every activation, including Busy
@@ -133,22 +221,22 @@ impl NativeSession {
         while self.focus.changes.try_recv().is_ok() {}
         let focus_epoch = self.epochs.focus();
         let input_epoch = self.epochs.input();
-        let hwnd = crate::seam::foreground();
+        let hwnd = self.platform.foreground();
         if hwnd.is_invalid() {
             return Err("refused(target_lost)".into());
         }
-        let mut pid = 0;
-        unsafe {
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        }
+        let pid = self.platform.pid(hwnd);
         if pid == std::process::id() {
             return Err(
                 "refused(own_window): Select text in your editor and press F9 there.".into(),
             );
         }
-        let start = process_start(pid).ok_or("refused(target_lost)")?;
+        let start = self
+            .platform
+            .process_start(pid)
+            .ok_or("refused(target_lost)")?;
         wait_release(trigger)?;
-        if crate::seam::foreground() != hwnd || process_start(pid) != Some(start) {
+        if self.platform.foreground() != hwnd || self.platform.process_start(pid) != Some(start) {
             return Err("refused(target_lost)".into());
         }
         let reply = self
@@ -198,6 +286,7 @@ impl NativeSession {
         let observation = self.observe(&capture)?;
         crate::token::verify_before_injection(&capture.token, &observation)
             .map_err(|e| format!("refused({})", e.reason_code()))?;
+        self.undo = None;
         Ok(capture)
     }
 
@@ -224,7 +313,7 @@ impl NativeSession {
             o.element_runtime_id = Some(data.element_runtime_id);
             o.live_text = data.text;
         }
-        refresh(t, captured.trigger, &mut o);
+        self.refresh(t, captured.trigger, &mut o);
         Ok(o)
     }
 
@@ -235,6 +324,18 @@ impl NativeSession {
         job: u64,
         corrected: &str,
         cancel: &Cancellation,
+    ) -> Delivery {
+        self.replace_authorized(captured, job, corrected, cancel, true, None)
+    }
+
+    fn replace_authorized(
+        &mut self,
+        captured: &mut CapturedTarget,
+        job: u64,
+        corrected: &str,
+        cancel: &Cancellation,
+        restore_focus: bool,
+        undo_expires_at: Option<u64>,
     ) -> Delivery {
         let stopped = |outcome: &str| Delivery {
             outcome: outcome.into(),
@@ -273,7 +374,7 @@ impl NativeSession {
             return stopped(&e);
         }
         let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
-        if crate::seam::foreground() != hwnd {
+        if restore_focus && self.platform.foreground() != hwnd {
             unsafe {
                 let _ = SetForegroundWindow(hwnd);
             }
@@ -287,6 +388,9 @@ impl NativeSession {
         }
         if cancel.is_cancelled() {
             return stopped("cancelled");
+        }
+        if self.platform.simulated() {
+            return stopped("refused(test_injection_disabled)");
         }
         let mut paste = match crate::clip::PasteSession::begin(corrected) {
             Ok(p) => p,
@@ -312,12 +416,18 @@ impl NativeSession {
         let mut refusal = "cancelled".to_string();
         let insertion = paste.commit_injection(
             || {
-                refresh(t, captured.trigger, &mut final_observation);
+                self.refresh(t, captured.trigger, &mut final_observation);
                 if let Err(e) = crate::token::verify_before_injection(t, &final_observation) {
                     refusal = format!("refused({})", e.reason_code());
                     return false;
                 }
-                cancel.claim_attempt()
+                match admit_paste(cancel, undo_expires_at, crate::clip::now_ms()) {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        refusal = reason.into();
+                        false
+                    }
+                }
             },
             crate::inject::live_send_paste_chord,
         );
@@ -354,10 +464,8 @@ impl NativeSession {
             delivery.outcome = resolution.code();
             return delivery;
         }
-        // The verification budget starts when the chord was injected, not when
-        // the settle returned: a legitimate multi-second paste settle must not
-        // leave the read-back with an already-expired deadline.
-        let deadline = Instant::now() + Duration::from_millis(crate::clip::READBACK_MIN_BUDGET_MS);
+        // Start the bounded verification budget after clipboard settlement.
+        let deadline = Instant::now() + Duration::from_millis(crate::clip::READBACK_BUDGET_MS);
         let mut seen_document = false;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -383,16 +491,10 @@ impl NativeSession {
                         "uncertain(no_receipt)"
                     }
                     .into();
-                    if let Some(grant) = mint_undo(
-                        &delivery.outcome,
-                        crate::verify::UndoToken::issue(
-                            true,
-                            &t.original_text,
-                            crate::clip::now_ms(),
-                        )
-                        .expect("verified mints an undo token"),
-                        corrected,
-                    ) {
+                    if delivery.outcome == "verified"
+                        && let Some(grant) =
+                            mint_undo(captured, &expected, &document, crate::clip::now_ms())
+                    {
                         self.undo = Some(grant);
                         delivery.undo_available = true;
                     }
@@ -414,188 +516,122 @@ impl NativeSession {
         delivery
     }
 
-    /// Whether a live, usable undo token exists (the replace path verified and
-    /// nothing has consumed the token yet).
-    pub fn undo_available(&self) -> bool {
-        self.undo.is_some()
+    pub fn clear_undo(&mut self) {
+        self.undo = None;
     }
 
-    /// Its own authorized native transaction: re-observe the target, re-run
-    /// `verify_before_injection`, then inject the ORIGINAL text through the
-    /// same single-chord discipline `replace` uses. The consumed replace
-    /// authority is not reused and a second undo is impossible.
+    pub fn undo_available(&self) -> bool {
+        self.undo
+            .as_ref()
+            .is_some_and(|grant| grant.token.is_live(crate::clip::now_ms()))
+    }
+    pub fn undo_expires_at_ms(&self) -> Option<u64> {
+        self.undo
+            .as_ref()
+            .filter(|g| g.token.is_live(crate::clip::now_ms()))
+            .map(|g| g.token.expires_at_ms())
+    }
+
+    /// Consume the verified grant once, observe its range, select only that
+    /// digest-bound range, then run the usual one-attempt replacement path.
     pub fn undo(&mut self, captured: &CapturedTarget, cancellation: &Cancellation) -> Delivery {
-        let stopped = |outcome: &str, copy_original: bool| Delivery {
+        let stopped = |outcome: &str| Delivery {
             outcome: outcome.into(),
             clipboard: "untouched".into(),
             inserted_events: 0,
             receipt: false,
             undo_available: false,
-            undo_copy_original: copy_original,
+            undo_copy_original: true,
         };
-        // Undo authority lives on the session, never on the captured target:
-        // the captured token is replace authority, already consumed.
-        let grant = match self.undo.as_mut() {
-            None => return stopped("refused(undo_not_minted)", true),
-            Some(g) => g,
+        let Some(mut grant) = self.undo.take() else {
+            return stopped("refused(undo_not_minted)");
         };
-        // The token gate: single use, 5-minute TTL, live range still matching.
-        // The consumed replace authority is not consulted; this consumes the
-        // grant's own single-use token.
-        let original = match grant.token.consume(
-            captured.original(),
-            &grant.expected_live,
-            crate::clip::now_ms(),
-        ) {
-            Some(text) => text,
-            None => {
-                // Distinguish "the live range moved on" from "no token":
-                // the former still offers Copy original, the latter is a
-                // plain refusal.
-                let outcome = if captured.original() == grant.expected_live {
-                    "refused(undo_not_minted)"
-                } else {
-                    "refused(undo_stale_original)"
-                };
-                return stopped(outcome, true);
-            }
-        };
-        let t = &captured.token;
-        let Some(expected) = crate::verify::DocumentExpectation::new(
-            &captured.document,
-            t.selection_range,
-            &t.original_text,
-            &original,
-        ) else {
-            return stopped("refused(ambiguous)", true);
-        };
-        if let Err(e) = wait_release(captured.trigger) {
-            return stopped(&e, true);
+        if grant.target.job != captured.job || !grant.token.is_live(crate::clip::now_ms()) {
+            return stopped("refused(undo_not_minted)");
+        }
+        if cancellation.is_cancelled() {
+            return stopped("cancelled");
+        }
+        let t = &grant.target.token;
+        if let Err(e) = wait_release(grant.target.trigger) {
+            return stopped(&e);
         }
         let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
-        if crate::seam::foreground() != hwnd {
+        if self.platform.foreground() != hwnd {
             unsafe {
                 let _ = SetForegroundWindow(hwnd);
             }
         }
-        let observation = match self.observe(captured) {
-            Ok(o) => o,
-            Err(e) => return stopped(&e, true),
+        let read = match self
+            .sidecar
+            .read_range(t.hwnd, t.pid, t.selection_range, 1000, None)
+        {
+            Ok(read) => read,
+            Err(e) => return stopped(&format!("refused({})", e.code())),
         };
-        if let Err(e) = crate::token::verify_before_injection(t, &observation) {
-            return stopped(&format!("refused({})", e.reason_code()), true);
+        if !read.document_complete
+            || read.document_text.as_deref() != Some(&grant.target.document)
+            || read.text.as_deref() != Some(&t.original_text)
+            || read.element_runtime_id != t.element_runtime_id
+            || read.control_signature.as_ref() != Some(&t.control_signature)
+        {
+            return stopped("refused(undo_stale_original)");
+        }
+        // This first check validates the explicit range read, before any selection
+        // change. The second uses the actual UIA selection after select_range.
+        let mut observed = LiveObservation::unknown();
+        observed.selection_range = Some(t.selection_range);
+        observed.live_text = read.text;
+        observed.live_document_sha256 = read
+            .document_text
+            .as_deref()
+            .map(crate::sha256::hex_digest_str);
+        observed.element_runtime_id = Some(read.element_runtime_id);
+        observed.focused_control = read.control_signature;
+        self.refresh(t, grant.target.trigger, &mut observed);
+        if let Err(e) = crate::token::verify_before_injection(t, &observed) {
+            return stopped(&format!("refused({})", e.reason_code()));
         }
         if cancellation.is_cancelled() {
-            return stopped("cancelled", true);
+            return stopped("cancelled");
         }
-        let mut paste = match crate::clip::PasteSession::begin(&original) {
-            Ok(p) => p,
-            Err(e) => {
-                let mut delivery = stopped(&format!("refused({})", e.code()), true);
-                delivery.clipboard = match e {
-                    crate::clip::ClipError::RestoreFailed { .. } => {
-                        "failed(restore_failed); original retained in memory".into()
-                    }
-                    crate::clip::ClipError::PartialPublication { .. } => {
-                        "publication_failed; rollback completed".into()
-                    }
-                    crate::clip::ClipError::ClipboardChanged => "newer_copy_preserved".into(),
-                    _ => "untouched".into(),
-                };
-                return delivery;
+        match self.sidecar.select_range(t, 1000) {
+            Ok(reply) => {
+                if let Err(e) = require_selection(&reply, "undo range") {
+                    return stopped(&e);
+                }
             }
-        };
-        let mut final_observation = match self.observe(captured) {
+            Err(e) => return stopped(&format!("refused({})", e.code())),
+        }
+        let observation = match self.observe(&grant.target) {
             Ok(o) => o,
-            Err(e) => return settle(&mut paste, &e, 0),
+            Err(e) => return stopped(&e),
         };
-        let mut refusal = "cancelled".to_string();
-        let insertion = paste.commit_injection(
-            || {
-                refresh(t, captured.trigger, &mut final_observation);
-                if let Err(e) = crate::token::verify_before_injection(t, &final_observation) {
-                    refusal = format!("refused({})", e.reason_code());
-                    return false;
-                }
-                cancellation.claim_attempt()
-            },
-            crate::inject::live_send_paste_chord,
+        if let Err(e) = crate::token::verify_before_injection(t, &observation) {
+            return stopped(&format!("refused({})", e.reason_code()));
+        }
+        let Some(original) = grant.token.consume(
+            observation.live_text.as_deref().unwrap_or_default(),
+            &t.original_text,
+            crate::clip::now_ms(),
+        ) else {
+            return stopped("refused(undo_not_minted)");
+        };
+        let job = grant.target.job;
+        // Focus was restored once above. A later foreground change must refuse,
+        // and expiry is checked again at the final paste-admission boundary.
+        let mut delivery = self.replace_authorized(
+            &mut grant.target,
+            job,
+            &original,
+            cancellation,
+            false,
+            Some(grant.token.expires_at_ms()),
         );
-        let inserted = match insertion {
-            Ok(Some(n)) => n,
-            Ok(None) => return settle(&mut paste, &refusal, 0),
-            Err(e) => return settle(&mut paste, &format!("refused({})", e.code()), 0),
-        };
-        let accounting = crate::inject::resolution_for_insertion(4, inserted);
-        if accounting.is_some() {
-            paste.mark_chord_failed();
-        }
-        let settlement = paste.finish();
-        let mut delivery = match settlement {
-            Ok(s) => Delivery {
-                outcome: "attempted".into(),
-                clipboard: clipboard_verdict(s.restore),
-                inserted_events: inserted,
-                receipt: s.receipt,
-                undo_available: false,
-                undo_copy_original: false,
-            },
-            Err(e) => Delivery {
-                outcome: "attempted".into(),
-                clipboard: format!("failed({})", e.code()),
-                inserted_events: inserted,
-                receipt: false,
-                undo_available: false,
-                undo_copy_original: false,
-            },
-        };
-        if let Some(resolution) = accounting {
-            delivery.outcome = resolution.code();
-            return delivery;
-        }
-        // Same verification floor as `replace`: the read-back budget starts
-        // from the injection, not from a potentially slow settle.
-        let deadline = Instant::now() + Duration::from_millis(crate::clip::READBACK_MIN_BUDGET_MS);
-        let mut seen_document = false;
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            if let Ok(read) = self.sidecar.read_range(
-                t.hwnd,
-                t.pid,
-                crate::token::SelectionRange::new(0, 0),
-                remaining.as_millis().max(1) as u64,
-                None,
-            ) && read.document_complete
-                && read.element_runtime_id == t.element_runtime_id
-                && read.control_signature.as_ref() == Some(&t.control_signature)
-                && let Some(document) = read.document_text
-            {
-                seen_document = true;
-                if expected.matches(&document) {
-                    delivery.outcome = if delivery.receipt {
-                        "verified"
-                    } else {
-                        "uncertain(no_receipt)"
-                    }
-                    .into();
-                    return delivery;
-                }
-            }
-            std::thread::sleep(
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(crate::clip::READBACK_POLL_MS)),
-            );
-        }
-        delivery.outcome = if seen_document {
-            "uncertain(readback_mismatch)"
-        } else {
-            "uncertain(verify_unavailable)"
-        }
-        .into();
+        // Undo is single-use, never a redo grant.
+        self.undo = None;
+        delivery.undo_available = false;
+        delivery.undo_copy_original = delivery.outcome != "verified";
         delivery
     }
 }
@@ -653,7 +689,7 @@ fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize)
         },
     }
 }
-fn process_start(pid: u32) -> Option<u64> {
+pub(crate) fn process_start(pid: u32) -> Option<u64> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut created = FILETIME::default();
@@ -687,19 +723,16 @@ fn wait_release(trigger: u32) -> Result<(), String> {
     }
     Ok(())
 }
-fn refresh(t: &TargetToken, trigger: u32, o: &mut LiveObservation) {
-    o.keys_down = keys(trigger);
-    let foreground = crate::seam::foreground();
-    let mut pid = 0;
-    unsafe {
-        GetWindowThreadProcessId(foreground, Some(&mut pid));
+impl NativeSession {
+    fn refresh(&self, t: &TargetToken, trigger: u32, o: &mut LiveObservation) {
+        o.keys_down = keys(trigger);
+        let foreground = self.platform.foreground();
+        o.window_exists = self.platform.exists(t.hwnd);
+        o.pid_start_time = self.platform.process_start(t.pid);
+        o.process_alive = o.pid_start_time.is_some();
+        o.foreground_hwnd = foreground.0 as usize as u64;
+        o.foreground_pid = self.platform.pid(foreground);
     }
-    o.window_exists =
-        unsafe { IsWindow(Some(HWND(t.hwnd as usize as *mut core::ffi::c_void))) }.as_bool();
-    o.pid_start_time = process_start(t.pid);
-    o.process_alive = o.pid_start_time.is_some();
-    o.foreground_hwnd = foreground.0 as usize as u64;
-    o.foreground_pid = pid;
 }
 
 #[cfg(test)]
@@ -707,50 +740,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mint_undo_only_on_verified() {
-        for outcome in [
-            "verified",
-            "attempted",
-            "uncertain(no_receipt)",
-            "refused(stale_job)",
-        ] {
-            let token = crate::verify::UndoToken::issue(true, "hi", 0).unwrap();
-            let result = mint_undo(outcome, token, "HELLO");
-            if outcome == "verified" {
-                assert!(result.is_some(), "verified must mint");
-            } else {
-                assert!(result.is_none(), "{outcome} must not mint");
-            }
-        }
+    fn paste_admission_checks_undo_expiry_before_consuming_the_attempt() {
+        let cancel = Cancellation::default();
+        assert_eq!(
+            admit_paste(&cancel, Some(100), 101),
+            Err("refused(undo_not_minted)")
+        );
+        assert_eq!(cancel.0.load(Ordering::SeqCst), 0);
+        assert_eq!(admit_paste(&cancel, Some(100), 100), Ok(()));
+        assert_eq!(admit_paste(&cancel, None, 100), Err("cancelled"));
     }
 
     #[test]
-    fn undo_grant_consume_distinguishes_stale_from_unavailable() {
-        // Simulate what consume returns for each case, and verify the
-        // outcome classification the undo method applies.
-        let grant_token = crate::verify::UndoToken::issue(true, "hi", 0).unwrap();
-        let _ = mint_undo("verified", grant_token, "HELLO");
-
-        // The grant's expected_live is "HELLO". A live text of "OTHER"
-        // means the range moved on (stale), while "HELLO" means the token
-        // itself is the problem (not_minted). This is exactly what the
-        // undo method checks after consume returns None.
-        let expected_live = "HELLO";
-        let live = "OTHER";
-        let outcome = if live == expected_live {
-            "refused(undo_not_minted)"
-        } else {
-            "refused(undo_stale_original)"
+    fn undo_binds_verified_post_state_and_actual_utf16_replacement_width() {
+        let original = "a teh cat z";
+        let range = crate::token::SelectionRange::new(2, 9);
+        let captured = CapturedTarget {
+            job: 1,
+            document: original.into(),
+            trigger: 0x78,
+            consumed: true,
+            token: TargetToken::new(
+                42,
+                100,
+                123,
+                vec![1, 2],
+                crate::token::ControlSignature::new("Edit", "Edit", "main"),
+                range,
+                "teh cat",
+                original,
+                CaptureMethod::Uia,
+                0,
+                0,
+                0,
+            ),
         };
-        assert_eq!(outcome, "refused(undo_stale_original)");
-
-        let live2 = "HELLO";
-        let outcome2 = if live2 == expected_live {
-            "refused(undo_not_minted)"
-        } else {
-            "refused(undo_stale_original)"
-        };
-        assert_eq!(outcome2, "refused(undo_not_minted)");
+        let expected =
+            crate::verify::DocumentExpectation::new(original, range, "teh cat", "the big 😀 cat")
+                .unwrap();
+        assert!(mint_undo(&captured, &expected, original, 0).is_none());
+        let changed = "a the big 😀 cat z";
+        let mut grant = mint_undo(&captured, &expected, changed, 0).unwrap();
+        assert_eq!(grant.target.document, changed);
+        assert_eq!(
+            grant.target.token.original_document_sha256,
+            crate::sha256::hex_digest_str(changed)
+        );
+        assert_eq!(
+            grant.target.token.selection_range,
+            crate::token::SelectionRange::new(2, 16)
+        );
+        let inverse = crate::verify::DocumentExpectation::new(
+            changed,
+            grant.target.token.selection_range,
+            grant.target.original(),
+            "teh cat",
+        )
+        .unwrap();
+        assert!(inverse.matches(original));
+        let live = grant.target.original().to_owned();
+        assert_eq!(grant.token.consume(&live, &live, 1), Some("teh cat".into()));
+        assert_eq!(grant.token.consume(&live, &live, 2), None);
+        assert!(!grant.token.is_live(2));
+        let expired = mint_undo(&captured, &expected, changed, 0).unwrap();
+        assert!(!expired.token.is_live(crate::verify::UNDO_TTL_MS + 1));
     }
 
     #[test]

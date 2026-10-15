@@ -15,6 +15,9 @@ async function act(name, args = {}, job = data?.job ?? 0) {
 function render(value) {
   const previousModelState = data?.modelState;
   data = value;
+  $("diagnostics").checked = data.diagnostics === true;
+  $("diagnostic-error").hidden = !data.diagnosticError;
+  setText("diagnostic-error", data.diagnosticError || "");
   if (data.modelState === "Ready" && previousModelState !== "Ready") $("model-panel").open = false;
   if (data.modelState === "Unloaded" && previousModelState === "Loading") $("model-panel").open = true;
   $("model-summary").textContent = data.modelState === "Ready" ? "Model ready · Setup" : "Model setup";
@@ -146,3 +149,8 @@ document.addEventListener("copy", event => {
   copy("corrected", text);
 });
 setInterval(poll, 100); poll();
+
+$("diagnostics").onchange = async event => {
+  try { await invoke("set_diagnostics", {enabled:event.target.checked}); await poll(); }
+  catch (error) { tell(String(error)); }
+};

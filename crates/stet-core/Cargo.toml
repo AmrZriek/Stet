@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+stet-v2-wire = { path = "../stet-wire" }
 regex.workspace = true
 quick-xml.workspace = true
 pulldown-cmark.workspace = true

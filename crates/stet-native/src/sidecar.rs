@@ -1279,6 +1279,25 @@ impl SidecarClient {
         }
     }
 
+    /// Re-select an observed, digest-bound undo range. This never edits text.
+    pub fn select_range(
+        &mut self,
+        target: &crate::token::TargetToken,
+        budget_ms: u64,
+    ) -> Result<CaptureReply, SidecarError> {
+        let deadline = Deadline::after(Duration::from_millis(budget_ms));
+        let id = self.ids.next()?;
+        let receiver = self.lock_routes()?.register(id)?;
+        let request = serde_json::json!({
+            "id":id, "op":"select_range", "hwnd":target.hwnd, "pid":target.pid,
+            "start":target.selection_range.start, "end":target.selection_range.end,
+            "deadline_ms":budget_ms, "expected_sha256":target.original_document_sha256,
+            "expected_text":target.original_text, "element_runtime_id":target.element_runtime_id,
+        });
+        self.write_frame(&request.to_string())?;
+        capture_reply(self.await_frame(receiver, "select_range", &deadline)?)
+    }
+
     fn await_frame(
         &mut self,
         receiver: Receiver<Result<SidecarFrame, SidecarError>>,

@@ -5,13 +5,6 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# Integration tests only: no library code, no shipping surface. The stand-in
-# sidecar lives in stet-native as an example and is built by this test harness
-# via CARGO_BIN_EXE, so this crate depends on nothing but stet-native.
-[dependencies]
-stet-v2-native = { path = "../stet-native" }
-
+# Dev-only: a normal workspace/release build never enables fixture APIs.
 [dev-dependencies]
-
-# The sidecar stand-in is a src/bin binary; cargo exposes it to this crate's
-# integration tests as CARGO_BIN_EXE_standin_sidecar.
+stet-v2-native = { path = "../stet-native", features = ["test-support"] }

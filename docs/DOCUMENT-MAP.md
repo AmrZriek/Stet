@@ -1,6 +1,6 @@
 # Document map — every Markdown file in this workspace
 
-Updated 2026-10-14. Navigation only. This file says what each document is, where it
+Updated 2026-10-15. Navigation only. This file says what each document is, where it
 lives and when to open it. It owns no requirement, decision, gate, plan or evidence.
 Where it disagrees with a document it links, that document wins.
 
@@ -116,7 +116,7 @@ baselines.
 |---|---|
 | [../crates/stet-desktop/README.md](../crates/stet-desktop/README.md) | Package 3 application host under qualification; the real Full Correction composition |
 | [../crates/stet-native/README.md](../crates/stet-native/README.md) | Production native boundary promoted from the qualified Package 2 host |
-| [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Phase 4 physical-gate integration tests driving the real stet-native path (batches G1–G5) |
+| [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Native orchestration fixtures and explicit live clipboard regressions (G1–G6), with physical acceptance kept separate |
 | [../spikes/p0-native/README.md](../spikes/p0-native/README.md) | Package 2 disposable native capture/clipboard/target probe |
 | [../spikes/p0-ui-hotkey/README.md](../spikes/p0-ui-hotkey/README.md) | Package 1 Iced UI/hotkey fixture proof |
 | [../spikes/p3-shell/README.md](../spikes/p3-shell/README.md) | Package 3 isolated Tauri 2.11.5/WebView2 shell candidate; fixture, not the product |

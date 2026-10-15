@@ -188,7 +188,7 @@ fn respond(id: i64, op: &str, start: i32, end: i32) -> String {
     match op {
         // `read_range` and `capture` answer identically: the same `selected`
         // payload, or the same refusal. `ping` and `shutdown` only need ack.
-        "read_range" | "capture" => {
+        "read_range" | "capture" | "select_range" => {
             if env.outcome == "selected" {
                 format!(
                     "{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\",{}}}",
@@ -221,7 +221,7 @@ fn refusal(id: i64, outcome: &str) -> String {
         _ => "E_PROTECTED_FIELD",
     };
     format!(
-        "{{\"id\":{id},\"ok\":false,\"outcome\":\"{outcome}\",\"error\":\"{code}\",\"is_password\":{pw}}}",
+        "{{\"id\":{id},\"ok\":true,\"outcome\":\"{outcome}\",\"error\":\"{code}\",\"is_password\":{pw}}}",
         pw = ENV.is_password
     )
 }
@@ -231,7 +231,6 @@ fn main() {
     let env = &*ENV;
     let stdin = io::stdin();
     let mut out = io::stdout();
-    let mut pinged = false;
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
         let line = line.trim().to_string();
@@ -249,13 +248,10 @@ fn main() {
         // The hang begins only after the readiness ping, so `start` succeeds and
         // the stall lands during capture — the hung-broker path the contract
         // exercises. Stay alive so the client's kill is meaningful.
-        if env.hang && pinged {
+        if env.hang && op != "ping" {
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(3600));
             }
-        }
-        if op == "ping" {
-            pinged = true;
         }
         let start = field_i64(&line, "start").unwrap_or(ENV.sel_start as i64) as i32;
         let end = field_i64(&line, "end").unwrap_or(ENV.sel_end as i64) as i32;

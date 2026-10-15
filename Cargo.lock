@@ -3401,6 +3401,7 @@ dependencies = [
  "pulldown-cmark",
  "quick-xml 0.41.0",
  "regex",
+ "stet-v2-wire",
 ]
 
 [[package]]

@@ -31,9 +31,7 @@ mod verify;
 
 pub use focus::Epochs as NativeEpochs;
 pub use sidecar::{SidecarClient, SidecarConfig, SidecarError};
-pub use transaction::{
-    Cancellation, CapturedTarget, Delivery, NativeSession, UndoGrant, copy_to_clipboard, mint_undo,
-};
+pub use transaction::{Cancellation, CapturedTarget, Delivery, NativeSession, copy_to_clipboard};
 
 /// Clipboard restore decision surface, re-exported so the physical-gate tests
 /// can assert the newer-copy / same-text attribution rule against a live
@@ -44,3 +42,9 @@ pub use clip::{OwnerClaim, RestoreDecision, decide_restore, sequence_now};
 pub fn clipboard_helper_entry() -> i32 {
     clip_materialize::helper_entry()
 }
+
+#[cfg(feature = "test-support")]
+pub use seam::TestWindow;
+
+#[cfg(feature = "test-support")]
+pub use clip::test_support;

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod diagnostics;
+
 mod hotkeys;
 mod review;
 mod settings;
@@ -200,11 +202,30 @@ fn undo_reason(outcome: &str) -> &'static str {
     }
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis().min(u64::MAX as u128) as u64)
+        .unwrap_or(0)
+}
+
+fn expire_undo(view: &mut Value, now: u64) {
+    if view["undoAvailable"] == true
+        && view["undoExpiresAt"]
+            .as_u64()
+            .is_some_and(|expires| now > expires)
+    {
+        view["undoAvailable"] = false.into();
+        view["undoCopyOriginal"] = true.into();
+    }
+}
+
 fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> {
     let mut shared = controller
         .shared
         .lock()
         .map_err(|_| "Application state unavailable")?;
+    expire_undo(&mut shared.view, now_ms());
     if request.name == "cancel" {
         if shared.view["busy"] != true {
             return Err("The operation has already settled.".into());
@@ -273,12 +294,23 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
 
 #[tauri::command]
 fn inspect(state: State<Controller>) -> Result<Value, String> {
-    Ok(state
+    let mut shared = state
         .shared
         .lock()
-        .map_err(|_| "Application state unavailable")?
-        .view
-        .clone())
+        .map_err(|_| "Application state unavailable")?;
+    expire_undo(&mut shared.view, now_ms());
+    Ok(shared.view.clone())
+}
+
+#[tauri::command]
+fn set_diagnostics(state: State<Controller>, enabled: bool) -> Result<(), String> {
+    let mut shared = state
+        .shared
+        .lock()
+        .map_err(|_| "Application state unavailable")?;
+    shared.view["diagnostics"] = enabled.into();
+    shared.view["diagnosticError"] = Value::Null;
+    Ok(())
 }
 
 #[tauri::command]
@@ -703,6 +735,12 @@ fn worker(
                         view["undoCopyOriginal"] = delivery.undo_copy_original.into();
                         view["status"] = delivery_reason(&delivery.outcome).into();
                     });
+                    set(&shared, |view| {
+                        view["undoExpiresAt"] = session
+                            .undo_expires_at_ms()
+                            .map(Value::from)
+                            .unwrap_or(Value::Null)
+                    });
                     proof_view(&shared, proof, &review, false);
                 }
                 "undo" => {
@@ -768,6 +806,9 @@ fn worker(
                     });
                 }
                 "discard" => {
+                    if let Some(session) = native.as_mut() {
+                        session.clear_undo();
+                    }
                     set(&shared, |view| view["retryArmed"] = false.into());
                     job = None;
                     captured = None;
@@ -888,7 +929,16 @@ fn correct(
                 true
             }),
         );
-    log_run(backend, job, result.as_ref().map_err(engine_reason));
+    if shared
+        .lock()
+        .is_ok_and(|state| state.view["diagnostics"] == true)
+        && let Err(error) = log_run(backend, job, result.as_ref().map_err(engine_reason))
+    {
+        set(shared, |view| {
+            view["diagnostics"] = false.into();
+            view["diagnosticError"] = error.into();
+        });
+    }
     result.map_err(|error| {
         format!(
             "Correction stopped: {} Original retained; no replacement attempted.",
@@ -907,17 +957,20 @@ fn correct(
     Ok(())
 }
 
-/// One JSON line per correction attempt — admitted or rejected — appended to
+/// With explicit session consent, one JSON line per correction attempt is appended to
 /// `.runtime/p3-desktop/corrections.jsonl`. The engine keeps this evidence in
 /// RAM only (`last_run`), so without this file a rejected run's raw model
-/// output is unrecoverable. Local diagnostic for development builds.
+/// output is unrecoverable. Disabled on every restart; never routine logging.
 ///
 /// Each line names the `build` that wrote it and carries the untruncated
 /// `original`, because a record that omits them cannot be replayed: a stale
 /// build's refusal was once read as a fresh one, and the masked prompt in
 /// `evidence` hides exactly the spans the model dropped.
-fn log_run(backend: &OwnedBackend, job: &CorrectionJob, outcome: Result<&Value, String>) {
-    use std::io::Write as _;
+fn log_run(
+    backend: &OwnedBackend,
+    job: &CorrectionJob,
+    outcome: Result<&Value, String>,
+) -> Result<(), String> {
     let entry = json!({
         "ts": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -939,14 +992,7 @@ fn log_run(backend: &OwnedBackend, job: &CorrectionJob, outcome: Result<&Value, 
         "evidence": backend.last_run.clone().unwrap_or(Value::Null),
     });
     let path = settings::directory().join("corrections.jsonl");
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = serde_json::to_writer(&mut file, &entry);
-        let _ = file.write_all(b"\n");
-    }
+    diagnostics::append(&path, &entry, diagnostics::MAX_BYTES)
 }
 
 /// Byte length and modification time of the running executable: enough to tell two
@@ -965,13 +1011,17 @@ fn build_identity() -> Value {
     })
 }
 
+fn initial_view(settings: &settings::Settings, warning: Option<String>) -> Value {
+    json!({"server":settings.server, "model":settings.model, "modelState":"Unloaded", "nativeReady":false,
+            "job":0, "revision":0, "operation":0, "retryArmed":false, "pathsRevision":0, "segments":[], "original":"", "corrected":null, "stream":"", "delivery":null,
+            "undoAvailable":false, "undoCopyOriginal":false, "undoExpiresAt":null, "diagnostics":false, "diagnosticError":null,
+            "eligible":false, "busy":false, "cancelled":false, "status":warning.unwrap_or_else(|| "Choose a local server and model, then Load model.".into()), "hotkey":"Starting…"})
+}
+
 fn main() {
     let (settings, warning) = settings::load();
     let shared = Arc::new(Mutex::new(Shared {
-        view: json!({"server":settings.server, "model":settings.model, "modelState":"Unloaded", "nativeReady":false,
-            "job":0, "revision":0, "operation":0, "retryArmed":false, "pathsRevision":0, "segments":[], "original":"", "corrected":null, "stream":"", "delivery":null,
-            "undoAvailable":false, "undoCopyOriginal":false,
-            "eligible":false, "busy":false, "cancelled":false, "status":warning.unwrap_or_else(|| "Choose a local server and model, then Load model.".into()), "hotkey":"Starting…"}),
+        view: initial_view(&settings, warning),
         cancel: CancellationToken::new(),
         native_cancel: Cancellation::default(),
         native_epochs: None,
@@ -987,7 +1037,12 @@ fn main() {
     };
     let app = tauri::Builder::default()
         .manage(controller)
-        .invoke_handler(tauri::generate_handler![inspect, action, clipboard_copy])
+        .invoke_handler(tauri::generate_handler![
+            inspect,
+            action,
+            clipboard_copy,
+            set_diagnostics
+        ])
         .setup(move |app| {
             let main = app.get_webview_window(MAIN_WINDOW).zip(
                 app.config()
@@ -1484,5 +1539,33 @@ mod operation_tests {
         drop(shared);
         assert!(enqueue(&controller, cancel(7, 3)).is_err());
         assert!(!controller.shared.lock().unwrap().cancel.is_cancelled());
+    }
+}
+
+#[cfg(test)]
+mod undo_expiry_tests {
+    #[test]
+    fn expiration_removes_undo_and_preserves_copy_recovery() {
+        let mut view =
+            serde_json::json!({"undoAvailable":true,"undoExpiresAt":100,"original":"kept"});
+        super::expire_undo(&mut view, 100);
+        assert_eq!(view["undoAvailable"], true);
+        super::expire_undo(&mut view, 101);
+        assert_eq!(view["undoAvailable"], false);
+        assert_eq!(view["undoCopyOriginal"], true);
+        assert_eq!(view["original"], "kept");
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_session_tests {
+    #[test]
+    fn a_new_session_starts_without_content_logging() {
+        let settings = super::settings::Settings::default();
+        let mut previous = super::initial_view(&settings, None);
+        previous["diagnostics"] = true.into();
+        let restarted = super::initial_view(&settings, None);
+        assert_eq!(restarted["diagnostics"], false);
+        assert!(restarted["diagnosticError"].is_null());
     }
 }

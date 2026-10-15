@@ -29,9 +29,9 @@ use windows::Win32::UI::Accessibility::{
     TextPatternRangeEndpoint_Start, TreeScope_Children, UIA_ListControlTypeId,
     UIA_ListItemControlTypeId, UIA_SelectionPatternId, UIA_TextPatternId, UIA_ValuePatternId,
 };
-use windows::Win32::UI::Controls::EM_GETSEL;
+use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindowThreadProcessId, IsWindow, SendMessageW,
+    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SendMessageW,
 };
 
 use crate::outcomes::{self, ErrorCode, Outcome};
@@ -1338,6 +1338,154 @@ fn selection_count_of(element: &IUIAutomationElement) -> Option<i32> {
     .ok()?;
     let selection = unsafe { pattern.GetCurrentSelection() }.ok()?;
     unsafe { selection.Length() }.ok()
+}
+
+/// Select only the verified undo range. FindText locates document PREFIXES;
+/// provider-measured endpoints must prove both positions, including repeated text
+/// and surrogate pairs. Never move Character units as though they were UTF-16.
+pub fn select_range(
+    automation: &IUIAutomation,
+    args: &ReadRangeArgs,
+    runtime_id: &[i32],
+) -> Answer {
+    let read = read_range(automation, args);
+    if read.outcome != Some(Outcome::Selected) {
+        return read;
+    }
+    let Some(data) = read.data.as_ref() else {
+        return Answer::failed(ErrorCode::InvalidArg, None);
+    };
+    let Some(document) = data.get("document_text").and_then(Json::as_str) else {
+        return Answer::failed(ErrorCode::InvalidArg, None);
+    };
+    if args.expected_sha256 != Some(sha256::digest(document.as_bytes()))
+        || data.get("text").and_then(Json::as_str) != args.expected_text.as_deref()
+    {
+        return Answer::failed(ErrorCode::InvalidArg, None);
+    }
+    let (hwnd, _) = match preflight_window(args.hwnd, args.pid, &args.deadline) {
+        Ok(v) => v,
+        Err(a) => return a,
+    };
+    let element = match resolve_capture_element(automation, hwnd, args.pid) {
+        Ok(v) => v,
+        Err(a) => return a,
+    };
+    let identity = match identity_of(&element) {
+        Ok(v) => v,
+        Err(e) => return answer_from_error(&e, hwnd, args.pid, "undo identity unavailable"),
+    };
+    if identity.is_password
+        || identity.runtime_id != runtime_id
+        || unsafe { GetForegroundWindow() } != hwnd
+    {
+        return Answer::failed(ErrorCode::InvalidArg, None);
+    }
+    let pattern = match text_pattern(&element, hwnd, args.pid) {
+        Ok(pattern) => Some(pattern),
+        Err(answer) if answer.outcome == Some(Outcome::Unsupported) => None,
+        Err(answer) => return answer,
+    };
+    let selected = (|| -> windows::core::Result<()> {
+        match pattern {
+            Some(pattern) => {
+                let doc = unsafe { pattern.DocumentRange() }?;
+                let current = read_document(&doc)?;
+                if !current.complete || current.text.as_deref() != Some(document) {
+                    return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                        0x80070057u32 as i32,
+                    )));
+                }
+                let units: Vec<u16> = document.encode_utf16().collect();
+                let endpoint = |offset: usize| -> windows::core::Result<IUIAutomationTextRange> {
+                    let range = unsafe { doc.Clone() }?;
+                    if offset == 0 {
+                        unsafe {
+                            range.MoveEndpointByRange(
+                                TextPatternRangeEndpoint_End,
+                                &doc,
+                                TextPatternRangeEndpoint_Start,
+                            )
+                        }?;
+                        return Ok(range);
+                    }
+                    let prefix = slice_utf16_units(&units, 0, offset)
+                        .ok_or_else(windows::core::Error::from_win32)?;
+                    let prefix = windows::core::BSTR::from(prefix);
+                    let found = unsafe { doc.FindText(&prefix, false, false) }?;
+                    if endpoint_prefix_units(&doc, &found, TextPatternRangeEndpoint_Start)? != 0
+                        || endpoint_prefix_units(&doc, &found, TextPatternRangeEndpoint_End)?
+                            != offset
+                    {
+                        return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                            0x80070057u32 as i32,
+                        )));
+                    }
+                    Ok(found)
+                };
+                let start = endpoint(args.start as usize)?;
+                let end = endpoint(args.end as usize)?;
+                let range = unsafe { doc.Clone() }?;
+                unsafe {
+                    range.MoveEndpointByRange(
+                        TextPatternRangeEndpoint_End,
+                        &end,
+                        TextPatternRangeEndpoint_End,
+                    )?;
+                    range.MoveEndpointByRange(
+                        TextPatternRangeEndpoint_Start,
+                        &start,
+                        TextPatternRangeEndpoint_End,
+                    )?;
+                }
+                if read_range_text(&range)?.0 != args.expected_text.as_deref().unwrap_or_default()
+                    || args.deadline.expired()
+                    || unsafe { GetForegroundWindow() } != hwnd
+                {
+                    return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                        0x80070057u32 as i32,
+                    )));
+                }
+                unsafe { range.Select() }
+            }
+            None => {
+                // This is the existing native ValuePattern/Edit fallback, not a
+                // synthetic key sequence. Re-read and verify the whole value.
+                let pattern = value_pattern(&element, hwnd, args.pid)
+                    .map_err(|_| windows::core::Error::from_win32())?;
+                let value =
+                    unsafe { pattern.CurrentValue() }.and_then(|v| strict_provider_text(&v))?;
+                let control =
+                    native_window(&element).ok_or_else(windows::core::Error::from_win32)?;
+                if value != document
+                    || args.deadline.expired()
+                    || unsafe { GetForegroundWindow() } != hwnd
+                {
+                    return Err(windows::core::Error::from_win32());
+                }
+                unsafe {
+                    SendMessageW(
+                        control,
+                        EM_SETSEL,
+                        Some(WPARAM(args.start as usize)),
+                        Some(LPARAM(args.end as isize)),
+                    );
+                }
+                Ok(())
+            }
+        }
+    })();
+    if let Err(error) = selected {
+        return answer_from_error(&error, hwnd, args.pid, "undo range selection refused");
+    }
+    capture(
+        automation,
+        &CaptureArgs {
+            hwnd: args.hwnd,
+            pid: args.pid,
+            deadline: args.deadline,
+        },
+    )
 }
 
 /// `read_range` (P2-SCOPE §9.1): re-reads an explicit character range for verification.

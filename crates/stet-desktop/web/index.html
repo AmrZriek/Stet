@@ -8,6 +8,8 @@
       <div><label for="server">Local server</label><input id="server" type="text" spellcheck="false" placeholder="Select llama-server.exe"><button id="choose-server">Browse server</button></div>
       <div><label for="model">GGUF model</label><input id="model" type="text" spellcheck="false" placeholder="Select a local GGUF"><button id="choose-model">Browse model</button></div>
       <div class="toolbar"><button id="load">Load model</button></div>
+      <label class="diagnostic-option"><input id="diagnostics" type="checkbox"> Save diagnostic text until exit</label>
+      <small>Stores originals, prompts and replies locally for troubleshooting. Off on every restart.</small>
     </section>
     </details>
     <div class="toolbar"><p class="capture-help" id="capture-help">Select text in your editor, then press F9.</p><span id="size"></span><button id="cancel" disabled hidden>Cancel operation</button><span id="native-state" hidden></span></div>
@@ -18,6 +20,7 @@
     </section>
     <div class="toolbar" id="review-tools" hidden><button id="rerun" disabled>Rerun from original</button><button id="retry" disabled hidden>Retry replacement</button><button id="undo" disabled hidden>Undo replacement</button><button id="copy-original" disabled hidden>Copy original</button><button id="discard" disabled>Discard review</button></div>
     <details id="original-panel" hidden><summary>Captured original</summary><pre id="original" dir="auto"></pre></details>
+    <p id="diagnostic-error" role="status" hidden></p>
     <p id="delivery" hidden></p><p id="status" role="status">Starting…</p>
     <footer><span id="hotkey"></span><span>Local processing · development build</span></footer>
   </main>

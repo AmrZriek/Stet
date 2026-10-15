@@ -115,6 +115,12 @@ impl<'a> DocumentExpectation<'a> {
         decide_verification(Some(observed), self).is_verified()
     }
 
+    pub fn replacement_in<'b>(&self, observed: &'b str) -> Option<&'b str> {
+        observed
+            .strip_prefix(self.prefix)?
+            .strip_suffix(self.suffix)
+    }
+
     pub fn expected_document(&self) -> String {
         let mut text =
             String::with_capacity(self.prefix.len() + self.replacement.len() + self.suffix.len());
@@ -174,6 +180,13 @@ impl UndoToken {
         }
         self.consumed = true;
         Some(self.original_text.clone())
+    }
+
+    pub fn expires_at_ms(&self) -> u64 {
+        self.created_at_ms.saturating_add(UNDO_TTL_MS)
+    }
+    pub fn is_live(&self, now_ms: u64) -> bool {
+        !self.consumed && now_ms <= self.expires_at_ms()
     }
 
     pub fn is_consumed(&self) -> bool {

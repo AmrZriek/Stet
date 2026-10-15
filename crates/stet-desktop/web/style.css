@@ -16,3 +16,5 @@ header{gap:10px}
 
 .model-panel{max-height:none;overflow:visible}.model-panel>summary{cursor:pointer}.model-panel[open]>summary{margin-bottom:8px}
 #original-panel{flex-shrink:0}
+
+.model-setup label.diagnostic-option{width:auto;display:flex;align-items:center;gap:8px}.model-setup input[type=checkbox]{flex:none;width:auto;padding:0}#diagnostic-error{margin:0;color:var(--amber);font-size:12px}

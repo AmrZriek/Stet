@@ -210,129 +210,154 @@ pub fn snapshot_size_check(sizes: &[usize]) -> Result<usize, ClipError> {
     Ok(total)
 }
 
-/// The minimum bytes a `BITMAPINFOHEADER` occupies. The header is the only
-/// part of a DIB whose layout this engine asserts; the color table and pixel
-/// data after it are opaque bytes.
 const DIB_HEADER_MIN_BYTES: usize = 40;
-
-/// Whether `bytes` parses as a well-formed-enough DIB to be duplicated
-/// verbatim and re-issued later.
-///
-/// §7 asks for "format-specific duplication and validation, not an assumption
-/// that arbitrary handles are bytes". A `CF_DIB`/`CF_DIBV5` payload is a
-/// `BITMAPINFOHEADER` followed by an optional color table and the pixel array,
-/// so a header that is truncated, claims a negative size, or declares a body
-/// larger than the payload cannot describe the bytes it is attached to.
-/// Duplicating it anyway would faithfully preserve a broken representation and
-/// later restore it as if it were the user's clipboard, so the snapshot is
-/// refused instead.
-pub fn is_valid_dib(bytes: &[u8]) -> bool {
-    let Some(header) = bytes.get(..DIB_HEADER_MIN_BYTES) else {
-        return false;
-    };
-    // biSize: the header's own size, which may be larger than the base header.
-    let bi_size = i32::from_le_bytes(header[0..4].try_into().expect("4 bytes"));
-    let bi_width = i32::from_le_bytes(header[4..8].try_into().expect("4 bytes"));
-    let bi_height = i32::from_le_bytes(header[8..12].try_into().expect("4 bytes"));
-    let bi_planes = u16::from_le_bytes(header[12..14].try_into().expect("2 bytes"));
-    let bi_bit_count = u16::from_le_bytes(header[14..16].try_into().expect("2 bytes"));
-    let bi_size_image = u32::from_le_bytes(header[20..24].try_into().expect("4 bytes"));
-    if bi_size < DIB_HEADER_MIN_BYTES as i32 {
-        return false;
-    }
-    if usize::try_from(bi_size).map_or(true, |size| size > bytes.len()) {
-        return false;
-    }
-    // A zero width/height is a valid 0x0 bitmap; negative dimensions are not.
-    if bi_width < 0 || bi_height < 0 {
-        return false;
-    }
-    // biPlanes must be 1 per the format definition; biBitCount is any of the
-    // documented depths (0 means the color table supplies it).
-    if bi_planes != 1 || bi_bit_count > 32 {
-        return false;
-    }
-    // biSizeImage is 0 for BI_RGB uncompressed data, where the size is derived
-    // from the dimensions. Otherwise it is the pixel array's byte size, which
-    // must fit in the payload after the header.
-    if bi_size_image != 0 {
-        let header_bytes = bi_size as usize;
-        match bytes.len().checked_sub(header_bytes) {
-            Some(body) if bi_size_image as usize > body => return false,
-            None => return false,
-            Some(_) => {}
-        }
-    }
-    true
-}
-
-/// The minimum bytes a `DROPFILES` structure occupies.
 const DROPFILES_MIN_BYTES: usize = 20;
 
-/// Whether `bytes` parses as a well-formed-enough `CF_HDROP` payload to be
-/// duplicated verbatim.
-///
-/// `CF_HDROP` is an `HGLOBAL` holding a `DROPFILES` header followed by a
-/// double-NUL-terminated list of UTF-16 paths. The header's `pFiles` offset
-/// and `fWide` flag say where the names start and how they are encoded, so a
-/// payload whose list is truncated, missing its double terminator, or whose
-/// paths run past the buffer is not a representation this engine may claim to
-/// preserve. Refusing it is the honest outcome; a byte copy would restore a
-/// structure no file drop could ever read.
+/// Validate the packed header, palette/masks, pixels and optional V5 profile.
+/// biSizeImage=0 derives the required RGB pixel bytes; it never omits them.
+pub fn is_valid_dib(bytes: &[u8]) -> bool {
+    fn check(bytes: &[u8]) -> Option<()> {
+        let u16_at = |at| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
+        let u32_at = |at| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        let size = u32_at(0)? as usize;
+        let (width, height, depth, compression, declared, colors, palette_unit) = if size == 12 {
+            if u16_at(8)? != 1 {
+                return None;
+            }
+            (
+                u16_at(4)? as i32,
+                u16_at(6)? as i32,
+                u16_at(10)?,
+                0,
+                0,
+                0,
+                3usize,
+            )
+        } else {
+            if ![40, 52, 56, 108, 124].contains(&size) || size > bytes.len() || u16_at(12)? != 1 {
+                return None;
+            }
+            (
+                u32_at(4)? as i32,
+                u32_at(8)? as i32,
+                u16_at(14)?,
+                u32_at(16)?,
+                u32_at(20)? as usize,
+                u32_at(32)? as usize,
+                4usize,
+            )
+        };
+        if width <= 0 || height == 0 || height == i32::MIN {
+            return None;
+        }
+        match compression {
+            0 if [1, 4, 8, 16, 24, 32].contains(&depth) => {}
+            1 if depth == 8 && height > 0 && declared != 0 => {}
+            2 if depth == 4 && height > 0 && declared != 0 => {}
+            3 | 6 if [16, 32].contains(&depth) => {}
+            4 | 5 if depth == 0 && height > 0 && declared != 0 => {}
+            _ => return None,
+        }
+        let palette = if depth != 0 && depth <= 8 {
+            let maximum = 1usize << depth;
+            if colors > maximum {
+                return None;
+            }
+            if colors == 0 { maximum } else { colors }
+        } else {
+            colors
+        };
+        let masks = if compression == 3 {
+            3usize
+        } else if compression == 6 {
+            4
+        } else {
+            0
+        };
+        let extra_masks = if size == 40 { masks * 4 } else { 0 };
+        if masks != 0 {
+            if size != 40 && size < 40 + masks * 4 {
+                return None;
+            }
+            let mut used = 0u32;
+            for index in 0..masks {
+                let mask = u32_at(40 + index * 4)?;
+                if mask == 0 || (depth < 32 && mask >> depth != 0) || used & mask != 0 {
+                    return None;
+                }
+                let bits = mask >> mask.trailing_zeros();
+                if bits & bits.wrapping_add(1) != 0 {
+                    return None;
+                }
+                used |= mask;
+            }
+        }
+        let pixel_start = size
+            .checked_add(extra_masks)?
+            .checked_add(palette.checked_mul(palette_unit)?)?;
+        let pixel_bytes = if matches!(compression, 0 | 3 | 6) {
+            let stride = (width as usize)
+                .checked_mul(depth as usize)?
+                .checked_add(31)?
+                / 32
+                * 4;
+            let required = stride.checked_mul(height.unsigned_abs() as usize)?;
+            if declared != 0 && declared < required {
+                return None;
+            }
+            required.max(declared)
+        } else {
+            declared
+        };
+        let pixel_end = pixel_start.checked_add(pixel_bytes)?;
+        if pixel_end > bytes.len() {
+            return None;
+        }
+        if size == 124 && matches!(u32_at(56)?, 0x4C494E4B | 0x4D424544) {
+            let start = u32_at(112)? as usize;
+            let count = u32_at(116)? as usize;
+            if count == 0 || start < pixel_end {
+                return None;
+            }
+            let profile = bytes.get(start..start.checked_add(count)?)?;
+            if u32_at(56)? == 0x4C494E4B && profile.last() != Some(&0) {
+                return None;
+            }
+        }
+        Some(())
+    }
+    check(bytes).is_some()
+}
+
+/// Parse the list through its first double terminator. HGLOBAL allocations may
+/// contain allocation padding beyond it; that padding is not part of the list.
 pub fn is_valid_hdrop(bytes: &[u8]) -> bool {
     let Some(header) = bytes.get(..DROPFILES_MIN_BYTES) else {
         return false;
     };
-    let p_files = u32::from_le_bytes(header[0..4].try_into().expect("4 bytes"));
-    let pt_x = i32::from_le_bytes(header[4..8].try_into().expect("4 bytes"));
-    let pt_y = i32::from_le_bytes(header[8..12].try_into().expect("4 bytes"));
-    let f_nc = i32::from_le_bytes(header[12..16].try_into().expect("4 bytes"));
-    let f_wide = i32::from_le_bytes(header[16..20].try_into().expect("4 bytes"));
-    // fWide is 0 (ANSI) or 1 (Unicode); nothing else is defined.
-    if f_wide != 0 && f_wide != 1 {
+    let start = u32::from_le_bytes(header[0..4].try_into().expect("4 bytes")) as usize;
+    let wide = i32::from_le_bytes(header[16..20].try_into().expect("4 bytes")) != 0;
+    if start < DROPFILES_MIN_BYTES {
         return false;
     }
-    // The header itself must fit, and the name list must start at or after it.
-    if p_files < DROPFILES_MIN_BYTES as u32 {
+    let Some(body) = bytes.get(start..) else {
         return false;
-    }
-    let start = p_files as usize;
-    if start > bytes.len() {
+    };
+    let units: Vec<u16> = if wide {
+        body.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|u| u16::from_le_bytes([u[0], u[1]]))
+            .collect()
+    } else {
+        body.iter().map(|b| *b as u16).collect()
+    };
+    let Some(_end) = units.windows(2).position(|pair| pair == [0, 0]) else {
         return false;
-    }
-    // pt and fNC are unused by duplication; they must still be in range so the
-    // structure is not garbage that merely happens to be long enough.
-    if pt_x < -1 || pt_y < -1 || !(0..=1).contains(&f_nc) {
-        return false;
-    }
-    let body = &bytes[start..];
-    if body.is_empty() {
-        return false;
-    }
-    // The list is a sequence of NUL-terminated strings followed by one extra
-    // terminating NUL, so the buffer must end immediately after the final NUL.
-    // Anything after that final NUL is trailing data no consumer could read,
-    // and a buffer with no NUL at all — or whose last character is not a NUL —
-    // is a truncated or unterminated list.
-    let unit = if f_wide == 1 { 2 } else { 1 };
-    if !body.len().is_multiple_of(unit) {
-        return false;
-    }
-    let mut last_empty = None;
-    let mut index = 0usize;
-    while index < body.len() {
-        let is_empty = if unit == 2 {
-            body[index..index + 2] == [0, 0]
-        } else {
-            body[index] == 0
-        };
-        if is_empty {
-            last_empty = Some(index);
-        }
-        index += unit;
-    }
-    // The buffer must contain a terminator and must end exactly on it.
-    last_empty.is_some_and(|at| at + unit == body.len())
+    };
+    // WCHAR paths are code units, not necessarily Unicode scalar strings
+    // (Windows filenames can contain unpaired surrogates). Preserve the bytes.
+    true
 }
 
 /// Validate a read representation against the structure its format defines,
@@ -347,7 +372,9 @@ pub fn validate_representation(format: u32, name: &str, bytes: &[u8]) -> Result<
     };
     match (format, name) {
         (id, _) if id == CF_DIB.0 as u32 || id == CF_DIBV5.0 as u32 => {
-            if is_valid_dib(bytes) {
+            if is_valid_dib(bytes)
+                && (id != CF_DIBV5.0 as u32 || bytes.get(..4) == Some(&124u32.to_le_bytes()))
+            {
                 Ok(())
             } else {
                 Err(malformed(
@@ -1096,6 +1123,15 @@ pub fn live_snapshot() -> Result<Snapshot, ClipError> {
         ClipError::Win32(format!("locating the materialize helper failed: {err}"))
     })?;
     let exe = exe.with_file_name("stet-v2-clipboard.exe");
+    #[cfg(feature = "test-support")]
+    let exe = if !exe.exists() && exe.parent().is_some_and(|p| p.ends_with("deps")) {
+        exe.parent()
+            .and_then(|p| p.parent())
+            .expect("test deps directory")
+            .join("stet-v2-clipboard.exe")
+    } else {
+        exe
+    };
     crate::clip_materialize::request_snapshot(&exe, crate::clip_materialize::MATERIALIZE_TIMEOUT_MS)
 }
 
@@ -1219,13 +1255,19 @@ fn read_clipboard_formats() -> Result<DetachedFormats, ClipError> {
 /// Failed rollback retains the complete original in RAM and reports failure.
 pub fn live_publish_text(text: &str) -> Result<Publication, ClipError> {
     preflight_text(text)?;
+    let owned: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    publish_with(move |identity| prepare_text_publication(identity, &owned))
+}
+
+fn publish_with(
+    prepare: impl FnOnce(&PublicationIdentity) -> Result<Vec<Prepared>, ClipError> + Send + 'static,
+) -> Result<Publication, ClipError> {
     let snapshot = Arc::new(live_snapshot()?);
     let identity = PublicationIdentity::new()?;
-    let owned: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let identity_for_write = identity.clone();
     let snapshot_for_write = Arc::clone(&snapshot);
     let (seq, owner, restore_handles) = run_on_sta_thread(move |hwnd| unsafe {
-        let prepared = prepare_text_publication(&identity_for_write, &owned)?;
+        let prepared = prepare(&identity_for_write)?;
         let rollback = prepare_restore(&snapshot_for_write)?;
         open_clipboard(hwnd)?;
         let published = if GetClipboardSequenceNumber() != snapshot_for_write.seq {
@@ -1664,15 +1706,8 @@ pub const OWNER_TICK_MS: u32 = 25;
 /// already stops the moment a matching document is observed.
 pub const READBACK_POLL_MS: u64 = 50;
 
-/// Minimum post-injection read-back budget (§6). Verification must never be
-/// starved by a slow-but-legitimate clipboard settle: the paste transaction
-/// may legitimately occupy up to [`MAX_PASTE_MS`] before it returns, and a
-/// deadline computed before that settle elapsed could already be expired when
-/// the settled delivery reaches verification — reporting `uncertain(verify_
-/// unavailable)` for a delivery that simply was not yet looked at. This floor
-/// applies from the moment the chord is injected, independent of how long the
-/// publication itself took to settle.
-pub const READBACK_MIN_BUDGET_MS: u64 = 1000;
+/// Read-back budget after clipboard settlement. Settlement does not consume it.
+pub const READBACK_BUDGET_MS: u64 = 1000;
 
 const OWNER_TIMER_ID: usize = 1;
 const OWNER_CLASS: PCWSTR = w!("StetP0NativePasteOwner");
@@ -1845,20 +1880,7 @@ fn shared_lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Iterate logical text without allocating: CRLF, CR and LF each produce LF.
-fn logical_chars(text: &str) -> impl Iterator<Item = char> + '_ {
-    let mut chars = text.chars().peekable();
-    std::iter::from_fn(move || {
-        let ch = chars.next()?;
-        if ch == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            Some('\n')
-        } else {
-            Some(ch)
-        }
-    })
-}
+use stet_v2_wire::logical_chars;
 
 /// §7: the `CF_UNICODETEXT` representation of `text` — the logical text with
 /// every line break written as CRLF.
@@ -2716,16 +2738,16 @@ mod tests {
 
     #[test]
     fn a_well_formed_dib_is_accepted() {
-        // biSizeImage 0 means BI_RGB: the size is derived, so any body passes.
+        // BI_RGB derives a complete pixel buffer when biSizeImage is zero.
         assert!(is_valid_dib(&dib(0, 64)));
-        assert!(is_valid_dib(&dib(0, 0)));
+        assert!(!is_valid_dib(&dib(0, 0)), "missing pixels");
         // An explicit size that fits the body.
         assert!(is_valid_dib(&dib(48, 48)));
-        // A 0x0 bitmap is valid.
+        // Zero dimensions do not describe an image.
         let mut empty = dib(0, 0);
         empty[4..8].copy_from_slice(&0i32.to_le_bytes());
         empty[8..12].copy_from_slice(&0i32.to_le_bytes());
-        assert!(is_valid_dib(&empty));
+        assert!(!is_valid_dib(&empty));
     }
 
     #[test]
@@ -2745,9 +2767,9 @@ mod tests {
         let mut negative = dib(0, 16);
         negative[4..8].copy_from_slice(&(-4i32).to_le_bytes());
         assert!(!is_valid_dib(&negative), "negative width");
-        let mut negative_height = dib(0, 16);
+        let mut negative_height = dib(0, 48);
         negative_height[8..12].copy_from_slice(&(-4i32).to_le_bytes());
-        assert!(!is_valid_dib(&negative_height), "negative height");
+        assert!(is_valid_dib(&negative_height), "top-down RGB is valid");
         // biPlanes must be 1.
         let mut planes = dib(0, 16);
         planes[12..14].copy_from_slice(&2u16.to_le_bytes());
@@ -2758,6 +2780,36 @@ mod tests {
         assert!(!is_valid_dib(&depth), "biBitCount above 32");
         // A pixel array larger than the body after the header.
         assert!(!is_valid_dib(&dib(49, 48)), "biSizeImage exceeds the body");
+    }
+
+    #[test]
+    fn dib_palette_masks_and_profile_extents_are_required() {
+        let mut indexed = dib(0, 1024 + 16);
+        indexed[14..16].copy_from_slice(&8u16.to_le_bytes());
+        assert!(is_valid_dib(&indexed));
+        indexed.truncate(indexed.len() - 1);
+        assert!(!is_valid_dib(&indexed));
+        let mut fields = dib(0, 12 + 32);
+        fields[14..16].copy_from_slice(&16u16.to_le_bytes());
+        fields[16..20].copy_from_slice(&3u32.to_le_bytes());
+        for (at, mask) in [(40, 0xf800u32), (44, 0x07e0), (48, 0x001f)] {
+            fields[at..at + 4].copy_from_slice(&mask.to_le_bytes());
+        }
+        assert!(is_valid_dib(&fields));
+        fields[44..48].copy_from_slice(&0xf800u32.to_le_bytes());
+        assert!(!is_valid_dib(&fields), "overlapping masks");
+        let mut profile = dib(0, 48);
+        profile.splice(40..40, std::iter::repeat_n(0, 84));
+        profile[..4].copy_from_slice(&124u32.to_le_bytes());
+        profile[56..60].copy_from_slice(&0x4d424544u32.to_le_bytes());
+        profile[112..116].copy_from_slice(&172u32.to_le_bytes());
+        profile[116..120].copy_from_slice(&12u32.to_le_bytes());
+        profile.extend([0; 12]);
+        assert!(is_valid_dib(&profile));
+        profile[112..116].copy_from_slice(&180u32.to_le_bytes());
+        assert!(!is_valid_dib(&profile), "profile exceeds buffer");
+        profile[112..116].copy_from_slice(&124u32.to_le_bytes());
+        assert!(!is_valid_dib(&profile), "profile overlaps pixels");
     }
 
     /// A `DROPFILES` header plus a properly terminated path list: each path is
@@ -2772,7 +2824,10 @@ mod tests {
             }
             body.extend_from_slice(&[0, 0]);
         }
-        // The list is terminated by one extra empty unit.
+        // Always provide the double terminator, including the empty list.
+        if paths.is_empty() {
+            body.extend_from_slice(&[0, 0]);
+        }
         body.extend_from_slice(&[0, 0]);
         // pFiles points at the list, which follows the header.
         header[0..4].copy_from_slice(&(DROPFILES_MIN_BYTES as u32).to_le_bytes());
@@ -2796,7 +2851,7 @@ mod tests {
         // fWide is neither 0 nor 1.
         let mut bad_wide = hdrop(&["a.txt"]);
         bad_wide[16..20].copy_from_slice(&2i32.to_le_bytes());
-        assert!(!is_valid_hdrop(&bad_wide), "fWide must be 0 or 1");
+        assert!(is_valid_hdrop(&bad_wide), "any nonzero fWide means Unicode");
         // pFiles inside the header, before the list.
         let mut early = hdrop(&["a.txt"]);
         early[0..4].copy_from_slice(&4u32.to_le_bytes());
@@ -2822,14 +2877,34 @@ mod tests {
         odd.truncate(odd.len() - 2);
         odd.push(0x41);
         assert!(!is_valid_hdrop(&odd), "truncated trailing unit");
-        // Trailing data after the final terminator: not one drop list.
+        // Allocation padding after the first double terminator is not list data.
         let mut trailing = hdrop(&["a.txt"]);
         trailing.extend_from_slice(&[0x41, 0x00]);
-        assert!(!is_valid_hdrop(&trailing), "data after the list terminator");
+        assert!(is_valid_hdrop(&trailing), "allocation padding is ignored");
         // fNC outside 0..=1 is not a defined structure.
         let mut bad_nc = hdrop(&["a.txt"]);
         bad_nc[12..16].copy_from_slice(&2i32.to_le_bytes());
-        assert!(!is_valid_hdrop(&bad_nc), "fNC outside 0..=1");
+        assert!(is_valid_hdrop(&bad_nc), "BOOL true is nonzero");
+        bad_nc[4..8].copy_from_slice(&(-1920i32).to_le_bytes());
+        assert!(is_valid_hdrop(&bad_nc), "negative screen coordinate");
+        let mut single = hdrop(&["a.txt"]);
+        single.truncate(single.len() - 2);
+        assert!(!is_valid_hdrop(&single), "missing list terminator");
+    }
+
+    #[test]
+    fn hdrop_terminator_bounds_do_not_constrain_allocation_padding_or_wchar_values() {
+        let mut ansi = vec![0u8; 20];
+        ansi[..4].copy_from_slice(&20u32.to_le_bytes());
+        ansi.extend_from_slice(b"file.txt\0\0\xff");
+        assert!(is_valid_hdrop(&ansi));
+        let mut wide = vec![0u8; 21];
+        wide[..4].copy_from_slice(&21u32.to_le_bytes());
+        wide[16..20].copy_from_slice(&(-1i32).to_le_bytes());
+        wide.extend_from_slice(&[0, 0xd8, 0, 0, 0, 0, 0xff]);
+        assert!(is_valid_hdrop(&wide));
+        wide.truncate(24); // One NUL byte, not a complete list terminator.
+        assert!(!is_valid_hdrop(&wide));
     }
 
     #[test]
@@ -2857,14 +2932,15 @@ mod tests {
             })
         );
         assert_eq!(
-            validate_representation(CF_DIB.0 as u32, "CF_DIB", &dib(0, 8)),
+            validate_representation(CF_DIB.0 as u32, "CF_DIB", &dib(0, 48)),
             Ok(())
         );
-        // CF_DIBV5 uses the same header layout.
-        assert_eq!(
-            validate_representation(CF_DIBV5.0 as u32, "CF_DIBV5", &dib(0, 8)),
-            Ok(())
-        );
+        // CF_DIBV5 requires the complete V5 header.
+        assert!(validate_representation(CF_DIBV5.0 as u32, "CF_DIBV5", &dib(0, 48)).is_err());
+        let mut v5 = dib(0, 48);
+        v5.splice(40..40, std::iter::repeat_n(0, 84));
+        v5[..4].copy_from_slice(&124u32.to_le_bytes());
+        assert!(validate_representation(CF_DIBV5.0 as u32, "CF_DIBV5", &v5).is_ok());
         // CF_HDROP is validated against DROPFILES.
         assert_eq!(
             validate_representation(CF_HDROP.0 as u32, "CF_HDROP", &[1, 2, 3]),
@@ -3221,5 +3297,241 @@ mod tests {
         assert!(!paste_text_matches("HELLO", "HELL"));
         assert!(!paste_text_matches("a\r\nb", "a\r\nb\r\n"));
         assert!(!paste_text_matches("a\r\nb", "A\r\nB"));
+    }
+}
+
+/// Explicit-feature fixtures using the real helper, clipboard publisher and restorer.
+#[cfg(feature = "test-support")]
+pub mod test_support {
+    use super::*;
+
+    fn require_opt_in() -> Result<(), String> {
+        if std::env::var("STET_GATE_CLIPBOARD").as_deref() == Ok("1") {
+            Ok(())
+        } else {
+            Err("set STET_GATE_CLIPBOARD=1 to authorize the clipboard fixture".into())
+        }
+    }
+    fn formats(snapshot: &Snapshot) -> Vec<(u32, Vec<u8>)> {
+        let mut blobs: Vec<_> = snapshot
+            .blobs
+            .iter()
+            .filter(|b| !is_probe_marker_name(&b.name))
+            .map(|b| (b.format, b.bytes.clone()))
+            .collect();
+        blobs.sort_by_key(|b| b.0);
+        blobs
+    }
+    fn snap() -> Result<Snapshot, String> {
+        live_snapshot().map_err(|e| e.to_string())
+    }
+
+    /// Durable, current-user DPAPI backup before any live test write. No raw
+    /// clipboard content is written to disk or printed on failure.
+    fn backup(snapshot: &Snapshot) -> Result<(), String> {
+        use windows::Win32::Security::Cryptography::{
+            CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+        };
+        let formats: Vec<_> = snapshot
+            .blobs
+            .iter()
+            .map(|b| serde_json::json!({"id":b.format,"name":b.name,"bytes":b.bytes}))
+            .collect();
+        let mut bytes =
+            serde_json::to_vec(&serde_json::json!({"empty":snapshot.empty,"formats":formats}))
+                .map_err(|e| e.to_string())?;
+        let input = CRYPT_INTEGER_BLOB {
+            cbData: u32::try_from(bytes.len()).map_err(|e| e.to_string())?,
+            pbData: bytes.as_mut_ptr(),
+        };
+        let mut output = CRYPT_INTEGER_BLOB::default();
+        unsafe {
+            CryptProtectData(
+                &input,
+                w!("Stet explicit clipboard fixture recovery"),
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )
+        }
+        .map_err(|e| e.to_string())?;
+        let result = (|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../.runtime/native-tests/clipboard-recovery");
+            std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+            let name = format!("{}-{}.dpapi", now_ms(), std::process::id());
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(root.join(name))
+                .map_err(|e| e.to_string())?;
+            use std::io::Write;
+            file.write_all(unsafe {
+                std::slice::from_raw_parts(output.pbData, output.cbData as usize)
+            })
+            .map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())
+        })();
+        unsafe {
+            windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(
+                output.pbData.cast(),
+            )));
+        }
+        bytes.fill(0);
+        result
+    }
+
+    /// Cleanup uses each production publication guard. After an inner restore
+    /// strips transaction markers (by design), the parent cleanup uses the exact
+    /// sequence receipt observed while that restore's owner HWND is STILL ALIVE.
+    /// It never adopts a sequence from a later, ownerless clipboard read.
+    struct Publications {
+        stack: Vec<(Publication, Snapshot)>,
+        restored_seq: Option<u32>,
+    }
+    impl Publications {
+        fn push(&mut self, publication: Publication) -> Result<(), String> {
+            match snap() {
+                Ok(snapshot) => {
+                    self.stack.push((publication, snapshot));
+                    self.restored_seq = None;
+                    Ok(())
+                }
+                Err(error) => {
+                    let restored = live_restore(&publication.original, &publication);
+                    Err(format!("snapshot failed: {error}; cleanup: {restored:?}"))
+                }
+            }
+        }
+        fn restore_one(&mut self) -> Result<(), String> {
+            let Some((publication, expected)) = self.stack.pop() else {
+                return Ok(());
+            };
+            let guard = if let Some(seq) = self.restored_seq.take() {
+                let current = snap()?;
+                if current.seq != seq || formats(&current) != formats(&expected) {
+                    return Err(
+                        "newer clipboard data preserved; encrypted recovery retained".into(),
+                    );
+                }
+                RestoreGuard::Capture { seq }
+            } else {
+                RestoreGuard::Publication {
+                    marker_format: publication.marker_format,
+                    nonce: publication.nonce,
+                    expected_seq: publication.seq,
+                    owner: publication.owner,
+                }
+            };
+            let original = Arc::clone(&publication.original);
+            let prepared = prepare_restore(&original).map_err(|e| e.to_string())?;
+            let receipt = run_on_sta_thread(move |hwnd| unsafe {
+                let result = restore_guarded(hwnd, &original, &guard, prepared)?;
+                if result != RestoreDecision::Restore
+                    || owner_claim(hwnd.0 as isize) != OwnerClaim::ThisSession
+                {
+                    return Err(ClipError::ClipboardChanged);
+                }
+                Ok(GetClipboardSequenceNumber())
+            })
+            .map_err(|e| e.to_string())?;
+            self.restored_seq = Some(receipt);
+            Ok(())
+        }
+        fn finish(&mut self) -> Result<(), String> {
+            while !self.stack.is_empty() {
+                self.restore_one()?;
+            }
+            Ok(())
+        }
+    }
+    impl Drop for Publications {
+        fn drop(&mut self) {
+            if let Err(error) = self.finish() {
+                eprintln!("clipboard fixture cleanup: {error}; encrypted recovery retained");
+            }
+        }
+    }
+
+    pub fn clipboard_roundtrip(kind: &str) -> Result<(), String> {
+        require_opt_in()?;
+        let original = snap()?; // Refuse unsupported user data BEFORE mutation.
+        backup(&original)?;
+        let mut publications = Publications {
+            stack: Vec::new(),
+            restored_seq: None,
+        };
+        let seed = match kind {
+            "text" => live_publish_text("Stet synthetic clipboard roundtrip"),
+            "dib" | "hdrop" => {
+                let (format, name, bytes) = if kind == "dib" {
+                    let mut b = vec![0u8; 44];
+                    b[..4].copy_from_slice(&40u32.to_le_bytes());
+                    b[4..8].copy_from_slice(&1i32.to_le_bytes());
+                    b[8..12].copy_from_slice(&(-1i32).to_le_bytes());
+                    b[12..14].copy_from_slice(&1u16.to_le_bytes());
+                    b[14..16].copy_from_slice(&32u16.to_le_bytes());
+                    b[40..44].copy_from_slice(&[20, 40, 60, 255]);
+                    (F_DIB, "CF_DIB", b)
+                } else {
+                    let mut b = vec![0u8; 20];
+                    b[..4].copy_from_slice(&20u32.to_le_bytes());
+                    b[16..20].copy_from_slice(&1i32.to_le_bytes());
+                    for u in "C:\\Stet-synthetic-fixture.txt\0\0".encode_utf16() {
+                        b.extend_from_slice(&u.to_le_bytes());
+                    }
+                    (F_HDROP, "CF_HDROP", b)
+                };
+                validate_representation(format, name, &bytes).map_err(|e| e.to_string())?;
+                publish_with(move |identity| {
+                    let mut prepared = vec![Prepared::new(format, name.into(), &bytes)?];
+                    prepared.extend(prepare_markers(identity)?);
+                    Ok(prepared)
+                })
+            }
+            _ => return Err("unknown fixture".into()),
+        }
+        .map_err(|e| e.to_string())?;
+        publications.push(seed)?;
+        let expected = formats(&snap()?);
+        publications
+            .push(live_publish_text("Stet replacement fixture").map_err(|e| e.to_string())?)?;
+        publications.restore_one()?;
+        if formats(&snap()?) != expected {
+            return Err("seeded clipboard formats did not roundtrip exactly".into());
+        }
+        publications.finish()?;
+        if formats(&snap()?) != formats(&original) {
+            return Err("original clipboard was not restored exactly".into());
+        }
+        Ok(())
+    }
+
+    pub fn same_text_copy() -> Result<(), String> {
+        require_opt_in()?;
+        let original = snap()?;
+        backup(&original)?;
+        let mut publications = Publications {
+            stack: Vec::new(),
+            restored_seq: None,
+        };
+        publications.push(live_publish_text("same synthetic text").map_err(|e| e.to_string())?)?;
+        publications.push(live_publish_text("same synthetic text").map_err(|e| e.to_string())?)?;
+        let first = &publications.stack[0].0;
+        if first.seq == publications.stack[1].0.seq {
+            return Err("copy did not advance sequence".into());
+        }
+        if live_restore(&first.original, first).map_err(|e| e.to_string())?
+            != RestoreDecision::SkipNewerCopy
+        {
+            return Err("newer same-text copy was not preserved".into());
+        }
+        publications.finish()?;
+        if formats(&snap()?) != formats(&original) {
+            return Err("original clipboard was not restored exactly".into());
+        }
+        Ok(())
     }
 }

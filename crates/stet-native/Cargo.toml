@@ -9,6 +9,10 @@ publish = false
 name = "stet-v2-clipboard"
 path = "src/helper.rs"
 
+[features]
+# Explicit, nondefault test-only observation fixtures. No environment override.
+test-support = []
+
 [dependencies]
 stet-v2-wire = { path = "../stet-wire" }
 serde = "=1.0.229"
