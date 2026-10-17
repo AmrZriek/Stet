@@ -3453,6 +3453,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stet-v2-store"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "stet-v2-uia"
 version = "0.1.0"
 dependencies = [
