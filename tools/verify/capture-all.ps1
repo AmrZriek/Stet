@@ -127,7 +127,7 @@ if (-not $SkipScrollProbe) {
     }
     if ($scrollNote.scrollable) {
         try {
-            & "$PSScriptRootcapture-scrolled.ps1" -SkipBuild -DataRoot $seeded -OutDir $viewsOut -Views settings.writing,settings.models -Scrolls 2
+            & "$PSScriptRoot\capture-scrolled.ps1" -SkipBuild -DataRoot $seeded -OutDir $viewsOut -Views settings.writing,settings.models -Scrolls 2
             $scrollNote.captured = $true
         } catch {
             $scrollNote.detail = "scrollable pane found but scrolled capture failed: $($_.Exception.Message)"

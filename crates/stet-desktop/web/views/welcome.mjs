@@ -17,10 +17,16 @@ export function welcomeModel(state) {
       return { binding: row.binding, modeLabel: row.modeLabel, taskName: row.taskName };
     }),
     // Clearly labelled illustrative sample: not the user's text and not a model run.
+    // Segments keep both readings intact so the renderer can show an inline diff.
     sample: {
       label: "Illustrative sample \u2014 not your text",
-      original: "We was late becuase the meeting ran long.",
-      corrected: "We were late because the meeting ran long.",
+      segments: [
+        "We ",
+        { del: "was", ins: "were" },
+        " late ",
+        { del: "becuase", ins: "because" },
+        " the meeting ran long.",
+      ],
     },
   };
 }

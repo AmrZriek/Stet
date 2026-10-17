@@ -1,7 +1,9 @@
 # Stet V2 task list
 
-Updated 2026-10-17. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
-cards for Packages 4–9; its per-card record is the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
+Updated 2026-10-18. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
+cards it was given for Packages 4–9; its per-card record is the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
+The board now carries 20 done cards, but the 2026-10-18 release correction (tab strip, tray, capture evidence,
+these docs) has no card of its own — its record is the [p6 report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
 The review repairs are code-complete;
 final verification/artifact identity is recorded there and in the [journey evidence](evidence/p3-journey-2026-10-03.md#review-repairs-2026-10-15).
 The earlier read-back-floor and replay-root-cause explanations were incorrect;
@@ -14,7 +16,7 @@ Full product/release acceptance remains separate from these repairs.
 - [x] Real-engine overflow/smaller-job recovery on the same backend/model epoch; original retained and no proof granted on overflow.
 - [x] Current ordinary native and Electron capture/correction/one-Replace postconditions; edited-proof Enter, Edit/Save/Escape and exact real Copy.
 - [x] Independent seeded prior-clipboard text restoration after a fresh current-build Notepad Replace. Other clipboard formats are not inferred from that exact-text paste.
-- [ ] **Owner testing — see [the consolidated list](#owner-testing--needs-your-hands) below.** Phase 3 physical gates (ordinary-browser postconditions plus the hardening verification) and the Phase 4 hardware-observed gates are all collected there; use the repaired candidate identified on the STATUS build line.
+- [ ] **Owner testing — see [the consolidated list](#owner-testing--needs-your-hands) below.** Phase 3 physical gates (ordinary-browser postconditions plus the hardening verification) and the Phase 4 hardware-observed gates are all collected there; use the binary named on the STATUS build line (held until the Lead lands the final capture).
 - [x] Current stale-source refusal: changed source retained, `refused(stale_original)` and clipboard untouched; Discard/fresh capture/correction/one Replace recovered with rendered source confirmed by root.
 - [x] Generation and loading cancellation on the earlier candidate: original retained, no accepted proof or replacement. Isolated real-backend token-limit refusal and fresh short-job recovery now pass on the same backend with the production decoder fix.
 - [x] Fixed-candidate cold-F9/reselect and Ready rerun; current compact one-Replace, active cancellation/exact original retention and successful actual reload/rerun. Root inspected results; intermediate Ready-during-generation after reload was not sampled.
@@ -43,14 +45,12 @@ first, then the two lists.
 
 ### Rebuild note — read before testing
 
-The previous `target/release/stet-v2-desktop.exe` is the older
-12,718,080-byte `694BC54C…3A5E58C3` artifact. It does not include these repairs.
-The repaired release candidate and both matching helpers are built separately at
-`.runtime/review-2026-10-15/candidate/`; STATUS records the final identity.
-Quit the older Stet instance before launching that candidate so the global
-hotkeys belong to the version under test. Test both lists against that same
-candidate; prior observations do not qualify its changed undo/protection paths.
-Diagnostic text starts off and can be enabled until exit in Model setup.
+Test the single binary named on the [STATUS](STATUS.md) build line; nothing else is evidence for this push. Do not
+rebuild it: the Tauri build re-embeds a Windows resource timestamp, so a rebuild changes the hash and silently
+breaks the link from the captured evidence to the artifact you are holding (release hygiene below). Quit any other
+Stet instance, including V1, before launching, so the global hotkeys belong to the version under test. The older
+2026-10-15 candidate under `.runtime/review-2026-10-15/candidate/` and the previous development build do not carry
+these changes. Diagnostic text starts off and can be enabled until exit in Model setup.
 
 ### Phase 3 — physical gates
 
@@ -135,39 +135,50 @@ dependency; normal workspace/release builds have no foreground override.
       idempotence over a synthesized corpus; staged update with adversarial extraction and never-delete
       rollback. The product surfaces that consume them, a real owner-profile import, evaluation judgment
       and release acceptance remain open.
-- [ ] Phases 6–9 remaining: approved product surfaces (settings/templates/tray/chat/streamed red-green
-      review), evaluation judgment, clean-machine/signing evidence and release acceptance.
+- [ ] Phases 6–9 remaining: evaluation judgment, clean-machine/signing evidence and release acceptance. The
+      approved product surfaces landed on 2026-10-18 and are owner-observed, not open work — settings ×6,
+      templates, tray (§7 rebuild), chat, history/detail, About & Diagnostics with import and update staging,
+      and streamed red/green review; see the [p6 report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
 
 
-### Open owner-visible defects on the final build (2026-10-17, sha 545D39A5…)
+### Open owner-visible defects — re-graded on the final 2026-10-18 build
 
-Independently pixel-graded on the final binary's 21-image set
-(`.runtime/verify/views/manifest.json`, sha `545D39A58AC060B928D53D0C84C80254E5A0BD94779397AC2BAE080598C84EE5`,
-one sha across every view, all three requested fixes PASS with no regressions). **Verdict: the build
-verifies.** The residual list is short, non-blocking and cosmetic:
+The final artifact (`F07C73A7…FE92843`) carries an independent pixel grade: **passes for the surfaces shown** —
+21 product-view images and 5 native tray images on one hash, no blockers, no should-fix left; the two should-fix
+findings from the interim grade (Welcome's bare del/ins sample, Models' enabled-looking Unload/Restart) were fixed
+and verified from pixels. The grade and its bounds are in the [p6 report's §12.6](evidence/p6-product-surfaces-2026-10-17.md#126-owner-checklist).
+The items below remain real and are recorded, not fixed by assumption:
 
 - [ ] History recording-off state hides the count/cap: a fresh profile shows "Recording is off" in both
-      summary slots instead of "0 of 200 stored", and the off-state sentence is printed twice. The owner
+      summary slots instead of "0 of 200 stored", and the off-state sentence is printed once per pane. The owner
       checklist item OV-HIS-01 expects the count/cap, so this is a genuine mismatch to fix (UI, not checklist).
-- [ ] Chat surfaces' empty-state debt: `chat` shows a ~290 px bordered void with the unavailable message
-      duplicated as the composer placeholder; `settings.chat` repeats the identical "Not yet measured…"
-      helper under all four sampling fields and clips the chat-model placeholder and the closing sentence.
+- [ ] Chat surfaces' empty-state debt: `chat` shows a ~290 px bordered void while the unavailable message is
+      also the composer placeholder; `settings.chat` repeats the identical "Not yet measured…" helper under all
+      four sampling fields and clips the chat-model placeholder and the closing sentence.
 - [ ] Writing at the shipped size cuts the Notes-from-Prose reason at the fold (complete in the tall capture
       and by scrolling) — it lands on the one row that needs explaining.
 
-Cosmetic, not blocking: stored model paths clip inside their inputs with no tooltip; GPU layers renders
-blank with no placeholder; "Copy corrected text silently" wraps in the Shortcuts action column; the
-Welcome second step is a run-on; the amber lamp marks the normal "Unloaded" state.
+Cosmetic, not blocking (final set): the Review footer wraps to two rows; frozen/min panes clip their last line at
+the scroll edge (scrollbars present); the product palette is cooler/bluer than the warm design study — accepted,
+§8 says keep `style.css`; Sampling copy tension ("no effective sampler" vs "effective is what the last run
+applied"); Shortcuts has no explicit mode column; GPU layers renders blank with no placeholder; stored model paths
+clip inside their inputs with no tooltip; "Copy corrected text silently" wraps; the Welcome second step is a
+run-on; the amber lamp marks the normal "Unloaded" state; `settings.png` duplicates `settings.general.png`.
 
-Retired after re-grade (do not resurrect): Welcome nav active-state and Welcome right-column dead space
-(both measured absent on this sha), Review footer keys at the default size, idle-state naming, History
-separator noise, light-filled disabled primary, empty Settings·About, duplicate "undone"/count.
+Retired after re-grade (do not resurrect): Welcome nav active-state and Welcome right-column dead space (both
+measured absent), Review footer keys at the default size, idle-state naming, History separator noise, light-filled
+disabled primary, empty Settings·About, duplicate "undone"/count.
 
-Unevidenced by design (owner checklist, never faked): populated proof, populated Chat, tray popup,
-real keyboard/focus/IME/mixed-DPI behaviour, a *scrolled* Settings state (WebView2 exposes no
-ScrollPattern; below-fold evidence is the labelled tall-window set).
+Unevidenced by design (owner checklist, never faked): populated proof, populated Chat, real keyboard/focus/IME/
+mixed-DPI behaviour, a *scrolled* Settings state (WebView2 exposes no ScrollPattern; below-fold evidence is the
+labelled tall-window set).
 
-### Carried debt after the 2026-10-17 push
+Owner observations to record, not agent defects (from the 2026-10-18 capture): the Stet tray icon sat in the
+Windows 11 overflow flyout, so the direct taskbar right-click route needs the owner to drag it out first; and
+whether the title-row close control stays reachable without scrolling at the 620 × 480 minimum is a real-window
+observation. The tray popup itself now has rendered evidence (`.runtime/verify/tray/`).
+
+### Carried debt
 
 - [x] Package 5/6 task routes (2026-10-17): seven ids with SOL-S1 spelling, SOL-P1 professional,
       SOL-N1A notes and SOL-N1B edit-existing-notes; 163298c. Professional Tone's five cases are now
@@ -184,10 +195,14 @@ ScrollPattern; below-fold evidence is the labelled tall-window set).
       whether the edits follow the intent (OWNER-VERIFICATION Writing rows).
 - [x] Desktop: availability (Missing/Stopped/Loading/Ready/Error + reason) and the last run's chunk
       count are published in `inspect` and rendered (2026-10-17).
-- [ ] Desktop: custom strengths/templates are runnable; the Review selector still needs an owner
-      pass to confirm each route's output matches its label (owner-only, in OWNER-VERIFICATION).
-- [ ] Package 6: history/diagnostics disclosure and the real profile location; the settings, templates,
-      tray, chat and streamed-review surfaces.
+- [x] Package 6 surfaces (2026-10-18): settings ×6, templates, tray rebuilt to contract §7, chat, history with
+      consent and read-only detail, About & Diagnostics with the V1 import and update staging, and the runtime data
+      root (`%LOCALAPPDATA%\Stet\V2` in release, `.runtime/p3-desktop` in development — `settings_store.rs:85`).
+      Product observation stays owner-side in OWNER-VERIFICATION; the label-vs-output judgement is OV-SET-WRI-01/02.
+- [ ] Release hygiene (2026-10-18): the release build is not byte-reproducible — `crates/stet-desktop/build.rs:2`
+      re-embeds a Windows resource timestamp, so three rebuilds of unchanged source produced three different
+      hashes. Capture the evidence on the exact shipping binary, do not rebuild it afterwards, and treat a build
+      hash as identifying one captured artifact only (not the source tree).
 - [ ] Import: run against a real owner profile under explicit consent. Only the synthesized corpus has
       been exercised; V1 was never launched and no real personal data was touched.
 - [ ] Packaging: clean-machine Windows 10/11 x64 proof, real Authenticode signing, an installer

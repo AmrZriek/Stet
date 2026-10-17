@@ -307,6 +307,25 @@ export function modelPaths(state) {
   };
 }
 
+export const MODEL_CONTROL_ACTIONS = { load: "load", "model-unload": "unload", "model-restart": "restart" };
+
+export function modelControlState(state) {
+  var paths = modelPaths(state);
+  var ready = availabilityModel(state).level === "ok";
+  var usable = paths.server !== "" && paths.model !== "" && !paths.serverUnavailable && !paths.modelUnavailable;
+  return {
+    load: usable
+      ? { enabled: true, reason: "" }
+      : { enabled: false, reason: "Choose the llama.cpp server and the GGUF model before loading." },
+    unload: ready
+      ? { enabled: true, reason: "" }
+      : { enabled: false, reason: "The model is not loaded." },
+    restart: ready
+      ? { enabled: true, reason: "" }
+      : { enabled: false, reason: "The backend is not running; use Load model." },
+  };
+}
+
 export function isSettable(state, path) {
   return Array.isArray(state?.settingsPaths) && state.settingsPaths.includes(path);
 }

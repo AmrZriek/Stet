@@ -13,15 +13,29 @@ Add-Type -AssemblyName System.Drawing
 if (-not ('VCap' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class VCap {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+    public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder text, int max);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassNameW(IntPtr hWnd, StringBuilder sb, int max);
+    public static List<IntPtr> TopLevelForProcess(uint pid) {
+        var list = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr h, IntPtr l) {
+            uint owner; GetWindowThreadProcessId(h, out owner);
+            if (owner == pid) { list.Add(h); }
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
 }
 '@
 }
@@ -51,24 +65,57 @@ function Assert-InteractiveDesktop {
     }
 }
 
-function Wait-MainWindow {
-    <#  Poll a process we started until it owns a visible main window. #>
+function Find-AppMainWindow {
+    <#  Return the process's real application window by enumerating its own
+        top-level windows. Process.MainWindowHandle is a race: tao creates a
+        visible 16x16 "Tao Thread Event Target" helper before the real window,
+        and MainWindowHandle can return that helper (a 16x16 "capture" would be
+        recorded as evidence). Prefer a visible 'Tauri Window' with a title and a
+        non-trivial size; fall back to another titled visible window, then to
+        MainWindowHandle. #>
     param(
         [Parameter(Mandatory)][System.Diagnostics.Process]$Process,
         [int]$TimeoutSec = 60
     )
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $fallback = [IntPtr]::Zero
     do {
         Start-Sleep -Milliseconds 250
         $Process.Refresh()
         if ($Process.HasExited) {
             throw "The application exited before showing a window (exit code $($Process.ExitCode))."
         }
-        if ($Process.MainWindowHandle -ne [IntPtr]::Zero) {
-            return $Process.MainWindowHandle
+        foreach ($handle in [VCap]::TopLevelForProcess([uint32]$Process.Id)) {
+            if (-not [VCap]::IsWindowVisible($handle)) { continue }
+            $titleBuffer = New-Object System.Text.StringBuilder 512
+            [void][VCap]::GetWindowTextW($handle, $titleBuffer, 512)
+            $title = $titleBuffer.ToString()
+            $classBuffer = New-Object System.Text.StringBuilder 256
+            [void][VCap]::GetClassNameW($handle, $classBuffer, 256)
+            $class = $classBuffer.ToString()
+            $rect = New-Object VCap+RECT
+            if (-not [VCap]::GetWindowRect($handle, [ref]$rect)) { continue }
+            $width = $rect.Right - $rect.Left
+            $height = $rect.Bottom - $rect.Top
+            if (-not [string]::IsNullOrWhiteSpace($title) -and $width -gt 100 -and $height -gt 100) {
+                if ($class -eq 'Tauri Window') { return $handle }
+                if ($fallback -eq [IntPtr]::Zero) { $fallback = $handle }
+            }
         }
     } while ((Get-Date) -lt $deadline)
+    if ($fallback -ne [IntPtr]::Zero) { return $fallback }
+    $Process.Refresh()
+    if ($Process.MainWindowHandle -ne [IntPtr]::Zero) { return $Process.MainWindowHandle }
     throw "No main window after $TimeoutSec s. The app is running but did not show a window; capture is refused rather than faked."
+}
+
+function Wait-MainWindow {
+    <#  Poll a process we started until it owns a visible main window. #>
+    param(
+        [Parameter(Mandatory)][System.Diagnostics.Process]$Process,
+        [int]$TimeoutSec = 60
+    )
+    return (Find-AppMainWindow -Process $Process -TimeoutSec $TimeoutSec)
 }
 
 function Get-WindowInfo {

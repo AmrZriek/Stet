@@ -17,13 +17,6 @@
     <span id="model-state-text">Connecting…</span>
   </div>
 </header>
-<nav class="tabs" id="views-nav" aria-label="Main views">
-  <button class="tab" type="button" data-view="review" aria-current="page">Review</button>
-  <button class="tab" type="button" data-view="history">History</button>
-  <button class="tab" type="button" data-view="settings">Settings</button>
-  <button class="tab" type="button" data-view="chat">Chat</button>
-  <button class="tab" type="button" data-view="about">About</button>
-</nav>
 <main id="main-content">
   <p class="boot-state" id="boot-state" role="status">Connecting to Stet…</p>
   <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
@@ -87,7 +80,7 @@
 
   <section class="view" id="view-history" aria-label="Correction history">
     <div class="window">
-      <div class="window-top"><span class="window-title">STET / HISTORY</span><span class="window-status"><span id="history-total">Recording off</span></span></div>
+      <div class="window-top"><span class="window-title">STET / HISTORY</span><span class="window-status"><span id="history-total">Recording off</span></span><button class="icon-button" type="button" id="close-history" data-view-target="review" aria-label="Close History and return to review" title="Close">×</button></div>
       <div class="history-consent">
         <label class="toggle-line"><input type="checkbox" id="history-enabled"> <span id="history-consent-label">Store corrections locally</span></label>
         <p class="helper" id="history-consent-text">History stores the original and corrected text locally on this device.</p>
@@ -109,6 +102,7 @@
 
   <section class="view" id="view-settings" aria-label="Settings">
     <div class="settings-grid">
+      <div class="window-top"><span class="window-title">STET / SETTINGS</span><span class="grow"></span><button class="icon-button" type="button" id="close-settings" data-view-target="review" aria-label="Close Settings and return to review" title="Close">×</button></div>
       <nav class="setting-nav" id="settings-nav" aria-label="Settings sections">
         <button class="setting-link" type="button" data-settings="general" aria-current="page">General</button>
         <button class="setting-link" type="button" data-settings="shortcuts">Shortcuts</button>
@@ -225,7 +219,7 @@
 
   <section class="view" id="view-chat" aria-label="Chat">
     <div class="window">
-      <div class="window-top"><span class="window-title">STET / CHAT</span><span class="window-status"><i class="lamp lamp-info" id="chat-lamp" aria-hidden="true"></i><span id="chat-state"></span></span></div>
+      <div class="window-top"><span class="window-title">STET / CHAT</span><span class="window-status"><i class="lamp lamp-info" id="chat-lamp" aria-hidden="true"></i><span id="chat-state"></span></span><button class="icon-button" type="button" id="close-chat" data-view-target="review" aria-label="Close Chat and return to review" title="Close">×</button></div>
       <div class="chat-surface" id="chat-surface" aria-live="polite" aria-label="Chat messages"></div>
       <div class="chat-meta"><span id="chat-mode"></span><span class="grow"></span><button class="btn quiet compact" type="button" id="chat-clear" data-action="chat-clear">Clear conversation</button><button class="btn compact" type="button" id="chat-cancel" data-action="chat-cancel" hidden>Cancel</button></div>
       <form class="chat-compose" id="chat-form">
@@ -240,7 +234,7 @@
 
   <section class="view" id="view-about" aria-label="About and diagnostics">
     <div class="window">
-      <div class="window-top"><span class="window-title">STET / ABOUT &amp; DIAGNOSTICS</span><span class="window-status"><span id="about-version"></span></span></div>
+      <div class="window-top"><span class="window-title">STET / ABOUT &amp; DIAGNOSTICS</span><span class="window-status"><span id="about-version"></span></span><button class="icon-button" type="button" id="close-about" data-view-target="review" aria-label="Close About &amp; Diagnostics and return to review" title="Close">×</button></div>
       <div class="about-mount" id="about-mount"></div>
     </div>
   </section>
@@ -255,7 +249,7 @@
           <ol class="welcome-steps">
             <li><strong>1. Choose a local model</strong><p>Pick a GGUF file and the llama.cpp server in Model settings.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
             <li><strong>2. Check your shortcuts</strong><p id="welcome-shortcuts"></p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="shortcuts">Customize shortcuts</button></li>
-            <li><strong>3. Open Review</strong><p>Review is always one tab away; this welcome never blocks it.</p><button class="btn compact" type="button" data-view-target="review">Go to Review</button></li>
+            <li><strong>3. Open Review</strong><p>Review is reachable from the tray and from this window; this welcome never blocks it.</p><button class="btn compact" type="button" data-view-target="review">Go to Review</button></li>
           </ol>
         </div>
         <div class="welcome-demo">

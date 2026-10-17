@@ -30,8 +30,14 @@ test("every contract view and settings sub-view has a section", () => {
   }
 });
 
-test("nav is exactly the frozen five views in order", () => {
-  assert.deepEqual(values(html, "data-view"), ["review", "history", "settings", "chat", "about"]);
+test("no prototype tab strip exists in the shell", () => {
+  assert.ok(!/class="[^"]*\btabs?\b[^"]*"/.test(html), "a tab strip class must not ship");
+  assert.ok(!html.includes('id="views-nav"'), "the prototype view nav must not ship");
+  assert.deepEqual(values(html, "data-view"), [], "data-view screen buttons must not ship");
+  assert.ok(!/\.tabs?\b/.test(css), ".tab CSS must not ship");
+  assert.ok(!app.includes('querySelectorAll(".tab")'), "app.js must not wire tabs");
+  assert.ok(!app.includes('closest("[data-view]")'), "app.js must not handle data-view clicks");
+  assert.ok(!app.includes("view-tabs"), "app.js must not render a tab signature");
 });
 
 test("settings nav links are exactly the six frozen sub-views", () => {
@@ -112,6 +118,11 @@ test("draft-only controls never ship", () => {
   for (const banned of ["toggle-clean", "clean-view", "Clean view", "System states", "Components", "Tray menu", "prototype tab"]) {
     assert.ok(!html.includes(banned) && !source.includes(banned), "draft-only control present: " + banned);
   }
+});
+
+test("welcome sample renders through the inline diff wrapper", () => {
+  assert.ok(app.includes('el("span", "change light")'), "the sample must use the red/green diff wrapper");
+  assert.ok(!app.includes('holder.append(el("del"'), "a bare del/ins pair is not the approved diff rendering");
 });
 
 test("user text is rendering-safe and direction-isolated", () => {

@@ -23,11 +23,15 @@ carried into §15 and §16 below; TODO keeps the record of how they were written
 
 ### 1.1 Use the build the Lead names
 
-The build identity is recorded on the `docs/STATUS.md` build line, and **that line is final for this push**.
-Confirm you are testing that exact binary before you start; a pass against a different binary does not count.
+The build identity is recorded on the `docs/STATUS.md` build line, and **that line is final for this push**: it
+names the artifact the evidence was captured on. Confirm you are testing that exact binary before you start; a
+pass against a different binary does not count. Rebuilding the binary changes its hash (Tauri re-embeds a resource
+timestamp), so hash it once and leave it alone after the capture. This document deliberately does not repeat the
+hash; read it from STATUS.
 
 The final screenshot set was captured against that same binary: `.runtime\verify\views\manifest.json`
-lists 21 images from a single executable hash. It is a local working file, not part of a clone, and it is
+lists 21 images from a single executable hash, with the native tray set (`.runtime\verify\tray\`) as its
+same-binary companion. It is a local working file, not part of a clone, and it is
 rendered-state evidence only — wherever an item below says `verify screenshot`, that is what it means, and it
 never stands in for the behavioural observation the item asks you to make.
 
@@ -89,8 +93,10 @@ with their own prerequisites; this document says what they need, it does not cla
 
 ## 2. First run, launch and window (surface: app shell)
 
-Evidence state: **pending host/frontend/verify fragments.** The verify lane captures screenshot evidence for
-each view; those screenshots are automated evidence that a view *renders*, not that it behaves.
+Evidence state: **host, frontend and verify fragments delivered** — the host suite (`crates/stet-desktop`,
+78 tests) and the node suite (128 tests) cover the state, action and close rules; the verify lane captured 21 view
+images plus the native tray set. Those screenshots are automated evidence that a view *renders*, not that it
+behaves.
 
 ### OV-BOOT-01 — First run shows Welcome and does not block Review
 Steps:
@@ -102,7 +108,9 @@ Steps:
 Pass: a Welcome view appears once, it says the sample text is illustrative, it offers model setup and the
 local-history consent offer (off by default), and it has a Dismiss control. Review remains reachable —
 dismissing or ignoring Welcome still lets you capture and correct.
-Automated evidence: pending (frontend fragment) + verify-lane screenshot of the Welcome view.
+Automated evidence: `web/tests/navigation.test.mjs:83` (Welcome shows only while `show_welcome` is true and is
+not dismissed), `web/tests/welcome.test.mjs:6` (the sample keeps both readings) + verify-lane screenshot of the
+Welcome view.
 Only you can judge: whether the sample is clearly labelled as a sample and whether the wording is honest
 about what is stored locally.
 
@@ -111,7 +119,9 @@ Steps: dismiss Welcome, quit, relaunch.
 
 Pass: Welcome does not appear again; Review is the first view. `general.show_welcome` is false in
 `config.v2.json` (open the file and read the value).
-Automated evidence: pending host fragment (settings round-trip through `stet-store`).
+Automated evidence: the welcome flag is a published leaf round-tripped through `stet-store`
+(`crates/stet-desktop/src/settings_store.rs:775`), and the first view honours it (`web/tests/navigation.test.mjs:83`,
+`:92`).
 
 ### OV-BOOT-03 — Window size, position and DPI (carried Phase 3 gate)
 Steps:
@@ -147,7 +157,8 @@ Steps:
 Pass: the app's preference reads on after relaunch, the explanation next to it says the side-by-side trial
 does not register startup, and **no** new Windows startup entry for Stet V2 appears. Any existing V1 startup
 entry is untouched.
-Automated evidence: pending host fragment (writes `general.startup_requested` only). The V1 side of this
+Automated evidence: the check reflects only the persisted preference (`crates/stet-desktop/src/tray.rs:685`), and
+the leaf is a published setting written through `stet-store` (`settings_store.rs:775`). The V1 side of this
 choice is recorded in the [migration map](contracts/MIGRATION-MAP.md#verified-against-v1-source-c220ed6d-2026-10-17).
 Only you can observe: what Windows' own startup lists show.
 
@@ -158,14 +169,38 @@ of the six Settings pages, History (empty and with an entry), Chat and About.
 Pass: navigation, every settings control needed to change a value, the action rows, the status line and the
 scroll affordance all remain reachable without clipping or hidden-behind-nothing controls at the minimum
 size and at your current DPI.
-Automated evidence: pending verify-lane screenshots at the minimum size.
+Automated evidence: the verify lane captured the true minimum for Review and Settings · General
+(`review-min.png`, `settings.general-min.png`); the other views have a labelled tall-window set and no minimum-size
+capture, so their clipping is yours.
 Only you can observe: what clipping looks like on your real display.
+
+### OV-BOOT-07 — No tab strip; every surface is reachable and closable
+Steps:
+1. Launch and read the window from the top: a title/brand row, then the surface card. There is no row of
+   view tabs on any surface.
+2. From Review use "Model settings" to reach Settings · Models, then close Settings with its title-bar
+   close control.
+3. In Settings · General use "Open History", then close History the same way.
+4. In Review use "Ask about this text"; return with "Back to proof" and with the title-bar close control.
+5. Open About & Diagnostics from the Review "?" control and from the tray, then close it.
+6. From a hidden window and again from a visible one, use the tray: Open Stet, Correction History,
+   Settings, and Help & Diagnostics → About & Diagnostics.
+
+Pass: no tab strip is visible on any surface; every surface opens and has a visible way back to Review;
+closing a secondary view never discards a proof in progress; the tray route works from both window
+states, so no view is a dead end.
+Automated evidence: `web/tests/navigation.test.mjs:33` (the navigation model carries no tab strip),
+`web/tests/structural.test.mjs:33` (no tab strip exists in the shell) and `web/tests/navigation.test.mjs:55`
+(each secondary view closes back to Review without discarding a proof), plus verify screenshots of each view
+captured without a tab row.
+Only you can observe: whether the close/back affordances are discoverable in the real window.
 
 ---
 
 ## 3. Review (surface: Review)
 
-Evidence state: **pending frontend/host fragments.** The review, undo, replace and native invariants are the
+Evidence state: **host and frontend fragments delivered** — the desktop crate's 78 tests and the 128 node tests
+cover the state/action rules cited per item below. The review, undo, replace and native invariants are the
 existing accepted behaviour; this pass adds the strength/template selector, the task-rerun notice and the
 chunk/diagnostic line. The carried Phase 3/Phase 4 physical gates for replacement, undo and clipboard safety
 are in §15 and §16 — run those too, they are not duplicated here.
@@ -207,7 +242,9 @@ Steps:
 Pass: a notice says the task/template changed and that a rerun is needed; the previous commit intent is gone
 (Replace is not offered as if the old proof were still valid); the rerun starts from the text you originally
 captured, not from the previously corrected text; the new diff corresponds to the original.
-Automated evidence: pending host fragment (task invalidation policy tests).
+Automated evidence: `crates/stet-desktop/tests/host_surfaces.rs:128`
+(`a_task_change_after_a_capture_invalidates_replace_until_rerun`) and the worker gates in
+`crates/stet-desktop/src/main.rs:2481`.
 Only you can observe: that the second result is a correction of your *original* words.
 
 ### OV-REV-04 — F10 silent mode during loading and generation does not replace (carried Phase 3 gate)
@@ -254,7 +291,9 @@ Save; also try a normal Save and Escape flow.
 
 Pass: an invalid edit is refused with a message about the edit, not with "The proof changed"; Escape
 discards the unsaved edit; Save applies it and the proof shows the edited text.
-Automated evidence: pending frontend fragment (edit state machine tests).
+Automated evidence: the revision only bumps when the proof actually changed
+(`crates/stet-desktop/src/main.rs:2552`, `proof_view_bumps_the_revision_only_when_the_proof_changed`), and the
+frontend edit-state rules are in `web/tests/review.test.mjs`.
 Only you can observe: the message wording you actually see.
 
 ### OV-REV-08 — Streaming text is never copyable or replaceable
@@ -263,7 +302,8 @@ Steps: capture a long selection so the review streams, and during streaming try 
 
 Pass: during streaming, Copy and Replace are disabled or refuse with a reason; after completion they work.
 No partial text ever reaches the clipboard or the document.
-Automated evidence: pending frontend/host fragments (disabled-state rules) plus the completeness tests in
+Automated evidence: `web/tests/review.test.mjs:24` (busy disables every native action with a visible reason)
+and `crates/stet-desktop/src/main.rs:2445` plus the completeness tests in
 [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md).
 Only you can observe: that no partial text escaped.
 
@@ -284,7 +324,8 @@ button once.
 
 Pass: every keyboard path reaches the same action as the mouse path, focus is visible, and actions that are
 unavailable are visibly unavailable rather than silently doing nothing.
-Automated evidence: pending frontend fragment (keyboard/focus tests) + verify screenshots.
+Automated evidence: `web/tests/structural.test.mjs:151` (`review keeps its keyboard menu and focus return
+behaviour`) + verify screenshots.
 Only you can observe: real keyboard behaviour with your layout and IME.
 
 ### OV-REV-11 — Cross-surface long, Unicode and RTL text, and no HTML injection
@@ -295,19 +336,19 @@ preview and detail, and a Chat message. Scroll each and copy from each.
 Pass: no split scalars or broken glyphs in any of the three; the literal `<b>` text is shown as characters,
 never interpreted as markup; `dir=auto` gives RTL text the right direction; history previews are bounded
 without cutting a grapheme; scrolling works at 760 × 560 and at 620 × 480.
-Automated evidence: pending frontend fragment (escaped rendering and grapheme-safe truncation tests) plus
-verify screenshots; existing `dir=auto` coverage is recorded in
-[STATUS](STATUS.md).
+Automated evidence: `web/tests/structural.test.mjs:128` (`user text is rendering-safe and direction-isolated`),
+grapheme-safe clipping `web/tests/format.test.mjs:5`, history preview scalars
+`crates/stet-desktop/src/history_ui.rs:234`; plus verify screenshots.
 Only you can observe: rendering and direction in the real window.
 
 ---
 
 ## 4. History (surface: History)
 
-Evidence state: **pending host/frontend fragments.** Automated storage behaviour (opt-in, cap 200,
-disable-retains, clear, delivery states, no undo authority) is proven in the
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) §Package 6 and its tests; what it looks like and how it
-behaves in the real window is not.
+Evidence state: **host and frontend fragments delivered.** Storage behaviour (opt-in, cap 200, disable-retains,
+clear, delivery states, no undo authority) is proven in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md)
+§Package 6 and its tests; the host surface is `crates/stet-desktop/src/history_ui.rs` (tests `:182`–`:243`) and the
+rendering is `web/tests/history.test.mjs`. What it looks like and how it behaves in the real window is not proven.
 
 ### OV-HIS-01 — Fresh profile has history off with honest consent text
 Steps: with a clean profile (§1.2), open History before doing anything else.
@@ -370,15 +411,16 @@ import.
 Pass: the detail shows the full original and corrected text read-only; there is no Replace, Undo or edit
 control in it; closing it removes the text from the view (nothing else in the app shows it); imported entries
 are marked legacy/unknown and show `undoAuthority` false.
-Automated evidence: pending host fragment (the detail is filled by `history_open {id}` and cleared by
-`history_close`, with the text in the webview only while the detail is open).
+Automated evidence: `crates/stet-desktop/src/history_ui.rs:216`
+(`detail_carries_the_text_only_while_open_and_close_clears_it`), plus `web/tests/history.test.mjs:50`.
 Only you can observe: that the text is gone from the window once you close the detail.
 
 ---
 
 ## 5. Settings · General (surface: Settings → General)
 
-Evidence state: **pending host/frontend fragments.**
+Evidence state: **host and frontend fragments delivered** — `crates/stet-desktop/src/settings_store.rs:737`–`:967`
+and `web/tests/settings.test.mjs`.
 
 ### OV-SET-GEN-01 — Welcome, startup preference and history summary
 Steps: open Settings · General and read every control; toggle "show welcome on startup" and relaunch.
@@ -386,7 +428,9 @@ Steps: open Settings · General and read every control; toggle "show welcome on 
 Pass: the welcome toggle controls the first-run view; the startup-at-login control states that this pass
 stores a preference only (it never registers) and that V1 keeps its own entry; the history summary shows the
 current state and links to History; no sentence in the page promises something the app does not do.
-Automated evidence: pending host fragment (settings paths) + verify screenshot.
+Automated evidence: every referenced leaf is published and settable through `stet-store`
+(`crates/stet-desktop/src/settings_store.rs:775`), the General page reads that state
+(`web/tests/settings.test.mjs:256`) + verify screenshot.
 Only you can decide: whether the wording is honest and understandable.
 
 ### OV-SET-GEN-02 — Every page persists its change across a restart
@@ -395,21 +439,24 @@ temperature value, one model path, and the chat session mode — then quit and r
 
 Pass: every changed value is still shown after the restart and is present in `config.v2.json`; a reset on a
 page returns that page's section to the built-in defaults without disturbing the other pages.
-Automated evidence: pending host fragment (settings round-trip through `stet-store` per section) plus the
-storage tests in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md).
+Automated evidence: the host round-trip through `stet-store` is covered by `settings_store.rs:737`, `:775`,
+`:828`, `:886` (fresh document, published leaves only, resettable sections, single-path pickers) plus the storage
+tests in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md).
 Only you can observe: the restored controls in the real window.
 
 ## 6. Settings · Shortcuts (surface: Settings → Shortcuts)
 
-Evidence state: **pending host/frontend fragments.** Conflict detection is host behaviour with tests
-planned; the real conflict against another application is yours to observe.
+Evidence state: **host and frontend fragments delivered** — conflict detection is tested host behaviour
+(`crates/stet-desktop/src/shortcuts.rs:277`) and rendered with its conflict row (`web/tests/settings.test.mjs:52`);
+the real conflict against another application is yours to observe.
 
 ### OV-SET-KEY-01 — Every binding is visible with key, mode and task
 Steps: open the page and read the rows for review, silent and rewrite; also check any custom binding.
 
 Pass: each row shows the key combination, the mode (panel/silent) and the task it runs; the list matches what
-the tray's Correct submenu offers; nothing is hidden behind a second screen.
-Automated evidence: pending host fragment (§3 `shortcuts` state) + verify screenshot.
+the tray's Correct Text submenu offers (strengths and templates); nothing is hidden behind a second screen.
+Automated evidence: `crates/stet-desktop/src/shortcuts.rs:246` (defaults parse and normalise) +
+`web/tests/settings.test.mjs:52` (conflicts and mode labels) and `:85` (footer keys) + verify screenshot.
 
 ### OV-SET-KEY-02 — A conflict is reported and not applied
 Steps:
@@ -419,7 +466,8 @@ Steps:
 
 Pass: the attempt is refused with a visible conflict message naming the conflict; the binding is **not**
 applied; the previous binding still works; the app remains usable.
-Automated evidence: pending host fragment (conflict is reported in `conflict` and not applied).
+Automated evidence: `crates/stet-desktop/src/shortcuts.rs:277`
+(`a_duplicate_binding_is_reported_and_not_applied`).
 Only you can observe: that the old hotkey still fires after a refused change.
 
 ### OV-SET-KEY-03 — Reset to default restores the built-in tuple
@@ -427,7 +475,8 @@ Steps: change a binding, then use Reset on that row; use Reset on a second row; 
 
 Pass: each reset restores the shipped combination (F9 review/full, F10 silent/spelling, Shift+F9
 review/rewrite), the change survives a relaunch, and resetting one row does not disturb the others.
-Automated evidence: pending host fragment (shortcut_reset).
+Automated evidence: `crates/stet-desktop/src/shortcuts.rs:299` (`reset_restores_the_built_in_tuple`) and
+`settings_store.rs:828` (`only_general_and_shortcuts_can_be_reset`).
 
 ### OV-SET-KEY-04 — Silent mode: honest delivery, and the page explains its limit
 Steps:
@@ -442,8 +491,9 @@ task is what runs. On a **verified** result the corrected text is copied once, t
 something was already placed on the clipboard the app says the delivery was uncertain and why — and a refusal or
 an unchanged result is never reported as a successful silent correction. Nothing is replaced in any case, and a
 hotkey pressed during generation replaces nothing (cross-check OV-REV-04).
-Automated evidence: silent mode is implemented in the source (the host lane is finishing its tests); it shares
-the review path's delivery gates and has no replacement authority. The product rule is brief 19 and
+Automated evidence: silent mode is implemented and tested on the same capture/gates path —
+`crates/stet-desktop/src/main.rs:2704`, `:2746`, `:2802`, `:2843`, `:2860`, `:2918` (verified-only copy once, nothing
+replaced, refusal reasons, no replacement retry); it has no replacement authority. The product rule is brief 19 and
 `UI-CONTRACT.md` §8/§11.
 Only you can observe: what the clipboard holds and what the document shows after each of the three runs.
 
@@ -458,8 +508,10 @@ Only you can observe: that the other application still owns its shortcut afterwa
 
 ## 7. Settings · Writing (surface: Settings → Writing)
 
-Evidence state: **core fragment received and gated** (task identities and bodies landed at commit `163298c`);
-the host and frontend fragments are still outstanding. The storage and imported content is already proven.
+Evidence state: **all three fragments delivered** — core task identities and bodies at commit `163298c`
+(`crates/stet-core/tests/tasks.rs`), host wiring in `crates/stet-desktop/src/models.rs` and `settings_store.rs`, and
+the frontend page in `web/views/settings.mjs` with `web/tests/settings.test.mjs`. The storage and imported content
+is already proven.
 
 The task identity set this build must expose, from the core lane's handover: `spelling`, `full`, `rewrite` are used by the three strengths;
 `dictation`, `notes_prose`, `notes_existing`, `professional` are used by the templates. Two
@@ -501,9 +553,9 @@ not fall back to another behaviour, and nothing claims a note was generated from
 state is acceptable for this release is the decision recorded in OV-RUL-08.
 Automated evidence: the `notes_prose` route exists in the core crate and the host publishes it
 `available:false` with that reason (UI-CONTRACT §14 G12(b)); protection of frontmatter/links/code is covered
-in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) §Package 5. The measured `"MarkerMismatch"` that
-motivates the disabled route (original retained, nothing committed) is this pass's engine evidence and will be
-linked from the dated report when the Lead lands it.
+in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) §Package 5. The measured `"MarkerMismatch"` that motivates the disabled route (original retained, nothing committed) is
+pinned by `crates/stet-desktop/src/models.rs:291` (`notes_prose_is_refused_by_policy_with_its_frozen_reason`) and the
+core test `crates/stet-core/tests/tasks.rs:303`.
 Only you can observe: whether your real notes kept their structure.
 
 ### OV-SET-WRI-03 — Protected terms add/remove, and a term really survives
@@ -518,7 +570,8 @@ Pass: the term is listed, persists across relaunch, and is preserved byte-for-by
 non-ASCII term are accepted rather than silently truncated.
 Automated evidence: the importer preserves every stored term including ones V1 truncated (250-term fixture in
 the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md)); the runtime
-protection path is covered by protection tests. The UI round-trip is pending.
+protection path is covered by protection tests. The page tolerates absent values
+(`web/tests/settings.test.mjs:155`); the round trip in your window is the observation.
 Only you can observe: that your exact term survived.
 
 ### OV-SET-WRI-04 — Additional instructions change the result and persist
@@ -527,7 +580,9 @@ that would otherwise produce it, then relaunch and confirm the text is still the
 
 Pass: the instruction is stored, survives relaunch, and demonstrably influences at least one output; clearing
 it restores the previous behaviour.
-Automated evidence: pending host fragment (settings path) + core message assembly tests.
+Automated evidence: the instruction is a published leaf (`crates/stet-desktop/src/settings_store.rs:775`) and
+composes through the same message path — `crates/stet-core/tests/instructions.rs:56`
+(`additional_instruction_is_appended_after_an_unchanged_wrapper`) and `:198`.
 Only you can observe: whether the output actually changed.
 
 ### OV-SET-WRI-05 — Sampling: requested and effective are shown separately
@@ -543,8 +598,9 @@ Only you can observe: that the displayed effective state matches what you config
 
 ## 8. Settings · Models (surface: Settings → Models)
 
-Evidence state: **pending host/frontend fragments**; engine lifecycle coverage exists in the
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md).
+Evidence state: **host and frontend fragments delivered** — availability and path states are host-tested
+(`crates/stet-desktop/src/models.rs:252`–`:308`) and rendered (`web/tests/settings.test.mjs:12`, `:35`); engine
+lifecycle coverage exists in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md).
 
 ### OV-SET-MOD-01 — The availability states are all reachable and honest
 Steps: with no server path configured, read the state; then set a server, then a model, then load, then
@@ -554,7 +610,8 @@ Pass: you can see Missing (with a reason naming what is absent), Unloaded, Loadi
 Error (with the engine's reason); none of them is a bare spinner; a failed load leaves the previous state
 truthful and never claims Ready.
 Automated evidence: engine lifecycle tests (Missing/Unloaded/Loading/Ready/Error/Stopping) in the
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the rendering is pending.
+[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the rendering is covered by `web/tests/settings.test.mjs:35`
+(availability with the host's exact reason) and `:12` (control states match the availability).
 Only you can observe: the real loading experience and its timing.
 
 ### OV-SET-MOD-02 — Paths are validated and missing files stay visible
@@ -565,8 +622,9 @@ Pass: a nonexistent path is refused with a reason where the control writes it, o
 marked unavailable — never silently replaced with another file; a missing model at capture time produces an
 honest setup message and no stale selection is applied; Recents shows the missing entry as unavailable
 instead of hiding it.
-Automated evidence: importer/store preserve and label unavailable paths (report finding F10; fixture 05-model-paths); the UI
-behaviour is pending.
+Automated evidence: importer/store preserve and label unavailable paths (report finding F10; fixture
+05-model-paths); the UI renders live path values with their reason (`web/tests/settings.test.mjs:235`) and the model
+controls follow the availability (`:12`).
 Only you can observe: that nothing was silently substituted.
 
 ### OV-SET-MOD-03 — Backend preference: requested, effective and capability
@@ -580,8 +638,8 @@ it); an imported macOS-only value is shown inactive with a reason — see [MIGRA
 which records that there is no CUDA value in this revision. A separate CUDA entry appears only if selecting it
 really changes the backend.
 Automated evidence: the import-side rule is proven (Windows halves of `backend_mode` are inert; see the
-[audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) F1); the live
-selection is pending.
+[audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) F1); the page renders
+requested vs effective vs default as separate facts (`web/tests/settings.test.mjs:95`).
 Only you can observe: which backend your machine actually reports.
 
 ### OV-SET-MOD-04 — Advanced hardware: requested vs effective, no silent success
@@ -593,7 +651,8 @@ Pass: the app reports what it requested and what the backend actually applied; a
 is visible (for example the effective layer count differs from the requested one, or flash attention is
 reported as unavailable), and nothing claims success that did not happen.
 Automated evidence: engine capability/effective-state tests in the
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the UI is pending.
+[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the page renders preserved V1 values with their source
+(`web/tests/settings.test.mjs:225`) and never an empty select (`:120`).
 Only you can observe: what your GPU/CPU actually did.
 
 ### OV-SET-MOD-05 — Load, unload and restart, and their effect on the next capture
@@ -608,14 +667,17 @@ Only you can observe: that the stale result never appeared.
 
 ## 9. Settings · Chat (surface: Settings → Chat)
 
-Evidence state: **pending host/frontend fragments.**
+Evidence state: **host and frontend fragments delivered** — `crates/stet-desktop/src/chat.rs:172`, the chat-scope
+sampling split at `crates/stet-desktop/src/settings_store.rs:537`, and `web/tests/settings.test.mjs:272`.
 
 ### OV-SET-CHAT-01 — Conversation vs single-response is explicit and persists
 Steps: switch the mode, ask two related questions, quit, relaunch and re-read the control.
 
 Pass: the control names both modes plainly; conversation keeps the earlier turns in the Chat view; single
 response does not; the choice survives relaunch; changing it does not lose the settings you already have.
-Automated evidence: pending host fragment (`chat_mode_set`, `chat.conversationMode`).
+Automated evidence: conversation vs single-response is host-tested
+(`crates/stet-desktop/src/chat.rs:172`, `single_response_mode_keeps_one_exchange_and_conversation_keeps_all`) and
+the mode is a published setting (`settings_store.rs:775`).
 
 ### OV-SET-CHAT-02 — Separate model or inherit, with distinct sampling
 Steps: read the separate-model control; switch it; read the sampling labels; if a separate model is
@@ -625,18 +687,23 @@ Pass: the page states which model chat uses (separate or inherited) and shows di
 apart from correction sampling; an unsupported or missing separate model is disabled **with a reason**; chat
 refuses with a disabled reason rather than answering from a model that is not loaded.
 Automated evidence: the import-side separation is proven (chat answering vs correction sampling vs
-transformation sampling — see the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) F3/F4); the live page is pending.
+transformation sampling — see the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md)
+F3/F4); the page renders inheritance, mode and sampling (`web/tests/settings.test.mjs:272`) and the action shapes
+are frozen in `web/tests/actions.test.mjs:84`.
 
 ### OV-SET-CHAT-03 — Chat never pastes
 Steps: see OV-CHAT-02 in §10; this item only records that the settings page states it.
 
 Pass: the page says chat cannot paste or edit your documents and that copying is an explicit action.
-Automated evidence: pending host fragment (no native injection path from the chat module).
+Automated evidence: `crates/stet-desktop/src/chat.rs:140`
+(`chat_holds_text_only_and_never_names_a_native_or_clipboard_path`) and `tests/host_surfaces.rs:191`.
 
 ## 10. Chat (surface: Chat view, the conversation)
 
-Evidence state: **pending frontend/host fragments.** The rule is absolute: chat has no native edit authority
-(`UI-CONTRACT.md` §9), and every one of these checks is about proving that in the real app.
+Evidence state: **host and frontend fragments delivered** — chat is a text-only module with a compile-level
+separation test (`crates/stet-desktop/src/chat.rs:140`) and the frontend never offers a paste path. The rule is
+absolute: chat has no native edit authority (`UI-CONTRACT.md` §9), and every one of these checks is about proving
+that in the real app.
 
 ### OV-CHAT-01 — Enter sends only while the composer owns focus
 Steps: open Chat; click into the message list; press Enter; then click into the composer and press Enter;
@@ -645,7 +712,8 @@ finally open a correction proof, focus the proof and press Enter.
 Pass: Enter in the message list does nothing; Enter in the composer sends one message; Enter on a proof never
 sends a chat message and accepts a complete pasteable correction only; during an edit or an open menu, Enter
 does not accept anything.
-Automated evidence: pending frontend fragment (composer focus rules) with Node tests.
+Automated evidence: `web/tests/chat.test.mjs:20` (composer send rules) and `:56` (Enter sends only in the
+composer).
 Only you can observe: real focus behaviour combined with your keyboard/IME.
 
 ### OV-CHAT-02 — No path from a chat reply to the clipboard or the document
@@ -656,8 +724,8 @@ document you had selected earlier.
 Pass: a chat reply never becomes a correction proof, never replaces text, and reaches the clipboard only when
 you use an explicit Copy control; no hotkey turns a chat reply into a replacement; the earlier selected
 document is unchanged.
-Automated evidence: pending host fragment (compile-level separation of the chat module from native injection)
-plus the frontend disabled-state tests.
+Automated evidence: `crates/stet-desktop/src/chat.rs:140` and `tests/host_surfaces.rs:191` (no native authority
+is ever named), plus `web/tests/chat.test.mjs:71` (a busy turn offers cancel, never a paste path).
 Only you can observe: that your document and clipboard were untouched.
 
 ### OV-CHAT-03 — Cancel and mode changes behave
@@ -666,8 +734,9 @@ Steps: start a long answer, press Cancel; switch to single-response and ask agai
 Pass: Cancel stops the answer promptly, keeps the partial text visible as partial (or discards it clearly),
 and the app stays usable; single-response replaces the transcript instead of appending; clearing empties the
 conversation without deleting history records.
-Automated evidence: pending host fragment (`chat_cancel`, `chat_clear`); engine cancellation coverage is
-in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md).
+Automated evidence: `chat_cancel` is handled at `crates/stet-desktop/src/main.rs:584`; the mode/clear state is
+tested in `crates/stet-desktop/src/chat.rs:172` and `web/tests/chat.test.mjs`; engine cancellation coverage is in
+the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md). The cancel round trip has no dedicated host test.
 
 ### OV-CHAT-04 — Disabled reasons are truthful
 Steps: with no model loaded, open Chat; with a model loaded but a correction running, send a message; with
@@ -676,7 +745,8 @@ nothing selected, look at the "return to proof" affordance.
 Pass: Chat shows a specific disabled reason (no model / loading / unavailable) instead of an empty box or a
 silent failure; a shared-model busy state is explained; returning to the proof is always available when a
 proof exists.
-Automated evidence: pending frontend fragment (disabled-state rules).
+Automated evidence: `web/tests/chat.test.mjs:27` (the host's disabled reason is shown) and
+`crates/stet-desktop/src/chat.rs:199` (empty/oversized messages are refused with text).
 
 ### OV-CHAT-05 — Long, Unicode and RTL chat content
 Steps: paste a long multi-paragraph question including Arabic/Hebrew and emoji; read the answer; copy part of
@@ -684,13 +754,15 @@ it with the pointer.
 
 Pass: no broken glyphs, no HTML/script text rendered as markup from model output, the message list scrolls
 smoothly, and pointer selection copies exactly what you selected.
-Automated evidence: none for rendering; pending frontend fragment for escaping rules.
+Automated evidence: none for rendering; escaping and direction are structural
+(`web/tests/structural.test.mjs:128`) and Unicode/RTL text survives the model (`web/tests/chat.test.mjs:65`).
 Only you can observe: how the text renders and whether anything from the model was interpreted as markup.
 
 ## 11. About & Diagnostics (surface: Settings → About & Diagnostics)
 
-Evidence state: **pending host/frontend fragments**; diagnostics bounds and redaction are proven at the
-storage layer in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) §Package 6.
+Evidence state: **host and frontend fragments delivered** — diagnostics toggle, redacted export, log-folder and
+copy-debug-info paths are implemented in `crates/stet-desktop/src/main.rs:758`–`:812`; bounds and redaction are
+proven at the storage layer in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) §Package 6.
 
 ### OV-ABT-01 — Version, update check and honest signing status
 Steps: read the version; press Check for updates; read the status line.
@@ -699,7 +771,8 @@ Pass: the version shown is the build you verified in §1.1; the check reports th
 whether a staged payload exists **without any network access** (it must not contact anything); the page says
 the build is unsigned in plain words and does not call a checksum a signature.
 Automated evidence: updater staging/verification tests in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md)
-§Package 9; the page is pending.
+§Package 9; the page renders version, staging and unsigned status honestly (`web/tests/settings.test.mjs:256`,
+`:187`).
 Only you can observe: that no network activity happened while you watched.
 
 ### OV-ABT-02 — Diagnostics are off on every launch and bounded when enabled
@@ -716,7 +789,9 @@ content and no path usernames**; the bound is 3 files × 2 MiB and the app stops
 records when full; the export is redacted and written where you choose; opening the logs folder deletes
 nothing.
 Automated evidence: the storage-level bounds/redaction and rotation tests are in the
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the toggle and the export UI are pending.
+[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the session toggle, redacted export, log-folder and copy-debug
+paths are implemented in `crates/stet-desktop/src/main.rs:559`, `:758`–`:812` and read from the About page
+(`web/tests/settings.test.mjs:256`).
 Only you can observe: what is actually in the log files and in the export.
 
 ### OV-ABT-03 — The limitations list is present and honest
@@ -725,7 +800,7 @@ Steps: read the bottom of the page.
 Pass: the page lists the real limitations of this build: deferred screen-reader support, unsigned binaries,
 the development WebView data path, and anything else the release lane could not qualify. It does not promise
 capabilities the build lacks.
-Automated evidence: pending frontend fragment.
+Automated evidence: `web/tests/settings.test.mjs:284` (`about model lists the pass limitations honestly`).
 Only you can decide: whether the list is complete enough to hand to another user.
 
 ### OV-ABT-04 — Support text and the V1 import entry point are reachable
@@ -733,7 +808,8 @@ Steps: read the Support text; use the Support control (see OV-RUL-06); find and 
 
 Pass: support text is readable, stays inside the app and does not claim a support channel that does not
 exist; the import entry point opens §12's flow rather than a placeholder.
-Automated evidence: pending frontend fragment + verify screenshot.
+Automated evidence: `web/tests/settings.test.mjs:256` (import/update read honest host state),
+`web/tests/navigation.test.mjs:72` (surfaces reachable through contextual controls) + verify screenshot.
 
 ### OV-ABT-05 — The redacted export is safe to hand to someone else
 Steps: with diagnostics never enabled for this session, export diagnostics to a folder you choose and open
@@ -744,7 +820,8 @@ Pass: the first export contains no user text and no path usernames; the second c
 because you opted in for that session, and even then paths are redacted; the export is written where you
 chose and nothing is uploaded anywhere.
 Automated evidence: redaction and bounded-log tests at the storage layer in the
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the export command is pending the host fragment.
+[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the export/copy commands are implemented in
+`crates/stet-desktop/src/main.rs:767` (save dialog) and `:805` (clipboard copy).
 Only you can decide: whether the file is safe to send to someone else.
 
 ---
@@ -901,8 +978,9 @@ Pass: Check reports the installed version and whether a staged payload exists, w
 verifies the archive (hashes and sizes, no traversal/symlink/bomb entries) and reports the staged version
 separately from the current one; the app does not switch itself into the staged version in this pass; an
 invalid archive is reported honestly rather than half-staged.
-Automated evidence: stage→verify→switch with never-delete rollback is covered by the updater tests; the
-in-app staging action is pending the host fragment. The equivalent CLI once a version is installed:
+Automated evidence: stage→verify→switch with never-delete rollback is covered by the updater tests; the in-app
+staging action is implemented (`crates/stet-desktop/src/update_ui.rs`, `main.rs:756`–`:812` for the shared redacted
+report) and its state renders in `web/tests/settings.test.mjs:187`. The equivalent CLI once a version is installed:
 ```powershell
 $root = Join-Path $env:LOCALAPPDATA "Programs\StetV2"
 & "$root\versions\0.1.0\stet-v2-update.exe" install $root .\stet-v2-0.2.0.zip 0.2.0 --development-unsigned
@@ -999,69 +1077,96 @@ Automated evidence: downgrade refusal is covered by the updater tests; the real 
 
 ## 14. Tray (surface: system tray menu)
 
+Evidence state: **menu mapping is unit-tested; native rendering is yours.** The tray mirrors the approved
+actions and never invents independent settings (`UI-CONTRACT.md` §7, §14 G18). Right-click the tray icon; if
+Windows hides new icons, drag the Stet icon out of the overflow first. The menu is:
 
-Evidence state: **pending host fragment.** The rule is that the tray mirrors the approved actions and never
-invents independent settings (`UI-CONTRACT.md` §7).
+`Stet · <model status>` (disabled header) · **Correct Text ▸** strengths then templates · **Copy last
+correction** · **Undo last replacement** · **Open Stet** · **Correction History** · **Model ▸ Load model /
+Unload model / Browse GGUF… / Recent models ▸ …** · **Settings** · **Help & Diagnostics ▸ Check for updates /
+Open log folder / Copy debug info / Stage update archive… / About & Diagnostics** · **Run at Startup** (check)
+· **Quit**.
 
-### OV-TRAY-01 — Open shows and focuses the main window on Review
-Steps: let a verified Replace hide the window; then minimise it; use tray → Open from each of those states.
+### OV-TRAY-01 — Header, Open Stet, and window states
+Steps: launch with no model configured and read the header. Let a verified Replace hide the window; reopen the
+tray and use Open Stet. Minimise the window and repeat.
 
-Pass: the window appears, takes focus, and switches to the Review view in both cases.
-Automated evidence: pending host fragment (`open_view` + navigate event) + verify screenshot.
+Pass: the header reads "Stet · model not loaded" and "Stet · model ready" after Load; Open Stet shows, focuses
+and switches to Review from both the hidden and the minimised state.
+Automated evidence: header/enable mapping is covered by the host tray tests; native rendering and focus are
+yours.
 
-### OV-TRAY-02 — Correct ▸ each strength runs the same capture path as the hotkey
-Steps: with a selection in another application, use tray → Correct → Full Correction; repeat for Spelling
-Only and Rewrite & Polish; compare each with the corresponding hotkey result.
+### OV-TRAY-02 — Correct Text ▸ strengths run the same capture path as a hotkey
+Steps: select text in another application; tray → Correct Text → Full Correction; repeat Spelling Only and
+Rewrite & Polish; compare with the matching hotkey.
 
-Pass: each runs the same pipeline, shows the same review surface, and the resulting strength/template matches
-the menu entry you chose; nothing is silently downgraded.
-Automated evidence: pending host fragment (tray shares the capture path).
+Pass: each runs the same pipeline, shows the same review surface, and the reported strength/task matches the
+item; nothing is silently downgraded or queued.
+Automated evidence: item→action and selection mapping are unit-tested; the native click and capture are yours.
 
-### OV-TRAY-03 — History, Settings and About navigate to the right views
-Steps: use each tray entry in turn.
+### OV-TRAY-03 — Templates, including custom and unavailable
+Steps: with a selection, use Correct Text → Dictation Cleanup, Edit Existing Notes and Professional Tone; read
+Notes from Prose (it must be disabled and do nothing). Add a custom template in Settings · Writing, reopen the
+tray, and use it.
 
-Pass: each opens the expected view (History, Settings, About & Diagnostics) and the view reflects real state,
-not a placeholder.
+Pass: available templates capture through the same path as Review; Notes from Prose is disabled with no
+effect; a custom template appears after the settings change without a restart and runs its own instructions.
+Automated evidence: host tests cover `available:false`, custom labels and the rebuild signature; adding and
+clicking the template is yours.
 
 ### OV-TRAY-04 — Copy last correction copies the same bytes as in-app Copy
-Steps: replace a correction; use tray → Copy last correction; paste into Notepad; compare with the corrected
-text shown in the proof before it closed.
+Steps: replace a correction; tray → Copy last correction; paste into Notepad; compare. Then discard the proof
+(or quit and relaunch) and reopen the tray.
 
-Pass: the pasted text is exactly the corrected text from the last correction, with no extra prose and no
-partial content; if there is no last correction the entry is unavailable rather than copying something else.
-Automated evidence: pending host fragment (same clipboard path as `copy`).
+Pass: the pasted text is exactly the corrected text, with no extra prose and no partial content; with no last
+correction the entry is disabled rather than copying something else.
+Automated evidence: the enable rule is unit-tested; the clipboard bytes are yours.
 
-### OV-TRAY-05 — Undo replacement is enabled only when it can work
-Steps: with no verified Replace, open the tray menu and read the Undo entry; make a verified Replace; reopen
-the menu; use Undo; reopen the menu again.
+### OV-TRAY-05 — Undo last replacement is enabled only when it can work
+Steps: with no verified Replace read the Undo entry; make a verified Replace; reopen and use Undo; reopen
+again.
 
-Pass: Undo is disabled when there is no verified replacement; enabled after one; single-use (disabled again
-afterwards); it restores exactly the original text.
+Pass: disabled with no verified replacement; enabled after one; single-use (disabled again); it restores
+exactly the original text.
 Automated evidence: undo eligibility and single-use are proven in the core/native tests recorded in
-[STATUS](STATUS.md); the menu's enabled state is pending.
+[STATUS](STATUS.md); the menu enable state is unit-tested; the actual undo is yours.
 
-### OV-TRAY-06 — Models ▸ Load / Unload / Browse / Recents
-Steps: use each entry; read the resulting Settings · Models state.
+### OV-TRAY-06 — Navigation entries show the window and open the right view
+Steps: use Correction History, Settings, and Help & Diagnostics → About & Diagnostics; compare each with the
+in-app view.
 
-Pass: Load and Unload change the reported availability; Browse opens a native file picker and a chosen file
-becomes the model; Recents switches to a recent path and a missing one is labelled unavailable.
-Automated evidence: pending host fragment (tray → same actions as the Models page).
+Pass: each shows and focuses the window and opens the expected view with real state, not a placeholder; About &
+Diagnostics reaches the same content as the in-app About surface.
+Automated evidence: item→action mapping is unit-tested; the window actually appearing is yours.
 
-### OV-TRAY-07 — Update ▸ Check / Stage archive
-Steps: use both entries; read the resulting About page state.
+### OV-TRAY-07 — Model ▸ Load / Unload / Browse / Recent models
+Steps: with no paths configured, choose a server and a GGUF through Browse; use Load and Unload; read
+Settings · Models each time. Then use a recent entry and a missing recent entry.
 
-Pass: Check reports the installed version and staged-payload presence without a network call; Stage archive
-opens the picker and stages/verifies the chosen archive (§13.1); a refusal is reported visibly.
+Pass: Load and Unload change the reported availability; Browse opens a native picker and the chosen path
+appears in Settings · Models without a settings error; Recent models lists file names, a missing one is
+disabled, and choosing one adopts it.
+Automated evidence: Load requires both paths and Unload requires Ready, both unit-tested; the picker is yours.
 
-### OV-TRAY-08 — Startup at login writes a preference only
-Steps: toggle tray → Startup at login; check Windows' startup lists; relaunch and re-read.
+### OV-TRAY-08 — Help & Diagnostics entries
+Steps: use Check for updates, Open log folder, Copy debug info, and Stage update archive…
 
-Pass: the preference persists, Windows shows **no** new startup entry for V2, and the tray state matches the
-stored preference after relaunch. (Cross-check OV-BOOT-05.)
-Automated evidence: pending host fragment.
+Pass: Check reports the installed version and staged-payload presence without a network call; Open log folder
+opens Explorer at the logs folder; Copy debug info puts the redacted diagnostics report on the clipboard with
+no save dialog, and the pasted text contains no selected or corrected text; Stage opens the archive picker
+and stages/verifies a local archive, with refusals reported visibly.
+Automated evidence: Copy debug info uses the same redacted export as the About surface; clipboard contents and
+Explorer are yours.
 
-### OV-TRAY-09 — Quit shuts down cleanly and the app relaunches
-Steps: quit from the tray; check Task Manager for leftover Stet V2 processes and any helper/backend child;
+### OV-TRAY-09 — Run at Startup is a stored preference only
+Steps: read the check state; toggle it; check Settings · General, Windows' startup lists, and relaunch.
+
+Pass: the tray check matches the stored preference and the Settings control, the preference survives relaunch,
+and Windows shows **no** new startup entry for V2. (Cross-check OV-BOOT-05.)
+Automated evidence: the startup check mapping is unit-tested; Windows' lists are yours.
+
+### OV-TRAY-10 — Quit shuts down cleanly and the app relaunches
+Steps: quit from the tray; check Task Manager for leftover Stet V2 processes or a helper/backend child;
 relaunch; press the hotkeys.
 
 Pass: the app exits without leftover processes or orphaned backend children, hotkeys are released while it is
@@ -1071,14 +1176,12 @@ Automated evidence: shutdown/unregister/join behaviour has automated coverage in
 yours.
 Only you can observe: Task Manager and the real hotkey ownership.
 
-### OV-TRAY-10 — The tray does not grow its own settings
+### OV-TRAY-11 — The tray does not grow its own settings
 Steps: read the whole menu; compare each entry with the corresponding in-app control.
 
-Pass: every tray entry either performs an action or navigates to a view; no tray entry stores a preference
-that is invisible in Settings; toggling from the tray is reflected in the matching Settings control.
+Pass: every entry either performs an action or navigates to a view; the only preference it writes is Run at
+Startup, which is visible in Settings · General; no entry is a hidden second source of truth.
 Only you can decide: whether anything in the menu is a second source of truth.
-
----
 
 ## 15. Carried Phase 3 physical gates (from `docs/TODO.md`)
 
@@ -1239,7 +1342,8 @@ Notes-from-prose route (OV-RUL-08) — accepting them is your call, not an engin
 | [P3 foundation](evidence/p3-foundation-2026-10-03.md), [engine readiness](evidence/p3-engine-readiness-budget-2026-10-03.md) | readiness states, budget policy, isolation | the new UI |
 | [P2 qualification](evidence/p2-qualification-2026-10-02.md), [prerequisite audit](evidence/p2-prerequisite-audit-2026-10-02.md) | native probe scope and library qualification | anything after them |
 | [tools/packaging/README.md](../tools/packaging/README.md) | the install layout, the exact build/update/rollback commands, the signing and clean-machine owner steps, and the current blocking finding | that any of it has been run on a clean machine |
-| [tools/verify/README.md](../tools/verify/README.md) | the launch-and-screenshot harness (`capture-views.ps1`, `seed-data.ps1`, `launch.ps1`) and the rule that screenshots are evidence, not acceptance. **Final set delivered:** 21 images from a single executable hash, recorded in `.runtime\verify\views\manifest.json` (local working file) | interaction, focus, IME, DPI, or behaviour of any kind |
+| [tools/verify/README.md](../tools/verify/README.md) | the launch-and-screenshot harness (`capture-views.ps1`, `seed-data.ps1`, `launch.ps1`) plus the tray harness (`tray-capture.ps1`, `tray-inventory.ps1`), the preflight (`check-capture-readiness.ps1`) and the evidence gate (`audit-evidence-set.ps1`); the rule that screenshots are evidence, not acceptance. **Sets re-captured on the final artifact:** 21 view images and the native tray set, recorded in `.runtime\verify\views\manifest.json` and `.runtime\verify\tray\tray-menu.json` (local working files) | interaction, focus, IME, DPI, or behaviour of any kind |
+| `.runtime\verify\tray\tray-menu.md` (local working file) | the native tray menu as it actually opened: 13 top-level rows plus the three first-level submenus read through MSAA, and 5 images (menu, three submenus, overflow flyout), captured on the same binary hash as the view set | that a click did what its label says, or the nested Recent-models list |
 | [UI contract](../crates/stet-desktop/UI-CONTRACT.md) | the frozen seam this build must satisfy | that it was satisfied |
 
 ---
@@ -1258,8 +1362,9 @@ while the detail is open; return to History.
 Pass: the detail is the only place original/corrected text for a stored entry is shown; closing the detail or
 leaving History removes it from the window; the list itself keeps only bounded previews; no other view
 (Review, Chat, About) displays stored history text.
-Automated evidence: pending host fragment (`history_open`/`history_close` and the state document's
-`history.detail`) plus the storage tests that prove the records themselves.
+Automated evidence: `crates/stet-desktop/src/history_ui.rs:216`
+(`history_open`/`history_close`, text only while open) and `web/tests/history.test.mjs:50`, plus the storage tests
+that prove the records themselves.
 Only you can observe: that the text is not left visible elsewhere.
 
 ### OV-RUL-02 — Templates are upsert-only this pass (G7)
@@ -1269,7 +1374,9 @@ template's instructions and its name.
 Pass: create and edit work and persist across a restart; built-ins cannot have their instructions edited (a
 name change is the only permitted edit for them, per the ruling); **there is no delete path**, and the page
 says so as a documented limitation rather than leaving its absence unexplained.
-Automated evidence: pending host/frontend fragments (`template_upsert`, built-in read-only rules).
+Automated evidence: `crates/stet-desktop/tests/host_surfaces.rs:359` (a custom template runs verbatim through
+`options.custom`), `web/tests/settings.test.mjs:136` (customs editable, built-ins not) and `:146` (upsert only
+when custom).
 Only you can decide: whether a selectable-but-not-deletable template is acceptable for this release — it is
 named here so it goes into your acceptance decision.
 
@@ -1284,7 +1391,8 @@ present in the settings document (never silently deleted); changing anything els
 Automated evidence: the importer's preservation of these values is proven (see
 [MIGRATION-MAP](contracts/MIGRATION-MAP.md#verified-against-v1-source-c220ed6d-2026-10-17) and the
 [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md), which records every
-advanced key as imported/archived); the read-only rendering is pending the frontend fragment.
+advanced key as imported/archived); the read-only rendering is covered by `web/tests/settings.test.mjs:130` and `:235`, and the values stay in the
+document (`settings_store.rs:862`).
 Only you can decide: whether losing the *ability to edit* these in this pass is acceptable. The values are
 kept, which is the part brief 19 requires.
 
@@ -1295,9 +1403,11 @@ different from the writing sampling; relaunch and re-read both pages.
 Pass: `chat_model_set` offers an explicit inherit (null) versus a chosen path; chat sampling is edited with
 chat scope and does not change writing sampling; both survive a restart; Settings · Chat explains that
 hardware is inherited unless overridden.
-Automated evidence: pending host fragment (`chat_model_set`, `sampling_set {scope: chat}`); the import-side
-separation of chat, correction and transformation sampling is proven in the
-[audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) findings F3/F4.
+Automated evidence: the action shapes are frozen in `web/tests/actions.test.mjs:84` (`chat_model_set` accepts
+null inherit; `sampling_set` requires a scope); the chat scope split is `crates/stet-desktop/src/settings_store.rs:537`
+and renders in `web/tests/settings.test.mjs:272`; the import-side separation of chat, correction and transformation
+sampling is proven in the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md)
+findings F3/F4.
 Only you can observe: that a chat answer actually used the separate model (for example by loading a visibly
 different model and seeing it respond).
 
@@ -1309,7 +1419,9 @@ template selection, and try to Replace without rerunning.
 Pass: silent mode runs the task shown on the Shortcuts page (visible difference in the corrections); a hotkey
 binding's task overrides the default selection for that invocation only; changing the selection after a
 capture shows the rerun notice and Replace stays unavailable until you rerun from the captured original.
-Automated evidence: pending host fragment (binding `taskId` precedence, invalidation policy).
+Automated evidence: binding task precedence is applied in `crates/stet-desktop/src/models.rs:89`–`:114`
+(`instructions_for`/`task_route`) and exercised at `src/main.rs:2668`; invalidation is
+`tests/host_surfaces.rs:128`.
 Only you can observe: that the silent output corresponds to the task you selected — that is a quality
 judgement, not a state check.
 
@@ -1319,8 +1431,8 @@ request or an external document opens.
 
 Pass: Support takes you to the Support section of About & Diagnostics inside the app; no browser window
 opens, no external URL is fetched, and the text does not point at a support channel that does not exist.
-Automated evidence: pending host fragment (`open_help` navigates to the About section) + the frontend
-fragment; the rule is frozen in `UI-CONTRACT.md` §14 G10.
+Automated evidence: `open_help` is an accepted action (`crates/stet-desktop/src/state.rs:379`, handled `:806`)
+and the Help control dispatches it (`web/app.js:1076`); the rule is frozen in `UI-CONTRACT.md` §14 G10.
 Only you can observe: that nothing left the machine when you pressed it.
 
 ### OV-RUL-07 — Spelling Only uses the review's SOL-S1 body, not V1's dictation body (G12a)
@@ -1355,8 +1467,9 @@ The decision (this item cannot pass as a test — it is an acceptance decision):
     new structure. That is a contract change with its own gates, not a bug fix, and it must not be slipped in
     under "make Notes work".
 Automated evidence: the route exists in the core crate and the host publishes it `available:false` with the
-reason (UI-CONTRACT §14 G12(b)); the measured `"MarkerMismatch"` with the original retained is this pass's
-engine evidence and will be linked from the dated report when the Lead lands it.
+reason (UI-CONTRACT §14 G12(b)); the measured `"MarkerMismatch"` with the original retained is this pass's engine
+evidence, recorded in the [p6 report §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction)
+and pinned by `crates/stet-core/tests/tasks.rs:303`.
 Only you can decide: (a) or (b), recorded as a decision — never as a passed test.
 
 ### 20.1 Coverage trace — the independent coverage audit's 21 items
@@ -1385,7 +1498,7 @@ items, and the items added during this merge are marked *new*.
 | 16 Redacted export | OV-ABT-05 | *new item* — export safety was previously folded into OV-ABT-02 |
 | 17 Import a real V1 profile | OV-IMP-01 — OV-IMP-08 | merged as a section (the audit's single line needs eight steps to be checkable) |
 | 18 Update check and stage | OV-UPD-01, OV-UPD-02, OV-ABT-01 | merged; added the no-network observation |
-| 19 Tray completeness | OV-TRAY-01 — OV-TRAY-10 | merged as a section |
+| 19 Tray completeness | OV-TRAY-01 — OV-TRAY-11 | merged as a section |
 | 20 Long, Unicode and RTL text | OV-REV-09, OV-REV-11, OV-CHAT-05 | *new cross-surface item* added for the three-surface case |
 | 21 Minimum-size reachability | OV-BOOT-03, OV-BOOT-06 | *new item* — the audit asks for every view, not just Review |
 
@@ -1396,12 +1509,12 @@ checks, and the owner is not being asked to perform them; the lanes report them 
 
 | Agent-verifiable item | Where it is proven |
 |---|---|
-| Node-test coverage of the view and decision logic (render-model mapping, action payloads, disabled states) | `node --test "crates/stet-desktop/web/tests/*.test.mjs"` — final gate figure: 122 tests, 0 failures (Lead-reported; the 112 in earlier notes was the suite mid-flight) |
-| The settings document round-trip through `stet-store` (write, atomic replace, reload, recovery) | host fragment + the store tests in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) |
-| Rejection of unknown action names and unknown `settings_set` paths | host fragment |
-| Absence of the draft-only controls (`toggle-clean`, the prototype tab strip, sample-only affordances) | frontend fragment + verify screenshots |
-| `textContent`-only rendering of model and user text (no HTML injection) | frontend fragment; OV-REV-11 only confirms what a human sees |
-| Screenshot evidence of every view under the dev harness | final set: 21 images from a single executable hash in `.runtime\verify\views\manifest.json` (rendered-state evidence, not behavioural evidence) |
+| Node-test coverage of the view and decision logic (render-model mapping, action payloads, disabled states) | `node crates/stet-desktop/web/tests/run.mjs` — final gate figure: **128 tests, 0 failures** (the tab-strip removal replaced one obsolete nav test and added close/back, inline-diff, model-control and action-key coverage) |
+| The settings document round-trip through `stet-store` (write, atomic replace, reload, recovery) | `crates/stet-desktop/src/settings_store.rs:737`–`:967` + the store tests in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) |
+| Rejection of unknown action names and unknown `settings_set` paths | `crates/stet-desktop/src/settings_store.rs:775` (published leaves only) and `web/tests/actions.test.mjs:45` (unknown actions refused) |
+| Absence of the draft-only controls (`toggle-clean`, sample-only affordances) **and the prototype tab strip** | structural node test now fails if any `.tabs`/`data-view` markup, CSS or wiring returns (the strip shipped in the previous build and was removed under `UI-CONTRACT.md` §14 G18); verify screenshots show every view without a tab row |
+| `textContent`-only rendering of model and user text (no HTML injection) | `web/tests/structural.test.mjs:128`; OV-REV-11 only confirms what a human sees |
+| Screenshot evidence of every view under the dev harness | sets re-captured on the final artifact: 21 view images plus the native tray set under `.runtime\verify\` (rendered-state evidence, not behavioural evidence) |
 
 The owner-facing part of those claims is only the observation that the rendered product does not contradict
 them; the mechanical proof belongs to the automated gates. §21 below lists only what no agent can do.
@@ -1428,27 +1541,28 @@ Stated once, so nobody has to guess why these items are here:
 
 ## 22. What is still missing from this document
 
-This document is compiled as lanes hand over their manual-checklist fragments. At the time of this revision:
+This document was compiled as lanes handed over their manual-checklist fragments. Every lane has now handed
+over; the table records what each fragment changed:
 
 | Lane | Fragment received | Effect on this document |
 |---|---|---|
-| host (state, actions, tray, persistence) | no | §2–§14 items that depend on host behaviour are marked "pending host fragment"; their steps are written against `UI-CONTRACT.md` §3/§4 and stay valid, but the evidence column needs the lane's test names |
-| frontend (shell, views) | **partly** — `web/views/*.mjs`, the shell and `web/tests/*.test.mjs` are on disk, and the node suite's final gate figure is **122 tests / 0 failures** (Lead-reported final gate; the 112 once observed was the suite mid-flight) | the lane has not handed over, so rendering-dependent items still say "pending frontend fragment" and no screenshot of the built app is cited; keyboard/focus/disabled-state evidence needs its handover to be final |
+| host (state, actions, tray, persistence) | **yes** — `crates/stet-desktop` 78 tests (modules, binary and `tests/host_surfaces.rs`) | every "pending host fragment" row now cites the host test or handler by file:line; the steps stay written against `UI-CONTRACT.md` §3/§4 |
+| frontend (shell, views) | **yes** — `web/views/*.mjs`, the shell, the dev mirror and `web/tests/*.test.mjs`; the node suite's final figure is **128 tests / 0 failures**. The tab-strip removal, the close/back controls, the inline Welcome diff, the model-control states and the action-key map landed after the first handover (see OV-BOOT-07) | rendering-dependent items still cite the verify screenshots rather than a behavioural proof; the close/back behaviour is covered by the frontend and verify lanes |
 | core-tasks (task routes/bodies) | **yes** — gated and committed at `163298c` (seven task ids; the `spelling` body is SOL-S1) | §4.1 of the dated report and OV-RUL-07/OV-SET-WRI-01 cite the commit; the pinned body hashes are in `crates/stet-core/tests/tasks.rs` |
-| verify (screenshots) | **yes** — final set delivered: 21 images from a single executable hash, recorded in `.runtime\verify\views\manifest.json` (local working file) | every "verify screenshot" reference now points at that set; it is rendered-state evidence only, and no item treats it as behavioural proof |
+| verify (screenshots) | **yes** — sets re-captured on the final artifact: 21 view images plus the native tray set, both recorded under `.runtime\verify\` (local working files) | every "verify screenshot" reference points at that set; it is rendered-state evidence only, and no item treats it as behavioural proof |
 | release (installer/update) | **partly** — [tools/packaging/README.md](../tools/packaging/README.md) and its scripts landed, and §13 cites the real layout, commands, clean-machine table and signing position | OV-UPD-03/04 stay blocked on three facts only: no installer was built (Inno Setup absent), no clean-machine run exists, and nothing is signed. The earlier data-path finding is resolved — the guard prints `[ok] payload binaries embed no build-machine or development data path` |
 | eval-lead (independent coverage audit) | **yes** — its 21 owner lines are merged and traced in §20.1 | §20.1 shows every audit line mapped to an item; five items were added because the audit asked for something no existing item covered |
-| Lead | this revision | the build identity in §1.1 must be re-stated after the last lane lands |
+| Lead | this revision | the build identity is on the STATUS build line and now names the final artifact; this document deliberately carries no hash of its own |
 
-Anything in this document that says "pending" is a gap in the *evidence link*, not in the check itself: the
-check can still be run, and doing so is not wasted. Send results against the item IDs.
+A cited test or handler is the automated proof of the rule, never of your observation: the check can still be run,
+and running it is the only thing that passes it. Send results against the item IDs.
 
 ---
 
 ## 23. Recording results, and what this document does not claim
 
-Record results as: item ID, date, build hash from §1.1, observed result, and pass/fail against the written
-observation. Where an item asks for an exact string, a hash or a count, the value is the evidence.
+Record results as: item ID, date, the hash of the binary you actually launched (§1.1 — read it from the STATUS
+build line), observed result, and pass/fail against the written observation. Where an item asks for an exact string, a hash or a count, the value is the evidence.
 
 **This document claims nothing.** No item here has been performed by an agent or by the owner. The automated
 reports cited above prove the mechanics they name and nothing else. The Phase 3 physical gates, the Phase 4

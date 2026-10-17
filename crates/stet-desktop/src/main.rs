@@ -541,16 +541,17 @@ fn take_pending(shared: &Arc<Mutex<Shared>>) -> (Option<String>, Option<String>)
 }
 
 #[tauri::command]
-fn inspect(state: State<Controller>, tray: State<tray::TrayHandles>) -> Result<Value, String> {
+fn inspect(app: tauri::AppHandle, state: State<Controller>) -> Result<Value, String> {
     let mut shared = state
         .shared
         .lock()
         .map_err(|_| "Application state unavailable")?;
     expire_undo(&mut shared.view, now_ms());
-    let undo = shared.view["undoAvailable"] == true;
     let snapshot = shared.view.clone();
     drop(shared);
-    let _ = tray.undo.set_enabled(undo);
+    // The tray is a projection of this same state document (contract §7): refresh it only after
+    // the shared lock is released so the menu code never runs under the application mutex.
+    tray::sync(&app, &snapshot);
     Ok(snapshot)
 }
 
@@ -752,18 +753,19 @@ fn choose_update_archive() -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
+/// The redacted report both the About surface's save dialog and the tray's "Copy debug info"
+/// use, so the two can never disclose different text.
+fn redacted_diagnostics(shared: &Arc<Mutex<Shared>>) -> Result<String, String> {
+    let shared = shared.lock().map_err(|_| "Application state unavailable")?;
+    let host = shared.host.as_ref().ok_or("Diagnostics are unavailable")?;
+    host.diagnostics
+        .export_redacted()
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 fn export_diagnostics(state: State<Controller>) -> Result<String, String> {
-    let text = {
-        let mut shared = state
-            .shared
-            .lock()
-            .map_err(|_| "Application state unavailable")?;
-        let host = shared.host.as_mut().ok_or("Diagnostics are unavailable")?;
-        host.diagnostics
-            .export_redacted()
-            .map_err(|error| error.to_string())?
-    };
+    let text = redacted_diagnostics(&state.shared)?;
     let Some(path) = rfd::FileDialog::new()
         .set_title("Save redacted diagnostics")
         .set_file_name("stet-diagnostics-redacted.txt")
@@ -776,13 +778,11 @@ fn export_diagnostics(state: State<Controller>) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
-fn open_logs(state: State<Controller>) -> Result<(), String> {
+/// Open the logs directory in Explorer, creating it first. Shared by the inspector command and
+/// the tray's "Open log folder" item so both have exactly the same behaviour.
+fn open_log_folder(shared: &Arc<Mutex<Shared>>) -> Result<(), String> {
     let root = {
-        let shared = state
-            .shared
-            .lock()
-            .map_err(|_| "Application state unavailable")?;
+        let shared = shared.lock().map_err(|_| "Application state unavailable")?;
         shared
             .host
             .as_ref()
@@ -797,8 +797,26 @@ fn open_logs(state: State<Controller>) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn open_logs(state: State<Controller>) -> Result<(), String> {
+    open_log_folder(&state.shared)
+}
+
+/// Copy the redacted diagnostics report, the same text the About surface exports, without a file
+/// dialog and without any network access (contract §7).
+fn copy_debug_info(app: &tauri::AppHandle, controller: &Controller) {
+    let result = redacted_diagnostics(&controller.shared)
+        .and_then(|text| stet_v2_native::copy_to_clipboard(&text));
+    match result {
+        Ok(()) => tray_notice(app, controller, "Redacted diagnostics copied.".into()),
+        Err(error) => tray_notice(app, controller, error),
+    }
+}
+
 fn show(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        // show() is a no-op on a minimized window; tray navigation must bring it back.
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -850,7 +868,7 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
     let Some(controller) = app.try_state::<Controller>() else {
         return;
     };
-    let (job, revision, undo_available, corrected, original) = {
+    let (job, revision, undo_available, corrected) = {
         let Ok(shared) = controller.shared.lock() else {
             return;
         };
@@ -859,44 +877,47 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
             shared.view["revision"].as_u64().unwrap_or(0),
             shared.view["undoAvailable"] == true,
             shared.view["corrected"].as_str().map(str::to_owned),
-            shared.view["original"].as_str().map(str::to_owned),
         )
     };
     let navigate = |view: &str| {
+        // inspect.view is the host's last-requested view (contract §3), so keep it in step with
+        // the tray request; otherwise a later host.sync would publish the previous surface.
+        if let Ok(mut shared) = controller.shared.lock()
+            && let Some(host) = shared.host.as_mut()
+        {
+            host.view = view.to_owned();
+        }
         let _ = app.emit("stet://navigate", json!({"view": view}));
         set(&controller.shared, |state| state["view"] = json!(view));
     };
+    // A Correct Text item selects through the same surface action Review uses, then captures
+    // without a task override so custom strengths and templates behave exactly as in Review.
+    if let Some((action, selection)) = tray::selection_for_menu_id(id) {
+        match surface_result(app, &controller, action, json!({"id": selection})) {
+            Ok(()) => capture_from_tray(app, &controller, job),
+            Err(error) => tray_notice(app, &controller, error),
+        }
+        return;
+    }
+    // Every navigation item shows and focuses the main window before asking for its view. The
+    // window can be hidden (e.g. after a verified Replace), and a navigation that changes an
+    // unobserved view is a lie; the design's tray is the quick control point.
+    if let Some(view) = tray::navigation_for_menu_id(id) {
+        show(app);
+        navigate(view);
+        return;
+    }
     match id {
-        "open" => {
-            show(app);
-            navigate("review");
-        }
-        "correct.full" => capture_from_tray(app, &controller, job, "full"),
-        "correct.spelling" => capture_from_tray(app, &controller, job, "spelling"),
-        "correct.rewrite" => capture_from_tray(app, &controller, job, "rewrite"),
-        "history" => {
-            show(app);
-            navigate("history");
-        }
-        "settings" => {
-            show(app);
-            navigate("settings");
-        }
-        "about" => {
-            show(app);
-            navigate("about");
-        }
-        "models.browse" => {
-            let _ = enqueue(
-                &controller,
-                Request {
-                    name: "choose_model".into(),
-                    job,
-                    args: Value::Null,
-                },
-            );
-        }
-        "models.load" => {
+        tray::id::BROWSE => enqueue_from_tray(
+            app,
+            &controller,
+            Request {
+                name: "choose_model".into(),
+                job,
+                args: Value::Null,
+            },
+        ),
+        tray::id::LOAD => {
             let (server, model) = {
                 let Ok(shared) = controller.shared.lock() else {
                     return;
@@ -909,7 +930,8 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
                     host.settings.correction_path(),
                 )
             };
-            let _ = enqueue(
+            enqueue_from_tray(
+                app,
                 &controller,
                 Request {
                     name: "load".into(),
@@ -918,24 +940,28 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
                 },
             );
         }
-        "models.unload" => {
-            let _ = enqueue(
-                &controller,
-                Request {
-                    name: "model_unload".into(),
-                    job,
-                    args: Value::Null,
-                },
-            );
-        }
-        "copy_last" => {
-            if let Some(text) = corrected.or(original) {
+        tray::id::UNLOAD => enqueue_from_tray(
+            app,
+            &controller,
+            Request {
+                name: "model_unload".into(),
+                job,
+                args: Value::Null,
+            },
+        ),
+        tray::id::COPY_LAST => {
+            // The menu item is the in-app Copy corrected path: a captured original is not a
+            // correction and the item is disabled without one.
+            if let Some(text) = corrected {
                 let _ = stet_v2_native::copy_to_clipboard(&text);
             }
         }
-        id if id.starts_with("models.recent.") => {
+        id if id.starts_with(tray::id::RECENT_PREFIX) => {
             // Selecting a recent row adopts that path through the same action the UI uses.
-            let Ok(index) = id.trim_start_matches("models.recent.").parse::<usize>() else {
+            let Ok(index) = id
+                .trim_start_matches(tray::id::RECENT_PREFIX)
+                .parse::<usize>()
+            else {
                 return;
             };
             let (path, unavailable) = {
@@ -960,17 +986,17 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
                     "recents_use",
                     json!({"path": path, "kind": "correction"}),
                 ),
-                _ => {
-                    let _ = app.emit(
-                        "stet://notice",
-                        json!({"text": "That recent model file is no longer present."}),
-                    );
-                }
+                _ => tray_notice(
+                    app,
+                    &controller,
+                    "That recent model file is no longer present.".into(),
+                ),
             }
         }
-        "undo" => {
+        tray::id::UNDO => {
             if undo_available {
-                let _ = enqueue(
+                enqueue_from_tray(
+                    app,
                     &controller,
                     Request {
                         name: "undo".into(),
@@ -979,28 +1005,26 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
                     },
                 );
             } else {
-                let _ = app.emit(
-                    "stet://notice",
-                    json!({"text": "No live undo. Copy original remains available for recovery."}),
-                );
-            }
-        }
-        "update.check" => surface(app, &controller, "update_check", json!({})),
-        "update.stage" => {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_title("Choose a Stet update archive")
-                .add_filter("Update archive", &["zip"])
-                .pick_file()
-            {
-                surface(
+                tray_notice(
                     app,
                     &controller,
-                    "update_stage",
-                    json!({"archive": path.to_string_lossy()}),
+                    "No live undo. Copy original remains available for recovery.".into(),
                 );
             }
         }
-        "startup" => {
+        tray::id::OPEN_LOGS => {
+            if let Err(error) = open_log_folder(&controller.shared) {
+                tray_notice(app, &controller, error);
+            }
+        }
+        tray::id::COPY_DEBUG => copy_debug_info(app, &controller),
+        tray::id::CHECK_UPDATES => surface(app, &controller, "update_check", json!({})),
+        tray::id::STAGE_UPDATE => {
+            if let Some(path) = choose_update_archive() {
+                surface(app, &controller, "update_stage", json!({"archive": path}));
+            }
+        }
+        tray::id::STARTUP => {
             let enabled = {
                 let Ok(shared) = controller.shared.lock() else {
                     return;
@@ -1018,25 +1042,51 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
                 json!({"path": "general.startup_requested", "value": !enabled}),
             );
         }
-        "quit" => app.exit(0),
+        tray::id::QUIT => app.exit(0),
         _ => {}
     }
 }
 
-fn capture_from_tray(app: &tauri::AppHandle, controller: &Controller, job: u64, task: &str) {
-    if let Err(error) = enqueue(
+/// Tell the user what a tray item did, or why it refused, in the persistent status line and as
+/// a transient notice: a tray click must never fail silently while the window is hidden.
+fn tray_notice(app: &tauri::AppHandle, controller: &Controller, text: String) {
+    set(&controller.shared, |view| {
+        view["status"] = text.clone().into()
+    });
+    let _ = app.emit("stet://notice", json!({"text": text}));
+}
+
+/// Queue one tray request and report a refusal instead of clicking into silence.
+fn enqueue_from_tray(app: &tauri::AppHandle, controller: &Controller, request: Request) {
+    if let Err(error) = enqueue(controller, request) {
+        tray_notice(app, controller, error);
+    }
+}
+
+fn capture_from_tray(app: &tauri::AppHandle, controller: &Controller, job: u64) {
+    enqueue_from_tray(
+        app,
         controller,
         Request {
             name: "capture".into(),
             job,
-            args: json!({"trigger": 0x78, "taskId": task}),
+            args: capture_args(),
         },
-    ) {
-        let _ = app.emit("stet://notice", json!({"text": error}));
-    }
+    );
 }
 
-fn surface(app: &tauri::AppHandle, controller: &Controller, name: &str, args: Value) {
+/// The tray always captures with the selection the previous action just persisted: taskId null
+/// makes the worker resolve the current strength/template exactly as Review does.
+fn capture_args() -> Value {
+    json!({"trigger": 0x78, "taskId": Value::Null})
+}
+
+fn surface_result(
+    app: &tauri::AppHandle,
+    controller: &Controller,
+    name: &str,
+    args: Value,
+) -> Result<(), String> {
     let result = (|| -> Result<(), String> {
         let mut shared = controller
             .shared
@@ -1060,8 +1110,12 @@ fn surface(app: &tauri::AppHandle, controller: &Controller, name: &str, args: Va
     if let Some(text) = notice {
         let _ = app.emit("stet://notice", json!({"text": text}));
     }
-    if let Err(error) = result {
-        let _ = app.emit("stet://notice", json!({"text": error}));
+    result
+}
+
+fn surface(app: &tauri::AppHandle, controller: &Controller, name: &str, args: Value) {
+    if let Err(error) = surface_result(app, controller, name, args) {
+        tray_notice(app, controller, error);
     }
 }
 
@@ -1154,15 +1208,16 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         if let Some(mut old) = backend.take() {
                             old.stop();
                         }
-                        let key = if server {
-                            "backend.executable.path"
-                        } else {
-                            "models.correction.path"
-                        };
+                        // The path leaves are dedicated-action leaves (contract §14 G3), so the
+                        // picker writes them through their own setters, never settings_set.
                         if let Ok(mut state) = shared.lock()
                             && let Some(host) = state.host.as_mut()
                         {
-                            host.settings.set(key, json!(path.to_string_lossy()))?;
+                            if server {
+                                host.settings.set_backend_path(&path)?;
+                            } else {
+                                host.settings.set_correction_path(&path)?;
+                            }
                         }
                         set(&shared, |view| {
                             view["pathsRevision"] =
@@ -2140,27 +2195,36 @@ fn main() {
             if let Some((window, config)) = main {
                 fit_window(&window, config);
             }
-            let recents: Vec<(String, bool)> = shared
+            // Build the tray from the same already-synced state document the first paint uses;
+            // the first inspect only refreshes it in place. A tray that cannot be created is a
+            // visible degradation (About & Diagnostics), never a silently missing capability.
+            let tray_view = shared
                 .lock()
                 .ok()
-                .and_then(|state| {
-                    state.host.as_ref().map(|host| {
-                        host.settings
-                            .recents()
-                            .into_iter()
-                            .filter_map(|entry| {
-                                Some((
-                                    entry["path"].as_str()?.to_owned(),
-                                    entry["unavailable"].as_bool().unwrap_or(false),
-                                ))
-                            })
-                            .collect()
-                    })
-                })
-                .unwrap_or_default();
-            if let Ok(handles) = tray::build(app.handle(), &recents) {
-                app.manage(handles);
-                set(&shared, |view| view["tray"] = json!({"available": true}));
+                .map(|state| state.view.clone())
+                .unwrap_or(Value::Null);
+            let tray_error = match tray::build(app.handle(), &tray_view) {
+                Ok(handles) => {
+                    app.manage(handles);
+                    None
+                }
+                Err(error) => Some(error.to_string()),
+            };
+            if let Ok(mut state) = shared.lock() {
+                let Shared { view, host, .. } = &mut *state;
+                if let Some(host) = host.as_mut() {
+                    host.tray_available = tray_error.is_none();
+                    if let Some(error) = &tray_error {
+                        let notice = format!("The system tray could not be created: {error}.");
+                        host.warning = Some(match host.warning.take() {
+                            Some(warning) => format!("{warning} {notice}"),
+                            None => notice,
+                        });
+                    }
+                    view["hostWarning"] =
+                        host.warning.clone().map(Value::from).unwrap_or(Value::Null);
+                }
+                view["tray"] = json!({"available": tray_error.is_none()});
             }
             let handle = app.handle().clone();
             let worker_shared = shared.clone();
@@ -2533,6 +2597,19 @@ mod operation_tests {
         ] {
             assert!(initial.get(key).is_some(), "{key} must exist by contract");
         }
+    }
+
+    #[test]
+    fn a_tray_capture_never_overrides_the_persisted_selection() {
+        // The preceding Correct Text action has already persisted the choice, so the capture the
+        // tray queues must carry no task override; the worker resolves the selection as Review
+        // does, which is what makes custom strengths and templates behave identically.
+        let args = capture_args();
+        assert_eq!(args["trigger"].as_u64(), Some(0x78));
+        assert!(
+            args["taskId"].is_null(),
+            "a tray capture must serialize taskId as null"
+        );
     }
 }
 

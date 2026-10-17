@@ -1,9 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { VIEWS, welcomeVisible, initialView, navigationModel, resolveHostView } from "../views/navigation.mjs";
 import { inspect } from "./fixtures.mjs";
 
-test("the nav is the frozen five views", () => {
+const web = join(dirname(fileURLToPath(import.meta.url)), "..");
+const html = readFileSync(join(web, "index.html"), "utf8");
+const app = readFileSync(join(web, "app.js"), "utf8");
+
+function viewMarkup(view) {
+  const start = html.indexOf('id="view-' + view + '"');
+  assert.notEqual(start, -1, "missing view section " + view);
+  const end = html.indexOf("</section>", start);
+  assert.notEqual(end, -1, "unterminated view section " + view);
+  return html.slice(start, end);
+}
+
+test("the five frozen view ids are unchanged", () => {
   assert.deepEqual(VIEWS, ["review", "history", "settings", "chat", "about"]);
 });
 
@@ -12,8 +27,14 @@ test("settings navigation lists the six frozen sub-views and follows the request
   assert.deepEqual(model.settingsPages.map((page) => page.label), [
     "General", "Shortcuts", "Writing", "Models", "Chat", "About & Diagnostics",
   ]);
-  assert.equal(model.settingsPages[2].selected, true);
-  assert.equal(model.tabs.find((tab) => tab.view === "settings").selected, true);
+  assert.deepEqual(model.settingsPages.filter((page) => page.selected).map((page) => page.id), ["writing"]);
+});
+
+test("the navigation model carries no tab strip", () => {
+  const model = navigationModel("history", "general");
+  assert.equal("tabs" in model, false);
+  assert.deepEqual(Object.keys(model), ["settingsPages"]);
+  assert.deepEqual(navigationModel("welcome", "general").settingsPages.filter((page) => page.selected), []);
 });
 
 test("host view ids map, including settings sub-views and welcome", () => {
@@ -31,9 +52,32 @@ test("unknown settings pages fall back to general", () => {
   assert.deepEqual(resolveHostView("settings.privacy"), { view: "settings", settingsPage: "general" });
 });
 
-test("welcome marks no nav item active", () => {
-  const model = navigationModel("welcome", "general");
-  assert.equal(model.tabs.every((tab) => tab.selected === false), true);
+test("each secondary view closes back to Review without discarding a proof", () => {
+  const cases = [
+    ["history", "close-history", "Close History and return to review"],
+    ["settings", "close-settings", "Close Settings and return to review"],
+    ["chat", "close-chat", "Close Chat and return to review"],
+    ["about", "close-about", "Close About &amp; Diagnostics and return to review"],
+  ];
+  for (const [view, id, label] of cases) {
+    const markup = viewMarkup(view);
+    assert.ok(markup.includes('id="' + id + '"'), view + " needs its close control");
+    assert.match(markup, new RegExp('id="' + id + '"[^>]*data-view-target="review"'), view + " close control must target review");
+    assert.ok(markup.includes('aria-label="' + label + '"'), view + " close control needs its accessible name");
+    assert.ok(markup.includes('title="Close"'), view + " close control needs its title");
+    assert.ok(!new RegExp('id="' + id + '"[^>]*data-action=').test(html), id + " must not dispatch an action that could discard a proof");
+  }
+});
+
+test("product surfaces stay reachable through contextual controls", () => {
+  const review = viewMarkup("review");
+  assert.match(review, /data-view-target="settings" data-settings-page="models"[^>]*>Model settings</, "Review must open Settings - Models");
+  assert.match(review, /id="ask-about-text"[^>]*data-action="ask"/, "Review must carry the Ask control");
+  assert.ok(app.includes('"ask": function () { showView("chat"'), "the Ask control must open Chat");
+  assert.match(viewMarkup("settings"), /data-view-target="history"[^>]*>Open History</, "Settings - General must open History");
+  assert.match(viewMarkup("chat"), /data-view-target="review"[^>]*>Back to proof</, "Chat must carry Back to proof");
+  assert.ok(app.includes("viewTarget.dataset.viewTarget"), "the data-view-target handler must read its own dataset key");
+  assert.ok(!app.includes("viewTarget.dataset.view,"), "the data-view-target handler must not read a missing dataset key");
 });
 
 test("welcome shows only while show_welcome is true and it is not dismissed", () => {

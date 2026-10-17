@@ -8,7 +8,7 @@ import { historyModel } from "./views/history.mjs";
 import {
   availabilityModel, shortcutRows, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
-  additionalInstructions, samplingRows, hardwareRows, modelPaths, readonlyRows,
+  additionalInstructions, samplingRows, hardwareRows, modelPaths, modelControlState, MODEL_CONTROL_ACTIONS, readonlyRows,
   isSettable, generalModel, chatSettingsModel, importModel, updateModel,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
@@ -158,10 +158,6 @@ function showView(view, page, options) {
   if (target.settingsPage) settingsPage = target.settingsPage;
   document.querySelectorAll(".view").forEach(function (section) {
     section.classList.toggle("active", section.id === "view-" + target.view);
-  });
-  document.querySelectorAll(".tab").forEach(function (tab) {
-    if (tab.dataset.view === target.view) tab.setAttribute("aria-current", "page");
-    else tab.removeAttribute("aria-current");
   });
   if (target.view === "settings") selectSettingsPage(settingsPage);
   if (dispatch && data) send("open_view", { view: activeViewId(target) }, { quiet: true });
@@ -768,6 +764,13 @@ function renderSettings(state) {
   if (lamp) lamp.className = "lamp lamp-" + availability.level;
   setText("model-availability-text", availability.text);
   setText("model-availability-reason", availability.reason ? "\u00b7 " + availability.reason : "");
+  const controls = modelControlState(state);
+  for (const [action, key] of Object.entries(MODEL_CONTROL_ACTIONS)) {
+    const control = document.querySelector('[data-action="' + action + '"]');
+    if (!control) continue;
+    control.disabled = !controls[key].enabled;
+    control.title = controls[key].reason;
+  }
   if (signature("recents", paths.recents)) {
     const select = byId("model-recents");
     select.replaceChildren();
@@ -1010,8 +1013,15 @@ function buildWelcomeSample() {
   if (!holder || holder.dataset.built === "1") return;
   holder.dataset.built = "1";
   const sample = welcomeModel(data).sample;
-  holder.append(el("del", null, sample.original + " "));
-  holder.append(el("ins", null, sample.corrected));
+  for (const segment of sample.segments) {
+    if (typeof segment === "string") {
+      holder.append(document.createTextNode(segment));
+      continue;
+    }
+    const change = el("span", "change light");
+    change.append(el("del", null, segment.del), el("ins", null, segment.ins));
+    holder.append(change);
+  }
 }
 
 function renderWelcome(state) {
@@ -1057,14 +1067,6 @@ function render(state) {
   }
   const aboutVersion = byId("about-version");
   if (aboutVersion) aboutVersion.textContent = "Version " + aboutModel(state).version;
-  if (signature("view-tabs", [currentView, settingsPage])) {
-    const pages = navigationModel(currentView, settingsPage);
-    document.querySelectorAll(".tab").forEach(function (tab) {
-      const entry = pages.tabs.find(function (item) { return item.view === tab.dataset.view; });
-      if (currentView !== "welcome" && entry && entry.selected) tab.setAttribute("aria-current", "page");
-      else tab.removeAttribute("aria-current");
-    });
-  }
 }
 
 async function poll() {
@@ -1075,6 +1077,7 @@ async function poll() {
     const state = await invokeNative("inspect");
     render(state);
   } catch (error) {
+    console.error("inspect/render failed", error);
     setText("status", "Application unavailable: " + messageOf(error));
   } finally {
     pollInFlight = false;
@@ -1343,13 +1346,7 @@ document.addEventListener("click", function (event) {
   const viewTarget = event.target.closest("[data-view-target]");
   if (viewTarget) {
     navigationTouched = true;
-    showView(viewTarget.dataset.view, viewTarget.dataset.settingsPage || null);
-    return;
-  }
-  const tab = event.target.closest("[data-view]");
-  if (tab) {
-    navigationTouched = true;
-    showView(tab.dataset.view, null);
+    showView(viewTarget.dataset.viewTarget, viewTarget.dataset.settingsPage || null);
     return;
   }
   const historyRow = event.target.closest("[data-history-id]");

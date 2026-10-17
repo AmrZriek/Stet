@@ -33,7 +33,7 @@ a{color:var(--amber)}
 .lamp-ok{background:var(--green)}.lamp-warn{background:var(--warning)}.lamp-bad{background:var(--red)}.lamp-info{background:var(--blue)}
 .grow{flex:1}
 
-/* Mast and nav */
+/* Mast */
 .mast{display:flex;align-items:center;gap:9px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--rule);flex:none}
 .brand-mark{display:block;width:26px;height:26px;flex:none}
 .brand-text{display:flex;align-items:baseline;gap:7px}
@@ -41,10 +41,6 @@ a{color:var(--amber)}
 .brand-sub{font-size:11px;color:var(--muted);letter-spacing:.07em}
 .mast-status{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12px;color:var(--sub);min-width:0}
 #model-state-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}
-.tabs{display:flex;gap:1px;background:var(--base);border-bottom:1px solid var(--rule);padding:0 10px;flex:none;overflow-x:auto;scrollbar-width:none}
-.tab{border:0;border-bottom:2px solid transparent;background:transparent;color:var(--sub);height:34px;padding:0 13px;white-space:nowrap;font-size:13px}
-.tab:hover{background:var(--panel);color:var(--ink)}
-.tab[aria-current="page"]{color:var(--ink);border-bottom-color:var(--bone);background:var(--panel)}
 main{flex:1;min-height:0;overflow:hidden;padding:10px 12px 8px;display:flex;flex-direction:column}
 #main-content{display:flex;flex-direction:column;min-height:0}
 .boot-state{margin:auto;color:var(--sub)}
@@ -157,7 +153,8 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .empty h3{color:var(--ink);margin:0 0 5px;font-size:13px}
 
 /* Settings */
-.settings-grid{display:grid;grid-template-columns:152px minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0;flex:1;border:1px solid var(--rule);background:var(--frame);box-shadow:var(--shadow)}
+.settings-grid{display:grid;grid-template-columns:152px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);min-height:0;flex:1;border:1px solid var(--rule);background:var(--frame);box-shadow:var(--shadow)}
+.settings-grid>.window-top{grid-column:1/-1}
 .setting-nav{background:var(--field);border-right:1px solid var(--rule);padding:8px 5px;overflow:auto}
 .setting-link{width:100%;min-height:31px;text-align:left;background:transparent;border:1px solid transparent;color:var(--sub);padding:0 8px;font-size:12px;white-space:nowrap}
 .setting-link:hover{background:var(--panel);border-color:var(--rule)}
@@ -269,7 +266,6 @@ dialog textarea{min-height:96px;resize:vertical}
 @media(max-width:440px){.review-actions>.btn{width:100%}}
 @media(max-height:520px){
   .mast{padding:5px 12px}
-  .tab{height:30px}
   .review-document{min-height:80px;font-size:14px}
   .welcome-intro h1{font-size:19px}
 }
@@ -283,7 +279,6 @@ dialog textarea{min-height:96px;resize:vertical}
   .mast{padding:4px 11px}
   .brand-mark{width:22px;height:22px}
   .brand-name{font-size:14px}
-  .tab{height:28px;padding:0 10px}
   .window-top{padding:4px 9px;min-height:30px}
   .review-toolbar,.template-strip{padding:4px 9px}
   .review-toolbar .field{width:158px}
@@ -303,5 +298,5 @@ dialog textarea{min-height:96px;resize:vertical}
   .btn.compact{min-height:24px}
 }
 @media(prefers-reduced-motion:no-preference){
-  .tab,.btn,.setting-link,.history-row,.template-chip{transition:background .15s ease,color .15s ease,border-color .15s ease}
+  .btn,.setting-link,.history-row,.template-chip{transition:background .15s ease,color .15s ease,border-color .15s ease}
 }

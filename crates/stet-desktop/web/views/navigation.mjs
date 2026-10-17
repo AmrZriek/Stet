@@ -1,5 +1,5 @@
-// View ids shared by the nav, the tray protocol and inspect.view (UI-CONTRACT
-// sections 1, 6, 15). Pure mapping; no DOM.
+// View ids shared by the tray protocol, stet://navigate and inspect.view
+// (UI-CONTRACT sections 1, 3, 6, 7 and 15). Pure mapping; no DOM.
 export const VIEWS = ["review", "history", "settings", "chat", "about"];
 export const SETTINGS_PAGES = [
   { id: "general", label: "General" },
@@ -9,8 +9,6 @@ export const SETTINGS_PAGES = [
   { id: "chat", label: "Chat" },
   { id: "about", label: "About & Diagnostics" },
 ];
-const TAB_LABELS = { review: "Review", history: "History", settings: "Settings", chat: "Chat", about: "About" };
-
 export function resolveHostView(requested) {
   var text = typeof requested === "string" ? requested.trim() : "";
   if (!text) return { view: "review", settingsPage: null };
@@ -41,17 +39,13 @@ export function initialView(state, dismissed) {
 }
 
 export function navigationModel(activeView, activeSettingsPage) {
-  // Welcome is a real first-run view outside the nav; no tab may look active while
-  // it is displayed.
+  // Product navigation is the tray, stet://navigate and contextual controls
+  // (UI-CONTRACT sections 1 and 12); there is no persistent tab strip to model.
   var view = activeView;
   var pageId = SETTINGS_PAGES.some(function (page) { return page.id === activeSettingsPage; })
     ? activeSettingsPage
     : "general";
   return {
-    activeView: view,
-    tabs: VIEWS.map(function (entry) {
-      return { view: entry, label: TAB_LABELS[entry], selected: VIEWS.includes(view) && entry === view };
-    }),
     settingsPages: SETTINGS_PAGES.map(function (page) {
       return { id: page.id, label: page.label, selected: view === "settings" && page.id === pageId };
     }),

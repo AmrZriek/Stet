@@ -16,8 +16,9 @@ Authoritative homes (do not maintain a second copy of any of these):
 | Decisions of record and supersession | [DECISIONS](../DECISIONS.md) |
 | File navigation | [DOCUMENT-MAP](../DOCUMENT-MAP.md) |
 
-**Status of this report: DRAFT.** Only the core slice is committed (`163298c`); the desktop crate did not
-compile at the time of writing (transient, §8); no owner gate is claimed anywhere in it. A number is only
+**Status of this report: DRAFT, written mid-push on 2026-10-17; §11 and §12 below supersede its identity and
+gate figures. At writing** only the core slice was committed (`163298c`); the desktop crate did not
+compile at the time (transient, §8); no owner gate is claimed anywhere in it. A number is only
 trustworthy in this file if it carries one of these tags:
 
 | Tag | Meaning |
@@ -299,6 +300,8 @@ the Lead records the terminal outcome of every card and the final release identi
 acceptance, a signature or an owner-gate closure.
 ## 11. Addendum — final build and final evidence (2026-10-17, 23:05)
 
+**Superseded by §12 for the build identity, gate figures and evidence set; kept as the 2026-10-17 record.**
+
 This section supersedes the INTERIM/PENDING identity and screenshot citations above. The current
 state and next steps live in [STATUS](../STATUS.md); open defects live in [TODO](../TODO.md); owner
 checks live in [OWNER-VERIFICATION](../OWNER-VERIFICATION.md). This addendum adds only what happened
@@ -327,3 +330,92 @@ after the earlier draft.
   clean-machine run; populated proof and populated Chat pixels (no model/no honest seed); Notes-from-
   prose product decision; silent-mode UX judgement; real tray, keyboard/focus/IME/DPI and scrolled-state
   observation. These are owner checks, not agent tasks.
+
+## 12. Addendum — 2026-10-18 release correction
+
+Supersedes §11's build identity, gate figures and evidence citations. Current state and next step live in
+[STATUS](../STATUS.md); open work in [TODO](../TODO.md); owner checks in [OWNER-VERIFICATION](../OWNER-VERIFICATION.md).
+Nothing here is an owner pass, a design verdict or a signature. This section is the only record of this
+correction: the work has no task-board card of its own (the board carries 20 done cards, all from the earlier
+pushes; two of their notes still quote the superseded 122-test and 99-item figures).
+
+### 12.1 What was corrected after the 2026-10-17 checkpoint
+
+| Correction | Where it is now |
+|---|---|
+| Prototype top tab strip removed — contract §12 already excluded it; §14 G18 rules the removal | no tab row in `web/index.html`, `web/app.js` or `web/views/navigation.mjs`; `web/tests/structural.test.mjs:33` fails if `.tabs`/tab wiring returns; `web/tests/navigation.test.mjs:33` freezes the tab-free model. Ruling `crates/stet-desktop/UI-CONTRACT.md:451`; exclusion `:28`, `:346` |
+| Secondary views (History, Settings, Chat, About) close back to Review from their title row | `web/index.html:83` (History), `:105` (Settings), `:222` (Chat), `:237` (About), each `data-view-target="review"`; `web/tests/navigation.test.mjs:55` keeps a proof across the close |
+| Tray rebuilt to contract §7 with live state and rebuild-on-change | `crates/stet-desktop/src/tray.rs`: §7 model, `needs_rebuild` `:230`, id→navigation `:239`, id→selection `:251`; tests `tray.rs:566`–`:951` |
+| Model pickers write through dedicated single-path setters | `crates/stet-desktop/src/settings_store.rs:886` (`single_path_pickers_write_importer_shaped_paths_and_refuse_missing_files`) |
+| Host-review fixes: Copy-last/Undo busy gates; recent-model index; no silently refused tray click; unminimize; a tray that failed to build is reported; header says "model not loaded" | `tray.rs:609` (busy gates), `tray.rs:797` (recent index), `main.rs:1051`–`:1056` (a tray click never fails silently while the window is hidden), `main.rs:819` (unminimize), `main.rs:2218` (tray creation failure is named), `tray.rs:566` + the live menu row `Stet · model not loaded` in `.runtime/verify/tray/tray-menu.md` |
+| Inspector-pass fixes: the Welcome sample renders through the approved inline red/green diff wrapper; Settings · Models disables Load / Unload / Restart backend with the state-matched reason | `web/views/welcome.mjs:21` (labelled sample, segments keep both readings), guard `web/tests/structural.test.mjs:123`; `web/views/settings.mjs` `modelControlState`, applied `web/app.js:767`–`:773`, test `web/tests/settings.test.mjs:12` |
+| Lead re-verification fixes: an interim mount-time render exception (control-key typo) blanked About/Chat/Welcome; `stet://navigate`/`stet://notice` were refused by the Tauri capability, so tray navigation and host notices never reached the webview | `web/views/settings.mjs` `MODEL_CONTROL_ACTIONS` + `web/app.js` mapping loop; test `web/tests/settings.test.mjs` mapping test. Capability `core:event:default` in `crates/stet-desktop/tauri.conf.json`; listener `web/app.js:1587`; host emit `crates/stet-desktop/src/main.rs` tray_click. Navigate exercised end-to-end: `view-review → view-history` on the final binary |
+
+### 12.2 Capture build and evidence
+
+Final artifact: `target/release/stet-v2-desktop.exe`, 14,659,584 bytes, SHA-256
+`F07C73A7851050D42DAF1D82C062CEBD82F55766E1CC1FC15B057EA18FE92843`, built 2026-10-18 01:16:57; the identity is
+pinned on the STATUS build line. The re-captured set is 21 product-view images with per-view provenance
+(`.runtime/verify/views/manifest.json`, one `exe_sha256` across all entries) plus the native tray set in
+`.runtime/verify/tray/` — `tray-menu.json` recording 13 top-level rows and the three first-level submenus (Correct
+Text, Model, Help & Diagnostics) read through MSAA, with 5 images (top-level menu, three submenus, overflow
+flyout). Both sets share that one hash and `audit-evidence-set.ps1 -RequireTray` returns pass / 0 warnings. Both
+are local-only, gitignored rendered evidence; neither is a tracked claim, and a capture taken on a superseded build
+is not evidence for this one.
+
+### 12.3 Release hygiene: the build is not byte-reproducible
+
+Measured on this tree: three consecutive release builds of unchanged source produced three different byte
+sequences at the same size (`--workspace` and twice `-p stet-v2-desktop`); no source file changed between them
+(newest `src/main.rs`, 00:33:24). Cause: `crates/stet-desktop/build.rs:2` runs `tauri_build::build()`, which
+re-embeds the Windows resource — including its timestamp — on each link. Consequences, recorded as release hygiene
+(not an owner gate) in [TODO](../TODO.md):
+
+- a build hash identifies **one captured artifact**, never "the source tree", and cannot be reproduced later;
+- the evidence set must be captured on the exact binary that ships, and that binary must not be rebuilt afterwards;
+- re-running a build gate after a capture silently invalidates the evidence-to-artifact link.
+
+### 12.4 Gates on this tree (re-run by the docs owner, 2026-10-18)
+
+`cargo fmt --all -- --check` 0 · `cargo test --workspace --locked` **567 passed, 0 failed, 7 intentionally
+ignored**, exit 0, 78 test binaries · `cargo clippy --workspace --all-targets --locked -- -D warnings` 0 ·
+`cargo build --release --workspace --locked` 0 · `node crates/stet-desktop/web/tests/run.mjs` **128 pass, 0
+fail** — the four tests added for this correction are the inline-diff model, the diff-wrapper structural guard,
+the model-control states and the action-key map; the figure was 122 before the tab-strip removal replaced one
+obsolete nav test. The gates were re-run on the final tree after the last change (`web/**`, `tauri.conf.json`,
+`tools/verify`), and the release binary was not rebuilt afterwards (hash unchanged). Package 9 is unchanged and
+honest: nine `[ok]` packaging guards, `[blocked] ISCC.exe absent`, nothing signed, no clean-machine run.
+
+### 12.5 New verification tooling (`tools/verify/`)
+
+`tray-capture.ps1` (the one declared input-using path: launches, physically right-clicks the notification icon —
+through the Windows 11 overflow flyout when the icon is hidden there — captures the popup rectangle, reads labels
+through MSAA, writes `tray-menu.json`/`tray-menu.md`), `tray-inventory.ps1` (no-UI scan of the binary's tray
+label literals against `tray.rs`), `check-capture-readiness.ps1` (preflight; captures nothing) and
+`audit-evidence-set.ps1` (post-run gate: one binary hash across views and tray, provenance, image hashes,
+labelled tall/min sizes, tray set). `capture-sized.ps1` was also corrected: its set-level `capture_size` label
+no longer calls the frozen 776×599 images tall-window captures. The exact command order is in
+`tools/verify/README.md`.
+
+### 12.6 Owner checklist and final grade
+
+[OWNER-VERIFICATION](../OWNER-VERIFICATION.md) now carries **101 items**, including OV-BOOT-07 (no tab strip;
+every surface reachable and closable) and OV-TRAY-01–11 for the rebuilt menu. **Nothing on it is claimed as
+passed.**
+
+The independent design grade for this artifact returned **passes for the surfaces shown**: 21 product images and
+5 tray images on one hash, both should-fix findings from the interim grade fixed and re-measured from pixels
+(Welcome's inline red/green diff; Models' Unload/Restart disabled), the mount failure absent, and no regression.
+Remaining are cosmetic only — Review footer wrapping, frozen-pane last-line clipping at the scroll edge, the
+cooler palette (accepted under contract §8), sampling copy tension, no explicit Shortcuts mode column, blank GPU
+layers, and the duplicate `settings.png`/`settings.general.png` — plus everything the images cannot prove:
+populated proof/Chat, a ready model, tray-ready/recents/startup states, post-import/post-stage states, History
+filtering, and the owner-physical interactions in §12.7.
+
+### 12.7 Not claimed
+
+No model run; no populated-proof or populated-Chat pixels; no installer, no signature, no clean-machine run; the
+Phase 3 physical and Phase 4 hardware gates remain owner-observed. The tray icon may sit in the Windows 11
+overflow flyout (it did during the 2026-10-18 capture), so the direct taskbar right-click route stays an owner
+observation, as does whether the title-row close control stays reachable without scrolling at the 620 × 480
+minimum.

@@ -1,9 +1,48 @@
 # Stet V2 status
 
-Updated 2026-10-17. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
+Updated 2026-10-18. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
+2026-10-18 Release correction: the prototype top tab strip is gone (contract §12 already excluded it; §14 G18
+rules the removal), each secondary view — History, Settings, Chat, About — closes back to Review from its title
+row, the tray is rebuilt to contract §7 with live state and rebuild-on-change, and the model pickers write through
+dedicated single-path setters. Host review closed the remaining honesty gaps: Copy-last/Undo busy gates, a wrong
+recent-model index, tray clicks that could refuse silently while the window was hidden, unminimize, a tray that
+failed to build while claiming it had, and the header that now says "model not loaded". The inspector's first
+pass added two more: the Welcome sample renders through the approved inline red/green diff wrapper
+(`web/views/welcome.mjs:21`; guard `web/tests/structural.test.mjs:123`) and Settings · Models disables Load /
+Unload / Restart backend with a state-matched reason (`web/app.js:767`, `web/tests/settings.test.mjs:12`).
+Lead re-verification then caught two more on the interim build: a mount-time render exception (control-key mapping)
+left About/Chat/Welcome empty, and the Tauri capability silently refused `stet://navigate`/`stet://notice`, so
+tray navigation and host notices never reached the webview. Both are fixed — the final build renders every mount
+with no runtime exceptions, and the navigate event was exercised end-to-end (`review`→`history`).
+Per-change file:line citations and the non-claims are in [the report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
 
-2026-10-17 Product surfaces, Package 6 (and the wiring that makes the earlier mechanics visible): the app
+**Build identity (single source for the owner): `target/release/stet-v2-desktop.exe`, 14,659,584 bytes,
+SHA-256 `F07C73A7851050D42DAF1D82C062CEBD82F55766E1CC1FC15B057EA18FE92843`, built 2026-10-18 01:16:57.** That hash
+identifies the captured artifact and nothing else, because a rebuild produces different bytes — Tauri re-embeds a
+Windows resource on every link (`crates/stet-desktop/build.rs:2`), recorded as release hygiene in [TODO](TODO.md).
+Evidence on that exact artifact: 21 product-view images (`.runtime/verify/views/manifest.json`, one
+`exe_sha256`, tall/min labelled verification-only) and the native tray set (`.runtime/verify/tray/tray-menu.json`
++ 5 images); both sets share that hash and `audit-evidence-set.ps1 -RequireTray` returns pass / 0 warnings. Both
+are local-only, gitignored rendered evidence. The independent design grade for this artifact: **passes for the
+surfaces shown**; no blockers or should-fix remain, and the cosmetic/owner-physical residuals are listed in the
+[report's §12.6](evidence/p6-product-surfaces-2026-10-17.md#126-owner-checklist).
+
+**Root gates on the final tree** (re-run 2026-10-18 after the last change; the release binary was not rebuilt
+afterwards, hash unchanged): `cargo fmt --all -- --check` 0; `cargo test --workspace --locked` **567 passed, 0
+failed, 7 intentionally ignored**; `cargo clippy --workspace --all-targets --locked -- -D warnings` 0;
+`cargo build --release --workspace --locked` 0; frontend `node crates/stet-desktop/web/tests/run.mjs` **128
+pass, 0 fail** — the four tests added for this correction are the inline-diff model, the diff-wrapper structural
+guard, the model-control states and the action-key map. Package 9 stays honest: nine `[ok]` packaging guards,
+`[blocked] ISCC.exe absent`, nothing signed, no clean-machine run.
+
+**Next, and the only thing left:** the owner runs [OWNER-VERIFICATION](OWNER-VERIFICATION.md) — 101 checks with
+steps and the observation that means pass, nothing claimed as passed — on the exact captured binary: hash it
+first, and do not rebuild it afterwards (a rebuild changes the hash). The two product decisions still open are
+Notes-from-prose (correction-only vs a generation mode) and whether silent mode's clipboard notice is enough
+without an OS toast.
+
+2026-10-17 (build since superseded) Product surfaces, Package 6 (and the wiring that makes the earlier mechanics visible): the app
 is no longer the single-screen shell. It now has nav Review · History · Settings · Chat · About, six
 settings destinations, first-run Welcome, a real Review with strength/template selection and honest
 disabled reasons, History with consent + read-only detail, Chat with a provably no-native-authority
@@ -16,23 +55,10 @@ fixed from independent screenshot review: Notes-from-prose is visibly disabled w
 surface, the disabled Replace no longer looks armed and states why, Settings scrolls at 760×560,
 Review fits at the 620×480 minimum with the binding-key footer visible at both sizes, and the idle state is named once, and Settings·About is populated (it had rendered empty).
 
-**Build identity (single source for the owner):** `target/release/stet-v2-desktop.exe`, 14,516,224
-bytes, SHA-256 `545D39A58AC060B928D53D0C84C80254E5A0BD94779397AC2BAE080598C84EE5`, built 2026-10-17
-23:08. Its screenshot set (21 images, one sha, per-view provenance) is
-`.runtime/verify/views/manifest.json` (local-only; it is gitignored evidence, not a tracked claim).
-
-**Root gates on this tree:** `cargo fmt --all -- --check` 0; `cargo check --workspace --all-targets
---locked` 0; `cargo test --workspace --locked` **554 passed, 0 failed, 7 intentionally ignored**;
-`cargo clippy --workspace --all-targets --locked -- -D warnings` 0; `cargo build --release
---workspace --locked` 0. Frontend: `node --test "crates/stet-desktop/web/tests/*.test.mjs"` 122 pass.
-Package 9 stays honest: nine `[ok]` packaging guards, `[blocked] ISCC.exe absent`, nothing signed,
-no clean-machine run.
-
-**Next, and the only thing left:** the owner runs [OWNER-VERIFICATION](OWNER-VERIFICATION.md) (99
-checks, steps + expected observation, nothing claimed as passed). The final build was independently pixel-graded against the contract: **it verifies** — the three last fixes hold at both the shipped 760×560 and the true 620×480 minimum with no regressions, and the short residual list (History recording-off count, Chat empty-state debt, one fold-cut reason) is in [TODO](TODO.md) §"Open owner-visible defects"; the two product
-decisions still open are Notes-from-prose (correction-only vs a generation mode) and whether silent
-mode's clipboard notice is enough without an OS toast. Dated record:
-[evidence/p6-product-surfaces-2026-10-17.md](evidence/p6-product-surfaces-2026-10-17.md).
+**Superseded:** that build's byte identity, its 554-passed / 122-pass gate figures and its independent pixel
+grade are recorded in the [report's §11](evidence/p6-product-surfaces-2026-10-17.md#11-addendum--final-build-and-final-evidence-2026-10-17-2305).
+The grade does not transfer to the 2026-10-18 build; the residual list it produced is TODO §"Open
+owner-visible defects".
 
 2026-10-17 Non-blocking backlog push, Packages 4–9: all 12 Host board cards are closed. A new
 `stet-store` boundary now writes versioned, atomic, recoverable documents with typed failures and

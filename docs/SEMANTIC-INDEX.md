@@ -57,7 +57,7 @@ knowledge, and indexing them would drown real hits. The committed reports under
 The index returns what matches textually; it cannot know which generation governs.
 Apply the tiers in [DOCUMENT-MAP §1](DOCUMENT-MAP.md#1-authority-tiers) yourself:
 
-1. `docs/*.md` current documents (README, STATUS, TODO, IMPLEMENTATION-PLAN, DECISIONS, REUSE-STRATEGY, the P2 trio, contracts) beat everything below them.
+1. `docs/*.md` current documents (README, STATUS, TODO, OWNER-VERIFICATION, IMPLEMENTATION-PLAN, DECISIONS, REUSE-STRATEGY, the P2 trio, contracts) beat everything below them.
 2. `docs/archive/**` is **provenance only** — never a competing task list. Its pre-edit
    snapshots and dated generations are hash-locked against the manifests, so they are
    deliberately duplicated text and must never be edited or "deduplicated".

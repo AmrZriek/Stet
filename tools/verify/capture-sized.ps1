@@ -117,7 +117,7 @@ $manifest = [pscustomobject]@{
         exe_sha256 = if ($hashes.Count -eq 1) { $hashes[0] } else { 'MIXED' }
         exe        = $exePath
         data_roots = $roots
-        capture_size = 'tall-window (verification-only); NOT the shipped 760x560 layout'
+        capture_size = 'mixed set: frozen 776x599 (760x560 client) plus labelled tall/min verification-only entries'
     }
     views        = $mergedViews
 }

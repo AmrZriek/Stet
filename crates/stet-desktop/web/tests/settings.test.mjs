@@ -4,10 +4,41 @@ import {
   availabilityModel, hardwareRows, modelPaths, samplingRows, shortcutRows, shortcutFooter, strengthRows,
   templateRows, protectedTerms, additionalInstructions, importModel, updateModel,
   diagnosticsModel, generalModel, chatSettingsModel, aboutModel, readonlyRows,
-  isSettable, currentStrengthId, currentTemplateId,
+  isSettable, currentStrengthId, currentTemplateId, modelControlState, MODEL_CONTROL_ACTIONS,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
 } from "../views/settings.mjs";
 import { inspect } from "./fixtures.mjs";
+
+test("model control action names map to published keys", () => {
+  const keys = Object.keys(modelControlState(inspect()));
+  for (const [action, key] of Object.entries(MODEL_CONTROL_ACTIONS)) {
+    assert.equal(typeof action, "string");
+    assert.ok(keys.includes(key), action + " maps to missing state key " + key);
+  }
+});
+
+test("model controls are disabled with a reason that matches the state", () => {
+  const idle = modelControlState(inspect());
+  assert.equal(idle.load.enabled, false);
+  assert.match(idle.load.reason, /server and the GGUF model/i);
+  assert.equal(idle.unload.enabled, false);
+  assert.match(idle.unload.reason, /not loaded/i);
+  assert.equal(idle.restart.enabled, false);
+  assert.match(idle.restart.reason, /use Load model/i);
+  const loaded = modelControlState(inspect({
+    availability: "Ready",
+    availabilityReason: null,
+    settings: {
+      backend: { executable: { path: "C:/llama/llama-server.exe", unavailable: false } },
+      models: { correction: { path: "C:/models/model.gguf", unavailable: false } },
+    },
+  }));
+  assert.deepEqual(loaded, {
+    load: { enabled: true, reason: "" },
+    unload: { enabled: true, reason: "" },
+    restart: { enabled: true, reason: "" },
+  });
+});
 
 test("availability is displayed with the host's exact reason", () => {
   assert.deepEqual(availabilityModel(inspect()), { level: "warn", text: "Model unloaded", reason: "no server path" });

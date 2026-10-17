@@ -1,6 +1,6 @@
 # Document map — every Markdown file in this workspace
 
-Updated 2026-10-17. Navigation only. This file says what each document is, where it
+Updated 2026-10-18. Navigation only. This file says what each document is, where it
 lives and when to open it. It owns no requirement, decision, gate, plan or evidence.
 Where it disagrees with a document it links, that document wins.
 
@@ -107,7 +107,7 @@ task list or permission.
 | [evidence/p3-foundation-2026-10-03.md](evidence/p3-foundation-2026-10-03.md) | Phase 3 core/engine foundation checkpoint; **historical interim evidence** |
 | [evidence/p3-journey-2026-10-03.md](evidence/p3-journey-2026-10-03.md) | **Current** Package 3 journey record and open failures |
 | [evidence/p3-engine-readiness-budget-2026-10-03.md](evidence/p3-engine-readiness-budget-2026-10-03.md) | Engine readiness and token-budget follow-up |
-| [evidence/p6-product-surfaces-2026-10-17.md](evidence/p6-product-surfaces-2026-10-17.md) | Package 6 product-surfaces and wiring: per-card measured gaps, changes, defects before→after, command tails, limitations/PENDING, source appendix (link-only by design) |
+| [evidence/p6-product-surfaces-2026-10-17.md](evidence/p6-product-surfaces-2026-10-17.md) | Package 6 product-surfaces and wiring: per-card measured gaps, changes, defects before→after, command tails, limitations/PENDING, source appendix; **§11** is the 2026-10-17 build record and **§12** is the 2026-10-18 release correction (tab strip, tray, capture evidence, release hygiene) |
 | [evidence/p4-p9-backlog-2026-10-17.md](evidence/p4-p9-backlog-2026-10-17.md) | Packages 4–9 non-blocking backlog: per-card gap, change, defects, commands and remaining owner-observable items; also records the root gate results |
 | [evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | V1 c220ed6d key-mapping audit verdict, the six stale map rules and the fixture corpus decisions |
 | [evidence/v1-import-audit-2026-10-17/key-table.md](evidence/v1-import-audit-2026-10-17/key-table.md) | Per-key table: 94 defaults + 2 non-default keys, verdict, cited line and evidence |
@@ -128,7 +128,7 @@ Python scripts that reproduce every number in that audit.
 | [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Native orchestration fixtures and explicit live clipboard regressions (G1–G8), with physical acceptance kept separate |
 | [../crates/stet-import/tools/README.md](../crates/stet-import/tools/README.md) | Developer tools for the read-only importer's generated V1 key table |
 | [../fixtures/v1-profiles/README.md](../fixtures/v1-profiles/README.md) | Synthesized V1 profile corpus for the importer (11 crafted cases, no real personal data) |
-| [../tools/verify/README.md](../tools/verify/README.md) | Launch/screenshot/capture harness and its evidence rules (one binary per set, per-view provenance; dev-harness PNGs are not app evidence) |
+| [../tools/verify/README.md](../tools/verify/README.md) | Launch/screenshot/capture harness and its evidence rules (one binary per set, per-view provenance; dev-harness PNGs are not app evidence). Tray family: `tray-capture.ps1` (the one declared input-using path), `tray-inventory.ps1`, `check-capture-readiness.ps1` and `audit-evidence-set.ps1` |
 | [../tools/packaging/README.md](../tools/packaging/README.md) | Installer build/guard scripts, honest unsigned status and the owner clean-machine checklist |
 | [../.semantic-index/README.md](../.semantic-index/README.md) | Local semantic index over code and docs; index, not authority |
 | [../fixtures/eval-2026-10-17/README.md](../fixtures/eval-2026-10-17/README.md) | Frozen 48-case development screen: ids, invariants, corpus digest and the later run command |

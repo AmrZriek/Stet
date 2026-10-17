@@ -21,11 +21,17 @@ window keeps the existing review behaviour. Views are switched by the frontend; 
 never renders.
 
 ```
-nav:  Review | History | Settings | Chat | About
-Settings sub-views: General · Shortcuts · Writing · Models · Chat · About & Diagnostics
+review · history · settings · chat · about; welcome is the first-run view only
+settings sub-views: General · Shortcuts · Writing · Models · Chat · About & Diagnostics
 ```
 
-The same view ids are used by the tray protocol (§7) and by `inspect` state.
+There is **no persistent tab strip** (the prototype strip is prototype screen navigation, §12).
+A surface is reached from the tray (§7), from `stet://navigate`, or from a contextual control
+in another surface: Review → Settings · Models ("Model settings"), Review → Chat ("Ask about
+this text"), Settings · General → History ("Open History"), Chat → Review ("Back to proof").
+Each secondary view (history, settings, chat, about) carries a close control that returns to
+Review without discarding a proof. The same view ids are used by the tray protocol (§7) and by
+`inspect` state.
 
 ## 2. Where data lives
 
@@ -225,22 +231,36 @@ new event bus. Two events are allowed because they must cross the native boundar
 
 ## 7. Tray model
 
-Tray mirrors the approved actions; it never invents independent settings. Baseline submenu
-structure (labels may be shortened; behaviour is frozen):
+Tray mirrors the approved actions; it never invents independent settings. The menu follows the
+approved design (`docs/design/ui-draft-proof-workbench.html`, Tray menu) and the V1 inventory:
 
 ```
-Open                        → show + focus main, navigate review
-Correct ▸ Full Correction / Spelling Only / Rewrite & Polish   → runs the same capture path as the hotkey
-History                     → navigate history
-Copy last correction        → same clipboard path as the in-app Copy corrected
-Undo replacement            → only enabled when `undoAvailable`
-Models ▸ Load / Unload / Browse… / Recents
-Settings                    → navigate settings
-Update ▸ Check / Stage archive…
-About & Diagnostics         → navigate about
-Startup at login            → writes `general.startup_requested` only, never registers (side-by-side trial)
+Stet · <model status>              (header, disabled; e.g. "Stet · model not loaded")
+Correct Text ▸ Spelling Only / Full Correction / Rewrite & Polish
+                ─────
+                Dictation Cleanup / Notes from Prose (disabled) / Edit Existing Notes / Professional Tone
+Copy last correction               (disabled until a correction exists)
+Undo last replacement              (enabled only while `undoAvailable`)
+─────
+Open Stet                          → show + focus main, navigate review
+Correction History                 → navigate history
+Model ▸ Load model / Unload model / Browse GGUF… / Recent models ▸ (<file>; unavailable disabled)
+Settings                           → navigate settings
+Help & Diagnostics ▸ Check for updates / Open log folder / Copy debug info /
+                      Stage update archive… / About & Diagnostics
+─────
+Run at Startup                     (check item; writes `general.startup_requested` only)
 Quit
 ```
+
+Rules: the header, enabled states and the startup check come from the same `inspect` state as
+the UI; the tray never shows a capability a surface does not have. A Correct Text strength or
+template item selects it through the same action the Review controls use (`strength_select` /
+`template_select`), then captures without a task override, so custom entries behave exactly as
+they do from Review. The strength/template list and Recent models are rebuilt when they change.
+`Copy debug info` copies the same redacted report the About surface exports, with no file
+dialog. `Run at Startup` never registers anything (side-by-side trial). Any submenu not listed
+is not part of this pass.
 
 ## 8. Surface inventory (what each view must expose)
 
@@ -326,7 +346,9 @@ Controls present in the draft that are **not** product controls and must not shi
 `toggle-clean` (clean-view toggle — explicitly excluded by brief 19), the prototype tab strip that
 switches prototype screens, and every sample-only affordance that pretends to load a model or write
 a file. The prototype's sample history rows are illustrative; real history is empty until recording
-is enabled and entries exist.
+is enabled and entries exist. There is no persistent tab bar anywhere in the product: the
+prototype strip is screen navigation for the draft only, and product navigation is §1 (§7 tray
+plus contextual controls).
 
 The draft's Welcome screen becomes the real first-run view, shown only while
 `general.show_welcome` is true: illustrative sample clearly labelled as such, a model-setup entry
@@ -424,7 +446,15 @@ things. They are part of the contract.
     leaf does **not** invalidate an existing verified proof (it applies to the next run).
 16. **G16 — update state means verified.** `stagedVersion` only after a verified stage; unverified
     staging folders are `pendingStaging` with a note; `availableVersion` is null this pass.
-17. **G17 — tray Models includes Recents** (Load / Unload / Browse / Recents), per §7.
+17. **G17 — tray Models includes Recents** (Load model / Unload model / Browse GGUF… / Recent
+    models), per §7.
+18. **G18 — the prototype tab strip and the legacy tray menu are corrected.** The shipped build
+    carried the prototype tab strip, which §12 excludes, and a tray menu that did not match the
+    approved design. Product navigation is §1: the tray, `stet://navigate`, contextual controls,
+    and a close control on every secondary view; there is no persistent tab bar. The tray is the
+    §7 menu with its header, enabled states, startup check, strength/template list and recents
+    derived from the same `inspect` state as the UI, rebuilt when those lists change. This is a
+    correction of the shipped build, not a new feature.
 ## 15. Verification hook (host-only, 2026-10-17)
 
 To let the verification lane screenshot every surface honestly without injecting input, the host

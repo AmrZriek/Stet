@@ -325,15 +325,31 @@ impl SettingsDocument {
         if !server.is_file() || !model.is_file() {
             return Err("The selected server and model must both be existing files.".into());
         }
-        self.body["backend"]["executable"] = json!({
-            "path": server.to_string_lossy(),
-            "unavailable": false
-        });
-        self.body["models"]["correction"] = json!({
-            "path": model.to_string_lossy(),
-            "unavailable": false
-        });
+        self.body["backend"]["executable"] = path_leaf(&server.to_string_lossy());
+        self.body["models"]["correction"] = path_leaf(&model.to_string_lossy());
         self.remember_recent(model);
+        self.save()
+    }
+
+    /// A single-path server picker write. The path leaves are dedicated-action leaves (contract
+    /// §14 G3), so settings_set refuses them; the pickers use this setter instead. Validation
+    /// happens before any mutation, so a refusal cannot leave a half-written document.
+    pub fn set_backend_path(&mut self, path: &Path) -> Result<(), String> {
+        if !path.is_file() {
+            return Err("The selected server must be an existing file.".into());
+        }
+        self.body["backend"]["executable"] = path_leaf(&path.to_string_lossy());
+        self.save()
+    }
+
+    /// A single-path correction model picker write, shape-identical to the importer's object and
+    /// remembered as a recent model.
+    pub fn set_correction_path(&mut self, path: &Path) -> Result<(), String> {
+        if !path.is_file() {
+            return Err("The selected model must be an existing file.".into());
+        }
+        self.body["models"]["correction"] = path_leaf(&path.to_string_lossy());
+        self.remember_recent(path);
         self.save()
     }
 
@@ -345,10 +361,7 @@ impl SettingsDocument {
                 if !path.is_file() {
                     return Err("The selected chat model must be an existing file.".into());
                 }
-                self.body["models"]["chat"] = json!({
-                    "path": path.to_string_lossy(),
-                    "unavailable": false
-                });
+                self.body["models"]["chat"] = path_leaf(&path.to_string_lossy());
                 self.remember_recent(path);
             }
         }
@@ -360,9 +373,10 @@ impl SettingsDocument {
         if !candidate.is_file() {
             return Err("That recent model file is no longer present.".into());
         }
+        let leaf = path_leaf(path);
         match kind {
-            "chat" => self.body["models"]["chat"] = json!({"path": path, "unavailable": false}),
-            _ => self.body["models"]["correction"] = json!({"path": path, "unavailable": false}),
+            "chat" => self.body["models"]["chat"] = leaf,
+            _ => self.body["models"]["correction"] = leaf,
         }
         self.save()
     }
@@ -533,6 +547,11 @@ impl SettingsDocument {
                 .unwrap_or(0.0),
         )
     }
+}
+
+/// The importer's single path leaf shape (contract §14 G13): an object, never a bare string.
+fn path_leaf(path: &str) -> Value {
+    json!({"path": path, "unavailable": false})
 }
 
 fn document_spec() -> Result<DocumentSpec, String> {
@@ -758,6 +777,7 @@ mod tests {
         let mut document = SettingsDocument::open(&root);
         for path in [
             "general.show_welcome",
+            "general.startup_requested",
             "models.shared_hardware.context_size",
             "writing.sampling.temperature",
         ] {
@@ -858,6 +878,68 @@ mod tests {
         assert!(
             document
                 .set_chat_model(Some(&root.join("missing.gguf")))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn single_path_pickers_write_importer_shaped_paths_and_refuse_missing_files() {
+        let root = fixture("single-path");
+        let mut document = SettingsDocument::open(&root);
+        let server = root.join("llama-server.exe");
+        let model = root.join("picked.gguf");
+        std::fs::write(&server, b"x").unwrap();
+        std::fs::write(&model, b"y").unwrap();
+
+        document.set_backend_path(&server).unwrap();
+        assert_eq!(
+            document.backend_executable(),
+            Some(server.to_string_lossy().into_owned())
+        );
+        document.set_correction_path(&model).unwrap();
+        assert_eq!(
+            document.correction_path(),
+            Some(model.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            document.recents()[0]["path"].as_str(),
+            Some(model.to_string_lossy().as_ref()),
+            "a picked model is remembered as a recent"
+        );
+
+        // The persisted shapes are the importer's objects, not bare strings (contract §14 G13).
+        let stored: Value =
+            serde_json::from_slice(&std::fs::read(root.join(DOCUMENT)).unwrap()).unwrap();
+        assert_eq!(
+            stored["backend"]["executable"]["path"].as_str(),
+            Some(server.to_string_lossy().as_ref())
+        );
+        assert_eq!(stored["backend"]["executable"]["unavailable"], false);
+        assert_eq!(
+            stored["models"]["correction"]["path"].as_str(),
+            Some(model.to_string_lossy().as_ref())
+        );
+        assert_eq!(stored["models"]["correction"]["unavailable"], false);
+        assert_eq!(stored["models"]["recents"][0]["unavailable"], false);
+
+        // A path that is not an existing file is refused and changes nothing.
+        let before = document.body().clone();
+        for missing in [root.join("missing-server.exe"), root.join("missing.gguf")] {
+            assert!(document.set_backend_path(&missing).is_err());
+            assert!(document.set_correction_path(&missing).is_err());
+            assert!(!missing.exists());
+        }
+        assert_eq!(document.body(), &before);
+
+        // The generic settings_set path still refuses these dedicated leaves (contract §14 G3).
+        assert!(
+            document
+                .set("backend.executable.path", json!("C:/x"))
+                .is_err()
+        );
+        assert!(
+            document
+                .set("models.correction.path", json!("C:/x"))
                 .is_err()
         );
     }
