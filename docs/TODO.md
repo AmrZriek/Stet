@@ -141,22 +141,27 @@ dependency; normal workspace/release builds have no foreground override.
 
 ### Open owner-visible defects on the final build (2026-10-17, sha 545D39A5…)
 
-Found by independent pixel review of the final binary's 21-image set
-(`.runtime/verify/views/manifest.json`, sha `545D39A58AC060B928D53D0C84C80254E5A0BD94779397AC2BAE080598C84EE5`).
-All are cosmetic or metadata-level; none blocks using the app. Resolved in this same set: Review footer
-keys at the default size, the one-name idle state, History separator noise, the light-filled disabled
-primary, the empty Settings·About and the duplicate "undone".
+Independently pixel-graded on the final binary's 21-image set
+(`.runtime/verify/views/manifest.json`, sha `545D39A58AC060B928D53D0C84C80254E5A0BD94779397AC2BAE080598C84EE5`,
+one sha across every view, all three requested fixes PASS with no regressions). **Verdict: the build
+verifies.** The residual list is short, non-blocking and cosmetic:
 
-- [ ] `fresh-history`: with recording OFF the count/cap disappear (no "0 of 200"), the off sentence is
-      repeated in list and detail, and a disabled "Clear history…" is shown.
-- [ ] `settings.models`: stored server/GGUF paths clip inside their inputs with no tooltip.
-- [ ] `settings.chat`: the "Not yet measured…" helper repeats under all four sampling fields; the closing
-      "Chat has no native authority…" paragraph is clipped at 760×560.
-- [ ] `chat`: unavailable state leaves a ~290 px bordered empty panel that reads like a failed surface.
-- [ ] `settings.writing`: the Notes-from-Prose reason is cut at the fold at 760×560 (full text only in the
-      tall verification-only capture).
-- [ ] `welcome`/`fresh-welcome`: the nav shows Review as the active tab while Welcome is displayed, and
-      ~160 px of the right column is dead space.
+- [ ] History recording-off state hides the count/cap: a fresh profile shows "Recording is off" in both
+      summary slots instead of "0 of 200 stored", and the off-state sentence is printed twice. The owner
+      checklist item OV-HIS-01 expects the count/cap, so this is a genuine mismatch to fix (UI, not checklist).
+- [ ] Chat surfaces' empty-state debt: `chat` shows a ~290 px bordered void with the unavailable message
+      duplicated as the composer placeholder; `settings.chat` repeats the identical "Not yet measured…"
+      helper under all four sampling fields and clips the chat-model placeholder and the closing sentence.
+- [ ] Writing at the shipped size cuts the Notes-from-Prose reason at the fold (complete in the tall capture
+      and by scrolling) — it lands on the one row that needs explaining.
+
+Cosmetic, not blocking: stored model paths clip inside their inputs with no tooltip; GPU layers renders
+blank with no placeholder; "Copy corrected text silently" wraps in the Shortcuts action column; the
+Welcome second step is a run-on; the amber lamp marks the normal "Unloaded" state.
+
+Retired after re-grade (do not resurrect): Welcome nav active-state and Welcome right-column dead space
+(both measured absent on this sha), Review footer keys at the default size, idle-state naming, History
+separator noise, light-filled disabled primary, empty Settings·About, duplicate "undone"/count.
 
 Unevidenced by design (owner checklist, never faked): populated proof, populated Chat, tray popup,
 real keyboard/focus/IME/mixed-DPI behaviour, a *scrolled* Settings state (WebView2 exposes no
@@ -192,5 +197,4 @@ ScrollPattern; below-fold evidence is the labelled tall-window set).
       request blind judgment until the missing routes exist and the owner schedules it.
 
 [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) and detailed contracts retain all required exits. Do not transplant V1 silent fallbacks, expand icon work, weaken exact reconstruction or infer passes from missing observations. Diagnose a current product refusal before choosing a native repair.
-
 

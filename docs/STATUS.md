@@ -29,8 +29,7 @@ Package 9 stays honest: nine `[ok]` packaging guards, `[blocked] ISCC.exe absent
 no clean-machine run.
 
 **Next, and the only thing left:** the owner runs [OWNER-VERIFICATION](OWNER-VERIFICATION.md) (99
-checks, steps + expected observation, nothing claimed as passed). Open owner-visible defects found by
-the independent review are listed in [TODO](TODO.md) §"Open owner-visible defects"; the two product
+checks, steps + expected observation, nothing claimed as passed). The final build was independently pixel-graded against the contract: **it verifies** — the three last fixes hold at both the shipped 760×560 and the true 620×480 minimum with no regressions, and the short residual list (History recording-off count, Chat empty-state debt, one fold-cut reason) is in [TODO](TODO.md) §"Open owner-visible defects"; the two product
 decisions still open are Notes-from-prose (correction-only vs a generation mode) and whether silent
 mode's clipboard notice is enough without an OS toast. Dated record:
 [evidence/p6-product-surfaces-2026-10-17.md](evidence/p6-product-surfaces-2026-10-17.md).
@@ -108,4 +107,3 @@ Owner mixed-DPI evidence identifies the external 1440p monitor at 100% and lapto
 Next: obtain exact ordinary-browser source/clipboard postconditions. Minimum-size reachability and changed-lifecycle/highlight qualification are closed at their demonstrated scope. Browser automation previously stopped at the Computer Use URL-policy check. Preserve exact Delivery/Clipboard and source postconditions; do not infer a native bug from stale automation text. Phase 3 remains incomplete: the saved Ling model now corrects multiline selections (see the line-break entry), and the open gates are the owner's physical browser/minimum checks on this build plus the F9 one-press load-then-correct path.
 
 Historical timeout, probe receipt, earlier build and shell findings remain in the [journey report](evidence/p3-journey-2026-10-03.md), [foundation report](evidence/p3-foundation-2026-10-03.md), [shell proof](../spikes/p3-shell/README.md) and [P2 checkpoint](P2-CORRECTNESS-CHECKPOINT.md). The Handy-derived native transaction and library reuse are retained; practical P2 closure did not relabel uncertain receipt/unsupported formats as passes. [TODO](TODO.md) owns open tasks; [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) retains the full execution scope.
-

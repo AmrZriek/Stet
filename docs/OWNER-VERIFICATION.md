@@ -23,8 +23,13 @@ carried into §15 and §16 below; TODO keeps the record of how they were written
 
 ### 1.1 Use the build the Lead names
 
-The build identity is recorded on the `docs/STATUS.md` build line at the end of this push. Confirm you are
-testing that exact binary before you start; a pass against a different binary does not count.
+The build identity is recorded on the `docs/STATUS.md` build line, and **that line is final for this push**.
+Confirm you are testing that exact binary before you start; a pass against a different binary does not count.
+
+The final screenshot set was captured against that same binary: `.runtime\verify\views\manifest.json`
+lists 21 images from a single executable hash. It is a local working file, not part of a clone, and it is
+rendered-state evidence only — wherever an item below says `verify screenshot`, that is what it means, and it
+never stands in for the behavioural observation the item asks you to make.
 
 ```powershell
 $exe = 'D:\Projects\Software\Stet v2\target\release\stet-v2-desktop.exe'
@@ -1234,7 +1239,7 @@ Notes-from-prose route (OV-RUL-08) — accepting them is your call, not an engin
 | [P3 foundation](evidence/p3-foundation-2026-10-03.md), [engine readiness](evidence/p3-engine-readiness-budget-2026-10-03.md) | readiness states, budget policy, isolation | the new UI |
 | [P2 qualification](evidence/p2-qualification-2026-10-02.md), [prerequisite audit](evidence/p2-prerequisite-audit-2026-10-02.md) | native probe scope and library qualification | anything after them |
 | [tools/packaging/README.md](../tools/packaging/README.md) | the install layout, the exact build/update/rollback commands, the signing and clean-machine owner steps, and the current blocking finding | that any of it has been run on a clean machine |
-| [tools/verify/README.md](../tools/verify/README.md) | the launch-and-screenshot harness (`capture-views.ps1`, `seed-data.ps1`) and the rule that screenshots are evidence, not acceptance | interaction, focus, IME, DPI or that a lane actually captured every view |
+| [tools/verify/README.md](../tools/verify/README.md) | the launch-and-screenshot harness (`capture-views.ps1`, `seed-data.ps1`, `launch.ps1`) and the rule that screenshots are evidence, not acceptance. **Final set delivered:** 21 images from a single executable hash, recorded in `.runtime\verify\views\manifest.json` (local working file) | interaction, focus, IME, DPI, or behaviour of any kind |
 | [UI contract](../crates/stet-desktop/UI-CONTRACT.md) | the frozen seam this build must satisfy | that it was satisfied |
 
 ---
@@ -1391,12 +1396,12 @@ checks, and the owner is not being asked to perform them; the lanes report them 
 
 | Agent-verifiable item | Where it is proven |
 |---|---|
-| Node-test coverage of the view and decision logic (render-model mapping, action payloads, disabled states) | `node --test "crates/stet-desktop/web/tests/*.test.mjs"` — observed 2026-10-17: 112 tests, 112 pass, 0 fail (the frontend lane was still finishing; its handover is authoritative) |
+| Node-test coverage of the view and decision logic (render-model mapping, action payloads, disabled states) | `node --test "crates/stet-desktop/web/tests/*.test.mjs"` — final gate figure: 122 tests, 0 failures (Lead-reported; the 112 in earlier notes was the suite mid-flight) |
 | The settings document round-trip through `stet-store` (write, atomic replace, reload, recovery) | host fragment + the store tests in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) |
 | Rejection of unknown action names and unknown `settings_set` paths | host fragment |
 | Absence of the draft-only controls (`toggle-clean`, the prototype tab strip, sample-only affordances) | frontend fragment + verify screenshots |
 | `textContent`-only rendering of model and user text (no HTML injection) | frontend fragment; OV-REV-11 only confirms what a human sees |
-| Screenshot evidence of every view under the dev harness | verify fragment (the screenshots are rendered-state evidence, not behavioural evidence) |
+| Screenshot evidence of every view under the dev harness | final set: 21 images from a single executable hash in `.runtime\verify\views\manifest.json` (rendered-state evidence, not behavioural evidence) |
 
 The owner-facing part of those claims is only the observation that the rendered product does not contradict
 them; the mechanical proof belongs to the automated gates. §21 below lists only what no agent can do.
@@ -1428,9 +1433,9 @@ This document is compiled as lanes hand over their manual-checklist fragments. A
 | Lane | Fragment received | Effect on this document |
 |---|---|---|
 | host (state, actions, tray, persistence) | no | §2–§14 items that depend on host behaviour are marked "pending host fragment"; their steps are written against `UI-CONTRACT.md` §3/§4 and stay valid, but the evidence column needs the lane's test names |
-| frontend (shell, views) | **partly** — `web/views/*.mjs`, the shell and `web/tests/*.test.mjs` are on disk, and the node suite ran 112 tests / 0 failures when observed on 2026-10-17 | the lane has not handed over, so rendering-dependent items still say "pending frontend fragment" and no screenshot of the built app is cited; keyboard/focus/disabled-state evidence needs its handover to be final |
+| frontend (shell, views) | **partly** — `web/views/*.mjs`, the shell and `web/tests/*.test.mjs` are on disk, and the node suite's final gate figure is **122 tests / 0 failures** (Lead-reported final gate; the 112 once observed was the suite mid-flight) | the lane has not handed over, so rendering-dependent items still say "pending frontend fragment" and no screenshot of the built app is cited; keyboard/focus/disabled-state evidence needs its handover to be final |
 | core-tasks (task routes/bodies) | **yes** — gated and committed at `163298c` (seven task ids; the `spelling` body is SOL-S1) | §4.1 of the dated report and OV-RUL-07/OV-SET-WRI-01 cite the commit; the pinned body hashes are in `crates/stet-core/tests/tasks.rs` |
-| verify (screenshots) | **partly** — the harness landed ([tools/verify/README.md](../tools/verify/README.md): `capture-views.ps1`, `seed-data.ps1`, `launch.ps1`); the screenshot inventory itself is not captured yet | every "verify screenshot" reference now names its producer; they become evidence only when the lane runs the harness and the Lead inspects the images |
+| verify (screenshots) | **yes** — final set delivered: 21 images from a single executable hash, recorded in `.runtime\verify\views\manifest.json` (local working file) | every "verify screenshot" reference now points at that set; it is rendered-state evidence only, and no item treats it as behavioural proof |
 | release (installer/update) | **partly** — [tools/packaging/README.md](../tools/packaging/README.md) and its scripts landed, and §13 cites the real layout, commands, clean-machine table and signing position | OV-UPD-03/04 stay blocked on three facts only: no installer was built (Inno Setup absent), no clean-machine run exists, and nothing is signed. The earlier data-path finding is resolved — the guard prints `[ok] payload binaries embed no build-machine or development data path` |
 | eval-lead (independent coverage audit) | **yes** — its 21 owner lines are merged and traced in §20.1 | §20.1 shows every audit line mapped to an item; five items were added because the audit asked for something no existing item covered |
 | Lead | this revision | the build identity in §1.1 must be re-stated after the last lane lands |
