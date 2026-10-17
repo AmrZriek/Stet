@@ -5,8 +5,8 @@
 use super::*;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 const REQUEST_WAIT: Duration = Duration::from_secs(5);
@@ -72,6 +72,8 @@ fn complete_wire(output: &str) -> String {
 struct Fixture {
     address: SocketAddr,
     requests: Arc<AtomicUsize>,
+    /// Every request body, parsed, in the order the engine sent it.
+    bodies: Arc<Mutex<Vec<Value>>>,
     server: Option<JoinHandle<()>>,
 }
 
@@ -81,7 +83,9 @@ impl Fixture {
         let address = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
         let requests = Arc::new(AtomicUsize::new(0));
+        let bodies = Arc::new(Mutex::new(Vec::new()));
         let counter = requests.clone();
+        let captured = bodies.clone();
         let server = std::thread::spawn(move || {
             for reply in replies {
                 let deadline = Instant::now() + REQUEST_WAIT;
@@ -97,7 +101,8 @@ impl Fixture {
                 };
                 socket.set_nonblocking(false).unwrap();
                 socket.set_read_timeout(Some(REQUEST_WAIT)).unwrap();
-                read_request(&mut socket);
+                let body = read_request(&mut socket);
+                captured.lock().unwrap().push(body);
                 counter.fetch_add(1, Ordering::SeqCst);
                 let bytes = match reply {
                     Reply::Raw(response) => response,
@@ -132,6 +137,7 @@ impl Fixture {
         Self {
             address,
             requests,
+            bodies,
             server: Some(server),
         }
     }
@@ -141,9 +147,16 @@ impl Fixture {
         self.server.take().unwrap().join().unwrap();
         self.requests.load(Ordering::SeqCst)
     }
+
+    /// Wait for the scripted conversation and report every parsed request body in order.
+    fn bodies(mut self) -> Vec<Value> {
+        self.server.take().unwrap().join().unwrap();
+        std::mem::take(&mut *self.bodies.lock().unwrap())
+    }
 }
 
-fn read_request(socket: &mut TcpStream) {
+/// Read one request, including its JSON body; the raw shape is what a wire assertion needs.
+fn read_request(socket: &mut TcpStream) -> Value {
     let mut headers = Vec::new();
     let mut byte = [0_u8; 1];
     while !headers.ends_with(b"\r\n\r\n") {
@@ -161,6 +174,7 @@ fn read_request(socket: &mut TcpStream) {
         .unwrap_or(0);
     let mut body = vec![0_u8; length];
     socket.read_exact(&mut body).unwrap();
+    serde_json::from_slice(&body).unwrap_or(Value::Null)
 }
 
 fn job(number: u64, original: &str) -> CorrectionJob {
@@ -646,5 +660,326 @@ async fn no_retry_after_streamed_output_started() {
     assert_eq!(job.corrected(), None);
     // No retry can follow started output, so the completion request happened once.
     assert_eq!(fixture.requests(), 5);
+    backend.stop();
+}
+/// The three setup requests a chat request makes before its completion request.
+fn chat_setup(messages: &Value, capacity: usize) -> Vec<Reply> {
+    let prompt = messages
+        .as_array()
+        .expect("array turns")
+        .iter()
+        .map(|turn| turn["content"].as_str().expect("text turn"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    vec![
+        Reply::Json(json!({"prompt": prompt})),
+        Reply::Json(json!({"tokens":[1]})),
+        Reply::Json(json!([{"n_ctx": capacity}])),
+    ]
+}
+
+#[test]
+fn chat_route_streams_a_reply_through_the_owned_backend() {
+    let messages = json!([
+        {"role":"system","content":"Answer only."},
+        {"role":"user","content":"What is Stet?"}
+    ]);
+    let mut replies = chat_setup(&messages, 4096);
+    replies.push(sse(&complete_wire("A local corrector.")));
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    let mut streamed = String::new();
+    let report = backend
+        .converse(&messages, 0.2, 5, |chunk| {
+            streamed.push_str(chunk);
+            true
+        })
+        .unwrap();
+    assert_eq!(report["chat"], true);
+    assert_eq!(report["raw_output"], "A local corrector.");
+    assert_eq!(report["finish_reason"], "stop");
+    assert_eq!(report["effective"]["temperature"], 0.2);
+    assert_eq!(report["effective"]["top_k"], 5);
+    assert_eq!(streamed, "A local corrector.");
+    // The reply is text: no correction document or replacement eligibility exists.
+    assert!(report.get("selected_content_tokens").is_none());
+    assert_eq!(backend.state(), BackendState::Ready);
+    assert_eq!(fixture.requests(), 4);
+    backend.stop();
+}
+
+#[test]
+fn chat_cancel_mid_stream_keeps_the_backend_ready_and_admits_no_reply() {
+    let messages = json!([{"role":"user","content":"Say something long."}]);
+    let mut replies = chat_setup(&messages, 4096);
+    replies.push(sse(&delta_event("partial reply")));
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    let mut displays = 0;
+    let result = backend.converse(&messages, 0.0, 1, |_| {
+        displays += 1;
+        false
+    });
+    assert_eq!(result, Err(EngineError::Cancelled));
+    assert_eq!(displays, 1);
+    // Cancelling a chat turn never reaps the shared backend and grants no reply.
+    assert_eq!(backend.state(), BackendState::Ready);
+    assert!(backend.process.is_some());
+    assert_eq!(backend.last_run, None);
+    assert_eq!(fixture.requests(), 4);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn unset_sampling_sends_the_exact_previous_request_body() {
+    let mut job = job(1, "teh package");
+    let fixture = Fixture::serve(success_replies(&job, 8192, "the package"));
+    let mut backend = ready_backend(&fixture);
+    let identity = job.identity();
+    assert!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await
+            .is_ok()
+    );
+    let bodies = fixture.bodies();
+    let messages = job.messages();
+    assert_eq!(bodies.len(), 5);
+    // The completion request is byte-identical to the frozen greedy request: the same keys,
+    // the same values, and no top_p/min_p key at all.
+    assert_eq!(
+        bodies[4],
+        json!({
+            "messages": [{"role": "system", "content": messages.system},
+                         {"role": "user", "content": messages.user}],
+            "stream": true,
+            "temperature": 0.0,
+            "top_k": 1,
+            "max_tokens": 256,
+            "stream_options": {"include_usage": true}
+        })
+    );
+    let requested = &backend.last_run.as_ref().unwrap()["requested"];
+    assert_eq!(requested["temperature"], 0.0);
+    assert_eq!(requested["top_k"], 1);
+    assert!(requested.get("top_p").is_none());
+    assert!(requested.get("min_p").is_none());
+    backend.stop();
+}
+
+#[tokio::test]
+async fn supplied_sampling_reaches_the_request_body_and_the_report() {
+    let mut job = job(1, "teh package");
+    let fixture = Fixture::serve(success_replies(&job, 8192, "the package"));
+    let mut backend = ready_backend(&fixture);
+    let sampling = Sampling {
+        temperature: Some(0.7),
+        top_k: Some(40),
+        top_p: Some(0.9),
+        min_p: Some(0.05),
+    };
+    let identity = job.identity();
+    assert!(
+        backend
+            .correct_cancelable_sampled(
+                &mut job,
+                identity,
+                sampling,
+                CancellationToken::new(),
+                |_| true
+            )
+            .await
+            .is_ok()
+    );
+    let bodies = fixture.bodies();
+    // The scripted loopback server received the caller's values exactly as supplied.
+    assert_eq!(bodies[4]["temperature"], 0.7);
+    assert_eq!(bodies[4]["top_k"], 40);
+    assert_eq!(bodies[4]["top_p"], 0.9);
+    assert_eq!(bodies[4]["min_p"], 0.05);
+    // Nothing was clamped or rewritten: the report names the values that were sent.
+    let requested = &backend.last_run.as_ref().unwrap()["requested"];
+    assert_eq!(requested["temperature"], 0.7);
+    assert_eq!(requested["top_k"], 40);
+    assert_eq!(requested["top_p"], 0.9);
+    assert_eq!(requested["min_p"], 0.05);
+    assert_eq!(job.corrected(), Some("the package"));
+    backend.stop();
+}
+
+#[tokio::test]
+async fn invalid_sampling_is_a_typed_error_before_transport_or_state_change() {
+    for (sampling, expected) in [
+        (
+            Sampling {
+                temperature: Some(-0.1),
+                ..Sampling::default()
+            },
+            SamplingError::Temperature,
+        ),
+        (
+            Sampling {
+                temperature: Some(2.1),
+                ..Sampling::default()
+            },
+            SamplingError::Temperature,
+        ),
+        (
+            Sampling {
+                temperature: Some(f64::NAN),
+                ..Sampling::default()
+            },
+            SamplingError::Temperature,
+        ),
+        (
+            Sampling {
+                temperature: Some(f64::INFINITY),
+                ..Sampling::default()
+            },
+            SamplingError::Temperature,
+        ),
+        (
+            Sampling {
+                top_k: Some(0),
+                ..Sampling::default()
+            },
+            SamplingError::TopK,
+        ),
+        (
+            Sampling {
+                top_k: Some(65_537),
+                ..Sampling::default()
+            },
+            SamplingError::TopK,
+        ),
+        (
+            Sampling {
+                top_p: Some(f64::NAN),
+                ..Sampling::default()
+            },
+            SamplingError::TopP,
+        ),
+        (
+            Sampling {
+                top_p: Some(1.5),
+                ..Sampling::default()
+            },
+            SamplingError::TopP,
+        ),
+        (
+            Sampling {
+                min_p: Some(-0.5),
+                ..Sampling::default()
+            },
+            SamplingError::MinP,
+        ),
+        (
+            Sampling {
+                min_p: Some(f64::NAN),
+                ..Sampling::default()
+            },
+            SamplingError::MinP,
+        ),
+    ] {
+        let mut job = job(1, "teh package");
+        job.complete(job.identity(), "the package", "stop", false)
+            .unwrap();
+        let fixture = Fixture::serve(vec![]);
+        let mut backend = ready_backend(&fixture);
+        let identity = job.identity();
+        assert_eq!(
+            backend
+                .correct_cancelable_sampled(
+                    &mut job,
+                    identity,
+                    sampling,
+                    CancellationToken::new(),
+                    |_| true
+                )
+                .await,
+            Err(EngineError::Sampling(expected))
+        );
+        // Refused before any transport, with the previous proof and the state table intact.
+        assert_eq!(fixture.requests(), 0);
+        assert_eq!(backend.state(), BackendState::Ready);
+        assert_eq!(job.corrected(), Some("the package"));
+        assert_eq!(job.take_replacement(identity).unwrap(), "the package");
+        backend.stop();
+    }
+}
+
+#[tokio::test]
+async fn chat_sampling_reaches_the_request_body_and_the_report() {
+    let messages = json!([{"role":"user","content":"Say hi."}]);
+    let mut replies = chat_setup(&messages, 4096);
+    replies.push(sse(&complete_wire("Hi.")));
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    let sampling = Sampling {
+        temperature: Some(0.8),
+        top_k: Some(40),
+        top_p: Some(0.95),
+        min_p: Some(0.05),
+    };
+    let report = backend
+        .converse_cancelable_sampled(&messages, sampling, CancellationToken::new(), |_| true)
+        .await
+        .unwrap();
+    let bodies = fixture.bodies();
+    assert_eq!(bodies[3]["temperature"], 0.8);
+    assert_eq!(bodies[3]["top_k"], 40);
+    assert_eq!(bodies[3]["top_p"], 0.95);
+    assert_eq!(bodies[3]["min_p"], 0.05);
+    assert_eq!(report["effective"]["temperature"], 0.8);
+    assert_eq!(report["effective"]["top_k"], 40);
+    assert_eq!(report["effective"]["top_p"], 0.95);
+    assert_eq!(report["effective"]["min_p"], 0.05);
+    assert_eq!(report["raw_output"], "Hi.");
+    assert_eq!(backend.state(), BackendState::Ready);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn chat_unset_sampling_keeps_the_previous_request_and_invalid_values_are_typed() {
+    let messages = json!([{"role":"user","content":"Say hi."}]);
+    let mut replies = chat_setup(&messages, 4096);
+    replies.push(sse(&complete_wire("Hi.")));
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    assert!(
+        backend
+            .converse_cancelable(&messages, 0.0, 1, CancellationToken::new(), |_| true)
+            .await
+            .is_ok()
+    );
+    // The un-sampled chat request is exactly the previous bytes: temperature 0.0, top_k 1
+    // and no top_p/min_p key.
+    assert_eq!(
+        fixture.bodies()[3],
+        json!({"messages": messages, "stream": true,
+            "temperature": 0.0, "top_k": 1, "max_tokens": 1024})
+    );
+    backend.stop();
+
+    // An invalid sampler value never reaches the wire and never moves the state table.
+    let messages = json!([{"role":"user","content":"Say hi."}]);
+    let fixture = Fixture::serve(vec![]);
+    let mut backend = ready_backend(&fixture);
+    assert_eq!(
+        backend
+            .converse_cancelable_sampled(
+                &messages,
+                Sampling {
+                    temperature: Some(f64::NAN),
+                    ..Sampling::default()
+                },
+                CancellationToken::new(),
+                |_| true
+            )
+            .await,
+        Err(EngineError::Sampling(SamplingError::Temperature))
+    );
+    assert_eq!(fixture.requests(), 0);
+    assert_eq!(backend.state(), BackendState::Ready);
     backend.stop();
 }

@@ -33,11 +33,17 @@
     "near-budget": 1,
     "overflow": 1
   },
-  "routes_absent_in_public_api": [
-    "PROFESSIONAL",
-    "NOTES_PROSE"
-  ],
-  "pending_route_note": "PROFESSIONAL and NOTES_PROSE have frozen cases but no task body or Task variant in the public Rust API at this freeze (stet-v2-core correction.rs exposes FullCorrection, Rewrite, Dictation, ExistingNotes). The runner records those cases as not_executed/task_route_absent_in_public_api and never substitutes another task. They execute unchanged once the route exists.",
+  "routes_absent_in_public_api": [],
+  "routes_exposed_not_executed": {
+    "NOTES_PROSE": {
+      "case_count": 4,
+      "cases": ["EV-029", "EV-030", "EV-031", "EV-032"],
+      "reason": "exact reconstruction admits in-place edits only; owner decision pending",
+      "detail": "stet-v2-core exposes Task::NotesProse and its SOL-N1A body, but structural prose-to-notes output is refused by the exact-reconstruction contract (measured MarkerMismatch). The runner records these cases as not_executed with that reason; they are neither a pass nor a fail, no substitute task is used, and their case text is unchanged.",
+      "owner_action": "decide whether prose-to-notes output may be a non-exact transformation; until then these cases cannot execute"
+    }
+  },
+  "pending_route_note": "All six corpus route names now resolve to public Task variants in stet-v2-core (spelling/full/rewrite/dictation/notes_prose/notes_existing/professional). PROFESSIONAL executes in the screen runner. NOTES_PROSE is exposed but not executable this pass: its four cases are recorded not_executed with the reason above, not as pass or fail. Re-frozen 2026-10-17: the case set and corpus digest are unchanged; the runner route table was extended and its source hash re-pinned.",
   "screen_controls": {
     "slot_context": 8192,
     "loading_budget_seconds": 120,
@@ -879,7 +885,7 @@
   ],
   "runner": {
     "path": "crates/stet-engine/examples/eval-corpus.rs",
-    "source_sha256": "73f91dcdcbfb15048189d13e6b8aa6238a92a17363919a5050ba1f7982637681",
+    "source_sha256": "7bcd1fd28ac50af70ce6596137575bdeb939a76434de84ccff2153909fd940d5",
     "policy": "The runner hashes its own included source and refuses to execute when the hash differs from this line. Editing the runner therefore requires updating this line (a recorded re-freeze or a manifest-only evaluator update) before any run is accepted as the frozen screen."
   }
 }

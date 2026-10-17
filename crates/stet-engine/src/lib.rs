@@ -1,4 +1,11 @@
 //! Owned local backend and complete-result admission. No desktop input authority.
+//!
+//! Per-run sampling is optional and validated, never clamped. `Sampling::default()` is the
+//! frozen greedy request every earlier build sent (temperature 0.0, top_k 1, and no
+//! top_p/min_p key); `correct_cancelable_sampled` and `converse_cancelable_sampled` carry a
+//! caller's values. A non-finite or out-of-range value is `EngineError::Sampling` before any
+//! transport, job state or backend-state change, so the previous proof and the state table
+//! are preserved.
 mod chunk;
 mod metadata;
 #[cfg(windows)]
@@ -15,6 +22,98 @@ pub use tokio_util::sync::CancellationToken;
 
 // Explicit wire resource bound, independent of model context capacity.
 const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
+
+/// Optional per-run sampling for one request. Every field is `None` by default, which is the
+/// frozen greedy request: temperature 0.0, top_k 1 and no top_p/min_p key. A supplied value
+/// is sent exactly as given; ranges are validated, never clamped, and an invalid value is a
+/// typed `EngineError::Sampling` rather than a silent adjustment.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Sampling {
+    pub temperature: Option<f64>,
+    pub top_k: Option<u64>,
+    pub top_p: Option<f64>,
+    pub min_p: Option<f64>,
+}
+
+/// The sampling value a caller supplied outside its accepted range. The ranges mirror the
+/// settings actions (`sampling_set`), so a value the host stored is never refused at run time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SamplingError {
+    Temperature,
+    TopK,
+    TopP,
+    MinP,
+}
+
+impl Sampling {
+    /// Refuse out-of-range or non-finite values; nothing is clamped. An unset field is the
+    /// frozen greedy default, not a validation failure.
+    pub fn validate(self) -> Result<(), SamplingError> {
+        if self
+            .temperature
+            .is_some_and(|value| !(0.0..=2.0).contains(&value))
+        {
+            return Err(SamplingError::Temperature);
+        }
+        if self
+            .top_k
+            .is_some_and(|value| !(1..=65_536).contains(&value))
+        {
+            return Err(SamplingError::TopK);
+        }
+        if self
+            .top_p
+            .is_some_and(|value| !(0.0..=1.0).contains(&value))
+        {
+            return Err(SamplingError::TopP);
+        }
+        if self
+            .min_p
+            .is_some_and(|value| !(0.0..=1.0).contains(&value))
+        {
+            return Err(SamplingError::MinP);
+        }
+        Ok(())
+    }
+
+    /// The values actually sent: `temperature`/`top_k` always (the frozen greedy defaults
+    /// when unset), so an unset run sends exactly the previous request body.
+    fn applied(self) -> (f64, u64) {
+        (self.temperature.unwrap_or(0.0), self.top_k.unwrap_or(1))
+    }
+}
+
+/// The wire keys for one request. `top_p`/`min_p` are sent only when a caller supplied them,
+/// so an unset run sends the exact bytes earlier builds sent.
+fn with_sampling(mut body: Value, sampling: Sampling) -> Value {
+    let (temperature, top_k) = sampling.applied();
+    body["temperature"] = json!(temperature);
+    body["top_k"] = json!(top_k);
+    if let Some(top_p) = sampling.top_p {
+        body["top_p"] = json!(top_p);
+    }
+    if let Some(min_p) = sampling.min_p {
+        body["min_p"] = json!(min_p);
+    }
+    body
+}
+
+/// What the request applied, for `last_run` diagnostics: the same values as the wire keys, so
+/// a caller can see exactly which sampler value the engine sent.
+fn sampling_report(sampling: Sampling) -> Value {
+    with_sampling(json!({}), sampling)
+}
+
+/// The correction report's `requested` block: the applied sampler values plus the scheduling
+/// reservation this request used.
+fn requested_report(sampling: Sampling, output_tokens: usize) -> Value {
+    let mut requested = sampling_report(sampling);
+    requested["output_tokens"] = json!(output_tokens);
+    requested["margin_tokens"] = json!(SAFETY_TOKENS);
+    requested["reasoning"] = json!("off");
+    requested["reasoning_budget"] = json!(0);
+    requested
+}
 
 /// Loopback client: no proxy, no redirect following, one request budget.
 /// Used for the owned child and for the transient pre-stream retry that is
@@ -40,6 +139,8 @@ pub enum EngineError {
     UnsupportedTemplate,
     ContextOverflow,
     Cancelled,
+    /// A caller-supplied sampler value outside its accepted range: refused, never clamped.
+    Sampling(SamplingError),
     Admission(CorrectionError),
     ModelMetadata,
     TemplateMismatch,
@@ -117,6 +218,17 @@ async fn cancel_or<T>(
 /// protocol/cap, spawn, exit and loading-deadline outcomes are never retried here.
 fn is_transient(error: &EngineError) -> bool {
     matches!(error, EngineError::Http)
+}
+
+/// The chat route accepts only plain role/content turns; nothing else is interpreted.
+fn valid_conversation(messages: &Value) -> bool {
+    messages.as_array().is_some_and(|turns| {
+        !turns.is_empty()
+            && turns.iter().all(|turn| {
+                matches!(turn["role"].as_str(), Some("system" | "user" | "assistant"))
+                    && turn["content"].as_str().is_some()
+            })
+    })
 }
 
 /// No constructor accepts an arbitrary external endpoint.
@@ -399,16 +511,18 @@ impl OwnedBackend {
         &self,
         turns: &Value,
         output_tokens: usize,
+        sampling: Sampling,
         display: &mut impl FnMut(&str) -> bool,
     ) -> Result<stream::Output, EngineError> {
-        let mut response = self
+        let response = self
             .client
             .post(format!("{}/v1/chat/completions", self.url))
             .bearer_auth(&self.secret)
-            .json(
-                &json!({"messages":turns, "stream":true, "temperature":0.0, "top_k":1,
-                "max_tokens":output_tokens, "stream_options":{"include_usage":true}}),
-            )
+            .json(&with_sampling(
+                json!({"messages":turns, "stream":true,
+                    "max_tokens":output_tokens, "stream_options":{"include_usage":true}}),
+                sampling,
+            ))
             .send()
             .await
             .map_err(|_| EngineError::Http)?;
@@ -423,6 +537,15 @@ impl OwnedBackend {
         if !content_type.starts_with("text/event-stream") {
             return Err(EngineError::Protocol);
         }
+        self.decode_stream(response, display).await
+    }
+    /// One SSE response through the shared decoder. Only a supported complete finish is
+    /// returned; partial frames, unknown fields and dropped connections stay typed errors.
+    async fn decode_stream(
+        &self,
+        mut response: Response,
+        display: &mut impl FnMut(&str) -> bool,
+    ) -> Result<stream::Output, EngineError> {
         let mut decoder = stream::Decoder::new(MAX_RESPONSE as usize);
         loop {
             let chunk = response
@@ -434,6 +557,161 @@ impl OwnedBackend {
                 return Ok(output);
             }
         }
+    }
+    /// Additive chat route. Caller-supplied messages go through the same owned template,
+    /// tokenizer and SSE decoder; there is no document protection, no marker admission and
+    /// no reconstruction. The reply is text only: it never becomes a correction and never
+    /// gains replacement eligibility. Cancelling keeps a healthy backend running; only
+    /// transport/protocol failures move the state table to Error.
+    pub fn converse(
+        &mut self,
+        messages: &Value,
+        temperature: f64,
+        top_k: u64,
+        display: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        tokio::runtime::Runtime::new()
+            .map_err(|_| EngineError::Spawn)?
+            .block_on(self.converse_cancelable_sampled(
+                messages,
+                Sampling {
+                    temperature: Some(temperature),
+                    top_k: Some(top_k),
+                    ..Sampling::default()
+                },
+                CancellationToken::new(),
+                display,
+            ))
+    }
+    pub async fn converse_cancelable(
+        &mut self,
+        messages: &Value,
+        temperature: f64,
+        top_k: u64,
+        cancel: CancellationToken,
+        display: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        self.converse_cancelable_sampled(
+            messages,
+            Sampling {
+                temperature: Some(temperature),
+                top_k: Some(top_k),
+                ..Sampling::default()
+            },
+            cancel,
+            display,
+        )
+        .await
+    }
+    /// The same chat route with caller-supplied sampling. `Sampling::default()` is the frozen
+    /// greedy request, so the two compatibility entry points above are exactly this call.
+    pub async fn converse_cancelable_sampled(
+        &mut self,
+        messages: &Value,
+        sampling: Sampling,
+        cancel: CancellationToken,
+        display: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        // Caller-supplied shapes are validated before any transport and never move the
+        // backend state table. An invalid sampler value is reported, never clamped.
+        sampling.validate().map_err(EngineError::Sampling)?;
+        self.last_run = None;
+        if !valid_conversation(messages) {
+            return Err(EngineError::Protocol);
+        }
+        if self.state != BackendState::Ready {
+            return Err(EngineError::Configuration);
+        }
+        let result = cancel_or(&cancel, self.converse_inner(messages, sampling, display)).await;
+        if let Err(error) = &result
+            && !matches!(
+                error,
+                EngineError::Cancelled | EngineError::ContextOverflow | EngineError::Admission(_)
+            )
+        {
+            self.state = BackendState::Error(error.clone());
+        }
+        result
+    }
+    async fn converse_inner(
+        &mut self,
+        messages: &Value,
+        sampling: Sampling,
+        mut display: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        let turns = messages.as_array().ok_or(EngineError::Protocol)?;
+        if let Some(code) = self
+            .process
+            .as_ref()
+            .ok_or(EngineError::Configuration)?
+            .exit_code()?
+        {
+            return Err(EngineError::Exited(code));
+        }
+        let template = self
+            .post("/apply-template", &json!({"messages": messages}))
+            .await?;
+        let prompt = template["prompt"]
+            .as_str()
+            .ok_or(EngineError::UnsupportedTemplate)?;
+        // Every caller-supplied turn must survive the server's own rendering. A template
+        // that drops or folds a message is unsupported rather than silently answered.
+        for turn in turns {
+            let content = turn["content"].as_str().expect("validated role/content");
+            if !prompt.contains(content) {
+                return Err(EngineError::UnsupportedTemplate);
+            }
+        }
+        let input_tokens = self.token_count(prompt, true).await?;
+        let capacity = self.slot_capacity().await?;
+        // A bounded share of the slot; the request is admitted only when it fits.
+        let output_tokens = (capacity / 4).clamp(256, 2048);
+        if input_tokens
+            .checked_add(output_tokens)
+            .and_then(|total| total.checked_add(SAFETY_TOKENS))
+            .is_none_or(|required| required > capacity)
+        {
+            self.last_run = Some(json!({"chat":true, "messages":messages,
+                "rendered_prompt":prompt, "input_tokens":input_tokens,
+                "slot_capacity":capacity,
+                "requested":{"output_tokens":output_tokens,"margin_tokens":SAFETY_TOKENS},
+                "admission":"context_overflow","raw_output":null,"finish_reason":null}));
+            return Err(EngineError::ContextOverflow);
+        }
+        let response = self
+            .client
+            .post(format!("{}/v1/chat/completions", self.url))
+            .bearer_auth(&self.secret)
+            .json(&with_sampling(
+                json!({"messages":messages, "stream":true, "max_tokens":output_tokens}),
+                sampling,
+            ))
+            .send()
+            .await
+            .map_err(|_| EngineError::Http)?;
+        if !response.status().is_success() {
+            return Err(EngineError::Http);
+        }
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        if !content_type.starts_with("text/event-stream") {
+            return Err(EngineError::Protocol);
+        }
+        let output = self.decode_stream(response, &mut display).await?;
+        let mut requested = sampling_report(sampling);
+        requested["output_tokens"] = json!(output_tokens);
+        requested["margin_tokens"] = json!(SAFETY_TOKENS);
+        let report = json!({"chat":true, "messages":messages, "rendered_prompt":prompt,
+            "raw_output":output.text, "finish_reason":output.finish,
+            "input_tokens":input_tokens, "slot_capacity":capacity, "usage":output.usage,
+            "template_sha256":self.template_sha256,
+            "requested":requested,
+            "effective":sampling_report(sampling)});
+        self.last_run = Some(report.clone());
+        Ok(report)
     }
     /// Saves measured evidence and admits only a complete supported output. A rejected
     /// admission keeps the typed error; it never becomes a proof.
@@ -476,7 +754,13 @@ impl OwnedBackend {
     ) -> Result<Value, EngineError> {
         tokio::runtime::Runtime::new()
             .map_err(|_| EngineError::Spawn)?
-            .block_on(self.correct_cancelable(job, identity, CancellationToken::new(), display))
+            .block_on(self.correct_cancelable_sampled(
+                job,
+                identity,
+                Sampling::default(),
+                CancellationToken::new(),
+                display,
+            ))
     }
     pub fn state(&self) -> BackendState {
         if self.state == BackendState::Ready {
@@ -520,6 +804,22 @@ impl OwnedBackend {
         cancel: CancellationToken,
         display: impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
+        self.correct_cancelable_sampled(job, identity, Sampling::default(), cancel, display)
+            .await
+    }
+    /// The same correction route with caller-supplied sampling. `Sampling::default()` is the
+    /// frozen greedy request, so `correct_cancelable` above is exactly this call.
+    pub async fn correct_cancelable_sampled(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        sampling: Sampling,
+        cancel: CancellationToken,
+        display: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        // A caller-supplied value is validated before any state change: an invalid sampler
+        // cannot invalidate an existing proof, reach the wire or move the state table.
+        sampling.validate().map_err(EngineError::Sampling)?;
         self.last_run = None;
         job.begin_generation(identity)
             .map_err(EngineError::Admission)?;
@@ -528,7 +828,11 @@ impl OwnedBackend {
             return Err(EngineError::Configuration);
         }
         let mut display = display;
-        let result = cancel_or(&cancel, self.correct_attempt(job, identity, &mut display)).await;
+        let result = cancel_or(
+            &cancel,
+            self.correct_attempt(job, identity, sampling, &mut display),
+        )
+        .await;
         if let Err(error) = &result {
             if *error == EngineError::Cancelled {
                 job.cancel();
@@ -552,11 +856,12 @@ impl OwnedBackend {
         &mut self,
         job: &mut CorrectionJob,
         identity: Identity,
+        sampling: Sampling,
         display: &mut impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
         let mut streamed = false;
         let result = self
-            .correct_inner(job, identity, |chunk| {
+            .correct_inner(job, identity, sampling, |chunk| {
                 streamed = true;
                 display(chunk)
             })
@@ -571,7 +876,7 @@ impl OwnedBackend {
             self.last_run = None;
             // A fresh client drops any pooled connection from the failed attempt.
             self.client = backend_client(self.config.request_budget)?;
-            return self.correct_inner(job, identity, display).await;
+            return self.correct_inner(job, identity, sampling, display).await;
         }
         result
     }
@@ -586,6 +891,7 @@ impl OwnedBackend {
         &mut self,
         job: &mut CorrectionJob,
         identity: Identity,
+        sampling: Sampling,
         mut display: impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
         let messages = job
@@ -607,7 +913,7 @@ impl OwnedBackend {
             // Context-overflow-only sequential chunking. A request that already fits is
             // never split; only measured overflow plans chunks.
             return self
-                .correct_chunked(job, identity, &messages, whole, capacity, display)
+                .correct_chunked(job, sampling, &messages, whole, capacity, display)
                 .await;
         }
         let Measured {
@@ -618,13 +924,12 @@ impl OwnedBackend {
             output_tokens,
         } = whole;
         let output = self
-            .stream_completion(&turns, output_tokens, &mut display)
+            .stream_completion(&turns, output_tokens, sampling, &mut display)
             .await?;
         let report = json!({"messages": turns, "rendered_prompt":prompt, "raw_output":output.text, "finish_reason":output.finish,
             "input_tokens":input_tokens, "selected_content_tokens":selected_content_tokens, "slot_capacity":capacity, "usage":output.usage,
             "template_sha256":self.template_sha256,
-            "requested": {"temperature":0.0,"top_k":1,"output_tokens":output_tokens,
-                "margin_tokens":SAFETY_TOKENS,"reasoning":"off","reasoning_budget":0}});
+            "requested": requested_report(sampling, output_tokens)});
         self.admit(job, identity, &report, &output.text, &output.finish)?;
         Ok(report)
     }
@@ -635,12 +940,15 @@ impl OwnedBackend {
     async fn correct_chunked(
         &mut self,
         job: &mut CorrectionJob,
-        identity: Identity,
+        sampling: Sampling,
         messages: &Messages,
         whole: Measured,
         capacity: usize,
         mut display: impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
+        // The identity was checked by `job.begin_generation` in the calling path, so the job
+        // itself carries it; re-reading it here avoids a redundant parameter.
+        let identity = job.identity();
         let (begin, end, masked) = chunk::split_wrapped(&messages.user)?;
         let chunks = match self
             .plan_chunks(&messages.system, begin, end, masked, capacity)
@@ -677,7 +985,12 @@ impl OwnedBackend {
                 return Err(EngineError::ContextOverflow);
             }
             let output = self
-                .stream_completion(&measured.turns, measured.output_tokens, &mut display)
+                .stream_completion(
+                    &measured.turns,
+                    measured.output_tokens,
+                    sampling,
+                    &mut display,
+                )
                 .await?;
             // The reply's own trailing whitespace is not trusted for structure; the
             // chunk's known source separator is restored instead.
@@ -696,8 +1009,7 @@ impl OwnedBackend {
             "selected_content_tokens": whole.selected_content_tokens, "slot_capacity": capacity,
             "usage": Value::Null,
             "template_sha256": self.template_sha256.clone(),
-            "requested": {"temperature":0.0,"top_k":1,"output_tokens":whole.output_tokens,
-                "margin_tokens":SAFETY_TOKENS,"reasoning":"off","reasoning_budget":0},
+            "requested": requested_report(sampling, whole.output_tokens),
             "chunks": chunks.len(), "chunk_reports": chunk_reports});
         self.admit(job, identity, &report, &assembled, "stop")?;
         Ok(report)
@@ -860,6 +1172,103 @@ mod reservation_tests {
             Err(EngineError::ContextOverflow)
         );
         assert_eq!(SAFETY_TOKENS, 64);
+    }
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+    #[test]
+    fn sampling_ranges_are_validated_and_never_clamped() {
+        assert_eq!(Sampling::default().validate(), Ok(()));
+        // Accepted boundary values stay exactly as supplied.
+        for sampling in [
+            Sampling {
+                temperature: Some(0.0),
+                top_k: Some(1),
+                top_p: Some(0.0),
+                min_p: Some(0.0),
+            },
+            Sampling {
+                temperature: Some(2.0),
+                top_k: Some(65_536),
+                top_p: Some(1.0),
+                min_p: Some(1.0),
+            },
+        ] {
+            assert_eq!(sampling.validate(), Ok(()));
+            assert!(sampling.min_p.is_some() || sampling.top_p.is_some());
+        }
+        for (sampling, expected) in [
+            (
+                Sampling {
+                    temperature: Some(-0.5),
+                    ..Sampling::default()
+                },
+                SamplingError::Temperature,
+            ),
+            (
+                Sampling {
+                    temperature: Some(f64::NAN),
+                    ..Sampling::default()
+                },
+                SamplingError::Temperature,
+            ),
+            (
+                Sampling {
+                    top_k: Some(0),
+                    ..Sampling::default()
+                },
+                SamplingError::TopK,
+            ),
+            (
+                Sampling {
+                    top_k: Some(65_537),
+                    ..Sampling::default()
+                },
+                SamplingError::TopK,
+            ),
+            (
+                Sampling {
+                    top_p: Some(-0.1),
+                    ..Sampling::default()
+                },
+                SamplingError::TopP,
+            ),
+            (
+                Sampling {
+                    min_p: Some(1.1),
+                    ..Sampling::default()
+                },
+                SamplingError::MinP,
+            ),
+        ] {
+            assert_eq!(sampling.validate(), Err(expected));
+        }
+        // An unset run keeps the frozen greedy values: the previous request body.
+        assert_eq!(Sampling::default().applied(), (0.0, 1));
+        assert_eq!(
+            with_sampling(json!({"stream": true}), Sampling::default()),
+            json!({"stream": true, "temperature": 0.0, "top_k": 1})
+        );
+        // Only a caller-supplied key is added, and the report names the applied values.
+        assert_eq!(
+            with_sampling(
+                json!({}),
+                Sampling {
+                    top_p: Some(0.9),
+                    ..Sampling::default()
+                }
+            ),
+            json!({"temperature": 0.0, "top_k": 1, "top_p": 0.9})
+        );
+        assert_eq!(
+            sampling_report(Sampling {
+                temperature: Some(0.7),
+                ..Sampling::default()
+            }),
+            json!({"temperature": 0.7, "top_k": 1})
+        );
     }
 }
 

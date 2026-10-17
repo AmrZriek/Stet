@@ -200,10 +200,29 @@ fn unix_seconds(time: SystemTime) -> i64 {
 
 fn route_task(route: &str) -> Option<Task> {
     match route {
+        "SPELLING" => Some(Task::Spelling),
         "FULL" => Some(Task::FullCorrection),
         "REWRITE" => Some(Task::Rewrite),
         "DICTATION" => Some(Task::Dictation),
+        "NOTES_PROSE" => Some(Task::NotesProse),
         "EXISTING_NOTES" => Some(Task::ExistingNotes),
+        "PROFESSIONAL" => Some(Task::Professional),
+        _ => None,
+    }
+}
+
+/// A route whose task exists but which this pass must not execute.
+///
+/// Notes-from-prose is exposed in stet-v2-core (Task::NotesProse, SOL-N1A), but
+/// structural prose-to-notes output is refused by the exact-reconstruction
+/// contract (measured MarkerMismatch). Recording a pass or a fail for it would
+/// invent an outcome the contract does not allow, so its cases are recorded
+/// not_executed with this reason and no substitute task is used.
+fn not_executed_reason(route: &str) -> Option<&'static str> {
+    match route {
+        "NOTES_PROSE" => {
+            Some("exact reconstruction admits in-place edits only; owner decision pending")
+        }
         _ => None,
     }
 }
@@ -316,10 +335,7 @@ fn load_corpus(dir: &Path) -> Result<Corpus, Box<dyn std::error::Error>> {
         if !seen.insert(case.id.clone()) {
             problems.push(format!("case {} appears more than once", case.id));
         }
-        if route_task(&case.route).is_none()
-            && case.route != "PROFESSIONAL"
-            && case.route != "NOTES_PROSE"
-        {
+        if route_task(&case.route).is_none() {
             problems.push(format!("case {}: unknown route {}", case.id, case.route));
         }
         if !matches!(
@@ -472,15 +488,28 @@ fn screen(
     let mut records: Vec<CaseRecord> = Vec::new();
     let mut executed = 0_u64;
     for (index, case) in corpus.cases.iter().enumerate() {
-        let Some(task) = route_task(&case.route) else {
+        let not_executed = match not_executed_reason(&case.route) {
+            Some(reason) => Some((
+                reason,
+                "the task route exists and is exposed in stet-v2-core; this pass does not execute it because structural output is refused by the exact-reconstruction contract; no substitute task was used",
+            )),
+            None => match route_task(&case.route) {
+                Some(_) => None,
+                None => Some((
+                    "task_route_absent_in_public_api",
+                    "no Task variant and no task body exist in stet-v2-core for this route at this freeze; no substitute task was used",
+                )),
+            },
+        };
+        if let Some((reason, detail)) = not_executed {
             let record = json!({
                 "case": case.id,
                 "route": case.route,
                 "category": case.category,
                 "expected_outcome": case.expected_outcome,
                 "status": "not_executed",
-                "reason": "task_route_absent_in_public_api",
-                "detail": "no Task variant and no task body exist in stet-v2-core for this route at this freeze; no substitute task was used",
+                "reason": reason,
+                "detail": detail,
                 "protocol_expectation_met": Value::Null,
                 "semantic_adjudication": "pending human review",
             });
@@ -503,7 +532,8 @@ fn screen(
                 record,
             });
             continue;
-        };
+        }
+        let task = route_task(&case.route).expect("the route mapping was checked above");
         let document = match full_correction(&case.input, &[]) {
             Ok(document) => document,
             Err(error) => {
@@ -778,4 +808,43 @@ fn collect_templates(templates: &[String]) -> Value {
     unique.sort();
     unique.dedup();
     json!(unique)
+}
+
+#[cfg(test)]
+mod route_dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn every_frozen_route_resolves_to_its_public_task_id() {
+        for (route, task) in [
+            ("SPELLING", Task::Spelling),
+            ("FULL", Task::FullCorrection),
+            ("REWRITE", Task::Rewrite),
+            ("DICTATION", Task::Dictation),
+            ("NOTES_PROSE", Task::NotesProse),
+            ("EXISTING_NOTES", Task::ExistingNotes),
+            ("PROFESSIONAL", Task::Professional),
+        ] {
+            assert_eq!(route_task(route), Some(task), "{route}");
+        }
+        assert_eq!(route_task("not_a_route"), None);
+    }
+
+    #[test]
+    fn notes_from_prose_is_not_executed_with_the_owner_reason() {
+        assert_eq!(
+            not_executed_reason("NOTES_PROSE"),
+            Some("exact reconstruction admits in-place edits only; owner decision pending")
+        );
+        for route in [
+            "SPELLING",
+            "FULL",
+            "REWRITE",
+            "DICTATION",
+            "EXISTING_NOTES",
+            "PROFESSIONAL",
+        ] {
+            assert_eq!(not_executed_reason(route), None, "{route}");
+        }
+    }
 }
