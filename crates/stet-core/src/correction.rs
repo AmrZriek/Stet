@@ -2,30 +2,122 @@ use crate::protection::{ProtectedDocument, ProtectionError};
 
 pub const FULL_BODY_ID: &str = "BASE-V1-FULL";
 pub const FULL_BODY: &str = include_str!("../prompts/base-v1-full.txt");
+/// The reviewed shared content-as-data wrapper (PROMPT-ENGINEERING-REVIEW: the initial
+/// shared candidate wrapper plus the bounded-content clause). Every route serializes
+/// through this one wrapper; only the task body differs, so no route introduces new,
+/// unreviewed wrapper prose.
 pub const WRAPPER_ID: &str = "WRAP-V2-FULL-1";
+
+/// A typed lookup failure. The host passes state-derived ids, so an unknown route is a
+/// value error: never a panic and never a silent fallback to a different task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskError {
+    UnknownTask,
+}
+impl std::fmt::Display for TaskError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownTask => formatter.write_str("unknown task id"),
+        }
+    }
+}
+impl std::error::Error for TaskError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Task {
+    /// `spelling` — Spelling Only. Body is SOL-S1, transcribed verbatim from
+    /// docs/contracts/PROMPT-ENGINEERING-REVIEW.md ("SOL-S1 — Spelling Only"); the exact
+    /// bytes are pinned by the frozen hash in tests/tasks.rs. Prompt files are prompt
+    /// bytes, so provenance lives here rather than inside the text.
+    Spelling,
     FullCorrection,
     Rewrite,
+    /// `dictation` — Dictation Cleanup. Body is the pre-existing V1 dictation body,
+    /// byte-identical to before this pass.
     Dictation,
+    /// `notes_prose` — Notes from prose. Body is SOL-N1A, transcribed verbatim from
+    /// docs/contracts/PROMPT-ENGINEERING-REVIEW.md ("SOL-N1A — Notes from prose"); the
+    /// exact bytes are pinned by the frozen hash in tests/tasks.rs.
+    NotesProse,
     ExistingNotes,
+    /// `professional` — Professional Tone. Body is SOL-P1, transcribed verbatim from
+    /// docs/contracts/PROMPT-ENGINEERING-REVIEW.md ("SOL-P1 — Professional Tone"); the
+    /// exact bytes are pinned by the frozen hash in tests/tasks.rs.
+    Professional,
 }
 impl Task {
+    /// The seven product routes in the order the host exposes them (UI-CONTRACT §3).
+    pub const ALL: [Task; 7] = [
+        Self::Spelling,
+        Self::FullCorrection,
+        Self::Rewrite,
+        Self::Dictation,
+        Self::NotesProse,
+        Self::ExistingNotes,
+        Self::Professional,
+    ];
+
+    /// Stable host/evaluation id, frozen with the host lane 2026-10-17 (revised).
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Spelling => "spelling",
+            Self::FullCorrection => "full",
+            Self::Rewrite => "rewrite",
+            Self::Dictation => "dictation",
+            Self::NotesProse => "notes_prose",
+            Self::ExistingNotes => "notes_existing",
+            Self::Professional => "professional",
+        }
+    }
+
+    /// Display name frozen by UI-CONTRACT §3.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Spelling => "Spelling Only",
+            Self::FullCorrection => "Full Correction",
+            Self::Rewrite => "Rewrite & Polish",
+            Self::Dictation => "Dictation Cleanup",
+            Self::NotesProse => "Notes from prose",
+            Self::ExistingNotes => "Edit existing notes",
+            Self::Professional => "Professional Tone",
+        }
+    }
+
+    /// Exact-id lookup: no trimming, case folding or aliasing, so a host bug cannot
+    /// silently select a different route.
+    pub fn from_id(id: &str) -> Result<Self, TaskError> {
+        Self::ALL
+            .into_iter()
+            .find(|task| task.id() == id)
+            .ok_or(TaskError::UnknownTask)
+    }
+
+    /// The reviewed wrapper is shared by every route; a route-specific wrapper would be
+    /// new, unreviewed prose (PROMPT-ENGINEERING-REVIEW: one shared candidate wrapper).
+    pub fn wrapper_id(self) -> &'static str {
+        WRAPPER_ID
+    }
+
     pub fn body_id(self) -> &'static str {
         match self {
+            Self::Spelling => "SOL-S1",
             Self::FullCorrection => FULL_BODY_ID,
             Self::Rewrite => "BASE-V1-REWRITE",
             Self::Dictation => "BASE-V1-DICTATION",
+            Self::NotesProse => "SOL-N1A",
             Self::ExistingNotes => "SOL-N1B",
+            Self::Professional => "SOL-P1",
         }
     }
     pub fn body(self) -> &'static str {
         match self {
+            Self::Spelling => include_str!("../prompts/sol-s1.txt"),
             Self::FullCorrection => FULL_BODY,
             Self::Rewrite => include_str!("../prompts/base-v1-rewrite.txt"),
             Self::Dictation => include_str!("../prompts/base-v1-dictation.txt"),
+            Self::NotesProse => include_str!("../prompts/sol-n1a.txt"),
             Self::ExistingNotes => include_str!("../prompts/sol-n1b.txt"),
+            Self::Professional => include_str!("../prompts/sol-p1.txt"),
         }
     }
 }
