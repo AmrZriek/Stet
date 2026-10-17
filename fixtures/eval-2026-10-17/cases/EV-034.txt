@@ -1,0 +1,13 @@
+## Batch review
+
+> [!warning] Hold the shipment
+> The seal check is still open.
+
+![[Vault/Images/label|seal label]]
+
+| Batch | Owner | State |
+|---|---|---|
+| B-12 | Mira | recieved |
+| B-13 | Tarek | pending |
+
+^batch-review

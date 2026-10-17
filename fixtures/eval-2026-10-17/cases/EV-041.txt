@@ -1,0 +1,6 @@
+---
+owner: Mira
+status: open
+
+# Handoff
+Confirm the pallet count with Mira.

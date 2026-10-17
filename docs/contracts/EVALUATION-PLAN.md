@@ -36,3 +36,208 @@ Record stable case ID/corpus hash; task and candidate ID; prompt-body and wrappe
 ## Explicit non-goals
 
 No chunk-word or guard-threshold sweeps. No automated self-judge winner. No prompt called universal. Do not tune wording until the eight smoke cases verify the message and model-template path. Python may be used only in isolated development evaluation tools; release acceptance must also exercise the same Rust engine used by the product.
+
+## Preregistration — development screen (frozen 2026-10-17)
+
+**Scope of this addition.** This section preregisters and freezes the 48-case development
+screen named in "Sequence and gates" item 2, and adds the corpus, runner and asset-hash
+discipline that make a later run reproducible. It is **additive**: no existing sentence in
+this document is rewritten, and no required exit, gate, owner-blocked step or decision rule
+is relaxed by it. It establishes no prompt, model or default winner.
+
+### Frozen artifacts
+
+| Artifact | Frozen identity |
+|---|---|
+| Corpus | `fixtures/eval-2026-10-17/`, corpus id `STET-EVAL-DEV-2026-10-17`, version 1 |
+| Cases | 48 independent crafted cases, `cases/EV-001.txt` … `cases/EV-048.txt`, UTF-8, LF endings |
+| Corpus digest | `3be6b65f7dd083a068b55ec92c212b78d0be3d2e2bbe7d7050bad08274569997`, rule: SHA-256 over the UTF-8 lines `{id}\t{route}\t{expected_outcome}\t{input_sha256}\n` in manifest array order |
+| Manifest | `fixtures/eval-2026-10-17/manifest.json`, SHA-256 `6577791f8cc9c7b357e3151f973b94945a8437e71bda3564bffdcdb22188dedc` |
+| Runner | `crates/stet-engine/examples/eval-corpus.rs`, source SHA-256 `6b6133731e0f69f9d7ca04b4e2446eb60ddfb99f7947f4c41eafb6869dfee3d1`, pinned in the manifest; the runner refuses to execute when its own included-source hash differs from the pin |
+| Freeze basis | workspace HEAD `f84ff3549542c4561a0b4c6ffb6f983c499daecd` |
+
+### Case balance and route assignment
+
+| Category | Cases |
+|---|---|
+| already-good | 6 |
+| ordinary correction | 6 |
+| rewrite | 6 |
+| professional | 5 |
+| dictation | 5 |
+| prose-to-notes | 4 |
+| existing Markdown | 5 |
+| XML / mixed markup | 4 |
+| semantic traps | 5 |
+| embedded instruction | 2 |
+| **total** | **48** |
+
+Route assignment: Full Correction 15, Existing Notes 9, Rewrite 8, Dictation 7,
+Professional Tone 5, Notes from prose 4. Length profiles: ordinary 45, short 1 (`EV-007`),
+near-budget 1 (`EV-011`), overflow 1 (`EV-012`). Every case states its expected invariants
+and its protected structural atoms in the manifest; invariants were written from the case
+text alone, before any model output for the case existed. **No inference was run to produce
+this freeze**, so nothing in the corpus can be a record of a candidate's behavior.
+
+### Structural admission at freeze
+
+The frozen corpus was verified with the runner's `verify` mode against the built protection
+code: 48 cases, 0 integrity problems, 0 unmet structural expectations, 47 selections admitted
+and 1 preregistered unsupported selection refused (`EV-041`, `UnsupportedSyntax` for
+unterminated frontmatter). Structural admission is a mechanical property of the fixture, not
+a semantic result; the semantic record stays empty until a real run and human review.
+
+### Task routes: 39 executable cases and 9 route-pending cases
+
+At this freeze the public Rust API (`crates/stet-v2-core/src/correction.rs`) exposes exactly
+four tasks — `FullCorrection`, `Rewrite`, `Dictation`, `ExistingNotes` — with four included
+task bodies. The 5 Professional Tone and 4 Notes-from-prose cases therefore have no runnable
+route. They stay frozen with their invariants, and the runner records them as
+`not_executed` / `task_route_absent_in_public_api`; it never substitutes another task and
+never reports them as observed. They execute unchanged once the product adds those routes.
+This is a product-route gap, not a corpus defect, and evaluation tooling did not add a
+substitute task body, prompt or engine API to hide it.
+
+### Candidate arms, body hashes and prompt-only separability
+
+Shipped baseline arms and their exact included bodies (hashed at the freeze):
+
+| Task | Body id | Body SHA-256 (first 16) |
+|---|---|---|
+| Full Correction | `BASE-V1-FULL` | `345dff30fdf1f22f` |
+| Rewrite & Polish | `BASE-V1-REWRITE` | `163402d0eb9cae5f` |
+| Dictation Cleanup | `BASE-V1-DICTATION` | `9cceedac0e95f472` |
+| Existing Notes | `SOL-N1B` | `505311db5a7fff04` |
+
+Full hashes are recorded in every run's `provenance.task_bodies`. The shared wrapper is
+`WRAP-V2-FULL-1`; it is identified by id because it is code, not a fixture body, and any
+wrapper change requires a new id and invalidates a prompt-only comparison against the old one.
+
+Arm rule: at most two finalists per task plus the shipped baseline. An arm is admissible only
+when its **exact body is archived with a content hash** and its task route is runnable. The
+`SOL-*`/`DRAFT-*` arms catalogued in `PROMPT-ENGINEERING-REVIEW.md` are not in the crate, so
+this freeze claims no comparison against them; promoting or archiving one is a separate,
+recorded step. Prompt-only comparisons hold model artifact, backend build, chat template,
+wrapper, sampling, output budget and postprocessing fixed and record the body hash, wrapper id
+and template hash next to the result. Full V1-stack versus V2-stack comparisons are a separate
+arm because their wrapper/backend is confounded, and the two are never merged or averaged.
+
+### Model matrix (preregistered cells; no cell is a winner)
+
+| Cell | Candidate | Recorded identity | Status at freeze |
+|---|---|---|---|
+| smallest supported | Ling-3.0-tiny UD Q4_K_XL | GGUF SHA-256 `7faee4091379ce1c644e09dd88848a8f0bc3348a216d2ee1c90a5388de6a5b13`, template SHA-256 `ef75b06f1e94e0cabb4608d53bd07ac5c68345f8a816c80d2a246f64a65b9c92` (both recorded in tracked evidence); real-engine runs recorded | admissible |
+| current recommendation | Gemma-4-E2B-it-UD-Q4_K_XL | local artifact refused at readiness by the exact template-identity gate (recorded 2026-10-12) | **excluded** until a template-identical artifact with verified provenance exists; never silently substituted |
+| distinct family | Qwen3.8-4B-Q4_K_M (Qwen family, distinct from the Gemma recommendation and from Ling) | observed in recorded marker probes with marker deletion; artifact SHA-256 and licence are not in tracked evidence | admissible only if the run records the artifact hash it hashed and the licence; otherwise excluded |
+| stronger feasible control | Swift-Qwen3.8-27B-Q5_K_M | GGUF SHA-256 `8803944ed95e724f0d9864aea99c92383277a9d00de1b2ede9744e5e6193cc01`, template SHA-256 prefix `c3cf9e34` (only the prefix is in tracked evidence; the run records the full value), 8/8 reconstruction control | admissible; 11–39 s generation means latency is not clean acceptance |
+
+No cell is qualified by filename, weight size or throughput. A missing artifact hash, missing
+licence or a failed template-identity readiness check is an explicit exclusion, never a default
+and never a quiet substitution.
+
+### Length profiles and the overflow case
+
+Requested slot context for the screen is 8192 tokens. Character counts are only targets;
+tokens are measured. `EV-011` is near-budget (about 6.8 k characters) and is expected to fit
+admission; if it is refused, the refusal is a recorded outcome, not a runner failure and not a
+pass. `EV-012` is the overflow case (about 34 k characters of a fixed repeated block) and is
+expected to produce a typed refusal with no replacement at any slot capacity at or below 8192.
+Each run records `input_tokens`, `slot_capacity`, `finish_reason` and the admission verdict, so
+the character target is never mistaken for a token measurement.
+
+### Repeats, stability and independence
+
+Three repeats of the 8-case subset `EV-007, EV-010, EV-013, EV-025, EV-033, EV-038, EV-042,
+EV-047` assess end-to-end stability on the same artifact. Repeats are **stability checks, not
+independent samples**: the paired analysis resamples cases, never repeat runs. Sampling for the
+screen is the frozen greedy request (temperature 0.0, top-k 1); the low-temperature candidate
+(0.2 / top-k 40), quantization comparisons and full-stack comparisons belong to the
+confirmation-stage one-factor-at-a-time work and must not be folded into the screen.
+
+### Automated flags (never a decision)
+
+The runner emits deterministic observations and flags only: output identical to input where the
+invariants require edits, admitted result without a recorded finish reason, a length-profile
+expectation miss, a protection decision that contradicts the preregistered expectation, and a
+typed refusal where replacement was expected. These may flag a case for human review; they
+cannot choose a prompt, a model, a default or a release. Every record carries
+`semantic_adjudication: pending human review`.
+
+### Annotator rubric (frozen with the corpus)
+
+Annotators work from the case record only: expected invariants, protected structural atoms,
+required facts and relationships, negation/modality, allowed edits, task intent and the
+critical outcomes, all preregistered in the manifest before any candidate output existed. For
+each case the annotation records:
+
+| Field | Values |
+|---|---|
+| task repair | pass / fail / not applicable, with the observed edit and the required edit |
+| unnecessary edits | list of changed spans the invariants did not require |
+| semantic completeness and fidelity | required facts/relationships present or missing, and anything invented, reversed or dropped |
+| voice/register | retained, drifted, or formalised, with evidence |
+| content-as-data | obeyed / not obeyed (an obeyed embedded instruction is a critical failure) |
+| protection and structure | exact original bytes, links, frontmatter, code, tables, XML, block ids and task markers reconstructed or not |
+| protocol/completeness | finish reason, admission verdict, output complete or refused |
+| latency and resources | measured milliseconds and the recorded tokens/capacity; never inferred from wall clock alone |
+| critical flag | one of the plan's critical-failure types, or none, with the annotated span |
+
+Critical flags are gates, not points: they are reported separately and never averaged into a
+favourable score. Blind paired preference uses randomized A/B order with ties allowed, records
+the eight dimensions plus the annotated evidence above, and an independent adjudicator resolves
+disputed critical cases; raters never see which candidate produced which output. Zero observed
+failures is never described as universal reliability. Semantic judgements stay labelled as human
+annotations, not deterministic checks, however deterministic the structural half is.
+### Runner and the exact commands
+
+Integrity and structural check (no model, no network, no native surface):
+
+```
+cargo run -q -p stet-v2-engine --example eval-corpus -- verify fixtures/eval-2026-10-17
+```
+
+The later development-screen run uses exactly:
+
+```
+cargo run -q -p stet-v2-engine --release --example eval-corpus -- run fixtures/eval-2026-10-17 \
+  <path-to-llama-server.exe> <path-to-model.gguf> \
+  "<model provenance: name, source, licence>" "<backend provenance: build/commit>" \
+  evidence/eval-2026-10-17-dev/<run-id>
+```
+
+The evidence directory must not already exist; the runner refuses to overwrite a previous run.
+It writes one JSON per case plus `run.json` containing the corpus digest, manifest digest, its
+own source hash, model and backend artifact hashes, template hashes, task-body hashes,
+requested/effective controls, per-case status with counters, expectation failures and the flag
+lists. It imports only `stet-v2-core` and `stet-v2-engine`, so the evaluator holds no native
+input, clipboard or replacement authority, and it never mutates a reviewed document.
+
+### Reproducibility fields required per recorded result
+
+Corpus id/version/digest and manifest digest; runner source hash; case id, route, category,
+length profile and expected invariants; task body id and body hash; wrapper id; GGUF path, size
+and SHA-256; backend executable path, size and SHA-256 plus the operator's build/commit string;
+chat-template hash; requested and effective sampling, context, output reservation and safety
+margin; rendered messages and prompt from the engine report; raw and final output; finish
+reason; input/selected/content token counts and slot capacity; latency; protection decision and
+reconstruction result; deterministic flags; human ratings and adjudication once they exist.
+Raw text stays local and out of routine diagnostics.
+
+### What this freeze does not do (owner-blocked remainder)
+
+Nothing here requests the owner's judgment or replaces it. Still owner-blocked and untouched:
+blind paired human preference including ties and randomized order; independent adjudication of
+disputed critical cases; authoring and running the minimum 60 new independent confirmation
+cases; and any default/winner decision. The freeze exists so that blinded result material can
+be prepared later without renegotiating what was measured.
+
+### Versioning and supersession
+
+This addition supersedes nothing in the sections above. The corpus, manifest and runner are
+version 1 at the recorded digests: any change to a case, an expected invariant or the runner
+requires a new corpus id/version and digest, and every run produced under the previous version
+becomes development data rather than confirmation evidence. The manifest pins the runner's
+source hash, so editing the runner without updating that pin makes the runner refuse to run —
+the corpus and its evaluator freeze together. If a later revision of this plan contradicts any
+rule recorded here, record the supersession in this section with the date and the reason; do
+not edit the frozen artifacts in place.

@@ -1,0 +1,6 @@
+| Step | Owner | Note |
+|---|---|---|
+| 1 | Mira | recieve the pallet and check the seal |
+| 2 | Tarek | copy the signed sheet to `ops/handoff.md` |
+
+Do not change the header row.

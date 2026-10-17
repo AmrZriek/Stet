@@ -1,0 +1,10 @@
+---
+title: Weekly delivery
+tags: [ops, delivery]
+---
+# Delivery — week 42
+
+- [ ] Confirm the pallet count with Mira
+- [x] Copy the signed note to [[Vault/Orders|orders log]]
+
+Priority is the blue batch; refer to https://example.test/spec/blue and keep `batch_id` unchanged.

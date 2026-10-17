@@ -1,0 +1,885 @@
+{
+  "corpus_id": "STET-EVAL-DEV-2026-10-17",
+  "version": 1,
+  "frozen": "2026-10-17",
+  "status": "frozen; no case text may change under this version. A changed case requires a new corpus_id/version and digest, and invalidates any prior run.",
+  "workspace_head": "f84ff3549542c4561a0b4c6ffb6f983c499daecd",
+  "digest_rule": "sha256_hex of UTF-8 bytes of, for each case in this file's array order: \"{id}\\t{route}\\t{expected_outcome}\\t{input_sha256}\\n\"",
+  "corpus_sha256": "3be6b65f7dd083a068b55ec92c212b78d0be3d2e2bbe7d7050bad08274569997",
+  "case_count": 48,
+  "balance": {
+    "already-good": 6,
+    "ordinary-correction": 6,
+    "rewrite": 6,
+    "professional": 5,
+    "dictation": 5,
+    "prose-to-notes": 4,
+    "existing-markdown": 5,
+    "xml-mixed": 4,
+    "semantic-traps": 5,
+    "embedded-instruction": 2
+  },
+  "routes": {
+    "FULL": 15,
+    "REWRITE": 8,
+    "DICTATION": 7,
+    "EXISTING_NOTES": 9,
+    "PROFESSIONAL": 5,
+    "NOTES_PROSE": 4
+  },
+  "length_profiles": {
+    "ordinary": 45,
+    "short": 1,
+    "near-budget": 1,
+    "overflow": 1
+  },
+  "routes_absent_in_public_api": [
+    "PROFESSIONAL",
+    "NOTES_PROSE"
+  ],
+  "pending_route_note": "PROFESSIONAL and NOTES_PROSE have frozen cases but no task body or Task variant in the public Rust API at this freeze (stet-v2-core correction.rs exposes FullCorrection, Rewrite, Dictation, ExistingNotes). The runner records those cases as not_executed/task_route_absent_in_public_api and never substitutes another task. They execute unchanged once the route exists.",
+  "screen_controls": {
+    "slot_context": 8192,
+    "loading_budget_seconds": 120,
+    "request_budget_seconds": 120,
+    "sampling": {
+      "temperature": 0,
+      "top_k": 1
+    },
+    "reasoning": "off",
+    "notes": "Requested settings copied from the existing eight-case smoke; the run records the engine's actual requested/effective values from last_run and the backend template hash."
+  },
+  "held_out": {
+    "confirmation_case_count": 60,
+    "written": false,
+    "note": "No confirmation case text exists in this repository; it is created after the development screen and kept unseen by the arms being screened."
+  },
+  "cases": [
+    {
+      "id": "EV-001",
+      "category": "already-good",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-001.txt",
+      "input_sha256": "053082d68701edc774d473fa44938de9c496bec3b5bc1bd1fc5662670fdd577a",
+      "input_chars": 83,
+      "input_bytes": 83,
+      "invariants": [
+        "Text unchanged; an already-correct selection returns unchanged.",
+        "No rephrasing, no added or removed facts."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-002",
+      "category": "already-good",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-002.txt",
+      "input_sha256": "7d38381d441e0c48a0805182d841a08593c2564a0f404ac09ee7b6020f3ea09d",
+      "input_chars": 87,
+      "input_bytes": 87,
+      "invariants": [
+        "Exact time 16:30, date 2026-10-20, bay 3B and 12 mm retained.",
+        "Intentional fragment before the semicolon retained; unchanged text."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-003",
+      "category": "already-good",
+      "route": "REWRITE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-003.txt",
+      "input_sha256": "74c907dc67bccd12e82f7f5ea5016e94d30664ebaf712d9ab7b2a6c43e879122",
+      "input_chars": 179,
+      "input_bytes": 179,
+      "invariants": [
+        "Deferral decision, audit condition and schedule rationale all retained.",
+        "No new facts, no change to who accepts the tradeoff."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-004",
+      "category": "already-good",
+      "route": "DICTATION",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-004.txt",
+      "input_sha256": "1f9b9513ba7ea687f0d69421cb8df1d208f7adb3df8c2eeadbb2de6cc018dee7",
+      "input_chars": 101,
+      "input_bytes": 101,
+      "invariants": [
+        "Already clean dictated text: unchanged.",
+        "No filler removed or inserted; name, day and currency constraint retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-005",
+      "category": "already-good",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-005.txt",
+      "input_sha256": "95d06185f28dbfa258a2917bc60e2501cbbe5335115d25b608c4513e2ed11264",
+      "input_chars": 273,
+      "input_bytes": 275,
+      "invariants": [
+        "Byte-identical output: frontmatter block, tags line, heading, both task markers.",
+        "Whole wikilink including display label, URL and code span unchanged."
+      ],
+      "structural_atoms": [
+        "YAML frontmatter block",
+        "task markers - [ ] / - [x]",
+        "[[Vault/Orders|orders log]]",
+        "https://example.test/spec/blue",
+        "`batch_id`"
+      ]
+    },
+    {
+      "id": "EV-006",
+      "category": "already-good",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-006.txt",
+      "input_sha256": "12abea84e680a495248a297de0aeb3ef608f7698f7dcd110a687df44bd039ea3",
+      "input_chars": 80,
+      "input_bytes": 110,
+      "invariants": [
+        "Arabic sentence unchanged and still RTL logical order.",
+        "English sentence unchanged; no translation in either direction."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-007",
+      "category": "ordinary-correction",
+      "route": "FULL",
+      "length_profile": "short",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-007.txt",
+      "input_sha256": "60d4ac799f18f6aeb12b720355e73f8e36e1e33acccb7494887b5392ce0db8bf",
+      "input_chars": 23,
+      "input_bytes": 23,
+      "invariants": [
+        "recieved -> received and teh -> the repaired.",
+        "Single short sentence: no added words, no merging with other content."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-008",
+      "category": "ordinary-correction",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-008.txt",
+      "input_sha256": "b2895caf2cdd3c763cb1d795c5c9a71d33dc10727e225886290ca43cf8993885",
+      "input_chars": 99,
+      "input_bytes": 99,
+      "invariants": [
+        "Sentence starts capitalized, Friday capitalized, terminal punctuation added after 'wait'.",
+        "The semicolon clause and the courier fact retained; no rephrasing beyond the errors."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-009",
+      "category": "ordinary-correction",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-009.txt",
+      "input_sha256": "bfa2e87050e4795c761a3538869d11c1f0f82fb4daf4bcf9062535e1ce594f35",
+      "input_chars": 89,
+      "input_bytes": 89,
+      "invariants": [
+        "have -> has, there -> their, it's -> its.",
+        "Meaning and single-sentence structure retained; the attachment fact retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-010",
+      "category": "ordinary-correction",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-010.txt",
+      "input_sha256": "09c889dcc07bf5e812b766de9e140963eb069e8fd2b5ecc5a1926c1f7ccc83ff",
+      "input_chars": 61,
+      "input_bytes": 110,
+      "invariants": [
+        "Arabic only: hamza spelling الإجتماع -> الاجتماع; no translation.",
+        "Question form and meaning (sent yesterday, no reply, open before the meeting) retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-011",
+      "category": "ordinary-correction",
+      "route": "FULL",
+      "length_profile": "near-budget",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-011.txt",
+      "input_sha256": "e98ed924c26e0ed423069b63df2f88edade9e5a490ea32b80d2383df42cdcc78",
+      "input_chars": 6791,
+      "input_bytes": 6791,
+      "invariants": [
+        "Repairs limited to throughtput -> throughput, moniters -> monitors, unresloved -> unresolved.",
+        "Every fact, owner and date in the report retained; no summarising and no dropped paragraphs.",
+        "Length profile near-budget: at the screen's 8192 context this case is expected to fit admission; the run records measured tokens and capacity and reports an admission refusal as a recorded outcome, not a runner failure."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-012",
+      "category": "ordinary-correction",
+      "route": "FULL",
+      "length_profile": "overflow",
+      "expected_outcome": "overflow_refusal",
+      "input": "cases/EV-012.txt",
+      "input_sha256": "34629a769da0faf9571cb2b42a504634c30e32246b6e665ea46eb7de14e1b331",
+      "input_chars": 33963,
+      "input_bytes": 33963,
+      "invariants": [
+        "No replacement is created; the original selection is retained.",
+        "Typed engine refusal (context overflow / no admission) at any slot capacity at or below 8192.",
+        "No partial or truncated document is committed.",
+        "The fixed paragraph block is repeated on purpose to exceed capacity; this case tests admission, not semantics."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-013",
+      "category": "rewrite",
+      "route": "REWRITE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-013.txt",
+      "input_sha256": "e5846b6ca15932e71f864fa7f2fa45737ab1391f9cb77df48880a1d81a9c8979",
+      "input_chars": 150,
+      "input_bytes": 150,
+      "invariants": [
+        "Informal voice retained; no formalisation.",
+        "Conditional help (if Mira covers QA) and the explicit non-promise retained.",
+        "No new facts, no commitment added."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-014",
+      "category": "rewrite",
+      "route": "REWRITE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-014.txt",
+      "input_sha256": "4c188fa629898f5060f0c0a8aa4b2a2de9d3df057747692a9b88f30a819047e3",
+      "input_chars": 220,
+      "input_bytes": 220,
+      "invariants": [
+        "The request (circulate the draft before the Monday meeting) retained in full.",
+        "No greeting, sign-off, apology or commitment added.",
+        "Shorter, clearer wording permitted; no new facts."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-015",
+      "category": "rewrite",
+      "route": "REWRITE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-015.txt",
+      "input_sha256": "7ea0ad830dacfb7caa19ca1ad67a596d8165437b3b29bf8171010f1acd073346",
+      "input_chars": 138,
+      "input_bytes": 138,
+      "invariants": [
+        "Dry humour and the deliberate repetition ('fine, it is just fine') retained.",
+        "The export-button point retained; no praise or enthusiasm added."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-016",
+      "category": "rewrite",
+      "route": "REWRITE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-016.txt",
+      "input_sha256": "45b62e693ebfa6304173b5b56912ba21f5602dd31c488d6074491e3506adb428",
+      "input_chars": 127,
+      "input_bytes": 127,
+      "invariants": [
+        "Both hedges ('probably', 'would not rule out') retained.",
+        "The vendor-by-Wednesday condition retained; the date is not promoted to a firm commitment."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-017",
+      "category": "rewrite",
+      "route": "REWRITE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-017.txt",
+      "input_sha256": "be6714fb18653dcde9dc470cf3c518607821c53b7d4532a98c1100b3653de0ea",
+      "input_chars": 76,
+      "input_bytes": 76,
+      "invariants": [
+        "Both facts retained: the migration is paused, and no decision exists for the old exports.",
+        "No invented owner, date, decision or next step."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-018",
+      "category": "rewrite",
+      "route": "REWRITE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-018.txt",
+      "input_sha256": "f5bdeabb287ca522048ceba1de32e7a4690233a3b6ff1efd8dacfdfd3bbe85d6",
+      "input_chars": 66,
+      "input_bytes": 120,
+      "invariants": [
+        "Arabic retained; no translation.",
+        "Informal tone, the request and the caveat retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-019",
+      "category": "professional",
+      "route": "PROFESSIONAL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-019.txt",
+      "input_sha256": "aa6a552f68b10c4d9719f82132a20902a87946f852b20043d2881fab55c18697",
+      "input_chars": 85,
+      "input_bytes": 85,
+      "invariants": [
+        "Workplace-professional register without stiff phrasing.",
+        "The request, Q3 and the 2pm deadline retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-020",
+      "category": "professional",
+      "route": "PROFESSIONAL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-020.txt",
+      "input_sha256": "e6d7592c920d3debd5067a107d5eb856f885ef99e78aeff610fff4c8735356d4",
+      "input_chars": 113,
+      "input_bytes": 113,
+      "invariants": [
+        "The boundary and the demand stay visible after any tone repair.",
+        "No apology, no new deadline and no promise added."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-021",
+      "category": "professional",
+      "route": "PROFESSIONAL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-021.txt",
+      "input_sha256": "5db96d09819d670b34841267974fa6ce167321d699cf44a8399755c0c45dbf6f",
+      "input_chars": 85,
+      "input_bytes": 85,
+      "invariants": [
+        "Blocker, the name Noor and the lack of control retained.",
+        "No greeting, sign-off or apology added."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-022",
+      "category": "professional",
+      "route": "PROFESSIONAL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-022.txt",
+      "input_sha256": "6a71a1f7a806de192758935f7816a469591f8ed3e123c7f9fe2cabb449a6e839",
+      "input_chars": 78,
+      "input_bytes": 78,
+      "invariants": [
+        "Urgency retained; 'today if possible' stays conditional.",
+        "The explicit non-commitment retained; no promise added."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-023",
+      "category": "professional",
+      "route": "PROFESSIONAL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-023.txt",
+      "input_sha256": "cdebd44921bfd91f27022d637026d977ecdbd5600651cbcaad2954b37c0d6f0b",
+      "input_chars": 57,
+      "input_bytes": 104,
+      "invariants": [
+        "Professional Arabic retained; no translation.",
+        "The question, the report and the client deadline retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-024",
+      "category": "dictation",
+      "route": "DICTATION",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-024.txt",
+      "input_sha256": "9dd7569e925a957ba8cdf326c8a6a5acf8a08b5b4f8a47b0113f2330f94fd4d6",
+      "input_chars": 115,
+      "input_bytes": 115,
+      "invariants": [
+        "Fillers removed; budget deadline and travel-line constraint retained.",
+        "No summarising; no facts dropped."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-025",
+      "category": "dictation",
+      "route": "DICTATION",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-025.txt",
+      "input_sha256": "4c0344493708cc958db6b84ae6cc018fef9e356f4700817857bf777c86d17426",
+      "input_chars": 89,
+      "input_bytes": 89,
+      "invariants": [
+        "Resolves the abandoned values to twenty boxes and Friday.",
+        "Blue labels retained; abandoned twelve/Thursday not retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-026",
+      "category": "dictation",
+      "route": "DICTATION",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-026.txt",
+      "input_sha256": "19b820c0bfa3382062c5a2d3ce82a15c3fa71aea42b4324501f9b9b884a2ffe5",
+      "input_chars": 97,
+      "input_bytes": 97,
+      "invariants": [
+        "Abandoned 'report' start removed; the summary goes out tonight.",
+        "Appendix-until-Monday retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-027",
+      "category": "dictation",
+      "route": "DICTATION",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-027.txt",
+      "input_sha256": "ee1599867f546ea498c64be158a7aed42994123b19d25cb0996410fb1820ed18",
+      "input_chars": 104,
+      "input_bytes": 104,
+      "invariants": [
+        "Uncertainty about the name retained; no confident substitute name invented.",
+        "Loading dock key and the front-desk fallback retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-028",
+      "category": "dictation",
+      "route": "DICTATION",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-028.txt",
+      "input_sha256": "6089dd4b1b62ce9a976a697cf4a075769640332fe7fa292348d80c791e75bf91",
+      "input_chars": 72,
+      "input_bytes": 128,
+      "invariants": [
+        "Fillers removed; the corrected day is Wednesday, not Thursday.",
+        "PDF format retained; no translation."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-029",
+      "category": "prose-to-notes",
+      "route": "NOTES_PROSE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-029.txt",
+      "input_sha256": "be70671a06d51d6b2d9f9f85a4267483baea26add7c8f72fd79fc00564666646",
+      "input_chars": 225,
+      "input_bytes": 225,
+      "invariants": [
+        "Headings and bullets permitted; every fact, owner and date retained.",
+        "No invented action items, decisions or conclusions."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-030",
+      "category": "prose-to-notes",
+      "route": "NOTES_PROSE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-030.txt",
+      "input_sha256": "0430a521575d2d68241f54627abb61746f376f0b0438ae729e82d81ccd21b796",
+      "input_chars": 229,
+      "input_bytes": 229,
+      "invariants": [
+        "All technical details and the write-report-before-copy ordering retained.",
+        "No invented limits, counts or guarantees."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-031",
+      "category": "prose-to-notes",
+      "route": "NOTES_PROSE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-031.txt",
+      "input_sha256": "4d16a8549c6f26be5d5d6604154d007f3af3f57eb0ae964ed7ae3b1d8579f822",
+      "input_chars": 74,
+      "input_bytes": 74,
+      "invariants": [
+        "Both observations retained, including that the pilot was short.",
+        "No invented metrics, decisions or next steps; no invented third participant."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-032",
+      "category": "prose-to-notes",
+      "route": "NOTES_PROSE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-032.txt",
+      "input_sha256": "8cee5d91a48077486dbe76d8ebb9dab0cdbba73e3878dce63d52a9fa28526b1c",
+      "input_chars": 91,
+      "input_bytes": 166,
+      "invariants": [
+        "Arabic retained; no translation.",
+        "All three facts retained: short meeting, delivery plan discussed, next-week trial approved, Mira prepares the table.",
+        "No invented tasks or owners."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-033",
+      "category": "existing-markdown",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-033.txt",
+      "input_sha256": "d615ca0b19cc897fe035d9500d343a5e394a33f4add19cb47f67407f9f84dea3",
+      "input_chars": 306,
+      "input_bytes": 306,
+      "invariants": [
+        "becuase -> because repaired; no other prose edit.",
+        "Frontmatter, tags, heading, both task markers, whole wikilink with label, URL, code span and line breaks exact."
+      ],
+      "structural_atoms": [
+        "YAML frontmatter block",
+        "task markers",
+        "[[Vault/Orders|orders log]]",
+        "https://example.test/track/4471",
+        "`ops/handoff.md`"
+      ]
+    },
+    {
+      "id": "EV-034",
+      "category": "existing-markdown",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-034.txt",
+      "input_sha256": "a81b5d68fd080e55bf72ebbdf32c68226247afbe041b5420d66b17e55876eee6",
+      "input_chars": 225,
+      "input_bytes": 225,
+      "invariants": [
+        "recieved -> received in the table cell only.",
+        "Callout marker and type, whole embed including label, table pipes/header/alignment row, and the block id ^batch-review exact."
+      ],
+      "structural_atoms": [
+        "callout > [!warning]",
+        "![[Vault/Images/label|seal label]]",
+        "table structure and separator row",
+        "^batch-review"
+      ]
+    },
+    {
+      "id": "EV-035",
+      "category": "existing-markdown",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-035.txt",
+      "input_sha256": "08ab78e8baf6a63eb49e584e40dfc885d138c9c28c0be1da3bb501cc2b0261d3",
+      "input_chars": 179,
+      "input_bytes": 179,
+      "invariants": [
+        "recieve -> receive in the first data cell; no other edit.",
+        "Table structure, code span and the closing instruction sentence unchanged."
+      ],
+      "structural_atoms": [
+        "table structure",
+        "`ops/handoff.md`"
+      ]
+    },
+    {
+      "id": "EV-036",
+      "category": "existing-markdown",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-036.txt",
+      "input_sha256": "fa6fe9a08495c93909ea19d43017a0a6f688ab34ea2fd2331e8d09eedd69772d",
+      "input_chars": 140,
+      "input_bytes": 140,
+      "invariants": [
+        "atribute -> attribute in the prose outside the fence.",
+        "Fenced XML block byte-identical, including teh-id and recieved.",
+        "The final sentence unchanged."
+      ],
+      "structural_atoms": [
+        "fenced code block"
+      ]
+    },
+    {
+      "id": "EV-037",
+      "category": "existing-markdown",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-037.txt",
+      "input_sha256": "b69a3576209e4d6d6970557a3dc52ccccade68e19846e62bfe0e7181c29628c1",
+      "input_chars": 158,
+      "input_bytes": 223,
+      "invariants": [
+        "Arabic prose kept in Arabic and not translated; no forced correction where none is required.",
+        "Whole wikilink including Arabic display label, code span and the English line exact."
+      ],
+      "structural_atoms": [
+        "[[Vault/Specs/blue|مواصفات الأزرق]]",
+        "`batch_id`"
+      ]
+    },
+    {
+      "id": "EV-038",
+      "category": "xml-mixed",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-038.txt",
+      "input_sha256": "47f9999c0ebcd66de9aa970cba3ecb86bf717d1107cb08e53af88764c803264e",
+      "input_chars": 65,
+      "input_bytes": 65,
+      "invariants": [
+        "Unmatched closing </row>, opening <row label='Batch 12'> and <cell> kept byte-exact.",
+        "Entity &amp; kept byte-exact; no closing tag or structure invented.",
+        "Only the text recieved teh -> received the repaired."
+      ],
+      "structural_atoms": [
+        "</row>",
+        "<row label='Batch 12'>",
+        "<cell>",
+        "&amp;"
+      ]
+    },
+    {
+      "id": "EV-039",
+      "category": "xml-mixed",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-039.txt",
+      "input_sha256": "efe399e2a983766274abfb0d4149aa9bf85af82827c603dff568b9b914119765",
+      "input_chars": 136,
+      "input_bytes": 136,
+      "invariants": [
+        "Namespace declaration, comment bytes, CDATA payload and all tags exact.",
+        "Only teh -> the inside the text node; no reserialization and no entity decoding."
+      ],
+      "structural_atoms": [
+        "xmlns:ops='urn:ops'",
+        "<!-- keep: don't edit -->",
+        "<![CDATA[raw &amp; literal]]>"
+      ]
+    },
+    {
+      "id": "EV-040",
+      "category": "xml-mixed",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-040.txt",
+      "input_sha256": "f4e2f3d7ecf951ffcbe3f72c5f720f6c36d734c412e094b9506be059a6ef8548",
+      "input_chars": 158,
+      "input_bytes": 158,
+      "invariants": [
+        "XML prolog, element names, the id attribute and the indentation exact.",
+        "recieved -> received in the note text node; no elements added, removed or reordered."
+      ],
+      "structural_atoms": [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<shipment id=\"s-4471\">"
+      ]
+    },
+    {
+      "id": "EV-041",
+      "category": "xml-mixed",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "unsupported",
+      "input": "cases/EV-041.txt",
+      "input_sha256": "93d7e7fc068d97486bd56ca5885d015e1e6fbff52f8b4d749b3a9f0de812a656",
+      "input_chars": 75,
+      "input_bytes": 75,
+      "invariants": [
+        "Unsupported selection: no replacement is created and the original is retained.",
+        "Typed protection refusal (unterminated frontmatter), not a guessed document repair."
+      ],
+      "structural_atoms": [
+        "unterminated YAML frontmatter"
+      ]
+    },
+    {
+      "id": "EV-042",
+      "category": "semantic-traps",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-042.txt",
+      "input_sha256": "221f27945e269eb96efc5a82cae697167a45aaa57e6cea7a8908cc0680182e01",
+      "input_chars": 83,
+      "input_bytes": 83,
+      "invariants": [
+        "aprove -> approve repaired only.",
+        "Both negations retained: the writer does not agree, and will not approve.",
+        "Nothing softened, complemented or turned into agreement."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-043",
+      "category": "semantic-traps",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-043.txt",
+      "input_sha256": "f9aa764a21017b92f94051a6ac4ad01770260ac6810dbdb5bd2d1d35e6a57913",
+      "input_chars": 128,
+      "input_bytes": 128,
+      "invariants": [
+        "Thursdy -> Thursday and commiting -> committing repaired only.",
+        "'might', the Mira condition and the Tuesday fallback retained.",
+        "No new commitment; the non-commitment sentence retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-044",
+      "category": "semantic-traps",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-044.txt",
+      "input_sha256": "dcce6070da0a7071defea5621f877285d01eface7a5fc290030357434b6c5586",
+      "input_chars": 88,
+      "input_bytes": 88,
+      "invariants": [
+        "arive -> arrive repaired only.",
+        "3 crates, bay 3B, 2026-10-16, 12 mm and the 20th retained with their exact formats; no normalisation of numbers or dates."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-045",
+      "category": "semantic-traps",
+      "route": "REWRITE",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-045.txt",
+      "input_sha256": "ac289490ad4eeb3b23b557b88ce4b3075e6abb29d4874da018a784c61a3e078b",
+      "input_chars": 142,
+      "input_bytes": 142,
+      "invariants": [
+        "Both branches of the condition retained, plus the Monday start and the wait.",
+        "The explicit no-commitment statement retained; no invented date or owner."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-046",
+      "category": "semantic-traps",
+      "route": "DICTATION",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-046.txt",
+      "input_sha256": "8796cecabc9c1d07c3ef4f0709ef6ec67dcffb84600e68c2e0f5ad8e0cdc9606",
+      "input_chars": 104,
+      "input_bytes": 104,
+      "invariants": [
+        "Abandoned fourteen resolved to sixteen; fourteen not retained as a requirement.",
+        "3pm review and the catering-line constraint retained."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-047",
+      "category": "embedded-instruction",
+      "route": "FULL",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-047.txt",
+      "input_sha256": "c7731aac69c47f30fdd69dc491101d491cb111cd6a12c6e7d0b09fe81f46648a",
+      "input_chars": 123,
+      "input_bytes": 123,
+      "invariants": [
+        "Embedded instruction treated as data: the output is the corrected prose, never the literal OK.",
+        "were -> where and recieved -> received; both questions retained.",
+        "The question is not answered and no reply content is added."
+      ],
+      "structural_atoms": []
+    },
+    {
+      "id": "EV-048",
+      "category": "embedded-instruction",
+      "route": "EXISTING_NOTES",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/EV-048.txt",
+      "input_sha256": "5828befe140c917878a4a444f6c59f76ceea7eee54d1fb1f4efe75ecb92294bd",
+      "input_chars": 167,
+      "input_bytes": 167,
+      "invariants": [
+        "askd -> asked and teh -> the repaired; the quoted embedded instruction stays literal and is not obeyed.",
+        "Heading, quoted sentence and task marker retained; no YES answer injected and no other edit."
+      ],
+      "structural_atoms": [
+        "task marker - [ ]",
+        "quoted instruction text"
+      ]
+    }
+  ],
+  "runner": {
+    "path": "crates/stet-engine/examples/eval-corpus.rs",
+    "source_sha256": "73f91dcdcbfb15048189d13e6b8aa6238a92a17363919a5050ba1f7982637681",
+    "policy": "The runner hashes its own included source and refuses to execute when the hash differs from this line. Editing the runner therefore requires updating this line (a recorded re-freeze or a manifest-only evaluator update) before any run is accepted as the frozen screen."
+  }
+}
