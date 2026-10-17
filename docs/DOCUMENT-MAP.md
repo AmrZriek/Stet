@@ -66,6 +66,8 @@ Everything here is current. Nothing here is superseded.
 | [README.md](README.md) | **The only implementation entry point.** Startup, continuation, authority, document maintenance, completion and external prerequisites | Every session, first |
 | [STATUS.md](STATUS.md) | Latest known evidence, limitations and the next action | Every session, second |
 | [TODO.md](TODO.md) | Task list, open gates, carried debt | Every session, third |
+| [OWNER-VERIFICATION.md](OWNER-VERIFICATION.md) | **The only owner-check list**: remaining owner-only checks grouped by surface, with steps, expected observation and the automated evidence that exists; nothing in it is claimed as passed | Before asking the owner to test anything |
+| [superpowers/plans/2026-10-17-package-6-product-surfaces.md](superpowers/plans/2026-10-17-package-6-product-surfaces.md) | Execution plan for the Package 6 product-surfaces push | Historical plan, **not a task list** (tasks live in TODO) |
 | [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) | Packages 1–9: inputs, deliverable, exit evidence, shared runtime and release checks | Planning or resuming a package |
 | [DECISIONS.md](DECISIONS.md) | Dated owner decisions and amendments that supersede the baseline | Before changing scope, safety or architecture |
 | [REUSE-STRATEGY.md](REUSE-STRATEGY.md) | Component selection, adoption records, provenance, notices, UI/design boundary | Choosing or adopting any dependency or component |
@@ -105,6 +107,7 @@ task list or permission.
 | [evidence/p3-foundation-2026-10-03.md](evidence/p3-foundation-2026-10-03.md) | Phase 3 core/engine foundation checkpoint; **historical interim evidence** |
 | [evidence/p3-journey-2026-10-03.md](evidence/p3-journey-2026-10-03.md) | **Current** Package 3 journey record and open failures |
 | [evidence/p3-engine-readiness-budget-2026-10-03.md](evidence/p3-engine-readiness-budget-2026-10-03.md) | Engine readiness and token-budget follow-up |
+| [evidence/p6-product-surfaces-2026-10-17.md](evidence/p6-product-surfaces-2026-10-17.md) | Package 6 product-surfaces and wiring: per-card measured gaps, changes, defects before→after, command tails, limitations/PENDING, source appendix (link-only by design) |
 | [evidence/p4-p9-backlog-2026-10-17.md](evidence/p4-p9-backlog-2026-10-17.md) | Packages 4–9 non-blocking backlog: per-card gap, change, defects, commands and remaining owner-observable items; also records the root gate results |
 | [evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | V1 c220ed6d key-mapping audit verdict, the six stale map rules and the fixture corpus decisions |
 | [evidence/v1-import-audit-2026-10-17/key-table.md](evidence/v1-import-audit-2026-10-17/key-table.md) | Per-key table: 94 defaults + 2 non-default keys, verdict, cited line and evidence |
@@ -119,11 +122,15 @@ Python scripts that reproduce every number in that audit.
 
 | File | What it is |
 |---|---|
+| [../crates/stet-desktop/UI-CONTRACT.md](../crates/stet-desktop/UI-CONTRACT.md) | **The frozen UI seam**: inspect state keys, action names, views, tray, surface inventory, ownership matrix, the G1–G17 rulings and the verification hook | Before touching desktop host or web surfaces |
 | [../crates/stet-desktop/README.md](../crates/stet-desktop/README.md) | Package 3 application host under qualification; the real Full Correction composition |
 | [../crates/stet-native/README.md](../crates/stet-native/README.md) | Production native boundary promoted from the qualified Package 2 host |
 | [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Native orchestration fixtures and explicit live clipboard regressions (G1–G8), with physical acceptance kept separate |
 | [../crates/stet-import/tools/README.md](../crates/stet-import/tools/README.md) | Developer tools for the read-only importer's generated V1 key table |
 | [../fixtures/v1-profiles/README.md](../fixtures/v1-profiles/README.md) | Synthesized V1 profile corpus for the importer (11 crafted cases, no real personal data) |
+| [../tools/verify/README.md](../tools/verify/README.md) | Launch/screenshot/capture harness and its evidence rules (one binary per set, per-view provenance; dev-harness PNGs are not app evidence) |
+| [../tools/packaging/README.md](../tools/packaging/README.md) | Installer build/guard scripts, honest unsigned status and the owner clean-machine checklist |
+| [../.semantic-index/README.md](../.semantic-index/README.md) | Local semantic index over code and docs; index, not authority |
 | [../fixtures/eval-2026-10-17/README.md](../fixtures/eval-2026-10-17/README.md) | Frozen 48-case development screen: ids, invariants, corpus digest and the later run command |
 | [../spikes/p0-native/README.md](../spikes/p0-native/README.md) | Package 2 disposable native capture/clipboard/target probe |
 | [../spikes/p0-ui-hotkey/README.md](../spikes/p0-ui-hotkey/README.md) | Package 1 Iced UI/hotkey fixture proof |
@@ -374,16 +381,19 @@ stated policy.
 | Location | Markdown files |
 |---|---|
 | Root | 1 |
-| `docs/` active procedure/state/plan, this map included | 12 |
+| `docs/` active procedure/state/plan, this map included | 13 |
 | `docs/contracts/` | 6 |
-| `docs/evidence/` | 13 |
+| `docs/evidence/` | 14 |
+| `docs/superpowers/` | 1 |
 | `docs/archive/` | 83 |
 | `docs/design/` | 3 |
-| `crates/` | 4 |
+| `crates/` | 5 |
 | `fixtures/` | 2 |
-| `spikes/` | 11 |
-| `evidence/` (gitignored) | 5 |
-| **First-party total** | **135** |
+| `tools/` | 2 |
+| `spikes/` (first-party only) | 11 |
+| `.semantic-index/` | 1 |
+| `evidence/` (gitignored, not counted) | — |
+| **First-party total** | **142** |
 | Third-party Markdown in disposable browser profiles | 32, excluded |
 
 ## 10. Maintenance

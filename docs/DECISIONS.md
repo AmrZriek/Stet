@@ -1,6 +1,6 @@
 # Current decisions and amendments
 
-Updated 2026-09-30. The [approved baseline](contracts/DECISION-BRIEF.md) retains the detailed product/native/engine/data contracts. Amendments below supersede conflicting clauses. The [current plan](IMPLEMENTATION-PLAN.md) owns execution. Earlier engineering attempts/provider stories are preserved in the [pre-edit ledger](archive/2026-09-30-consolidation/pre-edit/docs/DECISIONS.md); they are not current implementation instructions.
+Updated 2026-10-17. The [approved baseline](contracts/DECISION-BRIEF.md) retains the detailed product/native/engine/data contracts. Amendments below supersede conflicting clauses. The [current plan](IMPLEMENTATION-PLAN.md) owns execution. Earlier engineering attempts/provider stories are preserved in the [pre-edit ledger](archive/2026-09-30-consolidation/pre-edit/docs/DECISIONS.md); they are not current implementation instructions.
 
 ## Binding scope
 
@@ -107,3 +107,30 @@ here reopens or claims an owner-physical gate in TODO.
    uncertain, because no edit can have occurred and "uncertain" would claim a possible one; post-
    injection loss stays `uncertain(verify_unavailable)`. A task card's wording never overrides an
    honest verdict.
+## Product-surface rulings, 2026-10-17
+
+The authoritative wording, state keys and action names live in
+[crates/stet-desktop/UI-CONTRACT.md](../crates/stet-desktop/UI-CONTRACT.md) (§3, §4, §14 G1–G17,
+§15). This section records only the **choices** and their reasons; it deliberately does not restate
+that contract.
+
+| Decision | Why it was chosen |
+|---|---|
+| Settings document = the importer's `config.v2.json` shape, at a runtime-chosen root | One schema for import and app; a fresh install must never write into a build checkout |
+| Persisted selection is `writing.default_strength` (+ `default_template`); `default_task` is import provenance | Keeps imported V1 streaming strength visible without letting the UI write a `{v1_value,resolved}` object |
+| Path leaves keep importer shapes; unknown shapes refused | Prevents a bare string replacing an object and silently blanking the Models page |
+| Reset only General/Shortcuts | Reset must never delete protected terms, custom entries, paths or history |
+| Invalidation is structural (proof carries its task) | A later settle must not re-enable Replace for a proof captured under another task |
+| Spelling Only uses SOL-S1; dictation keeps its own id; four template facets | Correct body per strength, no borrowed prompt |
+| Notes-from-prose unavailable this build | Structural output needs inserted line breaks, which exact reconstruction refuses; no second admission mode was invented |
+| Custom instructions + sampling runnable; sampling refused not clamped | Controls must not be decorative; silently adjusting a user value would hide a stored error |
+| History read-only, `strengthId` null where unrecorded | Never fabricate a verdict or an undo authority |
+| Chat has no native authority | Chat answers text; it may never edit the owner's document |
+| Import targets the live profile with per-choice consent | The imported config is what the app reads; an already-configured profile is refused honestly |
+| Update staging is verification-only | Switching/signing are owner steps, not an app-side side effect |
+| Support is local (no URLs, no network) | The build makes no network request this pass |
+| Verification overrides gated by `STET_VERIFY=1` | Evidence tooling must not become a portable-profile bypass |
+| Custom strengths/templates cannot authorize structure | A custom instruction is text, not permission |
+
+Open product decision recorded rather than assumed: **Notes-from-prose** (accept correction-only, or
+approve a generation admission mode) and **silent-mode UX** are in `docs/TODO.md`.

@@ -32,6 +32,11 @@ Full product/release acceptance remains separate from these repairs.
 
 ## Owner testing — needs your hands
 
+- [ ] **Run the consolidated owner checklist: [OWNER-VERIFICATION](OWNER-VERIFICATION.md).** Every
+      remaining owner-only check (Review, History, Settings ×6, Chat, About & Diagnostics, import,
+      update/install, tray, packaging/signing, plus the Phase 3/4 physical gates) is listed there with
+      exact steps and the observation that means pass. **Nothing on that list is claimed as passed.**
+
 One batch, run in one sitting. STATUS records the automated repair checks;
 what remains here is real-application/hardware observation. Do the **rebuild note**
 first, then the two lists.
@@ -133,13 +138,51 @@ dependency; normal workspace/release builds have no foreground override.
 - [ ] Phases 6–9 remaining: approved product surfaces (settings/templates/tray/chat/streamed red-green
       review), evaluation judgment, clean-machine/signing evidence and release acceptance.
 
+
+### Open owner-visible defects on the final build (2026-10-17, sha B766452A…)
+
+Found by independent pixel review of the final binary's 21-image set
+(`.runtime/verify/views/manifest.json`, sha `B766452AA7166AF205782AE47FF81772CB961A3141D2B8DEF8F712144DF0D9EA`).
+Each is cosmetic or minor; none blocks using the app. Listed so the next agent does not rediscover them:
+
+- [ ] `fresh-history`: with recording OFF the count/cap disappear (no "0 of 200"), the off sentence is
+      repeated in list and detail, and a disabled "Clear history…" is shown.
+- [ ] `history`/`history-detail`: meta renders ". -- ." for an absent task id, reading as missing data.
+- [ ] `settings.models`: stored server/GGUF paths clip inside their inputs with no tooltip.
+- [ ] `settings.chat`: the "Not yet measured…" helper repeats under all four sampling fields; the closing
+      "Chat has no native authority…" paragraph is clipped at 760×560.
+- [ ] `chat`: unavailable state leaves a ~290 px bordered empty panel and an enabled-looking "Clear
+      conversation" with nothing in flight.
+- [ ] `settings.writing`: the Notes-from-Prose reason is cut at the fold (full text only in the tall
+      verification-only capture).
+- [ ] `review`: the card header shows an unlabelled amber lamp where the model state used to be (the mast
+      still says "Model unloaded"), and the binding-key footer appears at 620×480 but not at 760×560.
+- [ ] `welcome`/`fresh-welcome`: nav marks Review active while Welcome is displayed, and ~160 px of the
+      right column is dead space.
+
+Unevidenced by design (owner checklist, never faked): populated proof, populated Chat, tray popup,
+real keyboard/focus/IME/mixed-DPI behaviour, a *scrolled* Settings state (WebView2 exposes no
+ScrollPattern; below-fold evidence is the labelled tall-window set).
+
 ### Carried debt after the 2026-10-17 push
 
-- [ ] Package 5/6: add the Professional Tone and Notes-from-prose task bodies/routes. They unblock the
-      nine frozen evaluation cases (EV-019..023, EV-029..032) that are preregistered but recorded
-      `not_executed`.
-- [ ] Desktop: expose the engine's new availability state (Missing/Stopped) as a visible setup reason,
-      and surface chunk counts as diagnostics only. Both are unwired.
+- [x] Package 5/6 task routes (2026-10-17): seven ids with SOL-S1 spelling, SOL-P1 professional,
+      SOL-N1A notes and SOL-N1B edit-existing-notes; 163298c. Professional Tone's five cases are now
+      executable.
+- [ ] Notes from prose: route exists but structural output is refused by exact reconstruction. Owner
+      decision needed — accept a correction-only Notes path, or approve a generation admission mode.
+- [x] Silent mode (2026-10-17): implemented on the same capture/gates path — a verified result is
+      copied once through the existing clipboard path with a notice, nothing is replaced, no undo
+      authority is minted; non-verified outcomes copy nothing and state the reason. **Owner test
+      required on a live editor** (OV-SET-KEY-04 / silent-mode rows in OWNER-VERIFICATION).
+- [x] Custom strengths/templates, additional instructions and per-run sampling (2026-10-17): runnable
+      through the same protection/reconstruction path (core Options + engine Sampling; host wiring;
+      sampling validated, never clamped; default request byte-identical). **Owner test required** for
+      whether the edits follow the intent (OWNER-VERIFICATION Writing rows).
+- [x] Desktop: availability (Missing/Stopped/Loading/Ready/Error + reason) and the last run's chunk
+      count are published in `inspect` and rendered (2026-10-17).
+- [ ] Desktop: custom strengths/templates are runnable; the Review selector still needs an owner
+      pass to confirm each route's output matches its label (owner-only, in OWNER-VERIFICATION).
 - [ ] Package 6: history/diagnostics disclosure and the real profile location; the settings, templates,
       tray, chat and streamed-review surfaces.
 - [ ] Import: run against a real owner profile under explicit consent. Only the synthesized corpus has
