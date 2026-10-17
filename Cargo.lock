@@ -3442,6 +3442,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "stet-v2-import"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "stet-v2-store",
+]
+
+[[package]]
 name = "stet-v2-native"
 version = "0.1.0"
 dependencies = [
@@ -3469,6 +3478,13 @@ dependencies = [
  "sha2",
  "stet-v2-wire",
  "windows",
+]
+
+[[package]]
+name = "stet-v2-update"
+version = "0.1.0"
+dependencies = [
+ "sha2",
 ]
 
 [[package]]

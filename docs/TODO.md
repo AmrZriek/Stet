@@ -1,6 +1,8 @@
 # Stet V2 task list
 
-Updated 2026-10-15. Follow [STATUS](STATUS.md). The review repairs are code-complete;
+Updated 2026-10-17. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
+cards for Packages 4–9; its per-card record is the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
+The review repairs are code-complete;
 final verification/artifact identity is recorded there and in the [journey evidence](evidence/p3-journey-2026-10-03.md#review-repairs-2026-10-15).
 The earlier read-back-floor and replay-root-cause explanations were incorrect;
 the G1–G5 evidence claims have been replaced with checks that reach their named paths.
@@ -22,7 +24,11 @@ Full product/release acceptance remains separate from these repairs.
 - [x] Minimum-size (620 × 480 client; 622 × 512 with chrome) action/status/Edit reachability via native titlebar Size menu. Luna observed fresh proof Copy/Replace, Rerun/Discard/status and Edit Cancel/Save all visible without scrolling, canceled unchanged, discarded and left Ready. Proof/dialog screenshots were not persisted; root inspected final idle screenshot. Ordinary browser exact postconditions remain open.
 - [x] Qualify final 98CB079F's selection-stability and verified-Replace hide/fresh-F9 lifecycle physically. All required automated gates passed; verified Replace hid the window, distinct new F9 capture completed without Discard, and a visible status highlight survived 1.1 seconds of polling with root screenshot inspection. Saved Ling drops newline markers in three real-engine cases; preserve refusal and retained original, and keep the affected model/task unqualified.
 - [x] Early eight-case integration smoke through differently templated Ling and Swift on the real product engine; Swift reconstructs 8/8 crafted cases. Ling's critical task failures remain unqualified. This closes the bounded integration run, not comparative quality/default qualification.
-- [ ] Phases 4–5: broaden native and engine/protection/context coverage after the safe Phase 3 slice is accepted.
+- [x] Phases 4–5 automated breadth (2026-10-17): native clipboard/accounting/focus/provider coverage
+      (gates G1–G8), engine lifecycle/finish-reason/SSE completeness, measured overflow-only chunking,
+      and protection breadth in core (four measured editable-through defects fixed). Live verified
+      replacement/undo, real UIA/desktop provider paths and real-server chunked correction stay in the
+      owner batch and are not closed here. See the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
 
 ## Owner testing — needs your hands
 
@@ -119,7 +125,30 @@ Default tests do not write to the clipboard. See
 helper setup and the explicit scoped live command. The test feature is a dev-only
 dependency; normal workspace/release builds have no foreground override.
 
-- [ ] Phases 6–9: complete approved product surfaces/storage, read-only import/rollback, blind comparative evaluation/default judgment and release packaging.
+- [x] Phases 6–9 **mechanics** (2026-10-17): versioned store with opt-in history and bounded
+      diagnostics; read-only V1 importer with a typed consent boundary, recoverable staging and
+      idempotence over a synthesized corpus; staged update with adversarial extraction and never-delete
+      rollback. The product surfaces that consume them, a real owner-profile import, evaluation judgment
+      and release acceptance remain open.
+- [ ] Phases 6–9 remaining: approved product surfaces (settings/templates/tray/chat/streamed red-green
+      review), evaluation judgment, clean-machine/signing evidence and release acceptance.
+
+### Carried debt after the 2026-10-17 push
+
+- [ ] Package 5/6: add the Professional Tone and Notes-from-prose task bodies/routes. They unblock the
+      nine frozen evaluation cases (EV-019..023, EV-029..032) that are preregistered but recorded
+      `not_executed`.
+- [ ] Desktop: expose the engine's new availability state (Missing/Stopped) as a visible setup reason,
+      and surface chunk counts as diagnostics only. Both are unwired.
+- [ ] Package 6: history/diagnostics disclosure and the real profile location; the settings, templates,
+      tray, chat and streamed-review surfaces.
+- [ ] Import: run against a real owner profile under explicit consent. Only the synthesized corpus has
+      been exercised; V1 was never launched and no real personal data was touched.
+- [ ] Packaging: clean-machine Windows 10/11 x64 proof, real Authenticode signing, an installer
+      artifact and a real interrupted-update rehearsal remain owner-blocked. Nothing is signed.
+- [ ] Engine: real llama-server chunked correction and the real `Loading`→`Ready`/template probe.
+- [ ] Evaluation: keep the frozen 48-case screen as preregistered; do not run model qualification or
+      request blind judgment until the missing routes exist and the owner schedules it.
 
 [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) and detailed contracts retain all required exits. Do not transplant V1 silent fallbacks, expand icon work, weaken exact reconstruction or infer passes from missing observations. Diagnose a current product refusal before choosing a native repair.
 

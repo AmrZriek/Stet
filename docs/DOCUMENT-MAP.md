@@ -1,6 +1,6 @@
 # Document map — every Markdown file in this workspace
 
-Updated 2026-10-15. Navigation only. This file says what each document is, where it
+Updated 2026-10-17. Navigation only. This file says what each document is, where it
 lives and when to open it. It owns no requirement, decision, gate, plan or evidence.
 Where it disagrees with a document it links, that document wins.
 
@@ -105,10 +105,15 @@ task list or permission.
 | [evidence/p3-foundation-2026-10-03.md](evidence/p3-foundation-2026-10-03.md) | Phase 3 core/engine foundation checkpoint; **historical interim evidence** |
 | [evidence/p3-journey-2026-10-03.md](evidence/p3-journey-2026-10-03.md) | **Current** Package 3 journey record and open failures |
 | [evidence/p3-engine-readiness-budget-2026-10-03.md](evidence/p3-engine-readiness-budget-2026-10-03.md) | Engine readiness and token-budget follow-up |
+| [evidence/p4-p9-backlog-2026-10-17.md](evidence/p4-p9-backlog-2026-10-17.md) | Packages 4–9 non-blocking backlog: per-card gap, change, defects, commands and remaining owner-observable items; also records the root gate results |
+| [evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | V1 c220ed6d key-mapping audit verdict, the six stale map rules and the fixture corpus decisions |
+| [evidence/v1-import-audit-2026-10-17/key-table.md](evidence/v1-import-audit-2026-10-17/key-table.md) | Per-key table: 94 defaults + 2 non-default keys, verdict, cited line and evidence |
+| [evidence/v1-import-audit-2026-10-17/map-crosscheck.md](evidence/v1-import-audit-2026-10-17/map-crosscheck.md) | Machine cross-check of every MIGRATION-MAP row against the V1 AST scan |
 
-Non-Markdown companions in the same directory: `*.sha256` source/evidence manifests and
+Non-Markdown companions in the same directory: `*.sha256` source/evidence manifests,
 `source-baseline-2026-09-28.json` / `source-baseline-2026-09-29.json` source-identity
-baselines.
+baselines, and under `evidence/v1-import-audit-2026-10-17/` the scan/probe/integrity JSON plus the
+Python scripts that reproduce every number in that audit.
 
 ## 5. Active code-level documents
 
@@ -116,7 +121,10 @@ baselines.
 |---|---|
 | [../crates/stet-desktop/README.md](../crates/stet-desktop/README.md) | Package 3 application host under qualification; the real Full Correction composition |
 | [../crates/stet-native/README.md](../crates/stet-native/README.md) | Production native boundary promoted from the qualified Package 2 host |
-| [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Native orchestration fixtures and explicit live clipboard regressions (G1–G6), with physical acceptance kept separate |
+| [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Native orchestration fixtures and explicit live clipboard regressions (G1–G8), with physical acceptance kept separate |
+| [../crates/stet-import/tools/README.md](../crates/stet-import/tools/README.md) | Developer tools for the read-only importer's generated V1 key table |
+| [../fixtures/v1-profiles/README.md](../fixtures/v1-profiles/README.md) | Synthesized V1 profile corpus for the importer (11 crafted cases, no real personal data) |
+| [../fixtures/eval-2026-10-17/README.md](../fixtures/eval-2026-10-17/README.md) | Frozen 48-case development screen: ids, invariants, corpus digest and the later run command |
 | [../spikes/p0-native/README.md](../spikes/p0-native/README.md) | Package 2 disposable native capture/clipboard/target probe |
 | [../spikes/p0-ui-hotkey/README.md](../spikes/p0-ui-hotkey/README.md) | Package 1 Iced UI/hotkey fixture proof |
 | [../spikes/p3-shell/README.md](../spikes/p3-shell/README.md) | Package 3 isolated Tauri 2.11.5/WebView2 shell candidate; fixture, not the product |
@@ -368,13 +376,14 @@ stated policy.
 | Root | 1 |
 | `docs/` active procedure/state/plan, this map included | 12 |
 | `docs/contracts/` | 6 |
-| `docs/evidence/` | 9 |
+| `docs/evidence/` | 13 |
 | `docs/archive/` | 83 |
 | `docs/design/` | 3 |
-| `crates/` | 3 |
+| `crates/` | 4 |
+| `fixtures/` | 2 |
 | `spikes/` | 11 |
 | `evidence/` (gitignored) | 5 |
-| **First-party total** | **128** |
+| **First-party total** | **135** |
 | Third-party Markdown in disposable browser profiles | 32, excluded |
 
 ## 10. Maintenance

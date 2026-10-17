@@ -1,0 +1,58 @@
+[
+  {
+    "id": "P1",
+    "claim": "Saved profile is merged over defaults; unknown keys survive the merge.",
+    "source": "stet/core/config.py:118-125",
+    "observed": "server_port=9001, unknown key present=True, untouched default temperature=0.0",
+    "verdict": "CONFIRMED by construction; corroborated by the real V1 profile, which still carries the two never-consumed keys patch_chunk_size and has_shown_tray_osd (live-profile-schema.json)."
+  },
+  {
+    "id": "P2",
+    "claim": "correction_* wins over base sampling for the correction model, whatever the profile says.",
+    "source": "stet/llm/model_manager.py:2194-2208",
+    "observed": "base temperature=0.9, correction temperature=0.0 -> payload temperature=0.0",
+    "verdict": "CONFIRMED"
+  },
+  {
+    "id": "P2b",
+    "claim": "If a profile omits correction_*, the default correction_* (0.0) still wins over a saved base temperature.",
+    "source": "stet/core/config.py:119 + stet/llm/model_manager.py:2194-2197",
+    "observed": "saved base temperature=0.9, after merge correction_temperature=0.0 -> payload temperature=0.0",
+    "verdict": "CONFIRMED: a base temperature edit never reaches the correction pipeline."
+  },
+  {
+    "id": "P3",
+    "claim": "A chat_correction_* key in the profile overrides correction sampling for the chat model.",
+    "source": "stet/llm/model_manager.py:362-369 + :2189-2209",
+    "observed": "chat manager payload temperature=0.0 (chat_correction_temperature=0.5); correction manager=0.0",
+    "verdict": "MAP INCOMPLETE: the map lists chat_correction_* as a chat-model transformation sampling override; in the source it also becomes the correction-sampling value for that chat manager."
+  },
+  {
+    "id": "P4",
+    "claim": "Chat answering uses chat_* but a non-chat key name falls back to the unprefixed value.",
+    "source": "stet/llm/model_manager.py:2440-2446",
+    "observed": "chat answering temperature=0.7, top_k=40, min_p=0.05",
+    "verdict": "CONFIRMED: distinct chat overrides exist per key, not per model."
+  },
+  {
+    "id": "P5",
+    "claim": "Requested context is divided by the slot count for per-slot capacity.",
+    "source": "stet/llm/model_manager.py:428-432",
+    "observed": "parallel=1 -> 12800 tokens; parallel=4 -> 3200 tokens; server-reported n_ctx=4096 -> 4096",
+    "verdict": "CONFIRMED: 12800 and 4096 round-trip exactly through JSON, so a V2 importer can preserve them; the effective value is runtime-derived and must not be imported as a setting."
+  },
+  {
+    "id": "P6",
+    "claim": "There is no 999/99 full-offload sentinel conversion in V1.",
+    "source": "stet/llm/model_manager.py:673-680, 734-748, 777-778",
+    "observed": "gpu_layers default=999, chat_gpu_layers default=999, no comparison against 999 or 99 anywhere in the CLI build",
+    "verdict": "MAP STALE: the value is an ordinary layer count clamped by suggest_gpu_layers()."
+  },
+  {
+    "id": "P7",
+    "claim": "Protected terms are silently truncated to 200 terms and 60 characters each.",
+    "source": "stet/core/text_utils.py:44-61",
+    "observed": "terms[:200] and str(t).strip()[:60] applied before compiling",
+    "verdict": "MAP CONTRADICTED BY SOURCE: V2 must preserve every term; V1 did not."
+  }
+]

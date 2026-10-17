@@ -1,7 +1,25 @@
 # Stet V2 status
 
-Updated 2026-10-15. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
+Updated 2026-10-17. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
+
+2026-10-17 Non-blocking backlog push, Packages 4–9: all 12 Host board cards are closed. A new
+`stet-store` boundary now writes versioned, atomic, recoverable documents with typed failures and
+opt-in history/bounded diagnostics (54 tests); a new `stet-import` crate implements the read-only V1
+profile importer (16 tests over an 11-case synthesized corpus) on top of the V1 key-mapping audit that
+verified `MIGRATION-MAP` against V1 `c220ed6d` (94/94 defaults mapped, six rule-level staleness
+findings corrected append-only); a new `stet-update` crate implements stage→verify→switch, never-delete
+rollback and adversarial archive extraction (105 tests); protection coverage in `stet-core` closed four
+measured editable-through defects; native Package 4 coverage added gates G7–G8 (144 native + 18
+orchestration + 52 UIA tests); the engine closed lifecycle/finish-reason/SSE completeness and added
+measured sequential chunking (33 + 12 tests); and Package 8's development screen is frozen (48 cases,
+corpus `3be6b65f…`, manifest `abdd6d33…`, runner `73f91dcd…`) with **no model run, no winner and no
+default declared**. Root gates pass: `cargo fmt --all -- --check`, `cargo check --workspace
+--all-targets --locked`, `cargo test --workspace --locked` (**484 passed, 0 failed, 7 intentionally
+ignored**), `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo build --release
+--workspace --locked`. The owner-physical gates in [TODO](TODO.md) §"Owner testing — needs your hands"
+are untouched and unclaimed; the closed cards were automated coverage, storage/import/packaging
+mechanics and an evaluation freeze only. Details: [dated report](evidence/p4-p9-backlog-2026-10-17.md).
 
 2026-10-15 Review repairs: the eight findings after `84c8a23` are repaired in source. Undo now binds the verified post-replacement document and actual UTF-16 range, re-reads it, uses a digest/runtime-ID-bound `select_range` request, then follows the normal single-attempt replacement path without a second focus restore; expiry is checked again at paste admission, its grant is consumed once and expiry is reflected in the UI. Core admission and clipboard delivery share CR/LF/CRLF normalization and preserve ordered separator runs. Diagnostic text is off on every launch, enabled only by the visible session checkbox, bounded to three 2 MiB files, and stops visibly when full without deleting records. DIB validation covers actual pixel/palette/mask/profile extents and top-down RGB; HDROP parses its double terminator without invented BOOL/coordinate restrictions. Replay again resolves against the desktop writer's workspace root.
 

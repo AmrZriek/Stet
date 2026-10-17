@@ -58,8 +58,52 @@ The owner requested an audit of the working Python correction and delivery workf
 
 ## Still open
 
-Production Full Correction journey; selected-shell mixed-DPI/IME behavior; broader clipboard/native compatibility; model/template runtime and evaluation; storage/import; installer/update/rollback and release evidence.
+Production Full Correction journey; selected-shell mixed-DPI/IME behavior; broader clipboard/native compatibility; model/template runtime and evaluation; storage/import **product surfaces** (the automated boundaries now exist — see the 2026-10-17 rulings); installer/update/rollback and release evidence.
 
 ## Owner workflow amendment, 2026-10-10
 
 Owner found the mandatory Discard after successful replacement and persistent window tedious. Verified Replace now hides the window; a subsequent fresh F9 capture may supersede the verified review, retaining recovery text until capture succeeds. This changes completed-review lifecycle only: one native attempt per proof, no replay, and explicit Discard for failed/unverified or unconsumed reviews remain. Protected-format reconstruction and model/task qualification are unchanged.
+
+## Non-blocking backlog rulings, 2026-10-17
+
+Authorized by the owner's standing instruction to complete every non-blocking task and by the
+handoff's execution discipline. These rulings govern Packages 4–9; the detailed per-card record is
+the [dated report](evidence/p4-p9-backlog-2026-10-17.md), and the V1 facts behind the first two are
+the [import audit](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md). Nothing
+here reopens or claims an owner-physical gate in TODO.
+
+1. **MIGRATION-MAP is superseded where the audit measured it wrong.** Coverage is confirmed for V1
+   `c220ed6d` (94/94 defaults, no wrong line citations), but six rules misdescribe V1:
+   `backend_mode` has no CUDA value and is macOS-only; `flash_attn` has two states, not three; the
+   `chat_correction_*` row is a chat-manager correction override and never falls back from base
+   sampling; `gpu_layers` 999/99 has no V1 sentinel; `patch_chunk_size` has no consumer; and V1
+   silently truncated protected terms to 200 terms / 60 characters. Corrections are appended to
+   `MIGRATION-MAP.md` as a dated, add-only section; no approved row was rewritten, and the audited V1
+   source governs where they conflict.
+2. **`gpu_layers` 999/99 → Auto is V2 policy, not an import transform.** The raw V1 value is retained
+   beside the effective value and the policy reason, and the import report states it.
+3. **The row-0 `hallucination_threshold` drift is not reset on import.** The stored body is preserved
+   verbatim and a drifted body is identified against the known-body registry and labelled, because a
+   reset the user never chose would overwrite user text.
+4. **Built-ins are identified by the SHA-256 of the stored body** against a known-version registry
+   (current, pre-1.3/1.4, stripped variants and prefixes), never by display name.
+5. **The Package 8 development screen is frozen, not run.** `EVALUATION-PLAN` gained an additive
+   preregistration section, and the runner recomputes the manifest's balance/route/length maps and
+   refuses disagreement. No model was run, no winner or default is declared, the 60-case confirmation
+   set stays unwritten, and blind pairs plus critical-case adjudication remain owner-blocked. Nine
+   cases stay frozen but not executable until Package 5/6 adds those task routes.
+6. **Packaging keeps release policy as the default.** An unsigned payload is refused by
+   `VerificationPolicy::release`; a development acceptance needs an explicit, report-visible flag and
+   never claims a signature. No version folder is deleted by update, rollback or recovery.
+7. **Import consent is a type with two scopes.** History is a separate scope; carrying it enables
+   writes under owner consent, records the entries as imported/legacy_unknown with no undo authority,
+   then restores the prior disabled state — carrying history is not opting into recording. A
+   destination must be proven fresh (only V2 artefacts, one source per destination), and the
+   configuration document is the commit point with a resumable pending marker.
+8. **History clarity.** Clear-history removes records and any in-RAM undo grants but does not withdraw
+   consent; disabling is the separate action that stops recording and retains records. Provenance is
+   the consent record: a journal without it is not enabled and its records are imported/legacy_unknown.
+9. **Native verdict honesty.** A parent/child crash before injection refuses rather than reporting
+   uncertain, because no edit can have occurred and "uncertain" would claim a possible one; post-
+   injection loss stays `uncertain(verify_unavailable)`. A task card's wording never overrides an
+   honest verdict.
