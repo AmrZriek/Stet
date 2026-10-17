@@ -1,0 +1,113 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { reviewModel, reviewSegments } from "../views/review.mjs";
+import { inspect } from "./fixtures.mjs";
+
+const complete = inspect({
+  job: 3, revision: 4, eligible: true, corrected: "Hello there.",
+  original: "Hello their.", segments: [
+    { text: "Hello " },
+    { id: 1, text: "there", original: "their", restored: false },
+    { text: "." },
+  ], history: { enabled: true, count: 1, cap: 200, entries: [] },
+});
+
+test("a complete proof exposes replace and copy corrected", () => {
+  const model = reviewModel(complete);
+  assert.equal(model.headline, "1 change");
+  assert.equal(model.documentKind, "diff");
+  assert.equal(model.actions.replace.available, true);
+  assert.equal(model.actions.copyCorrected.available, true);
+  assert.equal(model.actions.copyOriginal.available, true);
+});
+
+test("busy disables every native action with a visible reason", () => {
+  const model = reviewModel({ ...complete, busy: true });
+  for (const key of ["replace", "copyCorrected", "copyOriginal", "retry", "undo", "rerun", "discard"]) {
+    assert.equal(model.actions[key].available, false, key);
+    assert.match(model.actions[key].reason, /operation|running|Waiting/i, key);
+  }
+  assert.equal(model.actions.cancel.visible, true);
+});
+
+test("replace needs eligibility and a complete correction", () => {
+  const ineligible = reviewModel({ ...complete, eligible: false });
+  assert.equal(ineligible.actions.replace.available, false);
+  assert.match(ineligible.actions.replace.reason, /not eligible/i);
+  const incomplete = reviewModel({ ...complete, corrected: null });
+  assert.equal(incomplete.actions.replace.available, false);
+  assert.match(incomplete.actions.replace.reason, /complete correction/i);
+});
+
+test("retry appears only after a non-verified delivery", () => {
+  assert.equal(reviewModel(complete).actions.retry.visible, false);
+  const failed = reviewModel({ ...complete, delivery: { outcome: "failed", clipboard: false } });
+  assert.equal(failed.actions.retry.visible, true);
+  const verified = reviewModel({ ...complete, delivery: { outcome: "verified", clipboard: false } });
+  assert.equal(verified.actions.retry.visible, false);
+});
+
+test("undo is exposed only while the host reports a live undo token", () => {
+  const noToken = reviewModel({ ...complete, delivery: { outcome: "verified", clipboard: false }, undoAvailable: false });
+  assert.equal(noToken.actions.undo.visible, false);
+  const live = reviewModel({ ...complete, delivery: { outcome: "verified", clipboard: true }, undoAvailable: true });
+  assert.equal(live.actions.undo.visible, true);
+  assert.equal(live.actions.undo.available, true);
+});
+
+test("rerun and discard require an active job", () => {
+  const idle = reviewModel(inspect({ job: 0 }));
+  assert.equal(idle.actions.rerun.available, false);
+  assert.equal(idle.actions.discard.available, false);
+  const active = reviewModel(inspect({ job: 2, corrected: "x" }));
+  assert.equal(active.actions.rerun.available, true);
+  assert.equal(active.actions.discard.available, true);
+});
+
+test("streaming, incomplete and empty proofs are rendered honestly", () => {
+  const streaming = reviewModel(inspect({ job: 4, busy: true, corrected: null, stream: "partial" }));
+  assert.equal(streaming.documentKind, "streaming");
+  assert.equal(streaming.documentText, "partial");
+  const incomplete = reviewModel(inspect({ job: 4, busy: false, corrected: null }));
+  assert.equal(incomplete.documentKind, "incomplete");
+  assert.match(incomplete.documentText, /No complete correction/);
+  const empty = reviewModel(inspect({ job: 0 }));
+  assert.equal(empty.documentKind, "empty");
+  assert.equal(empty.documentText, "Nothing to review yet.");
+  // One instruction, in the hint; the pane is only a state label.
+  assert.match(empty.hint, /press F9/);
+  assert.ok(!/press F9/i.test(empty.documentText));
+});
+
+test("ask about text is disabled with the host's chat reason", () => {
+  const model = reviewModel({ ...complete, chat: { ...complete.chat, available: false, disabledReason: "No chat model configured" } });
+  assert.equal(model.actions.ask.available, false);
+  assert.equal(model.actions.ask.reason, "No chat model configured");
+});
+
+test("chunk diagnostics are only claimed for a real run", () => {
+  assert.equal(reviewModel(inspect({ job: 0 })).chunkNote, "");
+  assert.match(reviewModel(inspect({ job: 1, chunks: { count: 2, reason: "windowed" } })).chunkNote, /2 chunks · windowed/);
+});
+
+test("segments become text and change nodes with clipped aria labels", () => {
+  const segments = reviewSegments(complete);
+  assert.deepEqual(segments.map((segment) => segment.kind), ["text", "change", "text"]);
+  assert.equal(segments[1].original, "their");
+  assert.equal(segments[1].text, "there");
+  assert.match(segments[1].ariaLabel, /their changed to there/);
+  const long = reviewSegments(inspect({ segments: [{ id: 1, text: "x".repeat(400), original: "y".repeat(400), restored: false }] }));
+  assert.ok([...long[0].ariaLabel].length <= 240);
+});
+
+test("restored segments render as plain text (undo state wins)", () => {
+  const segments = reviewSegments(inspect({ segments: [{ id: 1, text: "fixed", original: "fied", restored: true }] }));
+  assert.equal(segments[0].kind, "text");
+  assert.equal(segments[0].text, "fixed");
+});
+
+test("hint text reflects the host state", () => {
+  assert.match(reviewModel(inspect({ modelState: "Loading", busy: true, job: 1 })).hint, /Loading the model/);
+  assert.match(reviewModel({ ...complete, delivery: { outcome: "verified", clipboard: true } }).hint, /Replacement verified/);
+  assert.match(reviewModel(inspect({ retryArmed: true })).hint, /Reselect the original text/);
+});

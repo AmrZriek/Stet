@@ -1,0 +1,145 @@
+// Structural guards for the shipped shell: CSP safety, control coverage and the
+// testable seam between markup, app.js and the frozen contract.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const web = join(here, "..");
+const read = (name) => readFileSync(join(web, name), "utf8");
+const html = read("index.html");
+const app = read("app.js");
+const css = read("style.css");
+const dev = read("dev.html");
+const views = ["format", "history", "chat", "settings", "review", "navigation", "welcome", "actions"].map((name) => read("views/" + name + ".mjs"));
+const source = [app, ...views].join("\n");
+
+function values(sourceText, attribute) {
+  const re = new RegExp(attribute + '="([^"]+)"', "g");
+  return [...sourceText.matchAll(re)].map((match) => match[1]);
+}
+
+test("every contract view and settings sub-view has a section", () => {
+  for (const view of ["review", "history", "settings", "chat", "about", "welcome"]) {
+    assert.match(html, new RegExp('id="view-' + view + '"'), "missing view " + view);
+  }
+  for (const page of ["general", "shortcuts", "writing", "models", "chat", "about"]) {
+    assert.match(html, new RegExp('id="settings-' + page + '"'), "missing settings page " + page);
+  }
+});
+
+test("nav is exactly the frozen five views in order", () => {
+  assert.deepEqual(values(html, "data-view"), ["review", "history", "settings", "chat", "about"]);
+});
+
+test("settings nav links are exactly the six frozen sub-views", () => {
+  assert.deepEqual(values(html, "data-settings"), ["general", "shortcuts", "writing", "models", "chat", "about"]);
+});
+
+test("every click action in the markup is dispatched by app.js", () => {
+  const actions = values(html, "data-action");
+  assert.ok(actions.length >= 30, "expected product controls, found " + actions.length);
+  for (const name of actions) {
+    assert.ok(app.includes('"' + name + '"'), name + " has no dispatcher string in app.js");
+    const handlers = [...app.matchAll(/^\s{2}"([a-z-]+)": function \(/gm)].map((match) => match[1]);
+    assert.ok(handlers.includes(name), name + " is not in CLICK_ACTIONS");
+  }
+});
+
+test("every id app.js reads exists in the markup", () => {
+  const ids = new Set();
+  for (const match of app.matchAll(/byId\("([^"]+)"\)/g)) ids.add(match[1]);
+  for (const match of app.matchAll(/getElementById\("([^"]+)"\)/g)) ids.add(match[1]);
+  assert.ok(ids.size > 40, "expected the shell to be addressed by id, found " + ids.size);
+  for (const id of ids) assert.ok(html.includes('id="' + id + '"'), "app.js reads missing id " + id);
+});
+
+test("the minimum controls per surface exist (contract section 8)", () => {
+  const required = [
+    "replace", "copy-corrected", "copy-original", "rerun", "retry", "undo", "discard", "cancel",
+    "history-clear", "reset-section", "shortcut-save", "shortcut-cancel",
+    "strength-new", "strength-save", "template-new", "template-save",
+    "protected-term-add", "additional-instructions-save",
+    "choose-server", "choose-model", "paths-save", "load", "model-unload", "model-restart",
+    "chat-send", "chat-cancel", "chat-clear", "welcome-dismiss",
+    "update-check", "update-stage", "open-logs", "export-diagnostics",
+    "import-pick", "import-preview", "import-run", "open-help",
+  ];
+  for (const name of required) assert.ok(app.includes('"' + name + '"'), "missing control " + name);
+});
+
+test("CSP: no inline style, script or handlers, no external assets", () => {
+  assert.ok(!/<style[\s>]/i.test(html), "inline <style> is blocked by style-src self");
+  assert.ok(!/\sstyle\s*=/i.test(html), "inline style attributes are blocked");
+  assert.ok(!/\son[a-z]+\s*=/i.test(html), "inline event handlers are blocked");
+  assert.ok(!/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), "inline <script> is blocked");
+  assert.ok(!/\beval\s*\(/.test(source), "eval is blocked by CSP");
+  assert.ok(!/new\s+Function/.test(source), "new Function is blocked by CSP");
+  assert.ok(!/\binnerHTML\b|\binsertAdjacentHTML\b|document\.write/.test(source), "user text must use textContent");
+  assert.ok(!/(src|href)="(https?:)?\/\//i.test(html), "no external assets allowed");
+  assert.ok(!/https?:\/\//.test(html + source + css), "no http(s) string may ship; support text stays local");
+  assert.ok(!/@import|url\(\s*['"]?https?:/i.test(css), "no external CSS assets allowed");
+});
+
+test("dev harness cannot leak into the shipped page", () => {
+  assert.ok(!html.includes("dev.html"), "index.html must not reference dev.html");
+  assert.ok(!html.includes("dev-mock.js"), "index.html must not reference the mock");
+  const normalized = dev
+    .replace('<script src="dev-mock.js"></script>\n', "")
+    .replace("<title>Stet V2 \u2014 design preview</title>", "<title>Stet V2</title>");
+  assert.equal(normalized, html, "dev.html drifted from index.html; regenerate it");
+});
+
+test("events and polling follow contract section 6", () => {
+  assert.ok(app.includes('"stet://navigate"'));
+  assert.ok(app.includes('"stet://notice"'));
+  assert.match(app, /setInterval\(poll,\s*400\)/);
+});
+
+test("app modules are local ES modules only", () => {
+  for (const match of app.matchAll(/from\s+"([^"]+)"/g)) {
+    assert.ok(match[1].startsWith("./"), "non-local import " + match[1]);
+  }
+});
+
+test("built-in rename copy cannot contradict the enabled Rename button", () => {
+  assert.ok(html.includes("Built-in names are editable; their instructions are read-only."));
+});
+
+test("draft-only controls never ship", () => {
+  for (const banned of ["toggle-clean", "clean-view", "Clean view", "System states", "Components", "Tray menu", "prototype tab"]) {
+    assert.ok(!html.includes(banned) && !source.includes(banned), "draft-only control present: " + banned);
+  }
+});
+
+test("user text is rendering-safe and direction-isolated", () => {
+  assert.ok(html.includes('id="review" tabindex="0"'));
+  assert.match(html, /id="review"[^>]*dir="auto"/);
+  assert.match(html, /id="original-panel"[^>]*dir="auto"/);
+  assert.match(html, /id="replacement"[^>]*dir="auto"/);
+  assert.ok(app.includes('documentBox.dir = "auto"'));
+});
+
+test("history count and unavailable-surface reasons have single rendering sources", () => {
+  assert.ok(app.includes('setText("history-total", model.summary)'));
+  assert.ok(app.includes('setText("history-summary", filteredLabel)'));
+  assert.ok(!app.includes('model.count + " of " + model.cap + " stored"'));
+  assert.ok(html.includes('id="surface-unavailable"'));
+  assert.ok(app.includes("unavailableSurfaces(state)"));
+  assert.ok(app.includes("hardwareDisplayValue(row.key, row.value)"));
+  assert.ok(app.includes("splitReadonly(rows)"));
+});
+
+test("history detail is opened and closed through the frozen actions", () => {
+  assert.ok(app.includes('"history_open"'));
+  assert.ok(app.includes('"history_close"'));
+});
+
+test("review keeps its keyboard menu and focus return behaviour", () => {
+  assert.ok(app.includes("event.shiftKey") && app.includes('"F10"'));
+  assert.ok(app.includes("ContextMenu"));
+  assert.ok(app.includes("ArrowDown") && app.includes("ArrowUp"));
+  assert.ok(app.includes("menuContext.returnFocus.focus()"));
+});

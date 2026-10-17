@@ -1,0 +1,865 @@
+//! Host surface state and the action vocabulary that does not need the correction worker.
+use crate::chat::ChatState;
+use crate::history_ui::HistoryUi;
+use crate::import_ui::ImportState;
+use crate::models;
+use crate::settings_store::SettingsDocument;
+use crate::shortcuts::{self, BindingStatus};
+use crate::update_ui::UpdateState;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use stet_v2_core::correction::{Options, Task};
+use stet_v2_engine::Sampling;
+use stet_v2_store::diagnostics::ContentDiagnostics;
+use tokio_util::sync::CancellationToken;
+
+/// Work that must run in the single correction worker (backend, native or chat).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Deferred {
+    Rerun,
+    Load,
+    Unload,
+    Restart,
+    ChatSend,
+    ChatCancel,
+    ClearUndo,
+}
+
+pub const VIEWS: [&str; 12] = [
+    "review",
+    "history",
+    "chat",
+    "about",
+    "welcome",
+    "settings",
+    "settings.general",
+    "settings.shortcuts",
+    "settings.writing",
+    "settings.models",
+    "settings.chat",
+    "settings.about",
+];
+
+pub struct RunSelection {
+    pub task: Task,
+    pub task_id: String,
+    pub strength_id: String,
+    pub template_id: Option<String>,
+    /// The custom strength/template body used verbatim, when one is selected.
+    pub instructions: Option<String>,
+    /// The owner's additional instruction appended after the wrapper (empty = none).
+    pub additional: String,
+    pub terms: Vec<String>,
+}
+
+impl RunSelection {
+    /// The core route for this run. A custom body still goes through the same protection,
+    /// wrapper and reconstruction path as a built-in body.
+    pub fn options(&self) -> Result<Options, String> {
+        let base = match &self.instructions {
+            Some(text) => Options::custom(text).map_err(|_| {
+                format!(
+                    "The custom instruction for {} is empty. Add instruction text in Settings · Writing before running.",
+                    self.task_id
+                )
+            })?,
+            None => Options::builtin(self.task),
+        };
+        Ok(base.with_additional(&self.additional))
+    }
+}
+
+/// Only values that differ from the reviewed greedy defaults are sent, so an untouched
+/// profile keeps exactly the previous request bytes.
+pub fn sampling_for(settings: &SettingsDocument, scope: &str) -> Sampling {
+    let (temperature, top_k, top_p, min_p) = settings.sampling_leaves(scope);
+    let mut sampling = Sampling::default();
+    if temperature != 0.0 {
+        sampling.temperature = Some(temperature);
+    }
+    if top_k != 1 {
+        sampling.top_k = Some(top_k);
+    }
+    if top_p != 1.0 {
+        sampling.top_p = Some(top_p);
+    }
+    if min_p != 0.0 {
+        sampling.min_p = Some(min_p);
+    }
+    sampling
+}
+
+pub struct Host {
+    pub root: PathBuf,
+    pub settings: SettingsDocument,
+    pub history: HistoryUi,
+    pub chat: ChatState,
+    pub import: ImportState,
+    pub update: UpdateState,
+    pub diagnostics: ContentDiagnostics,
+    pub view: String,
+    pub shortcut_status: Vec<BindingStatus>,
+    pub shortcut_conflict: Option<(String, String)>,
+    pub warning: Option<String>,
+    pub pending_navigate: Option<String>,
+    pub pending_notice: Option<String>,
+    pub chat_cancel: CancellationToken,
+    pub tray_available: bool,
+    /// Last measured effective sampling per scope (null until a run is measured).
+    pub writing_effective: Option<Value>,
+    pub chat_effective: Option<Value>,
+}
+
+impl Host {
+    pub fn open(root: PathBuf, startup_view: Option<String>) -> Host {
+        let settings = SettingsDocument::open(&root);
+        let warning = settings.warning().map(str::to_owned);
+        let history = HistoryUi::open(&root);
+        let update = UpdateState::open(&root);
+        let diagnostics = ContentDiagnostics::with_document(root.join("logs"), "corrections.jsonl")
+            .expect("the static diagnostics document is valid");
+        let shortcuts_entries = settings.bindings();
+        let shortcut_status = shortcuts::from_entries(&shortcuts_entries)
+            .into_iter()
+            .map(|binding| BindingStatus {
+                id: binding.id,
+                binding: binding.binding,
+                conflict: None,
+            })
+            .collect();
+        let view = startup_view
+            .filter(|view| VIEWS.contains(&view.as_str()))
+            .unwrap_or_else(|| "review".into());
+        Host {
+            root,
+            settings,
+            history,
+            chat: ChatState::default(),
+            import: ImportState::default(),
+            update,
+            diagnostics,
+            view,
+            shortcut_status,
+            shortcut_conflict: None,
+            warning,
+            pending_navigate: None,
+            pending_notice: None,
+            chat_cancel: CancellationToken::new(),
+            tray_available: false,
+            writing_effective: None,
+            chat_effective: None,
+        }
+    }
+
+    /// The task/template/strength a capture or rerun will run. A hotkey binding's task id
+    /// overrides the persisted selection for that one invocation (contract §14 G4/G11).
+    pub fn run_selection(&self, task_override: Option<&str>) -> Result<RunSelection, String> {
+        let additional = self.settings.additional_instructions();
+        let terms = self.settings.protected_terms();
+        if let Some(id) = task_override {
+            if !models::is_task_id(id) {
+                return Err(format!("{id} is not a task id."));
+            }
+            if let Some(reason) = models::task_policy_reason(id) {
+                return Err(reason.to_owned());
+            }
+            let task = models::task_route(id)
+                .ok_or_else(|| format!("The {id} task is not available in this build."))?;
+            return Ok(RunSelection {
+                task,
+                task_id: id.to_owned(),
+                strength_id: models::strength_task(id).unwrap_or("full").to_owned(),
+                template_id: None,
+                instructions: None,
+                additional,
+                terms,
+            });
+        }
+        let template = self.settings.default_template();
+        let strength = self.settings.default_strength();
+        let (task_id, task, instructions) = if let Some(template_id) = template.as_deref() {
+            match models::template_task(template_id) {
+                Some(task_id) => {
+                    if let Some(reason) = models::task_policy_reason(task_id) {
+                        return Err(reason.to_owned());
+                    }
+                    let task = models::task_route(task_id).ok_or_else(|| {
+                        format!("The {task_id} task is not available in this build.")
+                    })?;
+                    (task_id.to_owned(), task, None)
+                }
+                None => {
+                    // A custom template body runs verbatim through the same protection path.
+                    let entry = self
+                        .settings
+                        .templates()
+                        .into_iter()
+                        .find(|entry| {
+                            entry["id"].as_str() == Some(template_id)
+                                && entry["builtin_class"].as_str() != Some("builtin")
+                        })
+                        .ok_or_else(|| {
+                            format!(
+                                "The template {template_id} is not available; choose another in Settings · Writing."
+                            )
+                        })?;
+                    let text = entry["prompt"]
+                        .as_str()
+                        .or_else(|| entry["instructions"].as_str())
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned();
+                    if text.is_empty() {
+                        return Err(format!(
+                            "The custom template {template_id} has no instructions. Add instruction text in Settings · Writing before running."
+                        ));
+                    }
+                    ("custom".to_owned(), Task::FullCorrection, Some(text))
+                }
+            }
+        } else if let Some(strength_task) = models::strength_task(&strength) {
+            if let Some(reason) = models::task_policy_reason(strength_task) {
+                return Err(reason.to_owned());
+            }
+            let task = models::task_route(strength_task).ok_or_else(|| {
+                format!("The {strength_task} task is not available in this build.")
+            })?;
+            (strength_task.to_owned(), task, None)
+        } else {
+            // A custom strength body runs verbatim through the same protection path.
+            let entry = self
+                .settings
+                .tasks()
+                .into_iter()
+                .find(|entry| {
+                    entry["id"].as_str() == Some(strength.as_str())
+                        && entry["builtin_class"].as_str() != Some("builtin")
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "The strength {strength} is not available; choose another in Settings · Writing."
+                    )
+                })?;
+            let text = entry["prompt"]
+                .as_str()
+                .or_else(|| entry["instructions"].as_str())
+                .unwrap_or_default()
+                .trim()
+                .to_owned();
+            if text.is_empty() {
+                return Err(format!(
+                    "The custom strength {strength} has no instructions. Add instruction text in Settings · Writing before running."
+                ));
+            }
+            ("custom".to_owned(), Task::FullCorrection, Some(text))
+        };
+        Ok(RunSelection {
+            task,
+            task_id,
+            strength_id: strength,
+            template_id: template,
+            instructions,
+            additional,
+            terms,
+        })
+    }
+
+    /// Write the additive contract block into the state document. Availability comes from
+    /// the worker; modelState is derived from it here so the two can never disagree.
+    pub fn sync(&self, view: &mut Value, availability: &str, reason: Option<&str>) {
+        view["availability"] = json!(availability);
+        view["availabilityReason"] = reason.map(Value::from).unwrap_or(Value::Null);
+        view["modelState"] = json!(models::model_state_alias(availability));
+        view["view"] = json!(self.view);
+        view["settings"] = self.settings.view();
+        view["settingsPaths"] = json!(self.settings.settings_paths());
+        view["settingsReadonlyPaths"] = json!(self.settings.readonly_paths());
+        view["surfaces"] = models::surfaces(&self.settings);
+        view["shortcuts"] = shortcuts::inspect(
+            &self.settings.bindings(),
+            &self.shortcut_status,
+            self.shortcut_conflict
+                .as_ref()
+                .map(|(id, message)| (id.as_str(), message.clone())),
+        );
+        view["history"] = self.history.view();
+        view["server"] = self
+            .settings
+            .backend_executable()
+            .map(Value::from)
+            .unwrap_or(Value::Null);
+        view["model"] = self
+            .settings
+            .correction_path()
+            .map(Value::from)
+            .unwrap_or(Value::Null);
+        let chat_path = self.settings.chat_path();
+        let chat_disabled = if availability != "Ready" {
+            Some("Load the local model before asking Stet.".to_owned())
+        } else if chat_path
+            .as_deref()
+            .is_some_and(|path| !Path::new(path).is_file())
+        {
+            Some(
+                "The configured chat model file is missing; choose another or clear it to inherit the correction model."
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        view["chat"] = self
+            .chat
+            .view(chat_disabled.is_none(), chat_disabled, chat_path.as_deref());
+        view["import"] = self.import.view();
+        view["update"] = self.update.view();
+        view["tray"] = json!({"available": self.tray_available});
+        view["hostWarning"] = self.warning.clone().map(Value::from).unwrap_or(Value::Null);
+        // One sampling key (contract §14 G17): requested is stored, effective is what the
+        // engine actually applied on the last measured run, never an implication.
+        view["sampling"] = json!({
+            "writing": {
+                "requested": self.settings.body()["writing"]["sampling"].clone(),
+                "effective": self.writing_effective,
+                "note": "Requested values are sent with each correction request; effective is what the last completed run applied."
+            },
+            "chat": {
+                "requested": self.settings.body()["chat"]["sampling"].clone(),
+                "effective": self.chat_effective,
+                "note": "Effective is null until a chat turn has been measured."
+            }
+        });
+    }
+
+    /// Record what the engine actually applied for one scope.
+    pub fn note_effective(&mut self, scope: &str, effective: Value) {
+        if scope == "chat" {
+            self.chat_effective = Some(effective);
+        } else {
+            self.writing_effective = Some(effective);
+        }
+    }
+
+    /// Names handled by the surface action path, outside the correction busy gate.
+    pub fn is_surface_action(name: &str) -> bool {
+        matches!(
+            name,
+            "settings_set"
+                | "settings_reset"
+                | "shortcut_set"
+                | "shortcut_reset"
+                | "strength_select"
+                | "strength_upsert"
+                | "template_select"
+                | "template_upsert"
+                | "chat_model_set"
+                | "protected_term_add"
+                | "protected_term_remove"
+                | "additional_instructions_set"
+                | "sampling_set"
+                | "paths_set"
+                | "recents_use"
+                | "hardware_set"
+                | "model_unload"
+                | "model_restart"
+                | "chat_send"
+                | "chat_cancel"
+                | "chat_mode_set"
+                | "chat_clear"
+                | "history_enable"
+                | "history_clear"
+                | "history_open"
+                | "history_close"
+                | "import_pick"
+                | "import_preview"
+                | "import_run"
+                | "update_check"
+                | "update_stage"
+                | "welcome_dismiss"
+                | "open_view"
+                | "open_help"
+        )
+    }
+
+    /// Apply one surface action. Returns deferred work for the worker when there is any.
+    pub fn action(
+        &mut self,
+        view: &mut Value,
+        name: &str,
+        args: &Value,
+    ) -> Result<Option<Deferred>, String> {
+        match name {
+            "settings_set" => {
+                let path = args["path"].as_str().ok_or("Missing settings path")?;
+                self.settings.set(path, args["value"].clone())?;
+                Ok(None)
+            }
+            "settings_reset" => {
+                let section = args["section"].as_str().ok_or("Missing section")?;
+                self.settings.reset_section(section)?;
+                if section == "shortcuts" {
+                    self.shortcut_conflict = None;
+                    self.refresh_shortcut_status();
+                }
+                self.pending_notice =
+                    Some(format!("{section} settings were reset to their defaults."));
+                Ok(None)
+            }
+            "shortcut_set" => {
+                let id = args["id"].as_str().ok_or("Missing shortcut id")?;
+                let binding = args["binding"].as_str().ok_or("Missing binding")?;
+                let mode = args["mode"].as_str().unwrap_or("panel");
+                let task_id = args["taskId"].as_str().ok_or("Missing task")?;
+                let entries = self.settings.bindings();
+                match shortcuts::apply(&entries, id, binding, mode, task_id) {
+                    Ok(updated) => {
+                        self.settings.set_bindings(updated)?;
+                        self.shortcut_conflict = None;
+                        self.refresh_shortcut_status();
+                        self.pending_notice = Some(
+                            "Shortcut saved. Global hotkeys are registered from the saved table at the next launch."
+                                .into(),
+                        );
+                        Ok(None)
+                    }
+                    Err(message) => {
+                        self.shortcut_conflict = Some((id.to_owned(), message.clone()));
+                        Err(message)
+                    }
+                }
+            }
+            "shortcut_reset" => {
+                let id = args["id"].as_str().ok_or("Missing shortcut id")?;
+                let entries = self.settings.bindings();
+                self.settings
+                    .set_bindings(shortcuts::reset(&entries, id)?)?;
+                self.shortcut_conflict = None;
+                self.refresh_shortcut_status();
+                Ok(None)
+            }
+            "strength_select" => {
+                let id = args["id"].as_str().ok_or("Missing strength id")?;
+                if let Some(task) = models::strength_task(id) {
+                    if let Some(reason) = models::task_reason(task) {
+                        return Err(reason);
+                    }
+                } else {
+                    let entry = self
+                        .settings
+                        .tasks()
+                        .into_iter()
+                        .find(|entry| {
+                            entry["id"].as_str() == Some(id)
+                                && entry["builtin_class"].as_str() != Some("builtin")
+                        })
+                        .ok_or_else(|| format!("The {id} strength is not in this profile."))?;
+                    let text = entry["prompt"]
+                        .as_str()
+                        .or_else(|| entry["instructions"].as_str())
+                        .unwrap_or_default()
+                        .trim();
+                    if text.is_empty() {
+                        return Err(format!(
+                            "The custom strength {id} has no instructions. Add instruction text in Settings · Writing before selecting it."
+                        ));
+                    }
+                }
+                self.settings.set_strength(id)?;
+                self.settings.set_template(None)?;
+                self.after_selection_change(view, "Strength");
+                Ok(None)
+            }
+            "strength_upsert" => {
+                let name = args["name"].as_str().unwrap_or_default().trim().to_owned();
+                if name.is_empty() || name.chars().count() > 80 {
+                    return Err(
+                        "A strength name is required and is limited to 80 characters.".into(),
+                    );
+                }
+                let instructions = args["instructions"].as_str().unwrap_or_default().to_owned();
+                if instructions.chars().count() > 8_000 {
+                    return Err("Strength instructions are limited to 8000 characters.".into());
+                }
+                let id = args["id"].as_str().map(str::to_owned);
+                let mut tasks = self.settings.tasks();
+                match id.as_deref() {
+                    Some(builtin) if models::strength_task(builtin).is_some() => {
+                        let task = models::strength_task(builtin).expect("checked");
+                        if args["taskId"]
+                            .as_str()
+                            .is_some_and(|requested| requested != task)
+                        {
+                            return Err(
+                                "A built-in strength keeps its task; only its name can change."
+                                    .into(),
+                            );
+                        }
+                        if !instructions.is_empty() {
+                            return Err(
+                                "A built-in strength keeps its reviewed instructions; only its name can change."
+                                    .into(),
+                            );
+                        }
+                        tasks.retain(|entry| entry["id"].as_str() != Some(builtin));
+                        tasks.push(json!({"id": builtin, "name": name,
+                            "builtin_class": "builtin", "task": task}));
+                    }
+                    _ => {
+                        let task_id = args["taskId"].as_str().ok_or("Missing task id")?;
+                        if !models::is_task_id(task_id) {
+                            return Err(format!("{task_id} is not a task id."));
+                        }
+                        let custom = id.unwrap_or_else(|| slug(&name));
+                        if custom.is_empty() {
+                            return Err("A custom strength needs a usable name.".into());
+                        }
+                        tasks.retain(|entry| entry["id"].as_str() != Some(custom.as_str()));
+                        tasks.push(json!({"id": custom, "name": name,
+                            "builtin_class": "custom", "task": task_id,
+                            "prompt": instructions}));
+                    }
+                }
+                self.settings.set_tasks(tasks)?;
+                Ok(None)
+            }
+            "template_select" => {
+                let id = args["id"].as_str().ok_or("Missing template id")?;
+                if models::template_task(id).is_none() {
+                    let entry = self
+                        .settings
+                        .templates()
+                        .into_iter()
+                        .find(|entry| {
+                            entry["id"].as_str() == Some(id)
+                                && entry["builtin_class"].as_str() != Some("builtin")
+                        })
+                        .ok_or_else(|| format!("{id} is not a template."))?;
+                    let text = entry["prompt"]
+                        .as_str()
+                        .or_else(|| entry["instructions"].as_str())
+                        .unwrap_or_default()
+                        .trim();
+                    if text.is_empty() {
+                        return Err(format!(
+                            "The custom template {id} has no instructions. Add instruction text in Settings · Writing before selecting it."
+                        ));
+                    }
+                }
+                self.settings.set_template(Some(id))?;
+                self.after_selection_change(view, "Template");
+                Ok(None)
+            }
+            "template_upsert" => {
+                let name = args["name"].as_str().unwrap_or_default().trim().to_owned();
+                if name.is_empty() || name.chars().count() > 80 {
+                    return Err(
+                        "A template name is required and is limited to 80 characters.".into(),
+                    );
+                }
+                let instructions = args["instructions"].as_str().unwrap_or_default().to_owned();
+                if instructions.chars().count() > 8_000 {
+                    return Err("Template instructions are limited to 8000 characters.".into());
+                }
+                let id = args["id"].as_str().map(str::to_owned);
+                if let Some(builtin) = id.as_deref()
+                    && models::template_task(builtin).is_some()
+                {
+                    return Err(
+                        "Built-in templates are read-only in this pass; only custom templates can be edited."
+                            .into(),
+                    );
+                }
+                let custom = id.unwrap_or_else(|| slug(&name));
+                if custom.is_empty() {
+                    return Err("A custom template needs a usable name.".into());
+                }
+                let mut templates = self.settings.templates();
+                templates.retain(|entry| entry["id"].as_str() != Some(custom.as_str()));
+                templates.push(json!({"id": custom, "name": name,
+                    "builtin_class": "custom", "prompt": instructions}));
+                self.settings.set_templates(templates)?;
+                Ok(None)
+            }
+            "chat_model_set" => {
+                let path = args["path"].as_str().filter(|path| !path.is_empty());
+                self.settings.set_chat_model(path.map(Path::new))?;
+                self.pending_notice = Some(
+                    "Chat model saved. It is used for the next chat turn; the correction model is unchanged."
+                        .into(),
+                );
+                Ok(None)
+            }
+            "protected_term_add" => {
+                let term = args["term"].as_str().unwrap_or_default().trim().to_owned();
+                if term.is_empty() {
+                    return Err("A protected term cannot be empty.".into());
+                }
+                if term.chars().count() > 60 {
+                    return Err("A protected term is limited to 60 characters.".into());
+                }
+                let mut terms = self.settings.protected_terms();
+                if terms.iter().any(|known| known == &term) {
+                    return Err("That term is already protected.".into());
+                }
+                if terms.len() >= 200 {
+                    return Err("The protected-term list is full (200 terms).".into());
+                }
+                terms.push(term);
+                self.settings.set_protected_terms(terms)?;
+                self.after_selection_change(view, "Protected terms");
+                Ok(None)
+            }
+            "protected_term_remove" => {
+                let term = args["term"].as_str().unwrap_or_default().trim();
+                let mut terms = self.settings.protected_terms();
+                terms.retain(|known| known != term);
+                self.settings.set_protected_terms(terms)?;
+                self.after_selection_change(view, "Protected terms");
+                Ok(None)
+            }
+            "additional_instructions_set" => {
+                let text = args["text"].as_str().unwrap_or_default();
+                if text.chars().count() > 8_000 {
+                    return Err("Additional instructions are limited to 8000 characters.".into());
+                }
+                self.settings
+                    .set("writing.additional_instructions", json!(text))?;
+                self.after_selection_change(view, "Additional instructions");
+                self.pending_notice = Some(
+                    "Additional instructions saved. They are appended to the next correction request."
+                        .into(),
+                );
+                Ok(None)
+            }
+            "sampling_set" => {
+                let scope = args["scope"].as_str().unwrap_or("writing");
+                if !matches!(scope, "writing" | "chat") {
+                    return Err("Sampling scope must be writing or chat.".into());
+                }
+                let key = args["key"].as_str().ok_or("Missing sampling key")?;
+                if !matches!(key, "temperature" | "top_k" | "top_p" | "min_p") {
+                    return Err("Unknown sampling key.".into());
+                }
+                let value = args["value"]
+                    .as_f64()
+                    .ok_or("Sampling value must be a number")?;
+                if !value.is_finite() || value < 0.0 {
+                    return Err("Sampling values must be finite and non-negative.".into());
+                }
+                let value_for_key = match key {
+                    "temperature" if value > 2.0 => {
+                        return Err("Temperature is limited to 2.0.".into());
+                    }
+                    "top_k" => {
+                        let top_k = value.round();
+                        if !(1.0..=65_536.0).contains(&top_k) {
+                            return Err("top_k must be an integer between 1 and 65536.".into());
+                        }
+                        json!(top_k as u64)
+                    }
+                    "top_p" | "min_p" if value > 1.0 => {
+                        return Err("top_p and min_p are limited to 1.0.".into());
+                    }
+                    _ => json!(value),
+                };
+                self.settings
+                    .set(&format!("{scope}.sampling.{key}"), value_for_key)?;
+                Ok(None)
+            }
+            "paths_set" => {
+                let server = args["server"].as_str().ok_or("Missing server path")?;
+                let model = args["model"].as_str().ok_or("Missing model path")?;
+                self.settings
+                    .set_paths(Path::new(server), Path::new(model))?;
+                self.pending_notice =
+                    Some("Paths saved. Load the model to apply them; nothing was started.".into());
+                Ok(None)
+            }
+            "recents_use" => {
+                let path = args["path"].as_str().ok_or("Missing recent model path")?;
+                let kind = args["kind"].as_str().unwrap_or("correction");
+                self.settings.use_recent(path, kind)?;
+                Ok(None)
+            }
+            "hardware_set" => {
+                let key = args["key"].as_str().ok_or("Missing hardware key")?;
+                let value = args.get("value").cloned().ok_or("Missing hardware value")?;
+                let path = match key {
+                    "gpu_layers" => {
+                        if !value.is_null() && value.as_i64().is_none_or(|layers| layers < 0) {
+                            return Err("gpu_layers must be none or a non-negative integer.".into());
+                        }
+                        "models.shared_hardware.gpu_layers"
+                    }
+                    "context_size" => {
+                        let size = value.as_i64().unwrap_or(0);
+                        if size < 512 {
+                            return Err("context_size must be at least 512 tokens.".into());
+                        }
+                        "models.shared_hardware.context_size"
+                    }
+                    "flash_attn" => {
+                        if value.as_bool().is_none() {
+                            return Err("flash_attn must be a boolean.".into());
+                        }
+                        "models.shared_hardware.flash_attn"
+                    }
+                    _ => return Err(format!("{key} is not a settable hardware key.")),
+                };
+                self.settings.set(path, value)?;
+                self.pending_notice = Some(
+                    "Hardware preference saved as requested; the effective value is reported after the model is loaded."
+                        .into(),
+                );
+                Ok(None)
+            }
+            "model_unload" => Ok(Some(Deferred::Unload)),
+            "model_restart" => Ok(Some(Deferred::Restart)),
+            "chat_mode_set" => {
+                let conversation = args["conversation"]
+                    .as_bool()
+                    .ok_or("Missing conversation mode")?;
+                self.chat.set_mode(conversation);
+                self.settings.set_chat_session_mode(conversation)?;
+                Ok(None)
+            }
+            "chat_clear" => {
+                self.chat.clear();
+                Ok(None)
+            }
+            "chat_send" => {
+                let text = args["text"].as_str().ok_or("Missing chat text")?;
+                self.chat.push_user(text)?;
+                self.chat.begin()?;
+                self.chat_cancel = CancellationToken::new();
+                Ok(Some(Deferred::ChatSend))
+            }
+            "chat_cancel" => Ok(Some(Deferred::ChatCancel)),
+            "history_enable" => {
+                let enabled = args["enabled"].as_bool().ok_or("Missing enabled flag")?;
+                self.history.set_enabled(enabled)?;
+                self.settings.set_history_requested(enabled)?;
+                self.pending_notice = Some(if enabled {
+                    "Local history is on: original and corrected text are stored in this profile. Turning it off keeps existing records."
+                        .into()
+                } else {
+                    "Local history is off: nothing new is recorded and existing records stay visible."
+                        .into()
+                });
+                Ok(None)
+            }
+            "history_clear" => {
+                self.history.clear()?;
+                view["undoAvailable"] = false.into();
+                view["undoCopyOriginal"] = true.into();
+                Ok(Some(Deferred::ClearUndo))
+            }
+            "history_open" => {
+                let id = args["id"].as_str().ok_or("Missing history id")?;
+                self.history.open_detail(id)?;
+                Ok(None)
+            }
+            "history_close" => {
+                self.history.close_detail();
+                Ok(None)
+            }
+            "import_pick" => {
+                let path = args["path"].as_str().ok_or("Missing profile path")?;
+                self.import.pick(path)?;
+                Ok(None)
+            }
+            "import_preview" => {
+                self.import.preview()?;
+                Ok(None)
+            }
+            "import_run" => {
+                let carry = args["carryHistory"].as_bool().unwrap_or(false);
+                let root = self.root.clone();
+                self.import.run(&root, carry)?;
+                // Reload settings so an import that wrote config.v2.json is reflected.
+                self.settings = SettingsDocument::open(&root);
+                self.refresh_shortcut_status();
+                Ok(None)
+            }
+            "update_check" => {
+                self.update.check()?;
+                Ok(None)
+            }
+            "update_stage" => {
+                let archive = args["archive"].as_str().ok_or("Missing archive path")?;
+                let path = Path::new(archive).to_owned();
+                self.update.stage(&path)?;
+                self.pending_notice = Some(
+                    "Update staged and verified. Switching versions stays an owner step; nothing was installed."
+                        .into(),
+                );
+                Ok(None)
+            }
+            "welcome_dismiss" => {
+                self.settings.set("general.show_welcome", json!(false))?;
+                Ok(None)
+            }
+            "open_view" => {
+                let target = args["view"].as_str().ok_or("Missing view")?;
+                self.navigate(target)?;
+                Ok(None)
+            }
+            "open_help" => {
+                self.navigate("about")?;
+                Ok(None)
+            }
+            _ => Err("Unknown action".into()),
+        }
+    }
+
+    pub fn navigate(&mut self, target: &str) -> Result<(), String> {
+        if !VIEWS.contains(&target) {
+            return Err(format!("{target} is not a view."));
+        }
+        self.view = target.to_owned();
+        self.pending_navigate = Some(target.to_owned());
+        Ok(())
+    }
+
+    fn refresh_shortcut_status(&mut self) {
+        self.shortcut_status = shortcuts::from_entries(&self.settings.bindings())
+            .into_iter()
+            .map(|binding| BindingStatus {
+                id: binding.id,
+                binding: binding.binding,
+                conflict: None,
+            })
+            .collect();
+    }
+
+    /// A task/template/strength/protected-term/instruction change invalidates the commit
+    /// intent of a proof captured under the old selection. Display-only and sampling
+    /// changes never reach this path (contract §14 G15).
+    fn after_selection_change(&mut self, view: &mut Value, change: &str) {
+        if view["job"].as_u64().unwrap_or(0) == 0 {
+            return;
+        }
+        let captured = view["capturedTask"]
+            .as_str()
+            .unwrap_or("the previous task")
+            .to_owned();
+        view["eligible"] = false.into();
+        view["taskChanged"] = true.into();
+        self.pending_notice = Some(format!(
+            "{change} changed. The current proof was captured as {captured}; Replace stays disabled until you rerun from the captured original."
+        ));
+    }
+}
+
+fn slug(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() {
+                character.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_owned()
+}
