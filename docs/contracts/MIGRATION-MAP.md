@@ -146,3 +146,36 @@ Disabling history stops recording and leaves existing records visible. Clear-his
 ## Surface coverage outside config keys
 
 Writing owns protected terms, built-in/custom modes and template editor; Shortcuts owns each binding's key/action/task. Models owns backend/executable/model/recents/load/unload, requested/effective hardware and advanced samplers; Chat owns session mode and separate-model overrides, with inheritance explained. General owns startup/welcome/history. About & Diagnostics owns Support, version/update, logs and redacted export. Tray mirrors actions rather than inventing independent settings. Review and History preserve selectable reading surfaces, contextual word actions, copy/recovery and truthful undo eligibility. The UI sample's visuals are not changed by this map.
+
+## Verified against V1 source c220ed6d (2026-10-17)
+
+Status: add-only correction section, appended 2026-10-17 under the Package 7 audit
+(`docs/evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md`). Nothing above is
+rewritten or deleted. **Where this section and an earlier row disagree, this section supersedes the
+earlier row explicitly**, and only for the facts named here: the keys, verdicts and destinations above
+still stand. Verified by AST scan of the on-disk V1 tree at commit `c220ed6d86051ba0a1908dea7120a7e895f9696a`
+(43 production files, 94 `DEFAULT_CONFIG` keys, 0 unmapped, 0 wrong line citations) plus
+re-implementations of V1's merge and `_get_param` functions; see `key-table.md` and
+`probes.json` in that directory.
+
+| Earlier row | Correction (supersedes) |
+|---|---|
+| `backend_mode` (232) — "Auto/CUDA/CPU on Windows; Auto/Metal/CPU on Mac" | V1 accepts only `auto`, `metal`, `cpu` (`stet/llm/backend_manager.py:29`); any other value raises `BackendError` (`:636`). The control exists only on macOS (`stet/ui/settings_pages.py:303`), and on non-macOS the value is inert (`backend_manager.py:643-650`). **There is no CUDA value in this revision.** Import: accept only the three, keep it inactive with a reason where it cannot act, archive anything else and never execute it. |
+| `flash_attn` (243), `chat_flash_attn` (289) — "V1 Boolean true=>On, false=>Off" | V1 sends `"--flash-attn", "auto" if flash_attn else "off"` (`stet/llm/model_manager.py:789-790`), and V2 adds a CPU-fallback forced-off path (`:1285-1307`). **There is no V1 "On" state.** Import `true` as "request flash attention where the backend supports it" (Auto) and `false` as Off; report the V1 provenance rather than claiming a forced setting. |
+| Dynamic row `chat_correction_temperature/top_k/top_p/min_p` — "preserve in explicit chat-model transformation sampling override" | These keys are **also** the correction-sampling values used by the chat model manager, because `_get_param` tests membership in `DEFAULT_CONFIG` (`stet/llm/model_manager.py:362-369`) and `chat_correction_*` is not a default key, so the lookup falls through to the unprefixed `correction_*` value (`:2194-2208`). Import them into the chat transformation sampling group **and** preserve that provenance; never fold them into chat answering sampling. |
+| `gpu_layers` (239), `chat_gpu_layers` (285) — "999/99 legacy full-offload sentinels become Auto" | V1 has **no sentinel branch**: the number is passed to `--n-gpu-layers` (`stet/llm/model_manager.py:777-778`) and clamped to the model layer count by `suggest_gpu_layers` (`stet/llm/utils.py:332-394`). Converting 999/99 to Auto is a **V2 policy transform, not a V1 sentinel conversion**; the importer preserves the raw V1 number in provenance and reports that Auto came from V2 policy. |
+| `has_shown_tray_osd`, `patch_chunk_size` labelled "(live only)" | `has_shown_tray_osd` is live but is not a `DEFAULT_CONFIG` key (`stet/core/app.py:2710-2711`). `patch_chunk_size` has **no consumer at all** in this revision; it persists only because V1 re-saves unknown merged keys (`stet/core/config.py:118-125, 391-429`). Both must be archived and reported, never executed. |
+| `correction_modes` (350) — nested row fields incl. `hallucination_threshold` "Drop runtime" | The threshold **is** live in V1: the config row is authoritative for the divergence guard (`stet/llm/model_manager.py:1532-1544, 2055-2066`), and drifted built-in values are reset on load (`stet/core/config.py:41-107`). V2 still drops runtime semantic guards by policy, but the import must archive each stored threshold, preserve the stored body verbatim (never apply the V1 drift reset), and report it as inert legacy data. |
+
+Two further facts the rows above do not state, recorded here so the importer is not guessed from them:
+
+1. **Built-in identity needs a set of known versions, not one body.** V1 itself rewrites stored bodies at
+   load — old Rewrite & Polish mode bodies (`config.py:308-313`), the old Spelling Only prefixes
+   (`:315-324`), any body carrying `RULES (non-negotiable):` or `EXAMPLES:` (`:333-341`),
+   the old rewrite-polish template body and emoji-bearing template names (`:232-296`). A row whose
+   body matches none of the known versions is user content and must be preserved verbatim even when its
+   display name equals a built-in name.
+2. **Protected terms were truncated by V1.** `build_user_protection_re` keeps `terms[:200]` and
+   60 characters per term (`stet/core/text_utils.py:44-61`). The KEEP rule above ("preserve every term")
+   is therefore a V2 requirement, not a description of V1: the importer preserves all terms and reports
+   which ones V1 could not have applied.

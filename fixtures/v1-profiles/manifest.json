@@ -1,0 +1,94 @@
+{
+  "generated_by": "fixtures/generate.py",
+  "v1_source": "D:\\Projects\\Software\\Stet",
+  "files": {
+    "01-normal/config.json": {
+      "sha256": "6836f460697871cdc298cc2380068d67755137e05517f2409798ff4690e403eb",
+      "bytes": 8825
+    },
+    "01-normal/history.jsonl": {
+      "sha256": "7d0e69266d01fd1e539107c397d71fe0d252fa741796e54b347d836b45a0cf08",
+      "bytes": 618
+    },
+    "02-corrupt/config.json": {
+      "sha256": "02035f909c52f5474f967e29cf4fb0b7dee1c2ef6f904505119340cb9f789a71",
+      "bytes": 5306
+    },
+    "02-corrupt/history.jsonl": {
+      "sha256": "f83baa3ef170127f5c0fe3fbc729c8a4d64df825208386c95417e9ea4f132d4f",
+      "bytes": 282
+    },
+    "03-truncated/config.json": {
+      "sha256": "a184ac34ecbb7b83201c7523f8d031ab0d9ba2a7b894f7c00edd9558f1a39fe2",
+      "bytes": 8818
+    },
+    "03-truncated/history.jsonl": {
+      "sha256": "c4f61ae52dab4671dff90a437124dd746b1e9bcb5b8586227730722b80ed96cf",
+      "bytes": 150
+    },
+    "04-future-schema/config.json": {
+      "sha256": "343447745a9b22e35cbdff572d704c8ca311c338639de813bd07c0d689437db7",
+      "bytes": 8979
+    },
+    "04-future-schema/history.jsonl": {
+      "sha256": "7d0e69266d01fd1e539107c397d71fe0d252fa741796e54b347d836b45a0cf08",
+      "bytes": 618
+    },
+    "05-model-paths/config.json": {
+      "sha256": "b7145bcfc9daf71c9692237bb58eb77e582d952dac221df06b72e9cb4dbb2906",
+      "bytes": 8888
+    },
+    "05-model-paths/history.jsonl": {
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    "06-legacy-profile/config.json": {
+      "sha256": "4a2a5ad8980d641c76a49ce1b0a8154403fb99f06ca79a927bebadbada2b078f",
+      "bytes": 5199
+    },
+    "06-legacy-profile/history.jsonl": {
+      "sha256": "c75fd01e3928461f1370b373ac9f7858e36bd097a6695e3e5a768de82a87205a",
+      "bytes": 299
+    },
+    "07-grammar-and-schema/config.json": {
+      "sha256": "59ac4268f6b26bf2a165904b61ce4806b8afcfc5b18a0fee4fb32c290099bf2f",
+      "bytes": 9393
+    },
+    "07-grammar-and-schema/history.jsonl": {
+      "sha256": "7d0e69266d01fd1e539107c397d71fe0d252fa741796e54b347d836b45a0cf08",
+      "bytes": 618
+    },
+    "08-old-version-bodies/config.json": {
+      "sha256": "8e9e4f8f588bb3fd475b34057d593311ce99a2e23f055e41e532a1ac28b3f400",
+      "bytes": 7592
+    },
+    "08-old-version-bodies/history.jsonl": {
+      "sha256": "7d0e69266d01fd1e539107c397d71fe0d252fa741796e54b347d836b45a0cf08",
+      "bytes": 618
+    },
+    "09-protected-terms/config.json": {
+      "sha256": "e99fe30edaad15eaef44a1de52e98265ea40081b0ef8697c002d5ef07a24af3e",
+      "bytes": 14879
+    },
+    "09-protected-terms/history.jsonl": {
+      "sha256": "7d0e69266d01fd1e539107c397d71fe0d252fa741796e54b347d836b45a0cf08",
+      "bytes": 618
+    },
+    "10-empty-config/config.json": {
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "bytes": 2
+    },
+    "10-empty-config/history.jsonl": {
+      "sha256": "3ddc28eb9f6e606fdd654c59d11ae2be238c222fc704f961ff0d4e4dba639b4a",
+      "bytes": 313
+    },
+    "11-nan-config/config.json": {
+      "sha256": "6ef9fdd1628473a1f444ebe29a13e262dd35ea62c76160cce6a03395abe4b0ba",
+      "bytes": 8835
+    },
+    "11-nan-config/history.jsonl": {
+      "sha256": "7d0e69266d01fd1e539107c397d71fe0d252fa741796e54b347d836b45a0cf08",
+      "bytes": 618
+    }
+  }
+}
