@@ -207,21 +207,37 @@ fn break_runs(text: &str) -> Vec<usize> {
 
 // Narrow V1 inline-hazard adaptation: text_utils.py _INLINE_HAZARD_RE.
 // Whole-link/code matching is conservative; a structured Notes parser is separate.
+// These can carry markup-significant characters, so the XML lexical view blanks them:
+// literal code/links may never introduce fake elements.
+const MARKUP_HAZARDS: &str = concat!(
+    r"(?s)```.*?(?:```|\z)|~~~.*?(?:~~~|\z)",
+    r"|`[^`\n]*(?:`|\z)",
+    r"|!?\[\[[^\]\n]*(?:\]\]|\z)",
+    r"|!?\[[^\]\n]*\]\([^\)\n]*\)",
+    r"|\b(?:https?://|ftp://|ssh://|file:///|www\.)[^\s]+",
+    r"|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+    r"|&(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_:][A-Za-z0-9_:.-]*);",
+    r"|\b[A-Za-z]:[\\/][^\s]+",
+    r"|(?:\.{1,2}/|/)[\w.-]+(?:/[\w.-]+)+",
+    r"|\b[\p{L}_][\p{L}\p{N}_]*(?:_[\p{L}\p{N}_]+)+\b"
+);
+// Exact source atoms that can never contain markup characters. They stay out of the XML
+// lexical view so a camelCase element or attribute name is still parsed as markup, and
+// they are protected as whole spans like any other hazard.
+const PLAIN_HAZARDS: &str = concat!(
+    // Version numbers and semantic versions: 1.2.3, 2026.10.17, v2.0.0-beta.1, 10.0.0.1.
+    r"|\bv?\d+(?:\.\d+){2,}(?:[-+][0-9A-Za-z][0-9A-Za-z.-]*)?\b",
+    // Mixed-case identifiers: srcMainFile, myVariable, iPhone.
+    r"|\b[a-z][A-Za-z0-9]*[A-Z][A-Za-z0-9]*\b",
+    // Relative file paths with an extension (src/main.rs) and multi-segment paths (a/b/c).
+    r"|\b[\w.-]+/[\w.-]+\.[A-Za-z][A-Za-z0-9]{0,7}\b",
+    r"|\b[\w.-]+(?:/[\w.-]+){2,}"
+);
 static HAZARDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?s)```.*?(?:```|\z)|~~~.*?(?:~~~|\z)",
-        r"|`[^`\n]*(?:`|\z)",
-        r"|!?\[\[[^\]\n]*(?:\]\]|\z)",
-        r"|!?\[[^\]\n]*\]\([^\)\n]*\)",
-        r"|\b(?:https?://|ftp://|ssh://|file:///|www\.)[^\s]+",
-        r"|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
-        r"|&(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_:][A-Za-z0-9_:.-]*);",
-        r"|\b[A-Za-z]:[\\/][^\s]+",
-        r"|(?:\.{1,2}/|/)[\w.-]+(?:/[\w.-]+)+",
-        r"|\b[\p{L}_][\p{L}\p{N}_]*(?:_[\p{L}\p{N}_]+)+\b"
-    ))
-    .expect("static hazard pattern")
+    Regex::new(&format!("{MARKUP_HAZARDS}{PLAIN_HAZARDS}")).expect("static hazard pattern")
 });
+static MARKUP_HAZARD_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(MARKUP_HAZARDS).expect("static markup hazard pattern"));
 
 /// CommonMark's source ranges define editable prose. Everything outside prose ranges
 /// remains an exact source atom; entire code and links override label/text events.
@@ -281,7 +297,7 @@ fn xml_spans(original: &str) -> Result<Vec<Range<usize>>, ProtectionError> {
     }
     use quick_xml::{Reader, events::Event};
     let mut lexical = original.as_bytes().to_vec();
-    for matched in HAZARDS.find_iter(original) {
+    for matched in MARKUP_HAZARD_RE.find_iter(original) {
         for byte in &mut lexical[matched.range()] {
             if *byte != b'\r' && *byte != b'\n' {
                 *byte = b' ';
@@ -351,6 +367,62 @@ fn signature_token(span: &str) -> String {
     token
 }
 
+/// Byte offset of the document's first content line: a UTF-8 BOM and leading blank lines
+/// are a document-level boundary, not content the model may rewrite.
+fn boundary_offset(original: &str) -> usize {
+    const BOM: char = '\u{FEFF}';
+    let mut offset = if original.starts_with(BOM) {
+        BOM.len_utf8()
+    } else {
+        0
+    };
+    while offset < original.len() {
+        let rest = &original[offset..];
+        let line = rest.find('\n').map_or(rest.len(), |index| index + 1);
+        if !rest[..line].trim().is_empty() {
+            break;
+        }
+        offset += line;
+    }
+    offset
+}
+
+/// YAML frontmatter is exact source text, never parsed and reserialized: the whole block
+/// is one atom. It is recognized at the document start and after a document-level boundary
+/// (BOM or leading blank lines) whenever a closing `---`/`...` line exists. An unclosed
+/// opener at the true document start is an unsupported document rather than metadata-looking
+/// text exposed as editable prose; after a boundary the same bytes can be ordinary markdown
+/// (a thematic break), so nothing is refused there.
+fn frontmatter_span(original: &str) -> Result<Option<Range<usize>>, ProtectionError> {
+    let start = boundary_offset(original);
+    let rest = &original[start..];
+    let Some(opening) = rest.find('\n').map(|index| index + 1) else {
+        return Ok(None);
+    };
+    if rest[..opening].trim() != "---" {
+        return Ok(None);
+    }
+    let mut cursor = start + opening;
+    let mut closing = None;
+    while cursor < original.len() {
+        let rest = &original[cursor..];
+        let line = rest.find('\n').map_or(rest.len(), |index| index + 1);
+        cursor += line;
+        if matches!(
+            rest[..line].trim_end_matches(['\r', '\n']).trim_end(),
+            "---" | "..."
+        ) {
+            closing = Some(cursor);
+            break;
+        }
+    }
+    match closing {
+        Some(end) => Ok(Some(0..end)),
+        None if start == 0 => Err(ProtectionError::UnsupportedSyntax),
+        None => Ok(None),
+    }
+}
+
 /// Full Correction preserves source-offset Markdown atoms and XML lexical syntax.
 /// This is conservative selection protection, not a parse-reserialize document converter.
 pub fn full_correction(
@@ -376,22 +448,8 @@ pub fn full_correction(
         LazyLock::new(|| Regex::new(r"\\[^\r\n]|#[\p{L}\p{N}_/-]+").expect("literal syntax atoms"));
     spans.extend(LITERALS.find_iter(original).map(|m| m.range()));
     spans.extend(xml_spans(original)?);
-    if original.starts_with("---\n") || original.starts_with("---\r\n") {
-        let first = original.find('\n').expect("frontmatter opening line") + 1;
-        if let Some(close) = original[first..]
-            .split_inclusive('\n')
-            .scan(first, |offset, line| {
-                let end = *offset + line.len();
-                let closing = matches!(line.trim_end_matches(['\r', '\n']), "---" | "...");
-                *offset = end;
-                Some((closing, end))
-            })
-            .find_map(|(closing, end)| closing.then_some(end))
-        {
-            spans.push(0..close);
-        } else {
-            return Err(ProtectionError::UnsupportedSyntax);
-        }
+    if let Some(frontmatter) = frontmatter_span(original)? {
+        spans.push(frontmatter);
     }
     if !terms.is_empty() {
         let mut sorted = terms.to_vec();
