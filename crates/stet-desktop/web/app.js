@@ -274,7 +274,7 @@ function renderReview(state) {
     ? "Working locally"
     : Number(state.job) !== 0
       ? (state.corrected === null ? "No complete correction" : "Reviewing correction")
-      : (state.delivery ? "Delivered" : ""));
+      : (state.delivery ? "Delivered" : "No correction yet"));
   const lamp = byId("review-lamp");
   if (lamp) lamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
 
@@ -460,7 +460,12 @@ function renderHistory(state) {
     holder.replaceChildren();
     if (model.detail) {
       holder.append(el("h2", null, model.detail.timestamp));
-      holder.append(el("p", "meta", model.detail.taskName + " \u00b7 " + model.detail.strengthName + " \u00b7 " + model.detail.delivery + (model.detail.imported ? " \u00b7 imported" : "") + (model.detail.undone ? " \u00b7 undone" : "")));
+      const detailMeta = [model.detail.taskName];
+      if (model.detail.strengthName !== "-") detailMeta.push(model.detail.strengthName);
+      detailMeta.push(model.detail.delivery);
+      if (model.detail.imported) detailMeta.push("imported");
+      if (model.detail.undone) detailMeta.push("undone");
+      holder.append(el("p", "meta", detailMeta.join(" \u00b7 ")));
       const actions = el("div", "btn-row");
       const copyOriginal = el("button", "btn compact", "Copy original");
       copyOriginal.type = "button";

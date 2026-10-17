@@ -305,7 +305,7 @@ checks live in [OWNER-VERIFICATION](../OWNER-VERIFICATION.md). This addendum add
 after the earlier draft.
 
 - **Final build identity:** `target/release/stet-v2-desktop.exe`, 14,516,224 bytes, SHA-256
-  `B766452AA7166AF205782AE47FF81772CB961A3141D2B8DEF8F712144DF0D9EA`, built 22:58. This build carries
+  `545D39A58AC060B928D53D0C84C80254E5A0BD94779397AC2BAE080598C84EE5`, built 23:08 (after the final layout/idle/history polish). This build carries
   the frontend min-size/Models/silent-copy fixes, silent-mode behaviour (10 host tests), and the
   custom-instruction/sampling wiring.
 - **Final evidence set:** 21 images from that one binary, `capture_set.single_binary=true`, every entry

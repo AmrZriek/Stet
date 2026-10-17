@@ -73,7 +73,9 @@ test("streaming, incomplete and empty proofs are rendered honestly", () => {
   assert.match(incomplete.documentText, /No complete correction/);
   const empty = reviewModel(inspect({ job: 0 }));
   assert.equal(empty.documentKind, "empty");
-  assert.equal(empty.documentText, "Nothing to review yet.");
+  assert.equal(empty.documentText, "No correction yet.");
+  assert.equal(empty.headline, "");
+  assert.match(empty.actions.replace.reason, /No correction yet/);
   // One instruction, in the hint; the pane is only a state label.
   assert.match(empty.hint, /press F9/);
   assert.ok(!/press F9/i.test(empty.documentText));

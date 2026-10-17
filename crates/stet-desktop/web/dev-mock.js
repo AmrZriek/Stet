@@ -409,7 +409,15 @@
     window.addEventListener("load", function () {
       setTimeout(function () {
         var selectors = [".view.active", ".settings-grid", ".setting-panel", "main", "#view-settings"];
-        document.body.dataset.layout = "inner=" + window.innerHeight + "x" + window.innerWidth + "|" + selectors.map(function (selector) {
+        var reviewWindow = document.querySelector("#view-review .window");
+        var foot = document.querySelector("#view-review .window-foot");
+        var actions = document.getElementById("review-actions");
+        var rect = function (node) { return node ? Math.round(node.getBoundingClientRect().bottom) : -1; };
+        document.body.dataset.layout = "inner=" + window.innerHeight + "x" + window.innerWidth
+          + "|windowBottom=" + rect(reviewWindow)
+          + "|footBottom=" + rect(foot)
+          + "|actionsBottom=" + rect(actions)
+          + "|" + selectors.map(function (selector) {
           var node = document.querySelector(selector);
           if (!node) return selector + "=null";
           var style = getComputedStyle(node);

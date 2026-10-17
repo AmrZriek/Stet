@@ -59,7 +59,11 @@ export function historyModel(state, selection) {
     var taskName = resolved.tasks.get(String(entry.taskId)) || String(entry.taskId || "Unknown task");
     var strengthName = strengthLabel(resolved, entry.strengthId);
     var delivery = String(entry.delivery || "unknown");
-    var meta = taskName + " \u00b7 " + strengthName + " \u00b7 " + delivery + (entry.undone === true ? " \u00b7 undone" : "");
+    var metaParts = [taskName];
+    if (strengthName !== "-") metaParts.push(strengthName);
+    metaParts.push(delivery);
+    if (entry.undone === true) metaParts.push("undone");
+    var meta = metaParts.join(" \u00b7 ");
     return {
       id: String(entry.id == null ? "" : entry.id),
       timestamp: formatTimestamp(entry.ts),

@@ -102,7 +102,9 @@ test("a null strength renders as a dash, never as the task id", () => {
   const model = historyModel(inspect({ history: { enabled: true, count: 1, cap: 200, entries: noStrength, detail: null } }));
   assert.equal(model.entries[0].strengthName, "-");
   assert.ok(model.entries[0].meta.includes("Full Correction"));
-  assert.equal((model.entries[0].meta.match(/-/g) || []).length, 1);
+  assert.equal((model.entries[0].meta.match(/-/g) || []).length, 0);
+  assert.ok(!model.entries[0].meta.includes("\u00b7  \u00b7"));
+  assert.equal(model.entries[0].meta.split(" \u00b7 ").length, 2); // task + delivery only
   assert.ok(model.entries[0].meta.includes("verified"));
   const detailPayload = { id: "n", ts: 1, taskId: "full", strengthId: null, delivery: "verified", imported: false, undone: false, undoAuthority: false, original: "o", corrected: "c" };
   const opened = historyModel(inspect({ history: { enabled: true, count: 1, cap: 200, entries: noStrength, detail: detailPayload } }), { selectedId: "n" });

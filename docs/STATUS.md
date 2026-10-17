@@ -14,11 +14,11 @@ templates, additional instructions and per-run sampling now actually run — thr
 protection/reconstruction path, with sampling validated and never clamped. Owner-visible state was
 fixed from independent screenshot review: Notes-from-prose is visibly disabled with its reason on the
 surface, the disabled Replace no longer looks armed and states why, Settings scrolls at 760×560,
-Review fits at the 620×480 minimum, and Settings·About is populated (it had rendered empty).
+Review fits at the 620×480 minimum with the binding-key footer visible at both sizes, and the idle state is named once, and Settings·About is populated (it had rendered empty).
 
 **Build identity (single source for the owner):** `target/release/stet-v2-desktop.exe`, 14,516,224
-bytes, SHA-256 `B766452AA7166AF205782AE47FF81772CB961A3141D2B8DEF8F712144DF0D9EA`, built 2026-10-17
-22:58. Its screenshot set (21 images, one sha, per-view provenance) is
+bytes, SHA-256 `545D39A58AC060B928D53D0C84C80254E5A0BD94779397AC2BAE080598C84EE5`, built 2026-10-17
+23:08. Its screenshot set (21 images, one sha, per-view provenance) is
 `.runtime/verify/views/manifest.json` (local-only; it is gitignored evidence, not a tracked claim).
 
 **Root gates on this tree:** `cargo fmt --all -- --check` 0; `cargo check --workspace --all-targets
@@ -108,5 +108,4 @@ Owner mixed-DPI evidence identifies the external 1440p monitor at 100% and lapto
 Next: obtain exact ordinary-browser source/clipboard postconditions. Minimum-size reachability and changed-lifecycle/highlight qualification are closed at their demonstrated scope. Browser automation previously stopped at the Computer Use URL-policy check. Preserve exact Delivery/Clipboard and source postconditions; do not infer a native bug from stale automation text. Phase 3 remains incomplete: the saved Ling model now corrects multiline selections (see the line-break entry), and the open gates are the owner's physical browser/minimum checks on this build plus the F9 one-press load-then-correct path.
 
 Historical timeout, probe receipt, earlier build and shell findings remain in the [journey report](evidence/p3-journey-2026-10-03.md), [foundation report](evidence/p3-foundation-2026-10-03.md), [shell proof](../spikes/p3-shell/README.md) and [P2 checkpoint](P2-CORRECTNESS-CHECKPOINT.md). The Handy-derived native transaction and library reuse are retained; practical P2 closure did not relabel uncertain receipt/unsupported formats as passes. [TODO](TODO.md) owns open tasks; [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) retains the full execution scope.
-
 

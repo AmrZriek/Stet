@@ -33,7 +33,7 @@ export function reviewModel(state) {
 
   var busyReason = "A correction operation is running.";
   var documentKind = "empty";
-  var documentText = "Nothing to review yet.";
+  var documentText = "No correction yet.";
   if (corrected !== null) {
     documentKind = "diff";
     documentText = "";
@@ -59,7 +59,7 @@ export function reviewModel(state) {
   return {
     changes: changes,
     headline: corrected === null
-      ? (busy && job !== 0 ? "Incomplete output" : "No complete correction")
+      ? (job === 0 ? "" : (busy ? "Incomplete output" : "No complete correction"))
       : changes + " " + plural(changes, "change", "changes"),
     documentKind: documentKind,
     documentText: documentText,
@@ -73,7 +73,7 @@ export function reviewModel(state) {
       replace: action(
         !busy && eligible && corrected !== null,
         busy ? busyReason : corrected === null
-          ? "No complete correction is available to replace."
+          ? (job === 0 ? "No correction yet to replace." : "No complete correction is available to replace.")
           : "This correction is not eligible for replacement.",
       ),
       copyCorrected: action(
