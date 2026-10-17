@@ -1,0 +1,13 @@
+[package]
+name = "stet-v2-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+sha2.workspace = true
+
+[[bin]]
+name = "stet-v2-update"
+path = "src/bin/update-tool.rs"
