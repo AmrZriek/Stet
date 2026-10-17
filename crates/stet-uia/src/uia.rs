@@ -1758,6 +1758,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn selection_support_is_reported_from_the_documented_values_only() {
+        // SupportedTextSelection: None=0, Single=1, Multiple=2 (uiautomationcore.h).
+        assert_eq!(selection_support_name(0), "None");
+        assert_eq!(selection_support_name(1), "Single");
+        assert_eq!(selection_support_name(2), "Multiple");
+        // A provider value outside the documented set is reported as None-like
+        // rather than guessed into a multi-selection claim.
+        for unknown in [-1, 3, i32::MAX] {
+            assert_eq!(selection_support_name(unknown), "None", "{unknown}");
+        }
+        // The wire word and error code for the multi-range refusal are the
+        // documented ones, so an unrelated outcome cannot borrow them.
+        assert_eq!(Outcome::MultipleRanges.as_str(), "multiple_ranges");
+        assert_eq!(
+            ErrorCode::for_outcome(Outcome::MultipleRanges)
+                .expect("multi-range carries a code")
+                .as_str(),
+            "E_MULTIPLE_RANGES"
+        );
+    }
+
+    #[test]
     fn reversed_endpoint_measurements_are_not_normalized_into_a_selection() {
         let document: Vec<u16> = "abcdef".encode_utf16().collect();
         let selected: Vec<u16> = "bc".encode_utf16().collect();

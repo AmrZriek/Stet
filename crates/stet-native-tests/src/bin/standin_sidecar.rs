@@ -28,12 +28,21 @@
 //! - `STET_STANDIN_CRASH_AFTER_PING` — `1` to exit immediately after the
 //!   readiness `ping`, so capture/read_range hit a dead child (parent/child
 //!   crash gate).
+//! - `STET_STANDIN_SELECTION_RANGES` — `start,end` to report a second
+//!   candidate range beside the requested one, so a `selected` reply can name
+//!   more than one range and the host's strict single-range guard is driven.
+//! - `STET_STANDIN_HANG_AFTER` — hang on capture-ish requests after this many
+//!   have been answered (capture/read_range/select_range; `ping` excluded), so
+//!   the initial capture can succeed and only revalidation hangs.
+//! - `STET_STANDIN_CRASH_AFTER` — exit on capture-ish requests after this many
+//!   have been answered, the same shape for a child that dies mid-transaction.
 //!
 //! Every reply carries the request `id`; an unknown op is answered with
 //! `ok:false` and no outcome, exactly as §9.1 requires.
 
 use std::io::{self, BufRead, Write};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Parsed once; the process is short-lived.
 struct Env {
@@ -46,7 +55,19 @@ struct Env {
     sel_end: i32,
     hang: bool,
     crash_after_ping: bool,
+    /// A second candidate range reported beside the requested one, so a
+    /// `selected` reply can name more than one range.
+    multi_range: Option<(i32, i32)>,
+    /// Hang on capture-ish requests after this many have been answered.
+    hang_after: Option<u32>,
+    /// Exit on capture-ish requests after this many have been answered.
+    crash_after: Option<u32>,
 }
+
+/// Capture-ish requests answered so far, counted across the process lifetime.
+/// `ping`/`shutdown` are not counted: readiness and teardown are not provider
+/// work.
+static ANSWERED: AtomicU32 = AtomicU32::new(0);
 
 static ENV: LazyLock<Env> = LazyLock::new(|| {
     let get = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
@@ -62,6 +83,16 @@ static ENV: LazyLock<Env> = LazyLock::new(|| {
         sel_end: get("STET_STANDIN_SELECTION_END", "5").parse().unwrap_or(5),
         hang: get("STET_STANDIN_HANG", "0") == "1",
         crash_after_ping: get("STET_STANDIN_CRASH_AFTER_PING", "0") == "1",
+        multi_range: get("STET_STANDIN_SELECTION_RANGES", "")
+            .split(';')
+            .find_map(|pair| {
+                let mut parts = pair.split(',');
+                let start = parts.next()?.trim().parse().ok()?;
+                let end = parts.next()?.trim().parse().ok()?;
+                Some((start, end))
+            }),
+        hang_after: get("STET_STANDIN_HANG_AFTER", "").parse().ok(),
+        crash_after: get("STET_STANDIN_CRASH_AFTER", "").parse().ok(),
     }
 });
 
@@ -141,8 +172,8 @@ fn field_str(line: &str, key: &str) -> Option<String> {
     None
 }
 
-/// The `selected` capture/read data payload (§9.1): every required field, with
-/// `document_complete` true so the parent accepts a complete-document readback.
+/// The \`selected\` capture/read data payload (§9.1): every required field, with
+/// \`document_complete\` true so the parent accepts a complete-document readback.
 fn selected_data(start: i32, end: i32) -> String {
     let env = &*ENV;
     let doc = &env.document;
@@ -160,7 +191,7 @@ fn selected_data(start: i32, end: i32) -> String {
             "\"control_type\":\"Edit\",\"class_name\":\"Edit\",\"automation_id\":\"edit-main\",",
             "\"is_password\":{is_password},",
             "\"capture_method\":\"uia\",",
-            "\"selection_ranges\":[{{\"start\":{s},\"end\":{e}}}],",
+            "\"selection_ranges\":{ranges},",
             "\"text\":{original},",
             "\"text_utf8_len\":{original_len},",
             "\"text_sha256\":\"stet-standin\",",
@@ -173,13 +204,34 @@ fn selected_data(start: i32, end: i32) -> String {
         pid = env.pid,
         hwnd = env.hwnd,
         is_password = env.is_password,
-        s = start,
-        e = end,
+        ranges = ranges_json(start, end),
         original = json_str(&original),
         original_len = original.len(),
         doc = json_str(doc),
         doc_units = utf16_units(doc),
     )
+}
+
+/// The selection ranges a \`selected\` reply names. Normally exactly the requested
+/// range; the multi-range fixture adds a second candidate so the host-side
+/// exactly-one-contiguous-range guard can be driven without a real
+/// multi-selection desktop target.
+fn ranges_json(start: i32, end: i32) -> String {
+    let mut ranges = String::new();
+    ranges.push_str(r#"[{"start":"#);
+    ranges.push_str(&start.to_string());
+    ranges.push_str(r#","end":"#);
+    ranges.push_str(&end.to_string());
+    ranges.push('}');
+    if let Some((other_start, other_end)) = ENV.multi_range {
+        ranges.push_str(r#",{"start":"#);
+        ranges.push_str(&other_start.to_string());
+        ranges.push_str(r#","end":"#);
+        ranges.push_str(&other_end.to_string());
+        ranges.push('}');
+    }
+    ranges.push(']');
+    ranges
 }
 
 /// One response line for a parsed request.
@@ -244,6 +296,21 @@ fn main() {
             let _ = out.flush();
             // Crash: exit without answering anything else.
             std::process::exit(0);
+        }
+        // Scripted provider lifetime failure: count answered capture-ish
+        // requests and fail the next one. This lets a test make the initial
+        // capture succeed and have only the revalidation (or the read-back)
+        // hang or die, which is the provider-lifetime case the contract names.
+        if matches!(op.as_str(), "capture" | "read_range" | "select_range") {
+            let answered = ANSWERED.fetch_add(1, Ordering::SeqCst) + 1;
+            if env.crash_after.is_some_and(|limit| answered > limit) {
+                std::process::exit(0);
+            }
+            if env.hang_after.is_some_and(|limit| answered > limit) {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(3600));
+                }
+            }
         }
         // The hang begins only after the readiness ping, so `start` succeeds and
         // the stall lands during capture — the hung-broker path the contract

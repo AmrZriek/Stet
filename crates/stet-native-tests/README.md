@@ -15,6 +15,33 @@ G6 exercises the production undo orchestration after a different-length Unicode
 correction and verifies single use and lost-target refusal; its simulated
 session stops before any clipboard publication or input.
 
+G7 drives the input-accounting and no-replay invariants through the same
+production `replace` path: a refused, cancelled, target-lost, empty or
+oversize commit consumes the proof's single attempt, a second commit on that
+proof is refused as stale, a proof is usable only by its own job, no delivery
+claims a replacement it did not observe, and no unverified delivery mints undo
+authority. The simulated session stops at the injection boundary, so these
+cases prove the orchestration and accounting verdicts without live input;
+the end-to-end verified path (four inserted events plus a document read-back)
+remains live/manual.
+
+G8 covers the focus/permission/provider exits without reopening G1-G3: the
+scripted sidecar reports each refusal word (empty, unsupported, timeout,
+ambiguous, multiple_ranges, denied, truncated, terminal, elevated, protected)
+and the host must reach that exact reason, never a generic `target_lost`. It
+also names the password classification (an element property, not an outcome
+word), refuses a `selected` reply that names two candidate ranges instead of
+guessing one, proves a provider that hangs only after the capture times out and
+trips the three-restart `hung_broker` breaker rather than looping, and proves a
+child that dies during revalidation refuses without committing or replaying.
+Nothing in G8 injects input or touches the clipboard.
+
+The stand-in has three scripted modes beyond the original outcome word:
+`STET_STANDIN_SELECTION_RANGES` adds a second candidate range,
+`STET_STANDIN_HANG_AFTER` and `STET_STANDIN_CRASH_AFTER` count answered
+capture-ish requests and fail the next one, so a test can make the initial
+capture succeed and have only the later transaction request hang or die.
+
 G4 retains a clearly named pure foreign-owner policy check. Its separate live
 test actually republishes identical text and checks that the newer sequence
 wins. G5 snapshots, publishes over, and restores real text/DIB/HDROP data, then

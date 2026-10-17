@@ -1175,6 +1175,77 @@ fn helper_snapshot_open() -> Result<Snapshot, ClipError> {
 
 type DetachedFormats = (Vec<FormatBlob>, Vec<(u32, String)>);
 
+/// Assemble one enumeration pass into detached representations.
+///
+/// The live caller supplies the format ids the clipboard enumerated, their
+/// display names and the duplicated bytes; every classification, validation,
+/// cap and refusal decision below is the one production takes, in the order
+/// production takes it (classify -> duplicate -> validate -> account). Keeping
+/// it separate is what lets the production decision sequence be exercised
+/// against scripted observations instead of a live clipboard.
+fn assemble_snapshot(
+    formats: &[u32],
+    html_id: u32,
+    rtf_id: u32,
+    marker_id: u32,
+    mut name_of: impl FnMut(u32) -> String,
+    mut read: impl FnMut(u32, usize) -> Result<Option<Vec<u8>>, ClipError>,
+) -> Result<DetachedFormats, ClipError> {
+    if formats.is_empty() {
+        // A positively observed empty clipboard: a valid state, not a refusal.
+        return Ok((Vec::new(), Vec::new()));
+    }
+    // Windows materialises a `CF_BITMAP` beside a DIB placed on the
+    // clipboard (measured on this build), and a GDI object is not a
+    // duplicable representation. When a DIB is present the synthesis is
+    // recorded and skipped: the §7 table carries the DIB itself, and
+    // refusing here would make the documented DIB/DIBV5 set impossible to
+    // snapshot. With no DIB there is nothing to attribute a bitmap to, so
+    // it still refuses — an unduplicable format must never be a silent
+    // drop.
+    let has_dib = formats
+        .iter()
+        .any(|id| *id == CF_DIB.0 as u32 || *id == CF_DIBV5.0 as u32);
+    let mut synthesised: Vec<(u32, String)> = Vec::new();
+    let mut blobs = Vec::new();
+    let mut total_bytes = 0usize;
+    for &format in formats {
+        let name = name_of(format);
+        let class = classify_format(format, Some(&name), html_id, rtf_id, marker_id);
+        match class {
+            FormatClass::Supported | FormatClass::PrivacyMarker | FormatClass::ProbeMarker => {}
+            FormatClass::SynthesisedBitmap if has_dib => {
+                synthesised.push((format, name));
+                continue;
+            }
+            FormatClass::SynthesisedBitmap | FormatClass::Unsupported => {
+                return Err(ClipError::UnsupportedFormat { format, name });
+            }
+        }
+        match read(format, total_bytes) {
+            Ok(Some(bytes)) => {
+                // §7: a structured format is validated as its own structure,
+                // never duplicated on the assumption that a handle is bytes.
+                validate_representation(format, &name, &bytes)?;
+                total_bytes += bytes.len();
+                blobs.push(FormatBlob {
+                    format,
+                    name,
+                    bytes,
+                });
+            }
+            Ok(None) => {
+                // The system would not hand over a handle for this
+                // representation (a delayed format that did not render,
+                // or no data): never guess at it.
+                return Err(ClipError::UnsupportedFormat { format, name });
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok((blobs, synthesised))
+}
+
 /// Enumerate, classify and read every supported representation of the open
 /// clipboard. The helper process owns this path; the host never calls it.
 fn read_clipboard_formats() -> Result<DetachedFormats, ClipError> {
@@ -1195,58 +1266,14 @@ fn read_clipboard_formats() -> Result<DetachedFormats, ClipError> {
             }
             formats.push(current);
         }
-        if formats.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
-        }
-        // Windows materialises a `CF_BITMAP` beside a DIB placed on the
-        // clipboard (measured on this build), and a GDI object is not a
-        // duplicable representation. When a DIB is present the synthesis is
-        // recorded and skipped: the §7 table carries the DIB itself, and
-        // refusing here would make the documented DIB/DIBV5 set impossible to
-        // snapshot. With no DIB there is nothing to attribute a bitmap to, so
-        // it still refuses — an unduplicable format must never be a silent
-        // drop.
-        let has_dib = formats
-            .iter()
-            .any(|id| *id == CF_DIB.0 as u32 || *id == CF_DIBV5.0 as u32);
-        let mut synthesised: Vec<(u32, String)> = Vec::new();
-        let mut blobs = Vec::new();
-        let mut total_bytes = 0usize;
-        for format in formats {
-            let name = format_display_name(format);
-            let class = classify_format(format, Some(&name), html_id, rtf_id, marker_id);
-            match class {
-                FormatClass::Supported | FormatClass::PrivacyMarker | FormatClass::ProbeMarker => {}
-                FormatClass::SynthesisedBitmap if has_dib => {
-                    synthesised.push((format, name));
-                    continue;
-                }
-                FormatClass::SynthesisedBitmap | FormatClass::Unsupported => {
-                    return Err(ClipError::UnsupportedFormat { format, name });
-                }
-            }
-            match read_format_bytes(format, total_bytes) {
-                Ok(Some(bytes)) => {
-                    // §7: a structured format is validated as its own structure,
-                    // never duplicated on the assumption that a handle is bytes.
-                    validate_representation(format, &name, &bytes)?;
-                    total_bytes += bytes.len();
-                    blobs.push(FormatBlob {
-                        format,
-                        name,
-                        bytes,
-                    });
-                }
-                Ok(None) => {
-                    // The system would not hand over a handle for this
-                    // representation (a delayed format that did not render,
-                    // or no data): never guess at it.
-                    return Err(ClipError::UnsupportedFormat { format, name });
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        Ok((blobs, synthesised))
+        assemble_snapshot(
+            &formats,
+            html_id,
+            rtf_id,
+            marker_id,
+            format_display_name,
+            read_format_bytes,
+        )
     }
 }
 
@@ -3136,6 +3163,324 @@ mod tests {
         assert!(snapshot.empty);
         assert!(snapshot.blobs.is_empty());
         assert_eq!(snapshot.total_bytes(), 0);
+    }
+
+    /// Scripted clipboard enumeration: formats in clipboard order, their
+    /// display names, and the bytes the system would hand over for each.
+    /// A None entry in the data list is the delayed/absent case.
+    fn assemble(
+        formats: &[u32],
+        names: &[(u32, &str)],
+        data: &[(u32, Option<Vec<u8>>)],
+    ) -> Result<DetachedFormats, ClipError> {
+        assemble_snapshot(
+            formats,
+            HTML_ID,
+            RTF_ID,
+            MARKER_ID,
+            |id| {
+                names
+                    .iter()
+                    .find(|(known, _)| *known == id)
+                    .map(|(_, name)| (*name).to_string())
+                    .unwrap_or_else(|| format!("format-{id}"))
+            },
+            |id, _total| {
+                Ok(data
+                    .iter()
+                    .find(|(known, _)| *known == id)
+                    .and_then(|(_, bytes)| bytes.clone()))
+            },
+        )
+    }
+
+    fn assemble_to_snapshot(
+        seq: u32,
+        formats: &[u32],
+        names: &[(u32, &str)],
+        data: &[(u32, Option<Vec<u8>>)],
+    ) -> Snapshot {
+        let (blobs, synthesised) = assemble(formats, names, data).expect("supported clipboard");
+        Snapshot {
+            seq,
+            empty: blobs.is_empty(),
+            blobs,
+            synthesised,
+        }
+    }
+
+    #[test]
+    fn an_empty_clipboard_is_a_known_empty_state_not_a_refusal() {
+        // No enumerated representation is a positively observed empty
+        // clipboard: a valid snapshot, never an "unsupported" refusal.
+        let snapshot = assemble_to_snapshot(41, &[], &[], &[]);
+        assert!(snapshot.empty);
+        assert_eq!(snapshot.total_bytes(), 0);
+        assert_eq!(
+            snapshot
+                .to_json()
+                .get("empty")
+                .and_then(crate::json::Json::as_bool),
+            Some(true)
+        );
+        // Restoring it re-issues nothing and is authorized while the sequence
+        // is unchanged: a no-op settlement, not a refusal.
+        let plan = restore_plan(&snapshot);
+        assert!(plan.entries.is_empty());
+        assert_eq!(plan.total_bytes, 0);
+        assert_eq!(
+            decide_capture_restore(snapshot.seq, snapshot.seq),
+            RestoreDecision::Restore
+        );
+        assert_eq!(
+            prepare_restore(&snapshot)
+                .expect("no blocks to allocate")
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn text_and_registered_rich_formats_are_snapshotted_and_reissued_verbatim() {
+        let text = b"hello\0".to_vec();
+        let html = b"Version:0.9\r\nStartHTML:0000000105\r\n<html>hello</html>".to_vec();
+        let rtf = b"{\\rtf1\\ansi hello}".to_vec();
+        let snapshot = assemble_to_snapshot(
+            9,
+            &[F_UNICODETEXT, HTML_ID, RTF_ID],
+            &[(HTML_ID, HTML_FORMAT_NAME), (RTF_ID, RTF_FORMAT_NAME)],
+            &[
+                (F_UNICODETEXT, Some(text.clone())),
+                (HTML_ID, Some(html.clone())),
+                (RTF_ID, Some(rtf.clone())),
+            ],
+        );
+        // Every supported representation is detached, in enumeration order,
+        // with its exact bytes: nothing is re-encoded on the way in.
+        assert_eq!(
+            snapshot
+                .blobs
+                .iter()
+                .map(|blob| (blob.format, blob.bytes.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                (F_UNICODETEXT, text.clone()),
+                (HTML_ID, html.clone()),
+                (RTF_ID, rtf.clone()),
+            ]
+        );
+        // A restore re-issues those same detached copies: the block sizes it
+        // preallocates are the snapshot's own byte counts, so no unvalidated
+        // bytes and no re-serialisation can appear on the way back.
+        let plan = restore_plan(&snapshot);
+        assert_eq!(
+            plan.entries
+                .iter()
+                .map(|entry| (entry.format, entry.size))
+                .collect::<Vec<_>>(),
+            vec![
+                (F_UNICODETEXT, text.len()),
+                (HTML_ID, html.len()),
+                (RTF_ID, rtf.len()),
+            ]
+        );
+        assert!(plan.skipped_markers.is_empty());
+        let prepared = prepare_restore(&snapshot).expect("every block preallocates");
+        let sizes: Vec<(u32, usize)> = prepared
+            .iter()
+            .map(|item| (item.format, unsafe { GlobalSize(item.handle) }))
+            .collect();
+        assert_eq!(
+            sizes,
+            vec![
+                (F_UNICODETEXT, text.len()),
+                (HTML_ID, html.len()),
+                (RTF_ID, rtf.len()),
+            ]
+        );
+
+        // A structured representation whose bytes do not parse is refused at
+        // snapshot time: the snapshot never carries a representation the
+        // restore could only re-issue as corruption.
+        let err = assemble(
+            &[F_UNICODETEXT, CF_DIB.0 as u32],
+            &[(CF_DIB.0 as u32, "CF_DIB")],
+            &[
+                (F_UNICODETEXT, Some(text)),
+                (CF_DIB.0 as u32, Some(vec![1, 2, 3])),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), "malformed_representation");
+    }
+
+    #[test]
+    fn private_and_synthetic_formats_refuse_instead_of_being_preserved() {
+        let text = Some(b"text\0".to_vec());
+        // CF_PRIVATEFIRST..=CF_PRIVATELAST are application-owned handles: they
+        // cannot be duplicated, so the whole snapshot refuses honestly rather
+        // than preserving what it cannot restore.
+        for private in [512u32, 767] {
+            let err = assemble(
+                &[F_UNICODETEXT, private],
+                &[(private, "Private")],
+                &[
+                    (F_UNICODETEXT, text.clone()),
+                    (private, Some(vec![1, 2, 3])),
+                ],
+            )
+            .unwrap_err();
+            assert_eq!(
+                err,
+                ClipError::UnsupportedFormat {
+                    format: private,
+                    name: "Private".to_string(),
+                }
+            );
+            assert_eq!(err.code(), "unsupported_clipboard_format");
+        }
+        // An unregistered synthetic format nobody recognises is the same case.
+        let unknown = 0xC123u32;
+        let err = assemble(
+            &[unknown],
+            &[(unknown, "SyntheticThing")],
+            &[(unknown, Some(vec![0]))],
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClipError::UnsupportedFormat {
+                format: unknown,
+                name: "SyntheticThing".to_string(),
+            }
+        );
+        // A synthesised CF_BITMAP with no DIB to attribute it to cannot be
+        // duplicated: refusing is the honest answer, not a quiet omission.
+        let bitmap = CF_BITMAP.0 as u32;
+        let err = assemble(&[bitmap], &[(bitmap, "Bitmap")], &[]).unwrap_err();
+        assert_eq!(
+            err,
+            ClipError::UnsupportedFormat {
+                format: bitmap,
+                name: "Bitmap".to_string(),
+            }
+        );
+        // With the DIB present, the bitmap is recorded as seen-and-skipped and
+        // only the validated DIB is preserved.
+        let dib_bytes = dib(0, 48);
+        let (blobs, synthesised) = assemble(
+            &[CF_DIB.0 as u32, bitmap],
+            &[(CF_DIB.0 as u32, "CF_DIB"), (bitmap, "Bitmap")],
+            &[(CF_DIB.0 as u32, Some(dib_bytes))],
+        )
+        .expect("the DIB representation is supported");
+        assert_eq!(
+            blobs.iter().map(|blob| blob.format).collect::<Vec<_>>(),
+            vec![CF_DIB.0 as u32]
+        );
+        assert_eq!(synthesised, vec![(bitmap, "Bitmap".to_string())]);
+    }
+
+    #[test]
+    fn a_delayed_format_is_never_silently_absent_from_the_snapshot() {
+        // Enumerated but not handed over: a delayed promise nobody rendered.
+        // That is a refusal naming the format, not a snapshot that quietly
+        // omits a representation the clipboard actually held.
+        let err = assemble_snapshot(
+            &[F_UNICODETEXT, HTML_ID],
+            HTML_ID,
+            RTF_ID,
+            MARKER_ID,
+            |id| {
+                if id == HTML_ID {
+                    HTML_FORMAT_NAME.to_string()
+                } else {
+                    "CF_UNICODETEXT".to_string()
+                }
+            },
+            |id, _total| {
+                Ok(if id == HTML_ID {
+                    None
+                } else {
+                    Some(b"text\0".to_vec())
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClipError::UnsupportedFormat {
+                format: HTML_ID,
+                name: HTML_FORMAT_NAME.to_string(),
+            }
+        );
+        // A render that outlives the materialization budget keeps its own
+        // typed refusal and is propagated, never swallowed into absence.
+        let err = assemble_snapshot(
+            &[HTML_ID],
+            HTML_ID,
+            RTF_ID,
+            MARKER_ID,
+            |_| HTML_FORMAT_NAME.to_string(),
+            |_, _| {
+                Err(ClipError::MaterializationTimeout {
+                    format: Some(HTML_ID),
+                })
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ClipError::MaterializationTimeout {
+                format: Some(HTML_ID)
+            }
+        );
+        assert_eq!(err.code(), "materialization_timeout");
+        assert_ne!(err.code(), "unsupported_clipboard_format");
+    }
+
+    #[test]
+    fn a_newer_copy_wins_whatever_representations_it_carries() {
+        // A complete multi-representation snapshot, and the plan a restore
+        // would write from it...
+        let snapshot = assemble_to_snapshot(
+            17,
+            &[F_UNICODETEXT, HTML_ID, CF_DIB.0 as u32],
+            &[(HTML_ID, HTML_FORMAT_NAME)],
+            &[
+                (F_UNICODETEXT, Some(b"mine\0".to_vec())),
+                (HTML_ID, Some(b"<html>mine</html>".to_vec())),
+                (CF_DIB.0 as u32, Some(dib(0, 48))),
+            ],
+        );
+        let plan = restore_plan(&snapshot);
+        assert_eq!(plan.entries.len(), 3);
+        // ...is abandoned for a newer copy, whichever formats that copy holds:
+        // the guard authorizes on ownership and sequence, never on the
+        // representation set, so none of these bytes can overwrite it.
+        assert_eq!(
+            decide_restore(
+                snapshot.seq,
+                snapshot.seq + 1,
+                true,
+                OwnerClaim::ThisSession
+            ),
+            RestoreDecision::SkipNewerCopy
+        );
+        assert_eq!(
+            decide_restore(snapshot.seq, snapshot.seq, true, OwnerClaim::Foreign),
+            RestoreDecision::SkipNewerCopy
+        );
+        // A same-sequence clipboard whose marker is gone was consumed by
+        // somebody else: deferred, never restored blind over it.
+        assert_eq!(
+            decide_restore(snapshot.seq, snapshot.seq, false, OwnerClaim::ThisSession),
+            RestoreDecision::DeferUnobserved
+        );
+        assert_eq!(
+            decide_restore(snapshot.seq, snapshot.seq + 1, false, OwnerClaim::Unclaimed),
+            RestoreDecision::SkipNewerCopy
+        );
     }
 
     #[test]

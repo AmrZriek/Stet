@@ -61,6 +61,12 @@ pub struct StandinScript {
     pub is_password: bool,
     pub hang: bool,
     pub crash_after_ping: bool,
+    /// A second candidate selection range reported beside the requested one.
+    pub multi_range: Option<(i32, i32)>,
+    /// Hang on capture-ish requests after this many have been answered.
+    pub hang_after: Option<u32>,
+    /// Exit on capture-ish requests after this many have been answered.
+    pub crash_after: Option<u32>,
 }
 
 impl Default for StandinScript {
@@ -70,6 +76,9 @@ impl Default for StandinScript {
             is_password: false,
             hang: false,
             crash_after_ping: false,
+            multi_range: None,
+            hang_after: None,
+            crash_after: None,
         }
     }
 }
@@ -97,6 +106,24 @@ fn set_standin_env(fixture: &Fixture, script: &StandinScript) {
         std::env::set_var(
             "STET_STANDIN_CRASH_AFTER_PING",
             if script.crash_after_ping { "1" } else { "0" },
+        );
+        std::env::set_var(
+            "STET_STANDIN_SELECTION_RANGES",
+            script
+                .multi_range
+                .map(|(start, end)| format!("{start},{end}"))
+                .unwrap_or_default(),
+        );
+        std::env::set_var(
+            "STET_STANDIN_HANG_AFTER",
+            script.hang_after.map(|n| n.to_string()).unwrap_or_default(),
+        );
+        std::env::set_var(
+            "STET_STANDIN_CRASH_AFTER",
+            script
+                .crash_after
+                .map(|n| n.to_string())
+                .unwrap_or_default(),
         );
         std::env::set_var("STET_STANDIN_HWND", fixture.hwnd.to_string());
         std::env::set_var("STET_STANDIN_PID", fixture.pid.to_string());

@@ -89,6 +89,41 @@ fn clipboard_verdict(restore: crate::clip::RestoreDecision) -> String {
     .into()
 }
 
+/// The terminal verdict for a chord that did not insert every event.
+///
+/// `None` means the full four-event chord was inserted, which is still only
+/// `attempted`: the document read-back has to prove anything more. A zero or
+/// partial insertion settles immediately and never reaches the read-back, so
+/// a target that accepted only part of the text can never be reported as a
+/// complete replacement — even if its document later happens to look right.
+fn short_chord_resolution(inserted: usize) -> Option<crate::state::Resolution> {
+    crate::inject::resolution_for_insertion(crate::inject::expected_paste_event_count(), inserted)
+}
+
+/// The honest verdict for one settled paste's bounded read-back.
+///
+/// `matched` is only ever set from a complete document that carried the
+/// expected replacement; `receipt` is a counted post-injection clipboard read.
+/// A target that had not consumed the paste by the deadline is `uncertain`,
+/// never `verified` — and matching text without a counted read is
+/// `uncertain(no_receipt)`, because the read-back alone does not prove the
+/// consumer took this publication. The same predicate decides whether an undo
+/// grant may be minted.
+fn readback_outcome(receipt: bool, seen_document: bool, matched: bool) -> &'static str {
+    if matched {
+        return if receipt {
+            "verified"
+        } else {
+            "uncertain(no_receipt)"
+        };
+    }
+    if seen_document {
+        "uncertain(readback_mismatch)"
+    } else {
+        "uncertain(verify_unavailable)"
+    }
+}
+
 /// Undo authority is bound to the observed POST-replacement document/range.
 struct UndoGrant {
     token: crate::verify::UndoToken,
@@ -436,7 +471,7 @@ impl NativeSession {
             Ok(None) => return settle(&mut paste, &refusal, 0),
             Err(e) => return settle(&mut paste, &format!("refused({})", e.code()), 0),
         };
-        let accounting = crate::inject::resolution_for_insertion(4, inserted);
+        let accounting = short_chord_resolution(inserted);
         if accounting.is_some() {
             paste.mark_chord_failed();
         }
@@ -485,12 +520,9 @@ impl NativeSession {
             {
                 seen_document = true;
                 if expected.matches(&document) {
-                    delivery.outcome = if delivery.receipt {
-                        "verified"
-                    } else {
-                        "uncertain(no_receipt)"
-                    }
-                    .into();
+                    delivery.outcome = readback_outcome(delivery.receipt, true, true).into();
+                    // A grant exists only for the proven replacement, and the
+                    // session holds exactly one: a second mint replaces it.
                     if delivery.outcome == "verified"
                         && let Some(grant) =
                             mint_undo(captured, &expected, &document, crate::clip::now_ms())
@@ -507,12 +539,7 @@ impl NativeSession {
                     .min(Duration::from_millis(crate::clip::READBACK_POLL_MS)),
             );
         }
-        delivery.outcome = if seen_document {
-            "uncertain(readback_mismatch)"
-        } else {
-            "uncertain(verify_unavailable)"
-        }
-        .into();
+        delivery.outcome = readback_outcome(delivery.receipt, seen_document, false).into();
         delivery
     }
 
@@ -749,6 +776,102 @@ mod tests {
         assert_eq!(cancel.0.load(Ordering::SeqCst), 0);
         assert_eq!(admit_paste(&cancel, Some(100), 100), Ok(()));
         assert_eq!(admit_paste(&cancel, None, 100), Err("cancelled"));
+    }
+
+    #[test]
+    fn a_paste_consumed_after_the_readback_window_is_uncertain_never_verified() {
+        // The target had not pasted by the deadline: the live document was
+        // readable but did not carry the replacement.
+        assert_eq!(
+            readback_outcome(false, true, false),
+            "uncertain(readback_mismatch)"
+        );
+        // The provider went away before the deadline.
+        assert_eq!(
+            readback_outcome(false, false, false),
+            "uncertain(verify_unavailable)"
+        );
+        // Only a full chord, a counted post-injection read and a matching
+        // document reach verified.
+        assert_eq!(readback_outcome(true, true, true), "verified");
+        // Matching text with no counted read is not proof the consumer took
+        // this publication.
+        assert_eq!(readback_outcome(false, true, true), "uncertain(no_receipt)");
+    }
+
+    #[test]
+    fn a_short_chord_is_never_a_complete_replacement() {
+        // Zero inserted events is a failure, not an empty edit.
+        assert_eq!(
+            short_chord_resolution(0).map(|resolution| resolution.code()),
+            Some("failed(no_input_events)".to_string())
+        );
+        // A target that accepted only part of the chord may be partially
+        // edited: the verdict is uncertain and the bounded read-back is never
+        // reached, so matching document text cannot promote it to verified.
+        for inserted in 1..4 {
+            assert_eq!(
+                short_chord_resolution(inserted).map(|resolution| resolution.code()),
+                Some("uncertain(partial_input)".to_string())
+            );
+        }
+        // Only the full four-event chord proceeds to document verification,
+        // which is still only attempted until the read-back proves it.
+        assert_eq!(short_chord_resolution(4), None);
+        assert_eq!(
+            readback_outcome(false, true, false),
+            "uncertain(readback_mismatch)"
+        );
+    }
+
+    #[test]
+    fn a_verified_replacement_mints_exactly_one_single_use_undo_grant() {
+        let original = "a teh cat z";
+        let range = crate::token::SelectionRange::new(2, 9);
+        let captured = CapturedTarget {
+            job: 1,
+            document: original.into(),
+            trigger: 0x78,
+            consumed: true,
+            token: TargetToken::new(
+                42,
+                100,
+                123,
+                vec![1, 2],
+                crate::token::ControlSignature::new("Edit", "Edit", "main"),
+                range,
+                "teh cat",
+                original,
+                CaptureMethod::Uia,
+                0,
+                0,
+                0,
+            ),
+        };
+        let expected =
+            crate::verify::DocumentExpectation::new(original, range, "teh cat", "the cat").unwrap();
+        let changed = "a the cat z";
+        assert_eq!(readback_outcome(true, true, true), "verified");
+        let mut grant = mint_undo(&captured, &expected, changed, 1).expect("verified post-state");
+        // The grant carries the original that undo puts back.
+        assert_eq!(
+            grant.token.consume("the cat", "the cat", 2),
+            Some("teh cat".into())
+        );
+        // Single use: a consumed grant is dead and a second consumption fails.
+        assert!(!grant.token.is_live(2));
+        assert_eq!(grant.token.consume("the cat", "the cat", 3), None);
+        // Expiry: past the five-minute TTL the same grant is unusable.
+        let mut stale = mint_undo(&captured, &expected, changed, 0).expect("verified post-state");
+        assert!(!stale.token.is_live(crate::verify::UNDO_TTL_MS + 1));
+        assert_eq!(
+            stale
+                .token
+                .consume("the cat", "the cat", crate::verify::UNDO_TTL_MS + 1),
+            None
+        );
+        // An unproven document mints no undo authority at all.
+        assert!(mint_undo(&captured, &expected, original, 1).is_none());
     }
 
     #[test]
