@@ -1,4 +1,5 @@
 //! Owned local backend and complete-result admission. No desktop input authority.
+mod chunk;
 mod metadata;
 #[cfg(windows)]
 mod process;
@@ -9,11 +10,23 @@ use serde_json::{Value, json};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use stet_v2_core::correction::{CorrectionError, CorrectionJob, Identity};
+use stet_v2_core::correction::{CorrectionError, CorrectionJob, Identity, Messages};
 pub use tokio_util::sync::CancellationToken;
 
 // Explicit wire resource bound, independent of model context capacity.
 const MAX_RESPONSE: u64 = 4 * 1024 * 1024;
+
+/// Loopback client: no proxy, no redirect following, one request budget.
+/// Used for the owned child and for the transient pre-stream retry that is
+/// made only while that child is already running.
+fn backend_client(request_budget: Duration) -> Result<Client, EngineError> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(request_budget)
+        .build()
+        .map_err(|_| EngineError::Http)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineError {
@@ -51,6 +64,17 @@ pub struct BackendConfig {
     pub request_budget: Duration,
 }
 
+/// Setup-time availability without spawning the owned process. Missing names an absent
+/// owned artifact (the setup reason a surface must explain); Unloaded means both are
+/// present and a load may begin. Loading/Ready/Error/Stopping describe a running backend.
+pub fn availability(config: &BackendConfig) -> BackendState {
+    if config.executable.is_file() && config.model.is_file() {
+        BackendState::Unloaded
+    } else {
+        BackendState::Missing
+    }
+}
+
 /// Contract scheduling reservation; no semantic output-length classification.
 pub const SAFETY_TOKENS: usize = 64;
 pub fn output_reservation(selected_content_tokens: usize) -> Result<usize, EngineError> {
@@ -60,6 +84,24 @@ pub fn output_reservation(selected_content_tokens: usize) -> Result<usize, Engin
         .ok_or(EngineError::ContextOverflow)
 }
 
+/// Actual measured request accounting from the owned server's own tokenizer.
+struct Measured {
+    prompt: String,
+    turns: Value,
+    input_tokens: usize,
+    selected_content_tokens: usize,
+    output_tokens: usize,
+}
+
+impl Measured {
+    /// The reserved output budget and the margin must fit the per-slot capacity.
+    fn fits(&self, capacity: usize) -> bool {
+        self.input_tokens
+            .checked_add(self.output_tokens)
+            .and_then(|total| total.checked_add(SAFETY_TOKENS))
+            .is_some_and(|required| required <= capacity)
+    }
+}
 async fn cancel_or<T>(
     cancel: &CancellationToken,
     operation: impl std::future::Future<Output = Result<T, EngineError>>,
@@ -68,6 +110,13 @@ async fn cancel_or<T>(
         _ = cancel.cancelled() => Err(EngineError::Cancelled),
         result = operation => result,
     }
+}
+
+/// Retryable only when the failure is a failed fresh transport attempt: the response body
+/// was never read, so no output could have been displayed. Admission, capacity, cancellation,
+/// protocol/cap, spawn, exit and loading-deadline outcomes are never retried here.
+fn is_transient(error: &EngineError) -> bool {
+    matches!(error, EngineError::Http)
 }
 
 /// No constructor accepts an arbitrary external endpoint.
@@ -84,6 +133,8 @@ pub struct OwnedBackend {
     pub properties: Value,
     /// Explicit opt-in diagnostic access; never emitted to routine logs.
     pub last_run: Option<Value>,
+    /// Bounded pre-stream transient retries already used by the current request.
+    retries: usize,
 }
 
 async fn bounded_json(mut response: Response) -> Result<Value, EngineError> {
@@ -124,8 +175,7 @@ impl OwnedBackend {
         .await
     }
     async fn start_inner(config: BackendConfig) -> Result<Self, EngineError> {
-        if !config.executable.is_file()
-            || !config.model.is_file()
+        if availability(&config) != BackendState::Unloaded
             || config.context <= 256 + SAFETY_TOKENS
             || config.loading_budget.is_zero()
             || config.request_budget.is_zero()
@@ -165,12 +215,7 @@ impl OwnedBackend {
             "--log-disable".into(),
         ];
         let process = process::OwnedProcess::spawn(&config.executable, &args, &secret)?;
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(config.request_budget)
-            .build()
-            .map_err(|_| EngineError::Http)?;
+        let client = backend_client(config.request_budget)?;
         let mut backend = Self {
             process: Some(process),
             state: BackendState::Loading,
@@ -182,6 +227,7 @@ impl OwnedBackend {
             config,
             properties: Value::Null,
             last_run: None,
+            retries: 0,
         };
         let deadline = Instant::now() + backend.config.loading_budget;
         loop {
@@ -296,6 +342,130 @@ impl OwnedBackend {
         .await
     }
 
+    /// Renders the user message through the owned server's own template and counts the
+    /// actual templated tokens. The selected source text bounds the output reservation.
+    /// A character, byte or UTF-16 heuristic is never substituted for this count.
+    async fn measure(
+        &self,
+        system: &str,
+        user: &str,
+        selected: &str,
+    ) -> Result<Measured, EngineError> {
+        let turns = json!([{"role":"system","content":system},{"role":"user","content":user}]);
+        let template = self
+            .post("/apply-template", &json!({"messages":turns}))
+            .await?;
+        let prompt = template["prompt"]
+            .as_str()
+            .ok_or(EngineError::UnsupportedTemplate)?;
+        if !prompt.contains(system) || !prompt.contains(user) {
+            return Err(EngineError::UnsupportedTemplate);
+        }
+        let input_tokens = self.token_count(prompt, true).await?;
+        let selected_content_tokens = self.token_count(selected, false).await?;
+        Ok(Measured {
+            prompt: prompt.to_owned(),
+            turns,
+            input_tokens,
+            selected_content_tokens,
+            output_tokens: output_reservation(selected_content_tokens)?,
+        })
+    }
+    async fn token_count(&self, content: &str, special: bool) -> Result<usize, EngineError> {
+        let tokenized = self
+            .post(
+                "/tokenize",
+                &json!({"content":content,"add_special":special,"parse_special":special}),
+            )
+            .await?;
+        tokenized["tokens"]
+            .as_array()
+            .map(Vec::len)
+            .ok_or(EngineError::Protocol)
+    }
+    /// The pinned server's per-slot capacity. A multi-slot or capacity-free reply is
+    /// refused: an already per-slot value is never divided, and none is guessed.
+    async fn slot_capacity(&self) -> Result<usize, EngineError> {
+        let slots = self.get("/slots").await?;
+        slots
+            .as_array()
+            .filter(|slots| slots.len() == 1)
+            .and_then(|slots| slots[0]["n_ctx"].as_u64())
+            .map(|capacity| capacity as usize)
+            .ok_or(EngineError::Protocol)
+    }
+    /// One streaming completion request under an already measured admission.
+    async fn stream_completion(
+        &self,
+        turns: &Value,
+        output_tokens: usize,
+        display: &mut impl FnMut(&str) -> bool,
+    ) -> Result<stream::Output, EngineError> {
+        let mut response = self
+            .client
+            .post(format!("{}/v1/chat/completions", self.url))
+            .bearer_auth(&self.secret)
+            .json(
+                &json!({"messages":turns, "stream":true, "temperature":0.0, "top_k":1,
+                "max_tokens":output_tokens, "stream_options":{"include_usage":true}}),
+            )
+            .send()
+            .await
+            .map_err(|_| EngineError::Http)?;
+        if !response.status().is_success() {
+            return Err(EngineError::Http);
+        }
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if !content_type.starts_with("text/event-stream") {
+            return Err(EngineError::Protocol);
+        }
+        let mut decoder = stream::Decoder::new(MAX_RESPONSE as usize);
+        loop {
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|_| EngineError::Http)?
+                .ok_or(EngineError::Protocol)?;
+            if let Some(output) = decoder.push(&chunk, |chunk| display(chunk))? {
+                return Ok(output);
+            }
+        }
+    }
+    /// Saves measured evidence and admits only a complete supported output. A rejected
+    /// admission keeps the typed error; it never becomes a proof.
+    fn admit(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        report: &Value,
+        text: &str,
+        finish: &str,
+    ) -> Result<(), EngineError> {
+        self.last_run = Some(report.clone());
+        job.complete(identity, text, finish, false)
+            .map_err(|error| {
+                // These error types contain enum codes only, never user content.
+                self.last_run.as_mut().expect("saved report")["admission_error"] =
+                    json!(format!("{error:?}"));
+                EngineError::Admission(error)
+            })
+    }
+    /// Measured refusal evidence; rejected text never becomes a corrected proof.
+    fn overflow_report(&self, whole: &Measured, capacity: usize, chunking: &str) -> Value {
+        json!({
+            "messages": &whole.turns, "rendered_prompt": &whole.prompt,
+            "input_tokens": whole.input_tokens,
+            "selected_content_tokens": whole.selected_content_tokens,
+            "slot_capacity": capacity, "template_sha256": self.template_sha256.clone(),
+            "requested": {"output_tokens": whole.output_tokens, "margin_tokens": SAFETY_TOKENS},
+            "admission": "context_overflow", "chunking": chunking,
+            "raw_output": null, "finish_reason": null
+        })
+    }
     /// Runs the same public correction job used by future host composition.
     /// Streaming callback receives display text, never replacement eligibility.
     pub fn correct(
@@ -325,11 +495,21 @@ impl OwnedBackend {
     pub fn config(&self) -> &BackendConfig {
         &self.config
     }
-    pub fn stop(&mut self) {
+    /// Begin shutdown. New work is refused while the owned child is reaped, and no
+    /// previous run's diagnostic report survives the epoch.
+    pub fn begin_stop(&mut self) {
         self.state = BackendState::Stopping;
+        self.last_run = None;
+    }
+    /// Reap the owned child and the model handle; the backend is then Unloaded.
+    pub fn finish_stop(&mut self) {
         drop(self.process.take());
         drop(self._model_file.take());
         self.state = BackendState::Unloaded;
+    }
+    pub fn stop(&mut self) {
+        self.begin_stop();
+        self.finish_stop();
     }
     /// Cancellation wins every transport wait, including stalled headers and bodies.
     /// A cancelled generation stops the owned child; restart establishes a fresh ready identity.
@@ -343,10 +523,12 @@ impl OwnedBackend {
         self.last_run = None;
         job.begin_generation(identity)
             .map_err(EngineError::Admission)?;
+        self.retries = 0;
         if self.state != BackendState::Ready {
             return Err(EngineError::Configuration);
         }
-        let result = cancel_or(&cancel, self.correct_inner(job, identity, display)).await;
+        let mut display = display;
+        let result = cancel_or(&cancel, self.correct_attempt(job, identity, &mut display)).await;
         if let Err(error) = &result {
             if *error == EngineError::Cancelled {
                 job.cancel();
@@ -359,6 +541,46 @@ impl OwnedBackend {
             }
         }
         result
+    }
+    /// At most one retry of a fresh transport attempt, and only while the owned child is
+    /// still running and no output has been streamed. A retry never reuses a request whose
+    /// body may have been half-read, never runs after a callback was made, and never
+    /// follows an admission, capacity, cancellation, spawn, exit or deadline outcome.
+    /// A request-budget timeout restarts only the transport: a child whose single request
+    /// stalled is not terminated for it.
+    async fn correct_attempt(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        display: &mut impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        let mut streamed = false;
+        let result = self
+            .correct_inner(job, identity, |chunk| {
+                streamed = true;
+                display(chunk)
+            })
+            .await;
+        if let Err(error) = &result
+            && is_transient(error)
+            && !streamed
+            && self.retries == 0
+            && self.child_running()
+        {
+            self.retries = 1;
+            self.last_run = None;
+            // A fresh client drops any pooled connection from the failed attempt.
+            self.client = backend_client(self.config.request_budget)?;
+            return self.correct_inner(job, identity, display).await;
+        }
+        result
+    }
+    /// True only while the owned child exists and has not exited.
+    fn child_running(&self) -> bool {
+        match &self.process {
+            Some(process) => matches!(process.exit_code(), Ok(None)),
+            None => false,
+        }
     }
     async fn correct_inner(
         &mut self,
@@ -377,106 +599,188 @@ impl OwnedBackend {
         {
             return Err(EngineError::Exited(code));
         }
-        let turns = json!([{"role":"system", "content":messages.system}, {"role":"user", "content":messages.user}]);
-        let template = self
-            .post("/apply-template", &json!({"messages":turns}))
+        let whole = self
+            .measure(&messages.system, &messages.user, job.original())
             .await?;
-        let prompt = template["prompt"]
-            .as_str()
-            .ok_or(EngineError::UnsupportedTemplate)?;
-        if !prompt.contains(&messages.system) || !prompt.contains(&messages.user) {
-            return Err(EngineError::UnsupportedTemplate);
+        let capacity = self.slot_capacity().await?;
+        if !whole.fits(capacity) {
+            // Context-overflow-only sequential chunking. A request that already fits is
+            // never split; only measured overflow plans chunks.
+            return self
+                .correct_chunked(job, identity, &messages, whole, capacity, display)
+                .await;
         }
-        let tokenized = self
-            .post(
-                "/tokenize",
-                &json!({"content":prompt, "add_special":true, "parse_special":true}),
-            )
+        let Measured {
+            prompt,
+            turns,
+            input_tokens,
+            selected_content_tokens,
+            output_tokens,
+        } = whole;
+        let output = self
+            .stream_completion(&turns, output_tokens, &mut display)
             .await?;
-        let input_tokens = tokenized["tokens"]
-            .as_array()
-            .ok_or(EngineError::Protocol)?
-            .len();
-        let selected = self
-            .post(
-                "/tokenize",
-                &json!({"content":job.original(),"add_special":false,"parse_special":false}),
-            )
-            .await?;
-        let selected_content_tokens = selected["tokens"]
-            .as_array()
-            .ok_or(EngineError::Protocol)?
-            .len();
-        let output_tokens = output_reservation(selected_content_tokens)?;
-        let slots = self.get("/slots").await?;
-        let capacity = slots
-            .as_array()
-            .filter(|s| s.len() == 1)
-            .and_then(|s| s[0]["n_ctx"].as_u64())
-            .ok_or(EngineError::Protocol)? as usize;
-        if input_tokens
-            .checked_add(output_tokens)
-            .and_then(|n| n.checked_add(SAFETY_TOKENS))
-            .is_none_or(|n| n > capacity)
-        {
-            // Explicit diagnostic consumers can inspect measured admission
-            // evidence in RAM. Rejected text never becomes a corrected proof.
-            self.last_run = Some(json!({
-                "messages":turns, "rendered_prompt":prompt,
-                "input_tokens":input_tokens, "selected_content_tokens":selected_content_tokens,
-                "slot_capacity":capacity, "template_sha256":self.template_sha256,
-                "requested":{"output_tokens":output_tokens,"margin_tokens":SAFETY_TOKENS},
-                "admission":"context_overflow", "raw_output":null, "finish_reason":null
-            }));
-            return Err(EngineError::ContextOverflow);
-        }
-        let mut response = self
-            .client
-            .post(format!("{}/v1/chat/completions", self.url))
-            .bearer_auth(&self.secret)
-            .json(
-                &json!({"messages":turns, "stream":true, "temperature":0.0, "top_k":1,
-                "max_tokens":output_tokens, "stream_options":{"include_usage":true}}),
-            )
-            .send()
-            .await
-            .map_err(|_| EngineError::Http)?;
-        if !response.status().is_success() {
-            return Err(EngineError::Http);
-        }
-        let content_type = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if !content_type.starts_with("text/event-stream") {
-            return Err(EngineError::Protocol);
-        }
-        let mut decoder = stream::Decoder::new(MAX_RESPONSE as usize);
-        let output = loop {
-            let chunk = response
-                .chunk()
-                .await
-                .map_err(|_| EngineError::Http)?
-                .ok_or(EngineError::Protocol)?;
-            if let Some(output) = decoder.push(&chunk, |chunk| display(chunk))? {
-                break output;
-            }
-        };
         let report = json!({"messages": turns, "rendered_prompt":prompt, "raw_output":output.text, "finish_reason":output.finish,
             "input_tokens":input_tokens, "selected_content_tokens":selected_content_tokens, "slot_capacity":capacity, "usage":output.usage,
             "template_sha256":self.template_sha256,
             "requested": {"temperature":0.0,"top_k":1,"output_tokens":output_tokens,
                 "margin_tokens":SAFETY_TOKENS,"reasoning":"off","reasoning_budget":0}});
-        self.last_run = Some(report.clone());
-        job.complete(identity, &output.text, &output.finish, false)
-            .map_err(|error| {
-                // These error types contain enum codes only, never user content.
-                self.last_run.as_mut().expect("saved report")["admission_error"] =
-                    json!(format!("{error:?}"));
-                EngineError::Admission(error)
-            })?;
+        self.admit(job, identity, &report, &output.text, &output.finish)?;
         Ok(report)
+    }
+    /// Overflow-only sequential correction. The masked selection is split only on its own
+    /// line breaks; every chunk is measured and admitted against the same per-slot
+    /// capacity before it is sent, its exact source trailing whitespace is restored, and no
+    /// proof exists unless every chunk finished and the reassembly is byte-exact.
+    async fn correct_chunked(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        messages: &Messages,
+        whole: Measured,
+        capacity: usize,
+        mut display: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        let (begin, end, masked) = chunk::split_wrapped(&messages.user)?;
+        let chunks = match self
+            .plan_chunks(&messages.system, begin, end, masked, capacity)
+            .await
+        {
+            Ok(chunks) => chunks,
+            // Only a measured capacity refusal is overflow evidence. A transport,
+            // template or protocol failure while planning keeps its own verdict and
+            // records no false context-overflow reason.
+            Err(EngineError::ContextOverflow) => {
+                self.last_run = Some(self.overflow_report(&whole, capacity, "no_admissible_split"));
+                return Err(EngineError::ContextOverflow);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut assembled = String::new();
+        let mut input_tokens = 0_usize;
+        let mut chunk_reports = Vec::new();
+        for planned in &chunks {
+            let content = &masked[planned.content.clone()];
+            let user = chunk::wrap(begin, end, content);
+            let measured = self.measure(&messages.system, &user, content).await?;
+            input_tokens = input_tokens.saturating_add(measured.input_tokens);
+            let mut chunk_report = json!({
+                "rendered_prompt": &measured.prompt,
+                "input_tokens": measured.input_tokens,
+                "selected_content_tokens": measured.selected_content_tokens,
+                "requested_output_tokens": measured.output_tokens
+            });
+            if !measured.fits(capacity) {
+                // One chunk that cannot fit alone makes the selection indivisible at this
+                // capacity: a typed too-large refusal, never a partial document.
+                self.last_run = Some(self.overflow_report(&whole, capacity, "chunk_too_large"));
+                return Err(EngineError::ContextOverflow);
+            }
+            let output = self
+                .stream_completion(&measured.turns, measured.output_tokens, &mut display)
+                .await?;
+            // The reply's own trailing whitespace is not trusted for structure; the
+            // chunk's known source separator is restored instead.
+            if !planned.trailing.is_empty() && !display(&planned.trailing) {
+                return Err(EngineError::Cancelled);
+            }
+            assembled.push_str(output.text.trim_end());
+            assembled.push_str(&planned.trailing);
+            chunk_report["raw_output"] = json!(output.text);
+            chunk_report["finish_reason"] = json!(output.finish);
+            chunk_report["usage"] = output.usage;
+            chunk_reports.push(chunk_report);
+        }
+        let report = json!({"messages": &whole.turns, "rendered_prompt": &whole.prompt,
+            "raw_output": assembled, "finish_reason": "stop", "input_tokens": input_tokens,
+            "selected_content_tokens": whole.selected_content_tokens, "slot_capacity": capacity,
+            "usage": Value::Null,
+            "template_sha256": self.template_sha256.clone(),
+            "requested": {"temperature":0.0,"top_k":1,"output_tokens":whole.output_tokens,
+                "margin_tokens":SAFETY_TOKENS,"reasoning":"off","reasoning_budget":0},
+            "chunks": chunks.len(), "chunk_reports": chunk_reports});
+        self.admit(job, identity, &report, &assembled, "stop")?;
+        Ok(report)
+    }
+    /// True when one candidate chunk, measured as it would be sent, fits the capacity.
+    async fn chunk_fits(
+        &self,
+        system: &str,
+        begin: &str,
+        end: &str,
+        text: &str,
+        capacity: usize,
+    ) -> Result<bool, EngineError> {
+        let (content, _) = chunk::split_trailing(text);
+        let measured = self
+            .measure(system, &chunk::wrap(begin, end, content), content)
+            .await?;
+        Ok(measured.fits(capacity))
+    }
+    /// Greedy plan: the largest line-break prefix that admits, repeated. Splits only on
+    /// measured overflow; a selection with no admissible boundary is refused whole.
+    async fn plan_chunks(
+        &self,
+        system: &str,
+        begin: &str,
+        end: &str,
+        masked: &str,
+        capacity: usize,
+    ) -> Result<Vec<chunk::Chunk>, EngineError> {
+        let boundaries = chunk::boundaries(masked);
+        let last = masked.len();
+        let mut chunks = Vec::new();
+        let mut start = 0_usize;
+        while start < last {
+            if masked[start..].trim().is_empty() {
+                return Err(EngineError::ContextOverflow);
+            }
+            if self
+                .chunk_fits(system, begin, end, &masked[start..], capacity)
+                .await?
+            {
+                let (content, trailing) = chunk::split_trailing(&masked[start..]);
+                chunks.push(chunk::Chunk {
+                    content: start..start + content.len(),
+                    trailing: trailing.to_owned(),
+                });
+                break;
+            }
+            let candidates: Vec<usize> = boundaries
+                .iter()
+                .copied()
+                .filter(|offset| {
+                    *offset > start
+                        && *offset < last
+                        && !masked[start..*offset].trim().is_empty()
+                        && !masked[*offset..].trim().is_empty()
+                })
+                .collect();
+            let mut low = 0_usize;
+            let mut high = candidates.len();
+            while low < high {
+                let middle = (low + high) / 2;
+                let offset = candidates[middle];
+                if self
+                    .chunk_fits(system, begin, end, &masked[start..offset], capacity)
+                    .await?
+                {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            let Some(offset) = low.checked_sub(1).map(|index| candidates[index]) else {
+                return Err(EngineError::ContextOverflow);
+            };
+            let (content, trailing) = chunk::split_trailing(&masked[start..offset]);
+            chunks.push(chunk::Chunk {
+                content: start..start + content.len(),
+                trailing: trailing.to_owned(),
+            });
+            start = offset;
+        }
+        Ok(chunks)
     }
 }
 
@@ -559,6 +863,10 @@ mod reservation_tests {
     }
 }
 
+#[cfg(all(test, windows))]
+mod backend_tests;
+#[cfg(all(test, windows))]
+mod context_tests;
 #[cfg(all(test, windows))]
 mod correction_tests {
     use super::*;
@@ -683,6 +991,7 @@ mod correction_tests {
                 },
                 properties: Value::Null,
                 last_run: None,
+                retries: 0,
             },
             server,
         )
@@ -789,7 +1098,20 @@ mod correction_tests {
         rejected
             .complete(rejected.identity(), "the package", "stop", false)
             .unwrap();
-        let (mut backend, server) = backend(replies(&rejected, 320, 200, "unused"));
+        // The selection has no line break, so measured overflow has no admissible split:
+        // the planner measures the whole remainder once before refusing it.
+        let messages = rejected.messages();
+        let mut responses = replies(&rejected, 320, 200, "unused");
+        responses.extend([
+            response(
+                200,
+                "application/json",
+                &json!({"prompt":format!("{}\n{}", messages.system, messages.user)}).to_string(),
+            ),
+            response(200, "application/json", &json!({"tokens":[1]}).to_string()),
+            response(200, "application/json", &json!({"tokens":[1]}).to_string()),
+        ]);
+        let (mut backend, server) = backend(responses);
         let identity = rejected.identity();
         assert_eq!(
             backend
@@ -819,7 +1141,15 @@ mod correction_tests {
             (200, "the package", true, EngineError::Cancelled),
         ] {
             let mut rejected = job(1, "teh package");
-            let (mut backend, server) = backend(replies(&rejected, 8192, status, output));
+            let mut responses = replies(&rejected, 8192, status, output);
+            if status == 500 {
+                // The first fresh attempt fails; the single bounded retry is then the
+                // verdict that reaches the caller, so exactly two completion requests occur.
+                responses = replies(&rejected, 8192, 200, output);
+                responses[4] = response(500, "text/event-stream", "");
+                responses.push(response(500, "text/event-stream", ""));
+            }
+            let (mut backend, server) = backend(responses);
             let identity = rejected.identity();
             assert_eq!(
                 backend

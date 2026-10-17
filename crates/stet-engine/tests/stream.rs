@@ -1,4 +1,5 @@
 use std::io::{Cursor, Read};
+use stet_v2_core::correction::CorrectionError;
 use stet_v2_engine::{EngineError, stream};
 
 fn event(content: &str, finish: &str) -> String {
@@ -84,4 +85,115 @@ fn http_chunk_boundaries_can_split_every_utf8_byte_and_sse_delimiter() {
     let wire = (event("\"مرحبا café 🧑🏽‍💻\"", "\"stop\"") + "data: [DONE]\n\n").replace('\n', "\r\n");
     let output = stream::read(Bytewise(Cursor::new(wire.into_bytes())), 4096, |_| true).unwrap();
     assert_eq!(output.text, "مرحبا café 🧑🏽‍💻");
+}
+#[test]
+fn every_backend_finish_reason_has_an_explicit_non_admitted_outcome() {
+    for (finish, expected) in [
+        ("length", CorrectionError::IncompleteOutput),
+        ("content_filter", CorrectionError::IncompleteOutput),
+        ("tool_calls", CorrectionError::ProtocolFailure),
+        ("function_call", CorrectionError::ProtocolFailure),
+        ("eos", CorrectionError::ProtocolFailure),
+    ] {
+        let wire = event("\"partial\"", &format!("\"{finish}\"")) + "data: [DONE]\n\n";
+        assert_eq!(
+            stream::read(Cursor::new(wire), 4096, |_| true).err(),
+            Some(EngineError::Admission(expected)),
+            "finish reason {finish}"
+        );
+    }
+}
+#[test]
+fn content_or_a_duplicate_finish_after_the_finish_reason_refuses() {
+    let after_finish = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"extra\"},\"finish_reason\":null}]}\n\n";
+    let wire = event("\"hello\"", "\"stop\"") + after_finish + "data: [DONE]\n\n";
+    assert_eq!(
+        stream::read(Cursor::new(wire), 4096, |_| true).err(),
+        Some(EngineError::Protocol)
+    );
+}
+#[test]
+fn comments_are_ignored_while_unknown_sse_fields_refuse() {
+    let wire = ": keep-alive\n\n".to_owned() + &event("\"hello\"", "\"stop\"") + "data: [DONE]\n\n";
+    let output = stream::read(Cursor::new(wire), 4096, |_| true).unwrap();
+    assert_eq!(output.text, "hello");
+    for field in ["event: message\n", "id: 7\n", "retry: 1000\n"] {
+        let wire = field.to_owned() + &event("\"hello\"", "\"stop\"") + "data: [DONE]\n\n";
+        assert_eq!(
+            stream::read(Cursor::new(wire), 4096, |_| true).err(),
+            Some(EngineError::Protocol),
+            "field {field:?}"
+        );
+    }
+}
+#[test]
+fn malformed_payloads_and_unsupported_choice_shapes_refuse() {
+    for wire in [
+        "data: {nope}\n\n",
+        "data: {\"error\":{\"message\":\"x\"}}\n\n",
+        "data: []\n\n",
+        "data: {\"choices\":[]}\n\n",
+        "data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"x\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"},{\"index\":1,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1}}\n\n",
+    ] {
+        assert_eq!(
+            stream::read(Cursor::new(wire.to_owned()), 4096, |_| true).err(),
+            Some(EngineError::Protocol),
+            "wire {wire:?}"
+        );
+    }
+}
+#[test]
+fn unrequested_reasoning_or_tool_envelopes_are_job_protocol_failures() {
+    for delta in ["{\"reasoning_content\":\"think\"}", "{\"tool_calls\":[{}]}"] {
+        let wire = format!(
+            "data: {{\"choices\":[{{\"index\":0,\"delta\":{delta},\"finish_reason\":null}}]}}\n\n"
+        );
+        assert_eq!(
+            stream::read(Cursor::new(wire), 4096, |_| true).err(),
+            Some(EngineError::Admission(CorrectionError::ProtocolFailure)),
+            "delta {delta}"
+        );
+    }
+}
+#[test]
+fn a_dropped_read_and_a_frame_without_its_terminator_refuse() {
+    struct Dropped {
+        first: Option<Vec<u8>>,
+    }
+    impl Read for Dropped {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            match self.first.take() {
+                Some(bytes) => {
+                    let count = bytes.len().min(buffer.len());
+                    buffer[..count].copy_from_slice(&bytes[..count]);
+                    Ok(count)
+                }
+                None => Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "dropped",
+                )),
+            }
+        }
+    }
+    // A complete JSON event line without its blank-line terminator then a socket reset.
+    let partial = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hel";
+    assert_eq!(
+        stream::read(
+            Dropped {
+                first: Some(partial.to_vec())
+            },
+            4096,
+            |_| true
+        )
+        .err(),
+        Some(EngineError::Protocol)
+    );
+    // A well-formed frame that never receives its blank-line terminator.
+    let wire = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n";
+    assert_eq!(
+        stream::read(Cursor::new(wire), 4096, |_| true).err(),
+        Some(EngineError::Protocol)
+    );
 }

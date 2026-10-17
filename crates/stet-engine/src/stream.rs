@@ -1,6 +1,7 @@
 use crate::EngineError;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
+use stet_v2_core::correction::CorrectionError;
 
 pub struct Output {
     pub text: String,
@@ -126,7 +127,10 @@ impl Decoder {
                 .get(field)
                 .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
             {
-                return Err(EngineError::Protocol);
+                // No tool call or reasoning envelope was requested, so the reply is not a
+                // correction. It is well formed, so this is a job-level protocol failure:
+                // the next job may use the same healthy backend.
+                return Err(EngineError::Admission(CorrectionError::ProtocolFailure));
             }
         }
         if delta
@@ -138,6 +142,11 @@ impl Decoder {
         if let Some(content) = delta.get("content")
             && !content.is_null()
         {
+            // A reported finish ends the completion. Appending later content would splice a
+            // second completion onto an already finished one, so it is a protocol fault.
+            if !self.output.finish.is_empty() {
+                return Err(EngineError::Protocol);
+            }
             let content = content.as_str().ok_or(EngineError::Protocol)?;
             if !display(content) {
                 return Err(EngineError::Cancelled);
@@ -147,18 +156,25 @@ impl Decoder {
         if let Some(finish) = choice.get("finish_reason")
             && !finish.is_null()
         {
-            let finish = finish.as_str().ok_or(EngineError::Protocol)?;
-            // A token-limit finish is a valid server response, but cannot grant
-            // a complete correction or make a healthy backend unusable.
-            if finish == "length" {
-                return Err(EngineError::Admission(
-                    stet_v2_core::correction::CorrectionError::IncompleteOutput,
-                ));
+            // Every backend-reported finish reason has one explicit outcome. Only the
+            // supported text finish can grant a complete correction; the others are
+            // well-formed completions that must never be admitted, and none of them is
+            // evidence that the owned backend itself is unhealthy.
+            match finish.as_str().ok_or(EngineError::Protocol)? {
+                "stop" => self.output.finish = "stop".to_owned(),
+                // A token-limit or content-filtered completion is a valid server response
+                // about this document, but the result is incomplete by definition.
+                "length" | "content_filter" => {
+                    return Err(EngineError::Admission(CorrectionError::IncompleteOutput));
+                }
+                // Tool/function envelopes were never requested and are not a correction.
+                "tool_calls" | "function_call" => {
+                    return Err(EngineError::Admission(CorrectionError::ProtocolFailure));
+                }
+                // Any other backend-reported reason is an explicit non-admitted
+                // completion: the request succeeded but the result is unusable.
+                _ => return Err(EngineError::Admission(CorrectionError::ProtocolFailure)),
             }
-            if finish != "stop" {
-                return Err(EngineError::Protocol);
-            }
-            self.output.finish = finish.to_owned();
         }
         if !value["usage"].is_null() {
             self.output.usage = value["usage"].clone();

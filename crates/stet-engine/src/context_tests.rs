@@ -1,0 +1,510 @@
+//! Context accounting, capacity derivation and sequential chunking tests.
+//!
+//! The fixture server reports whatever token count the test selects, so an engine that
+//! counted characters, bytes or UTF-16 units instead of asking the tokenizer would make a
+//! different admission decision. No test loads a model or reaches a network beyond
+//! 127.0.0.1.
+use super::*;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::JoinHandle;
+
+const WAIT: Duration = Duration::from_secs(10);
+
+#[test]
+#[ignore = "spawned only as an owned process fixture"]
+fn owned_child() {
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+/// How the fixture's tokenizer counts a request body. Real tokenizers do not follow any
+/// character, byte or UTF-16 rule, which is exactly why the engine must ask.
+enum Tokens {
+    /// One token per four characters, plus one.
+    Quarter,
+    /// A fixed count whenever the content contains the marker.
+    Marker(&'static str, usize),
+}
+
+fn token_count(tokens: &Tokens, content: &str) -> usize {
+    match tokens {
+        Tokens::Quarter => content.chars().count() / 4 + 1,
+        Tokens::Marker(marker, count) => {
+            if content.contains(marker) {
+                *count
+            } else {
+                content.chars().count() / 4 + 1
+            }
+        }
+    }
+}
+
+type Correct = fn(&str) -> String;
+
+fn identity(text: &str) -> String {
+    text.to_owned()
+}
+
+/// A correction plus template-trimmed trailing whitespace, so a chunk's source separator
+/// must be restored rather than taken from the model reply.
+fn fixed(text: &str) -> String {
+    format!(
+        "{}  ",
+        text.replace("recieved", "received").replace("teh", "the")
+    )
+}
+
+struct Server {
+    address: SocketAddr,
+    stop: Arc<AtomicBool>,
+    requests: Arc<AtomicUsize>,
+    completions: Arc<AtomicUsize>,
+    server: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    fn start(
+        capacity: usize,
+        tokens: Tokens,
+        correct: Correct,
+        slots: Option<Value>,
+        fail_after: Option<usize>,
+    ) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let completions = Arc::new(AtomicUsize::new(0));
+        let running = stop.clone();
+        let counted = requests.clone();
+        let completed = completions.clone();
+        let server = std::thread::spawn(move || {
+            while !running.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut socket, _)) => {
+                        socket.set_nonblocking(false).unwrap();
+                        socket.set_read_timeout(Some(WAIT)).unwrap();
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        serve(
+                            &mut socket,
+                            capacity,
+                            &tokens,
+                            correct,
+                            slots.as_ref(),
+                            fail_after,
+                            &completed,
+                        );
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            address,
+            stop,
+            requests,
+            completions,
+            server: Some(server),
+        }
+    }
+
+    fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Stop serving and report (requests, completion requests).
+    fn stop(mut self) -> (usize, usize) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.server.take().unwrap().join().unwrap();
+        (
+            self.requests.load(Ordering::SeqCst),
+            self.completions.load(Ordering::SeqCst),
+        )
+    }
+}
+
+fn read_request(socket: &mut TcpStream) -> (String, Value) {
+    let mut headers = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !headers.ends_with(b"\r\n\r\n") {
+        socket.read_exact(&mut byte).unwrap();
+        headers.push(byte[0]);
+    }
+    let text = String::from_utf8_lossy(&headers).into_owned();
+    let path = text
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap_or("/")
+        .to_owned();
+    let length = text
+        .lines()
+        .find_map(|line| {
+            line.to_ascii_lowercase()
+                .strip_prefix("content-length: ")
+                .and_then(|value| value.trim().parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+    let mut body = vec![0_u8; length];
+    socket.read_exact(&mut body).unwrap();
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body).unwrap()
+    };
+    (path, body)
+}
+
+fn respond(socket: &mut TcpStream, content_type: &str, body: &Value) {
+    respond_raw(socket, content_type, &body.to_string());
+}
+
+fn respond_raw(socket: &mut TcpStream, content_type: &str, body: &str) {
+    let response = format!(
+        "HTTP/1.1 200 Test\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    socket.write_all(response.as_bytes()).unwrap();
+    socket.flush().unwrap();
+}
+
+fn messages(body: &Value) -> (String, String) {
+    let messages = body["messages"].as_array().unwrap();
+    (
+        messages[0]["content"].as_str().unwrap().to_owned(),
+        messages[1]["content"].as_str().unwrap().to_owned(),
+    )
+}
+
+fn serve(
+    socket: &mut TcpStream,
+    capacity: usize,
+    tokens: &Tokens,
+    correct: Correct,
+    slots: Option<&Value>,
+    fail_after: Option<usize>,
+    completions: &AtomicUsize,
+) {
+    let (path, body) = read_request(socket);
+    match path.as_str() {
+        "/apply-template" => {
+            let (system, user) = messages(&body);
+            respond(
+                socket,
+                "application/json",
+                &json!({"prompt": format!("{system}\n{user}")}),
+            );
+        }
+        "/tokenize" => {
+            let content = body["content"].as_str().unwrap_or_default();
+            let count = token_count(tokens, content);
+            respond(
+                socket,
+                "application/json",
+                &json!({"tokens": vec![1_u64; count]}),
+            );
+        }
+        "/slots" => {
+            let reply = slots
+                .cloned()
+                .unwrap_or_else(|| json!([{"n_ctx": capacity}]));
+            respond(socket, "application/json", &reply);
+        }
+        "/v1/chat/completions" => {
+            let served = completions.fetch_add(1, Ordering::SeqCst);
+            let (_, user) = messages(&body);
+            let masked = user
+                .split_once('\n')
+                .and_then(|(_, rest)| rest.rsplit_once('\n'))
+                .map(|(masked, _)| masked)
+                .unwrap();
+            let (content, finish) = if fail_after.is_some_and(|limit| served >= limit) {
+                (String::new(), "length")
+            } else {
+                (correct(masked), "stop")
+            };
+            let wire = format!(
+                "data: {}\n\ndata: [DONE]\n\n",
+                json!({"choices":[{"index":0,
+                    "delta":{"content":content},
+                    "finish_reason":finish}]})
+            );
+            respond_raw(socket, "text/event-stream", &wire);
+        }
+        _ => respond(socket, "application/json", &json!({"error": "unsupported"})),
+    }
+}
+
+fn backend(address: SocketAddr) -> OwnedBackend {
+    let executable = std::env::current_exe().unwrap();
+    let process = process::OwnedProcess::spawn(
+        &executable,
+        &[
+            "--exact".into(),
+            "context_tests::owned_child".into(),
+            "--ignored".into(),
+        ],
+        "fixture",
+    )
+    .unwrap();
+    OwnedBackend {
+        process: Some(process),
+        state: BackendState::Ready,
+        _model_file: None,
+        template_sha256: "fixture".into(),
+        client: backend_client(Duration::from_secs(5)).unwrap(),
+        url: format!("http://{address}"),
+        secret: "fixture".into(),
+        config: BackendConfig {
+            executable,
+            model: PathBuf::new(),
+            context: 8192,
+            loading_budget: Duration::from_secs(5),
+            request_budget: Duration::from_secs(5),
+        },
+        properties: Value::Null,
+        last_run: None,
+        retries: 0,
+    }
+}
+
+fn job(number: u64, original: &str) -> CorrectionJob {
+    CorrectionJob::new(
+        Identity {
+            job: number,
+            model: 1,
+            config: 1,
+        },
+        stet_v2_core::protection::full_correction(original, &[]).unwrap(),
+    )
+}
+#[tokio::test]
+async fn astral_token_count_governs_admission_not_character_count() {
+    let original = "🎯🎯🎯🎯\n🎯🎯🎯🎯";
+    let mut refused = job(1, original);
+    let server = Server::start(1000, Tokens::Marker("🎯", 5000), identity, None, None);
+    let mut backend = backend(server.address());
+    let identity = refused.identity();
+    assert_eq!(
+        backend
+            .correct_cancelable(&mut refused, identity, CancellationToken::new(), |_| true)
+            .await,
+        Err(EngineError::ContextOverflow)
+    );
+    assert_eq!(refused.corrected(), None);
+    assert_eq!(
+        refused.take_replacement(identity),
+        Err(CorrectionError::NotComplete)
+    );
+    assert_eq!(backend.state(), BackendState::Ready);
+    let run = backend.last_run.as_ref().unwrap();
+    assert_eq!(run["input_tokens"], 5000);
+    assert_eq!(run["slot_capacity"], 1000);
+    assert_eq!(run["admission"], "context_overflow");
+    assert_eq!(run["chunking"], "no_admissible_split");
+    // A character-count heuristic would have admitted this selection.
+    assert!(original.chars().count() < 100);
+    let (_, completions) = server.stop();
+    assert_eq!(completions, 0);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn cheap_server_token_count_is_admitted_although_characters_exceed_capacity() {
+    let original = format!("{}🎯", "x".repeat(3000));
+    let mut job = job(1, &original);
+    let server = Server::start(1000, Tokens::Marker("🎯", 5), identity, None, None);
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    assert!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await
+            .is_ok()
+    );
+    assert_eq!(job.corrected(), Some(original.as_str()));
+    let run = backend.last_run.as_ref().unwrap();
+    assert_eq!(run["input_tokens"], 5);
+    assert_eq!(run["selected_content_tokens"], 5);
+    assert_eq!(run["requested"]["output_tokens"], 256);
+    // A character-count heuristic would have refused this selection.
+    assert!(original.len() > 1000);
+    let (_, completions) = server.stop();
+    assert_eq!(completions, 1);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn per_slot_capacity_is_measured_or_refused_never_guessed() {
+    for slots in [
+        json!([{"n_ctx":1000},{"n_ctx":1000}]),
+        json!([{}]),
+        json!({"n_ctx":1000}),
+    ] {
+        let mut job = job(1, "I recieved teh package.");
+        let server = Server::start(1000, Tokens::Quarter, identity, Some(slots), None);
+        let mut backend = backend(server.address());
+        let identity = job.identity();
+        assert_eq!(
+            backend
+                .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+                .await,
+            Err(EngineError::Protocol)
+        );
+        assert_eq!(job.corrected(), None);
+        assert_eq!(backend.state(), BackendState::Error(EngineError::Protocol));
+        server.stop();
+        backend.stop();
+    }
+}
+
+#[tokio::test]
+async fn a_request_that_fits_is_never_split() {
+    let original = "I recieved teh package.\n".repeat(20);
+    let mut job = job(1, &original);
+    let server = Server::start(2000, Tokens::Quarter, identity, None, None);
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    assert!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await
+            .is_ok()
+    );
+    assert_eq!(job.corrected(), Some(original.as_str()));
+    let run = backend.last_run.as_ref().unwrap();
+    assert!(run.get("chunks").is_none(), "a fitting request was chunked");
+    let (_, completions) = server.stop();
+    assert_eq!(completions, 1);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn overflow_splits_sequentially_and_reassembles_byte_exact() {
+    let original = "I recieved teh package yesterday.\n".repeat(500);
+    let mut job = job(1, &original);
+    let server = Server::start(2000, Tokens::Quarter, fixed, None, None);
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    assert!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await
+            .is_ok()
+    );
+    let corrected = job.corrected().unwrap();
+    let expected = original
+        .replace("recieved", "received")
+        .replace("teh", "the");
+    assert_eq!(corrected, expected);
+    assert_eq!(
+        corrected.matches('\n').count(),
+        original.matches('\n').count()
+    );
+    let run = backend.last_run.as_ref().unwrap();
+    assert_eq!(run["finish_reason"], "stop");
+    let chunks = run["chunks"].as_u64().unwrap() as usize;
+    assert!(chunks > 1, "measured overflow was not chunked");
+    let reports = run["chunk_reports"].as_array().unwrap();
+    assert_eq!(reports.len(), chunks);
+    for report in reports {
+        let selected = report["selected_content_tokens"].as_u64().unwrap() as usize;
+        assert_eq!(
+            report["requested_output_tokens"].as_u64().unwrap() as usize,
+            (selected * 2).max(256),
+            "the output reservation is not derived from the measured selected tokens"
+        );
+    }
+    let (_, completions) = server.stop();
+    assert_eq!(completions, chunks);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn indivisible_input_refuses_without_a_partial_document() {
+    let original = "word ".repeat(4000);
+    let mut job = job(1, &original);
+    let server = Server::start(2000, Tokens::Quarter, identity, None, None);
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    assert_eq!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await,
+        Err(EngineError::ContextOverflow)
+    );
+    assert_eq!(job.original(), original);
+    assert_eq!(job.corrected(), None);
+    assert_eq!(
+        job.take_replacement(identity),
+        Err(CorrectionError::NotComplete)
+    );
+    assert_eq!(backend.state(), BackendState::Ready);
+    let run = backend.last_run.as_ref().unwrap();
+    assert_eq!(run["admission"], "context_overflow");
+    assert_eq!(run["chunking"], "no_admissible_split");
+    assert_eq!(run["raw_output"], Value::Null);
+    let (_, completions) = server.stop();
+    assert_eq!(completions, 0);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn astral_selection_above_the_byte_count_but_under_the_scalar_limit_chunks_exactly() {
+    let original = "🎯🎯🎯🎯🎯\n".repeat(5000);
+    // The selection is larger than the scalar cap measured in bytes, but its scalar count
+    // is under it. A byte-based or UTF-16-based limit would refuse it.
+    assert!(original.len() > stet_v2_core::protection::MAX_INPUT_SCALARS);
+    assert!(original.chars().count() < stet_v2_core::protection::MAX_INPUT_SCALARS);
+    assert!(original.encode_utf16().count() < stet_v2_core::protection::MAX_INPUT_SCALARS);
+    let mut job = job(1, &original);
+    let server = Server::start(2000, Tokens::Quarter, identity, None, None);
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    assert!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await
+            .is_ok()
+    );
+    assert_eq!(job.corrected(), Some(original.as_str()));
+    let run = backend.last_run.as_ref().unwrap();
+    let chunks = run["chunks"].as_u64().unwrap();
+    assert!(chunks > 1);
+    let (_, completions) = server.stop();
+    assert!(completions > 1);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn incomplete_chunk_output_never_commits_a_partial_document() {
+    let original = "I recieved teh package yesterday.\n".repeat(500);
+    let mut job = job(1, &original);
+    let server = Server::start(2000, Tokens::Quarter, fixed, None, Some(1));
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    assert_eq!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await,
+        Err(EngineError::Admission(CorrectionError::IncompleteOutput))
+    );
+    assert_eq!(job.original(), original);
+    assert_eq!(job.corrected(), None);
+    assert_eq!(
+        job.take_replacement(identity),
+        Err(CorrectionError::NotComplete)
+    );
+    assert_eq!(backend.state(), BackendState::Ready);
+    assert_eq!(backend.last_run, None);
+    let (_, completions) = server.stop();
+    // The first chunk completed; the second was refused before any document existed.
+    assert_eq!(completions, 2);
+    backend.stop();
+}
