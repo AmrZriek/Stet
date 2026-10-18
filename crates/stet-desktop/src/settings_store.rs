@@ -14,6 +14,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// Rendered but never settable (contract §14 G5), plus the importer's read-only selection
 /// provenance. These stay in the document and are never mapped away.
 pub const READONLY_PATHS: &[&str] = &[
+    "models.shared_hardware.gpu_layers",
+    "models.shared_hardware.flash_attn",
     "models.shared_hardware.threads",
     "models.shared_hardware.batch_size",
     "models.shared_hardware.ubatch_size",
@@ -144,6 +146,8 @@ pub struct SettingsDocument {
     store: Store,
     spec: DocumentSpec,
     body: Value,
+    saved_body: Value,
+    write_blocked: Option<String>,
     settings_paths: Vec<String>,
     warning: Option<String>,
 }
@@ -157,18 +161,31 @@ impl SettingsDocument {
         let spec = document_spec().expect("the static document specification is valid");
         let mut warning = None;
         let mut persist = false;
+        let mut write_blocked = None;
         let mut body = match store.load_optional(&spec) {
             Ok(Some(loaded)) => {
                 if let Some(surface) = loaded.warning {
                     warning = Some(surface.detail);
                 }
                 if let Err(detail) = validate_shapes(&loaded.body) {
+                    write_blocked = Some(detail.clone());
                     warning = Some(format!(
                         "The settings document has a shape this build does not understand, so defaults are in use and the file was kept unchanged: {detail}"
                     ));
                     default_document()
                 } else {
-                    merge_defaults(loaded.body)
+                    // Resolve the importer's exact row identity before defaults supply a
+                    // fresh-install strength that would hide the imported selection.
+                    let derived = loaded.body["writing"]["default_strength"]
+                        .as_str()
+                        .is_none()
+                        .then(|| derive_strength(&loaded.body));
+                    let mut body = merge_defaults(loaded.body);
+                    if let Some(derived) = derived {
+                        body["writing"]["default_strength"] = json!(derived);
+                        persist = true;
+                    }
+                    body
                 }
             }
             Ok(None) => {
@@ -191,6 +208,7 @@ impl SettingsDocument {
                 fresh
             }
             Err(error) => {
+                write_blocked = Some(error.to_string());
                 warning = Some(format!(
                     "Settings could not be read; defaults are in use and the previous file was kept: {error}"
                 ));
@@ -198,16 +216,13 @@ impl SettingsDocument {
             }
         };
         body[VERSION_FIELD] = json!(SCHEMA_VERSION);
-        if body["writing"]["default_strength"].as_str().is_none() {
-            let derived = derive_strength(&body["writing"]["default_task"]);
-            body["writing"]["default_strength"] = json!(derived);
-            persist = true;
-        }
         let settings_paths = settable_paths();
         let mut document = SettingsDocument {
             root,
             store,
             spec,
+            saved_body: body.clone(),
+            write_blocked,
             body,
             settings_paths,
             warning,
@@ -246,11 +261,24 @@ impl SettingsDocument {
     }
 
     pub fn save(&mut self) -> Result<(), String> {
+        if let Some(reason) = &self.write_blocked {
+            self.body = self.saved_body.clone();
+            return Err(format!(
+                "Settings are read-only because the existing document could not be understood: {reason}. The file was preserved."
+            ));
+        }
         self.refresh_unavailable();
-        self.store
+        let result = self
+            .store
             .save(&self.spec, &self.body)
             .map(|_| ())
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string());
+        if result.is_ok() {
+            self.saved_body = self.body.clone();
+        } else {
+            self.body = self.saved_body.clone();
+        }
+        result
     }
 
     pub fn set(&mut self, path: &str, value: Value) -> Result<(), String> {
@@ -298,6 +326,13 @@ impl SettingsDocument {
         self.body
             .pointer(&format!("/{}", path.replace('.', "/")))
             .and_then(Value::as_f64)
+    }
+
+    pub fn context_size(&self) -> Result<usize, String> {
+        self.body["models"]["shared_hardware"]["context_size"].as_u64()
+            .filter(|size| (1024..=1_048_576).contains(size))
+            .map(|size| size as usize)
+            .ok_or_else(|| "The requested context size must be an integer between 1024 and 1048576 tokens; nothing was clamped.".into())
     }
 
     pub fn backend_executable(&self) -> Option<String> {
@@ -540,7 +575,14 @@ impl SettingsDocument {
             self.number(&format!("{section}.sampling.temperature"))
                 .unwrap_or(0.0),
             self.number(&format!("{section}.sampling.top_k"))
-                .unwrap_or(1.0) as u64,
+                .map(|value| {
+                    if value.fract() == 0.0 && (1.0..=65_536.0).contains(&value) {
+                        value as u64
+                    } else {
+                        0
+                    }
+                })
+                .unwrap_or(1),
             self.number(&format!("{section}.sampling.top_p"))
                 .unwrap_or(1.0),
             self.number(&format!("{section}.sampling.min_p"))
@@ -566,39 +608,139 @@ fn validate_shapes(body: &Value) -> Result<(), String> {
     if object.get(VERSION_FIELD).and_then(Value::as_u64) != Some(SCHEMA_VERSION as u64) {
         return Err("the document does not declare schema 1".into());
     }
-    if let Some(executable) = body
-        .get("backend")
-        .and_then(|backend| backend.get("executable"))
-        && !executable.is_object()
-    {
-        return Err("backend.executable is not the object shape".into());
-    }
-    for section in ["correction", "chat"] {
-        if let Some(model) = body.get("models").and_then(|models| models.get(section))
-            && !model.is_object()
-        {
-            return Err(format!("models.{section} is not the object shape"));
-        }
-    }
-    Ok(())
-}
-
-fn derive_strength(provenance: &Value) -> String {
-    for key in ["resolved", "v1_value", "value"] {
-        let Some(text) = provenance[key].as_str().filter(|text| !text.is_empty()) else {
-            continue;
-        };
-        for (id, task) in [
-            ("spelling", "spelling"),
-            ("full", "full"),
-            ("rewrite", "rewrite"),
-        ] {
-            if text == task {
-                return id.to_owned();
+    if let Some(provenance) = body.pointer("/writing/default_task") {
+        let provenance = provenance
+            .as_object()
+            .ok_or("writing.default_task is not import provenance")?;
+        for field in ["resolved", "v1_value", "value"] {
+            if provenance
+                .get(field)
+                .is_some_and(|value| !value.is_null() && !value.is_string())
+            {
+                return Err(format!("writing.default_task.{field} is not text or none"));
             }
         }
     }
-    "full".into()
+    fn walk(value: &Value, expected: &Value, path: &str) -> Result<(), String> {
+        if matches!(
+            path,
+            "models.shared_hardware.gpu_layers" | "models.shared_hardware.flash_attn"
+        ) && value.is_object()
+            && value.get("v1_value").is_some()
+        {
+            let original = &value["v1_value"];
+            return if (path.ends_with("gpu_layers") && original.is_number())
+                || (path.ends_with("flash_attn") && original.is_boolean())
+            {
+                Ok(())
+            } else {
+                Err(format!("{path} has invalid import provenance"))
+            };
+        }
+        match expected {
+            Value::Object(defaults) => {
+                let actual = value
+                    .as_object()
+                    .ok_or_else(|| format!("{path} is not an object"))?;
+                for (key, expected) in defaults {
+                    if let Some(value) = actual.get(key) {
+                        walk(
+                            value,
+                            expected,
+                            &if path.is_empty() {
+                                key.clone()
+                            } else {
+                                format!("{path}.{key}")
+                            },
+                        )?;
+                    }
+                }
+            }
+            Value::Array(_) => {
+                let entries = value
+                    .as_array()
+                    .ok_or_else(|| format!("{path} is not a list"))?;
+                for entry in entries {
+                    if path == "writing.protected_terms" {
+                        if !entry.is_string() {
+                            return Err(format!("{path} contains a non-text term"));
+                        }
+                    } else {
+                        let row = entry
+                            .as_object()
+                            .ok_or_else(|| format!("{path} contains a non-object row"))?;
+                        for field in [
+                            "id",
+                            "name",
+                            "prompt",
+                            "instructions",
+                            "binding",
+                            "shortcut",
+                            "mode",
+                            "task",
+                            "taskId",
+                        ] {
+                            if row.get(field).is_some_and(|value| !value.is_string()) {
+                                return Err(format!("{path}.{field} is not text"));
+                            }
+                        }
+                        if row.get("enabled").is_some_and(|value| !value.is_boolean()) {
+                            return Err(format!("{path}.enabled is not a boolean"));
+                        }
+                        if row
+                            .get("generation_control")
+                            .is_some_and(|value| !value.is_object())
+                        {
+                            return Err(format!("{path}.generation_control is not an object"));
+                        }
+                        if path == "models.recents" {
+                            if row
+                                .get("path")
+                                .is_some_and(|value| !value.is_null() && !value.is_string())
+                            {
+                                return Err(format!("{path}.path is not text or none"));
+                            }
+                            if row
+                                .get("unavailable")
+                                .is_some_and(|value| !value.is_boolean())
+                            {
+                                return Err(format!("{path}.unavailable is not a boolean"));
+                            }
+                        }
+                    }
+                }
+            }
+            Value::Null if path == "models.shared_hardware.gpu_layers" => {
+                if !value.is_null() && !value.is_number() {
+                    return Err(format!("{path} is not a number or none"));
+                }
+            }
+            _ if !compatible(expected, value) => {
+                return Err(format!("{path} has an unsupported value shape"));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    walk(body, &default_document(), "")
+}
+
+fn derive_strength(body: &Value) -> String {
+    let resolved = body["writing"]["default_task"]["resolved"]
+        .as_str()
+        .unwrap_or_default();
+    if body["writing"]["tasks"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["id"].as_str() == Some(resolved)))
+    {
+        return resolved.to_owned();
+    }
+    match resolved {
+        "spelling" | "spelling_only" => "spelling",
+        "rewrite" | "rewrite_polish" => "rewrite",
+        _ => "full",
+    }
+    .to_owned()
 }
 
 fn merge_defaults(mut body: Value) -> Value {
@@ -734,6 +876,40 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_or_unknown_settings_remain_read_only_after_a_user_edit() {
+        for bytes in [
+            br#"{"schema":999,"future":"preserve me"}"#.as_slice(),
+            br#"{"schema":1,"backend":{"executable":"invalid shape"}}"#.as_slice(),
+            br#"{"schema":1,"writing":{"default_task":"invalid provenance"}}"#.as_slice(),
+            b"{broken".as_slice(),
+        ] {
+            let root = fixture("read-only");
+            let path = root.join(DOCUMENT);
+            std::fs::write(&path, bytes).unwrap();
+            let mut document = SettingsDocument::open(&root);
+            let before = document.body().clone();
+            assert!(document.set("general.show_welcome", json!(false)).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(document.body(), &before);
+        }
+    }
+
+    #[test]
+    fn a_failed_save_restores_the_last_saved_settings_in_memory() {
+        let root = fixture("save-failure");
+        let mut document = SettingsDocument::open(&root);
+        let before = document.body().clone();
+        let preserved = root.with_extension("preserved");
+        std::fs::rename(&root, &preserved).unwrap();
+        std::fs::write(&root, b"not a directory").unwrap();
+        assert!(document.set("general.show_welcome", json!(false)).is_err());
+        assert_eq!(document.body(), &before);
+        let stored: Value =
+            serde_json::from_slice(&std::fs::read(preserved.join(DOCUMENT)).unwrap()).unwrap();
+        assert_eq!(stored, before);
+    }
+
+    #[test]
     fn a_fresh_profile_writes_the_default_document_once() {
         let root = fixture("fresh");
         let document = SettingsDocument::open(&root);
@@ -856,6 +1032,108 @@ mod tests {
         assert_eq!(stored["writing"]["default_strength"], "rewrite");
         assert_eq!(stored["writing"]["default_template"], "notes");
         assert_eq!(stored["writing"]["default_task"]["resolved"], "full");
+    }
+
+    #[test]
+    fn imported_resolved_rows_win_before_defaults_without_replacing_their_bodies() {
+        for id in [
+            "spelling_only",
+            "full_correction",
+            "rewrite_polish",
+            "custom-my-style",
+        ] {
+            let root = fixture("import-selection");
+            let row = json!({"id":id, "name":"Full Correction", "prompt":"  My ORIGINAL body.\r\nKeep it.  ",
+                "builtin_class":"old_version", "enabled":true});
+            let body = json!({"schema":1, "writing":{"tasks":[row.clone()],
+                "default_task":{"v1_value":"Full Correction","resolved":id}}});
+            std::fs::write(root.join(DOCUMENT), serde_json::to_vec(&body).unwrap()).unwrap();
+            let mut document = SettingsDocument::open(&root);
+            assert_eq!(document.default_strength(), id);
+            assert_eq!(document.tasks(), vec![row.clone()]);
+            assert_eq!(SettingsDocument::open(&root).default_strength(), id);
+            document.set_strength("rewrite").unwrap();
+            let reopened = SettingsDocument::open(&root);
+            assert_eq!(
+                reopened.default_strength(),
+                "rewrite",
+                "later V2 selection wins over provenance"
+            );
+            assert_eq!(reopened.tasks(), vec![row]);
+        }
+    }
+
+    #[test]
+    fn malformed_known_section_shapes_are_read_only_and_never_panic_or_change_bytes() {
+        for pointer in [
+            "/writing",
+            "/models",
+            "/chat",
+            "/shortcuts",
+            "/backend",
+            "/general",
+            "/writing/sampling",
+            "/writing/tasks",
+            "/writing/protected_terms",
+            "/models/recents",
+            "/shortcuts/bindings",
+            "/chat/sampling",
+            "/models/correction/path",
+            "/general/show_welcome",
+        ] {
+            let root = fixture("malformed-section");
+            let mut body = default_document();
+            *body.pointer_mut(pointer).unwrap() = json!("wrong shape");
+            if pointer == "/models/correction/path" {
+                *body.pointer_mut(pointer).unwrap() = json!({"bad":true});
+            }
+            let bytes = serde_json::to_vec(&body).unwrap();
+            std::fs::write(root.join(DOCUMENT), &bytes).unwrap();
+            let mut document = SettingsDocument::open(&root);
+            assert!(document.warning().is_some(), "{pointer}");
+            assert!(
+                document.set("general.show_welcome", json!(false)).is_err(),
+                "{pointer}"
+            );
+            assert_eq!(
+                std::fs::read(root.join(DOCUMENT)).unwrap(),
+                bytes,
+                "{pointer}"
+            );
+        }
+        for (pointer, value) in [
+            ("/models/recents", json!(["bad row"])),
+            ("/writing/tasks", json!([null])),
+            ("/writing/protected_terms", json!([1])),
+        ] {
+            let root = fixture("malformed-row");
+            let mut body = default_document();
+            *body.pointer_mut(pointer).unwrap() = value;
+            let bytes = serde_json::to_vec(&body).unwrap();
+            std::fs::write(root.join(DOCUMENT), &bytes).unwrap();
+            let mut document = SettingsDocument::open(&root);
+            assert!(document.set("general.show_welcome", json!(false)).is_err());
+            assert_eq!(std::fs::read(root.join(DOCUMENT)).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn imported_hardware_provenance_remains_readable_and_preserved() {
+        let root = fixture("hardware-provenance");
+        let hardware = json!({"gpu_layers":{"v1_value":999,"effective":"auto"},
+            "flash_attn":{"v1_value":true,"requested":"auto"}});
+        let body = json!({"schema":1,"models":{"shared_hardware":hardware}});
+        std::fs::write(root.join(DOCUMENT), serde_json::to_vec(&body).unwrap()).unwrap();
+        let document = SettingsDocument::open(&root);
+        assert_eq!(
+            document.body()["models"]["shared_hardware"]["gpu_layers"],
+            hardware["gpu_layers"]
+        );
+        assert_eq!(
+            document.body()["models"]["shared_hardware"]["flash_attn"],
+            hardware["flash_attn"]
+        );
+        assert!(document.warning().is_none());
     }
 
     #[test]

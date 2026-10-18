@@ -33,6 +33,7 @@ interaction behaviour - those stay in the owner checklist
 | `capture-views.ps1` | One launch per view, screenshot each, stop it, merge `manifest.json`. |
 | `seed-data.ps1` | Writes a **synthetic** data root (config + history journal). |
 | `check-hook.ps1` | Proves the verification overrides: positive (`STET_VERIFY=1` + `STET_DATA_ROOT` honoured) and negative (data root refused without `STET_VERIFY`). |
+| `test-evidence-guards.ps1` | Six offline synthetic metadata/containment regressions. No window/clipboard/profile access and no rendered UI evidence. |
 | `capture-sized.ps1` | Below-fold and minimum-size captures at a labelled verification-only window size. |
 | `capture-detail.ps1` | Interaction state (for example a history detail) via UI Automation `Invoke` inside the launched window. |
 | `uia-scrollable.ps1` | Read-only probe for a scrollable pane; `capture-all.ps1` uses it to capture a scrolled Settings state only when the accessibility tree really exposes one (recorded in `scroll-probe.json`). |
@@ -287,3 +288,11 @@ launched window (for example a history record) and labels the entry
 cannot touch another application's window. A populated Chat cannot be evidenced
 this way: chat needs a loaded model and the host has no synthetic-message seed,
 so populated Chat stays unevidenced and is listed for the owner.
+
+Review correction, 2026-10-18: `audit-evidence-set.ps1` requires literal boolean
+`data_root_proven: true` and valid recorded image SHA-256/size. A false proof or
+missing integrity fields now fail. Run `pwsh -NoProfile -File
+tools/verify/test-evidence-guards.ps1` for offline regressions. They inspect only
+synthetic metadata and do not count as screenshots or product acceptance.
+`check-hook.ps1` also overrides `LOCALAPPDATA` for its negative child, proving
+fallback inside a fresh synthetic profile without opening the owner's profile.

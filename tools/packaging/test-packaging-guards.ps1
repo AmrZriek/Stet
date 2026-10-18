@@ -30,15 +30,17 @@ $BuildScript = Join-Path $PackagingDir "build-installer.ps1"
 $RealIss = Join-Path $PackagingDir "stet-v2.iss"
 $ScratchRoot = Join-Path $RepoRoot "target\packaging-guard-tests"
 $RunRoot = Join-Path $ScratchRoot ("run-" + [guid]::NewGuid().ToString("N"))
-$ProfileRoot = Join-Path $env:LOCALAPPDATA "Stet"
+$ProfileRoot = Join-Path $RunRoot "synthetic-profile"
 
 New-Item -ItemType Directory -Path $RunRoot -Force | Out-Null
+New-Item -ItemType Directory -Path $ProfileRoot | Out-Null
+Set-Content -LiteralPath (Join-Path $ProfileRoot "fixture.txt") -Value "synthetic profile fixture"
 
 $passes = 0
 $failures = 0
 
 function Invoke-Build([string[]]$arguments) {
-    $output = & pwsh -NoProfile -File $BuildScript @arguments 2>&1 | Out-String
+    $output = & pwsh -NoProfile -File $BuildScript -ProfileRoot $ProfileRoot @arguments 2>&1 | Out-String
     $code = $LASTEXITCODE
     return [pscustomobject]@{ ExitCode = $code; Output = $output }
 }

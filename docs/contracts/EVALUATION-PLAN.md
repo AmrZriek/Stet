@@ -241,3 +241,31 @@ source hash, so editing the runner without updating that pin makes the runner re
 the corpus and its evaluator freeze together. If a later revision of this plan contradicts any
 rule recorded here, record the supersession in this section with the date and the reason; do
 not edit the frozen artifacts in place.
+
+### Review addendum — 2026-10-18
+
+The comprehensive review found that the v1 runner and manifest changed in
+`3b2f3dd` after the initial `81632b7` freeze while retaining corpus version 1.
+Their preserved current hashes are respectively
+`7bcd1fd28ac50af70ce6596137575bdeb939a76434de84ccff2153909fd940d5` and
+`f11c8b42d0b4ebf418c15a4ce5b2032295e9745c67e3a9524941f8a5c38bfe0b`.
+The earlier table is historical provenance, not the identity of current code.
+Neither artifact was repinned by the review.
+
+Use the explicitly versioned `eval-corpus-v2` example for corrected development
+checks. It saves failed-run evidence before returning nonzero, distinguishes
+already-good identity output from missed repair, and records the actual compiled
+source/executable plus Git identities. Its results are development data from
+evaluator v2, not evidence from the original frozen evaluator:
+
+```text
+cargo run -q -p stet-v2-engine --example eval-corpus-v2 --locked -- verify fixtures/eval-2026-10-17
+```
+
+This supersedes the earlier statement grouping confirmation-case authoring and
+execution under “owner-blocked.” Preparing comparative arms, authoring/running
+independent cases, generating blinded material and analysis tooling are engineering
+work. Human preference/ties and disputed critical-case adjudication require human
+judgment after that material exists. No model run or qualification is claimed by
+structural verification; the current development corpus also lacks Spelling cases.
+Version future corpus changes explicitly and preserve historical results.

@@ -207,9 +207,16 @@ async fn cancel_or<T>(
     cancel: &CancellationToken,
     operation: impl std::future::Future<Output = Result<T, EngineError>>,
 ) -> Result<T, EngineError> {
-    tokio::select! { biased;
+    let result = tokio::select! { biased;
         _ = cancel.cancelled() => Err(EngineError::Cancelled),
         result = operation => result,
+    };
+    // An operation may consume its final buffered frame without yielding after a display
+    // callback cancels. Recheck before returning so that completion cannot beat that signal.
+    if cancel.is_cancelled() {
+        Err(EngineError::Cancelled)
+    } else {
+        result
     }
 }
 
@@ -492,6 +499,9 @@ impl OwnedBackend {
             .await?;
         tokenized["tokens"]
             .as_array()
+            .filter(|tokens| {
+                !tokens.is_empty() && tokens.iter().all(|token| token.as_u64().is_some())
+            })
             .map(Vec::len)
             .ok_or(EngineError::Protocol)
     }
@@ -992,12 +1002,13 @@ impl OwnedBackend {
                     &mut display,
                 )
                 .await?;
-            // The reply's own trailing whitespace is not trusted for structure; the
-            // chunk's known source separator is restored instead.
+            // Restore the known separator only after checking that trimming the model's
+            // tail would not hide newly added line breaks.
+            let content = chunk::restore_trailing(&output.text, &planned.trailing)?;
             if !planned.trailing.is_empty() && !display(&planned.trailing) {
                 return Err(EngineError::Cancelled);
             }
-            assembled.push_str(output.text.trim_end());
+            assembled.push_str(content);
             assembled.push_str(&planned.trailing);
             chunk_report["raw_output"] = json!(output.text);
             chunk_report["finish_reason"] = json!(output.finish);

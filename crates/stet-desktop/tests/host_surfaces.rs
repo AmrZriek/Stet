@@ -194,6 +194,7 @@ fn chat_states_are_honest_and_never_imply_an_edit_path() {
     assert_eq!(view["chat"]["available"], false);
     assert!(view["chat"]["disabledReason"].is_string());
     view["availability"] = json!("Ready");
+    view["original"] = json!("The selected source.");
     host.sync(&mut view, "Ready", None);
     assert_eq!(view["chat"]["available"], true);
     assert!(view["chat"].get("usesSeparateModel").is_none());
@@ -211,6 +212,226 @@ fn chat_states_are_honest_and_never_imply_an_edit_path() {
     host.sync(&mut view, "Ready", None);
     assert_eq!(view["chat"]["busy"], false);
     assert_eq!(view["chat"]["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(view["chat"]["error"], "Chat cancelled.");
+}
+
+#[test]
+fn busy_chat_rejects_another_send_without_mutating_the_conversation() {
+    let (mut host, mut view) = host("chat-busy");
+    view["availability"] = json!("Ready");
+    view["original"] = json!("Selected text 😀");
+    host.action(&mut view, "chat_send", &json!({"text": "Explain this"}))
+        .unwrap();
+    let messages = host.chat.messages.clone();
+    assert!(
+        host.action(&mut view, "chat_send", &json!({"text": "Second message"}))
+            .is_err()
+    );
+    assert!(host.action(&mut view, "chat_clear", &json!({})).is_err());
+    assert_eq!(host.chat.messages, messages);
+    assert!(
+        host.chat
+            .turns("Answer.")
+            .to_string()
+            .contains("Selected text 😀")
+    );
+    host.chat.stream.push_str("Partial answer");
+    host.sync(&mut view, "Ready", None);
+    assert_eq!(view["chat"]["stream"], "Partial answer");
+    host.chat_cancel.cancel();
+    assert!(host.chat_cancel.is_cancelled());
+}
+
+#[test]
+fn fractional_top_k_is_refused_without_rounding_or_saving() {
+    let (mut host, mut view) = host("fractional-top-k");
+    let before = host.settings.body().clone();
+    assert!(
+        host.action(
+            &mut view,
+            "sampling_set",
+            &json!({"scope":"writing", "key":"top_k", "value":1.5})
+        )
+        .is_err()
+    );
+    assert_eq!(host.settings.body(), &before);
+}
+
+#[test]
+fn a_failed_chat_mode_save_preserves_the_conversation_and_mode() {
+    let (mut host, mut view) = host("chat-mode-save-failure");
+    for text in ["first", "second"] {
+        host.chat.push_user(text).unwrap();
+        host.chat.push_assistant("answer");
+    }
+    let before = host.chat.messages.clone();
+    let root = host.root.clone();
+    std::fs::rename(&root, root.with_extension("preserved")).unwrap();
+    std::fs::write(&root, b"not a directory").unwrap();
+    assert!(
+        host.action(&mut view, "chat_mode_set", &json!({"conversation":false}))
+            .is_err()
+    );
+    assert!(host.chat.conversation);
+    assert_eq!(host.chat.messages, before);
+}
+
+#[test]
+fn editing_imported_instructions_keeps_constraints_and_never_executes_them_implicitly() {
+    let (mut host, mut view) = host("preserve-imported-constraints");
+    host.settings.set_tasks(vec![json!({"id":"imported", "name":"Imported", "prompt":"Original body", "builtin_class":"user_content", "generation_control":{"grammar":"root ::= \"x\""}, "unknown_source_field":42})]).unwrap();
+    host.settings.set_strength("imported").unwrap();
+    assert!(host.run_selection(None).is_err());
+    assert!(
+        host.action(&mut view, "strength_select", &json!({"id":"imported"}))
+            .is_err()
+    );
+    host.action(
+        &mut view,
+        "strength_upsert",
+        &json!({"id":"imported", "name":"Edited", "taskId":"full", "instructions":"New body"}),
+    )
+    .unwrap();
+    let stored = host.settings.tasks();
+    assert_eq!(stored[0]["generation_control"]["grammar"], "root ::= \"x\"");
+    assert_eq!(stored[0]["unknown_source_field"], 42);
+    assert_eq!(stored[0]["prompt"], "New body");
+    assert!(host.run_selection(None).is_err());
+    for (name, action) in [("Full", "strength_upsert"), ("Notes", "template_upsert")] {
+        assert!(
+            host.action(
+                &mut view,
+                action,
+                &json!({"name":name,"taskId":"full","instructions":"Do something"})
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn consented_import_reloads_actual_profile_destinations_and_live_chat_mode() {
+    let (mut host, mut view) = host("import-consumer");
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/v1-profiles/06-legacy-profile");
+    let source_before = std::fs::read(source.join("config.json")).unwrap();
+    host.action(
+        &mut view,
+        "import_pick",
+        &json!({"path":source.to_string_lossy()}),
+    )
+    .unwrap();
+    host.action(&mut view, "import_preview", &json!({}))
+        .unwrap();
+    let destination_before = host.settings.body().clone();
+    assert!(
+        host.action(
+            &mut view,
+            "import_run",
+            &json!({"carryHistory":false,"replaceSettings":true})
+        )
+        .is_err()
+    );
+    assert_eq!(host.settings.body(), &destination_before);
+    host.action(
+        &mut view,
+        "import_run",
+        &json!({"consent":true,"carryHistory":false,"replaceSettings":true}),
+    )
+    .unwrap();
+    assert_eq!(host.settings.string("chat.session_mode"), Some("single"));
+    assert!(!host.chat.conversation);
+    assert_eq!(
+        std::fs::read(source.join("config.json")).unwrap(),
+        source_before
+    );
+}
+
+#[test]
+fn changing_loaded_model_paths_is_refused_before_settings_change() {
+    let (mut host, mut view) = host("loaded-paths");
+    view["availability"] = json!("Ready");
+    let before = host.settings.body().clone();
+    assert!(
+        host.action(
+            &mut view,
+            "paths_set",
+            &json!({"server":"other.exe", "model":"other.gguf"})
+        )
+        .is_err()
+    );
+    assert_eq!(host.settings.body(), &before);
+}
+
+fn registered(
+    requests: Vec<stet_v2_desktop::hotkeys::BindingRequest>,
+    applied: bool,
+) -> stet_v2_desktop::hotkeys::BindingUpdate {
+    stet_v2_desktop::hotkeys::BindingUpdate {
+        applied,
+        status: "fixture".into(),
+        error: (!applied).then(|| "OS conflict".into()),
+        statuses: requests
+            .into_iter()
+            .map(|request| stet_v2_desktop::hotkeys::BindingStatus {
+                id: request.id,
+                binding: request.binding,
+                conflict: None,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn shortcut_registration_is_confirmed_before_saving_and_conflicts_keep_previous_values() {
+    let (mut host, _view) = host("shortcut-transaction");
+    let before = std::fs::read(host.root.join("config.v2.json")).unwrap();
+    let path = host.root.join("config.v2.json");
+    let args = json!({"id":"review", "binding":"Ctrl+F9", "mode":"panel", "taskId":"full"});
+    host.shortcut_update("shortcut_set", &args, |requests| {
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        Ok(registered(requests, true))
+    })
+    .unwrap();
+    assert_eq!(host.settings.bindings()[0]["binding"], "Ctrl+F9");
+    let saved = std::fs::read(&path).unwrap();
+    let mut conflicting = args.clone();
+    conflicting["binding"] = json!("Alt+F9");
+    assert!(
+        host.shortcut_update("shortcut_set", &conflicting, |requests| Ok(registered(
+            requests, false
+        )))
+        .is_err()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    assert_eq!(host.settings.bindings()[0]["binding"], "Ctrl+F9");
+}
+
+#[test]
+fn a_shortcut_save_failure_rolls_back_the_os_table_and_settings() {
+    let (mut host, _view) = host("shortcut-save-failure");
+    let previous = host.settings.bindings();
+    let root = host.root.clone();
+    let preserved = root.with_extension("preserved");
+    let mut calls = Vec::new();
+    let result = host.shortcut_update(
+        "shortcut_set",
+        &json!({"id":"review", "binding":"Ctrl+F9", "mode":"panel", "taskId":"full"}),
+        |requests| {
+            if calls.is_empty() {
+                std::fs::rename(&root, &preserved).unwrap();
+                std::fs::write(&root, b"not a directory").unwrap();
+            }
+            calls.push(requests.clone());
+            Ok(registered(requests, true))
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0][0].binding, "Ctrl+F9");
+    assert_eq!(calls[1][0].binding, "F9");
+    assert_eq!(host.settings.bindings(), previous);
+    assert_eq!(host.shortcut_status[0].binding, "F9");
 }
 #[test]
 fn a_custom_strength_runs_through_the_same_protection_path() {

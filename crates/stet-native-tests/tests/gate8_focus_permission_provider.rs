@@ -189,4 +189,34 @@ fn a_child_that_dies_mid_transaction_refuses_without_committing_or_replaying() {
     );
     assert!(!session.undo_available());
     assert_eq!(session.undo_expires_at_ms(), None);
+
+    // The failed proof stays spent, but an explicit fresh capture must recover
+    // using a new child. A fatal EOF table must not poison the app until exit.
+    let fresh = session
+        .capture(2, 0x78)
+        .expect("fresh capture restarts the crashed sidecar");
+    assert_eq!(fresh.original(), "hello");
+    assert_eq!(fresh.job_id(), 2);
+}
+
+#[test]
+fn repeated_child_crashes_exhaust_the_shared_lifetime_restart_budget() {
+    let _guard = GATE_LOCK.lock().unwrap();
+    let fixture = make_fixture();
+    let script = StandinScript {
+        crash_after: Some(2),
+        ..Default::default()
+    };
+    let mut session = session_with(&fixture, &script);
+    for job in 1..=4 {
+        let mut captured = session.capture(job, 0x78).expect("fresh child capture");
+        let failed = session.replace(&mut captured, job, "HELLO", &Default::default());
+        assert_eq!(failed.inserted_events, 0);
+        assert_ne!(failed.outcome, "verified");
+        assert_eq!(failed.clipboard, "untouched");
+    }
+    let error = refuse_capture(&mut session, "crash restart budget must be bounded");
+    assert!(error.contains("hung_broker"), "{error}");
+    let repeated = refuse_capture(&mut session, "exhaustion must remain refused");
+    assert!(repeated.contains("hung_broker"), "{repeated}");
 }

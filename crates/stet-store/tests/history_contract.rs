@@ -42,6 +42,54 @@ fn entry(id: &str, delivery: DeliveryState) -> HistoryEntry {
 }
 
 #[test]
+fn an_invalid_provenance_header_cannot_authorize_verified_history() {
+    let root = temp_root("history-invalid-provenance");
+    fs::create_dir_all(&root).unwrap();
+    let text = format!(
+        "# stet-history {{broken\n{}",
+        record_line("one", "verified", "original", "corrected")
+    );
+    fs::write(root.join(HISTORY_DOCUMENT), text).unwrap();
+    let mut history = History::new(&root).unwrap();
+    history.load().unwrap();
+    assert!(!history.can_undo("one"));
+    assert!(history.entries()[0].imported);
+    assert_eq!(history.entries()[0].delivery, DeliveryState::LegacyUnknown);
+    history.enable(Consent::owner_granted()).unwrap();
+    assert_eq!(history.grant_undo("one", 1, 10), None);
+}
+
+#[test]
+fn future_history_is_refused_on_load_and_write_without_changing_bytes() {
+    for future in [
+        "# stet-history {\"schema\":2,\"enabled\":true,\"consent\":true}\n".to_owned(),
+        format!(
+            "{}{}",
+            journal_header(true),
+            record_line("one", "verified", "original", "corrected")
+                .replace("\"schema\":1", "\"schema\":2")
+        ),
+    ] {
+        let root = temp_root("history-future");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(HISTORY_DOCUMENT), &future).unwrap();
+        let mut history = History::new(&root).unwrap();
+        assert!(matches!(
+            history.load(),
+            Err(stet_v2_store::StoreError::FutureSchema { .. })
+        ));
+        assert!(matches!(
+            history.enable(Consent::owner_granted()),
+            Err(stet_v2_store::StoreError::FutureSchema { .. })
+        ));
+        assert_eq!(
+            fs::read(root.join(HISTORY_DOCUMENT)).unwrap(),
+            future.as_bytes()
+        );
+    }
+}
+
+#[test]
 fn a_fresh_profile_records_nothing_without_explicit_consent() {
     let root = temp_root("history-fresh");
     let mut history = History::new(&root).unwrap();
@@ -282,7 +330,7 @@ fn unreadable_lines_are_counted_with_line_numbers_and_valid_records_survive() {
     ));
     document.push_str("{this is not json}\n");
     document.push_str(
-        "{\"schema\":9,\"id\":\"future\",\"timestamp\":1,\"delivery\":\"generated\",\"original\":\"x\"}\n",
+        "{\"schema\":\"invalid\",\"id\":\"malformed\",\"timestamp\":1,\"delivery\":\"generated\",\"original\":\"x\"}\n",
     );
     fs::write(root.join(HISTORY_DOCUMENT), document).unwrap();
 
@@ -294,7 +342,7 @@ fn unreadable_lines_are_counted_with_line_numbers_and_valid_records_survive() {
     let quarantine = history.quarantine();
     assert_eq!(quarantine.count(), 2);
     assert_eq!(quarantine.lines, vec![4, 5]);
-    assert!(quarantine.reasons[1].contains("requires schema 9"));
+    assert!(quarantine.reasons[1].contains("omits a schema version"));
 }
 
 #[test]

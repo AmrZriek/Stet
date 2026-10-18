@@ -31,6 +31,29 @@ fn write_archive(directory: &Path, name: &str, bytes: &[u8]) -> std::path::PathB
 }
 
 #[test]
+fn launch_subcommand_starts_the_host_selected_by_the_pointer() {
+    let root = support::scratch("cli-launch");
+    let host = std::fs::read(BIN).expect("read harmless CLI fixture");
+    let install = stet_v2_update::InstallRoot::new(&root);
+    install
+        .install_archive(
+            &payload_archive("1.0.0", &[("stet-v2-desktop.exe", &host)]),
+            &stet_v2_update::version::Version::parse("1.0.0").unwrap(),
+            &stet_v2_update::ExtractionPolicy::default(),
+            &stet_v2_update::VerificationPolicy::development_unsigned(),
+        )
+        .expect("install harmless CLI as fixture host");
+    let (code, _, stderr) = run(&["launch", root.to_str().expect("path")]);
+    assert_eq!(code, 0, "launcher spawns: {stderr}");
+    // The fixture is the updater CLI without arguments, which prints usage and
+    // exits. No desktop, native input, profile or updater command is exercised.
+    assert!(
+        stderr.contains("stet-v2-update <command>"),
+        "child ran: {stderr}"
+    );
+}
+
+#[test]
 fn manifest_subcommand_publishes_hashes_a_reviewer_can_recompute() {
     let folder = support::scratch("cli-manifest");
     std::fs::create_dir_all(folder.join("assets")).expect("folder is created");

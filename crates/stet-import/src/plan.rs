@@ -17,7 +17,7 @@ use crate::source::SourceSnapshot;
 use crate::v1::{self, BodyClass, BodyRole};
 
 /// Identifies the mapping revision that produced a document.
-pub const MAPPER_VERSION: &str = "v1-audit-2026-10-17";
+pub const MAPPER_VERSION: &str = "v1-audit-2026-10-18";
 /// Schema of the generated report document.
 pub const REPORT_SCHEMA: u32 = 1;
 /// Schema of the V2 configuration document this mapping produces.
@@ -161,7 +161,18 @@ pub fn build(snapshot: &SourceSnapshot, history_choice: HistoryChoice) -> Import
     };
 
     let source_config_sha256 = snapshot.config.sha256.clone();
-    let import_id = derive_import_id(&source_config_sha256);
+    // A snapshot belongs to one explicitly selected profile. Including history
+    // keeps a later history snapshot from overwriting an earlier private archive.
+    let identity = format!(
+        "{}\0{}\0{}",
+        snapshot.profile_root.to_string_lossy(),
+        source_config_sha256,
+        snapshot
+            .history
+            .as_ref()
+            .map_or("absent", |file| file.sha256.as_str()),
+    );
+    let import_id = derive_import_id(&v1::sha256_hex(identity.as_bytes()));
     let document_digest = digest_value(&document);
 
     let report = json!({
@@ -183,6 +194,7 @@ pub fn build(snapshot: &SourceSnapshot, history_choice: HistoryChoice) -> Import
         "builtins": mapper_builtins_json(&document),
         "warnings": Value::Array(warnings.iter().map(|w| Value::from(w.clone())).collect()),
         "history": history_json(history_choice, &history_survey, history_records.len()),
+        "history_record_ids": history_records.iter().map(|record| record.id.clone()).collect::<Vec<_>>(),
         "document_digest": document_digest,
         "source_verified_unchanged": Value::Null,
         "mapper_notes": mapper_notes(),

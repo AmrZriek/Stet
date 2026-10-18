@@ -111,6 +111,15 @@ pub fn verify_payload(
     manifest: &PayloadManifest,
     policy: &VerificationPolicy,
 ) -> Result<VerificationReport, UpdateError> {
+    let metadata = link_metadata(root, "inspect the payload root")?;
+    if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_dir() {
+        return Err(UpdateError::EntryRefused {
+            entry: root.display().to_string(),
+            rule: "payload root is not an ordinary folder",
+        });
+    }
+    // Refuse redirected directories before opening declared files through them.
+    let files_on_disk = walk_files(root)?;
     let mut total_bytes = 0u64;
     for file in manifest.files() {
         let full = file.path.join_to(root);
@@ -151,7 +160,7 @@ pub fn verify_payload(
         total_bytes += size;
     }
 
-    for relative in walk_files(root)? {
+    for relative in files_on_disk {
         // The manifest and the signature sidecar are payload metadata, not payload
         // files, so they are not declared in the manifest's own file list.
         if relative == MANIFEST_FILE_NAME || relative == SIGNATURE_FILE_NAME {

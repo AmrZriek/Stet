@@ -1186,9 +1186,7 @@ impl SidecarClient {
         op: &str,
         deadline: Deadline,
     ) -> Result<SidecarFrame, SidecarError> {
-        if self.stopped {
-            return Err(SidecarError::NotRunning);
-        }
+        self.prepare_request()?;
         let id = self.ids.next()?;
         let receiver = self.lock_routes()?.register(id)?;
         self.write_frame(&simple_request(id, op))?;
@@ -1202,6 +1200,7 @@ impl SidecarClient {
         pid: u32,
         budget_ms: u64,
     ) -> Result<CaptureReply, SidecarError> {
+        self.prepare_request()?;
         let deadline = Deadline::after(Duration::from_millis(budget_ms));
         let id = self.ids.next()?;
         let receiver = self.lock_routes()?.register(id)?;
@@ -1225,6 +1224,7 @@ impl SidecarClient {
         pid: u32,
         budget_ms: u64,
     ) -> Option<crate::token::ControlSignature> {
+        self.prepare_request().ok()?;
         let deadline = Deadline::after(Duration::from_millis(budget_ms));
         let id = self.ids.next().ok()?;
         let receiver = self.lock_routes().ok()?.register(id).ok()?;
@@ -1253,6 +1253,7 @@ impl SidecarClient {
         budget_ms: u64,
         expected_sha256: Option<&str>,
     ) -> Result<ReadRangeReply, SidecarError> {
+        self.prepare_request()?;
         let deadline = Deadline::after(Duration::from_millis(budget_ms));
         let id = self.ids.next()?;
         let receiver = self.lock_routes()?.register(id)?;
@@ -1285,6 +1286,7 @@ impl SidecarClient {
         target: &crate::token::TargetToken,
         budget_ms: u64,
     ) -> Result<CaptureReply, SidecarError> {
+        self.prepare_request()?;
         let deadline = Deadline::after(Duration::from_millis(budget_ms));
         let id = self.ids.next()?;
         let receiver = self.lock_routes()?.register(id)?;
@@ -1296,6 +1298,23 @@ impl SidecarClient {
         });
         self.write_frame(&request.to_string())?;
         capture_reply(self.await_frame(receiver, "select_range", &deadline)?)
+    }
+
+    /// Recover a failed transport for a NEW observation, never replay the
+    /// request that failed. EOF/protocol errors otherwise leave the fatal
+    /// routing table installed forever, so even a fresh capture cannot recover.
+    fn prepare_request(&mut self) -> Result<(), SidecarError> {
+        if self.stopped {
+            return Err(SidecarError::NotRunning);
+        }
+        let fatal = self.lock_routes()?.fatal.clone();
+        if let Some(error) = fatal {
+            if matches!(error, SidecarError::HungBroker { .. }) {
+                return Err(error);
+            }
+            self.handle_timeout(&error)?;
+        }
+        Ok(())
     }
 
     fn await_frame(
@@ -1353,9 +1372,11 @@ impl SidecarClient {
             // A child that died before answering leaves no reply, so its
             // stderr is the only evidence of why: attach it to the error.
             let tail = self.stderr_tail().join(" | ");
-            return Err(SidecarError::Io(format!(
+            let error = SidecarError::Io(format!(
                 "writing request failed: {err} [child stderr: {tail}]"
-            )));
+            ));
+            fail_routes(&self.routes, error.clone());
+            return Err(error);
         }
         Ok(())
     }

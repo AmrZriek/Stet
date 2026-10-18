@@ -30,7 +30,7 @@ $ErrorActionPreference = 'Stop'
 $workspace = Get-WorkspaceRoot
 $allowedBase = [System.IO.Path]::GetFullPath((Join-Path $workspace '.runtime/verify/data'))
 $rootPath = [System.IO.Path]::GetFullPath((Resolve-VerifyPath $Root)).TrimEnd('\')
-if (-not $rootPath.StartsWith($allowedBase, [System.StringComparison]::OrdinalIgnoreCase)) {
+if (-not ($rootPath.Equals($allowedBase, [System.StringComparison]::OrdinalIgnoreCase) -or $rootPath.StartsWith($allowedBase + '\', [System.StringComparison]::OrdinalIgnoreCase))) {
     throw "Refusing to seed '$rootPath': the seed root must be inside $allowedBase."
 }
 New-Item -ItemType Directory -Force -Path $rootPath | Out-Null

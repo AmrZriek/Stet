@@ -116,7 +116,7 @@ export function historyModel(state, selection) {
     enabled: enabled,
     count: count,
     cap: cap,
-    summary: enabled ? formatCount(count) + " of " + formatCount(cap) + " stored" : "Recording is off",
+    summary: formatCount(count) + " of " + formatCount(cap) + " stored",
     consentText: "History stores the original and corrected text locally on this device for your own records.",
     disableNote: "Turning history off stops new recordings; existing records are kept.",
     entries: rows,

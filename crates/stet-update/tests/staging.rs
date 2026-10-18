@@ -31,6 +31,93 @@ fn release() -> VerificationPolicy {
     VerificationPolicy::release()
 }
 
+#[test]
+fn failed_reverification_revokes_the_previous_report() {
+    let root = InstallRoot::new(support::scratch("verify-revoke"));
+    let mut staged = root.begin_staging(&version("1.0.0")).expect("stage");
+    extract_archive(
+        &payload("1.0.0"),
+        staged.payload_dir(),
+        &ExtractionPolicy::default(),
+    )
+    .expect("extract");
+    staged.verify(&development()).expect("initial verification");
+    assert!(staged.verify(&release()).is_err());
+    assert!(
+        staged.verification().is_none(),
+        "a refused policy must revoke verification"
+    );
+    assert!(matches!(root.switch(staged), Err(UpdateError::NotVerified)));
+    assert_eq!(root.current_version().expect("pointer"), None);
+}
+
+#[test]
+fn switch_rechecks_the_verified_payload_before_publishing() {
+    let root = InstallRoot::new(support::scratch("switch-tamper"));
+    let mut staged = root.begin_staging(&version("1.0.0")).expect("stage");
+    extract_archive(
+        &payload("1.0.0"),
+        staged.payload_dir(),
+        &ExtractionPolicy::default(),
+    )
+    .expect("extract");
+    staged.verify(&development()).expect("initial verification");
+    std::fs::write(staged.payload_dir().join("stet-v2.exe"), b"wrong").expect("tamper fixture");
+    assert!(
+        root.switch(staged).is_err(),
+        "changed bytes must not be published"
+    );
+    assert_eq!(root.current_version().expect("pointer"), None);
+}
+
+#[test]
+fn switch_refuses_a_stage_owned_by_another_install_root() {
+    let source = InstallRoot::new(support::scratch("stage-owner"));
+    let destination = InstallRoot::new(support::scratch("stage-other"));
+    destination.prepare().expect("prepare destination");
+    let mut staged = source.begin_staging(&version("1.0.0")).expect("stage");
+    extract_archive(
+        &payload("1.0.0"),
+        staged.payload_dir(),
+        &ExtractionPolicy::default(),
+    )
+    .expect("extract");
+    staged.verify(&development()).expect("verify");
+    assert!(
+        destination.switch(staged).is_err(),
+        "a stage belongs to its original root"
+    );
+    assert_eq!(destination.current_version().expect("pointer"), None);
+}
+
+#[test]
+fn switch_rechecks_upgrade_after_another_update_has_switched() {
+    let root = InstallRoot::new(support::scratch("switch-newer"));
+    let mut older = root.begin_staging(&version("1.0.0")).expect("stage");
+    extract_archive(
+        &payload("1.0.0"),
+        older.payload_dir(),
+        &ExtractionPolicy::default(),
+    )
+    .expect("extract");
+    older.verify(&development()).expect("initial verification");
+    root.install_archive(
+        &payload("2.0.0"),
+        &version("2.0.0"),
+        &ExtractionPolicy::default(),
+        &development(),
+    )
+    .expect("install newer");
+    assert!(matches!(
+        root.switch(older),
+        Err(UpdateError::NotAnUpgrade { .. })
+    ));
+    assert_eq!(
+        root.current_version().expect("pointer"),
+        Some(version("2.0.0"))
+    );
+}
+
 /// A payload with one runnable marker file, so "still runnable" is checkable.
 fn payload(label: &str) -> Vec<u8> {
     payload_archive(
@@ -45,6 +132,140 @@ fn payload(label: &str) -> Vec<u8> {
 fn installed_marker(root: &InstallRoot, label: &str) -> String {
     std::fs::read_to_string(root.version_dir(&version(label)).join("stet-v2.exe"))
         .expect("installed marker is readable")
+}
+
+#[test]
+fn shortcut_launch_follows_updates_and_rollback() {
+    let root = InstallRoot::new(support::scratch("launch-pointer"));
+    assert!(matches!(
+        root.launch_target(),
+        Err(UpdateError::NoCurrentVersion)
+    ));
+    for label in ["1.0.0", "2.0.0"] {
+        root.install_archive(
+            &payload_archive(label, &[("stet-v2-desktop.exe", label.as_bytes())]),
+            &version(label),
+            &ExtractionPolicy::default(),
+            &development(),
+        )
+        .expect("install fixture");
+        assert_eq!(
+            root.launch_target().expect("launch target"),
+            root.version_dir(&version(label))
+                .join("stet-v2-desktop.exe")
+        );
+    }
+    root.rollback_to_previous().expect("rollback");
+    assert_eq!(
+        root.launch_target().expect("launch target"),
+        root.version_dir(&version("1.0.0"))
+            .join("stet-v2-desktop.exe")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn update_layout_refuses_junction_directories_before_writing_payloads() {
+    for child in ["versions", "staging"] {
+        let root = InstallRoot::new(support::scratch("layout-junction"));
+        let outside = support::scratch("layout-junction-outside");
+        let output = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(root.root().join(child))
+            .arg(&outside)
+            .output()
+            .expect("junction fixture");
+        assert!(
+            output.status.success(),
+            "junction fixture: {:?}",
+            output.stderr
+        );
+        assert!(
+            root.install_archive(
+                &payload("1.0.0"),
+                &version("1.0.0"),
+                &ExtractionPolicy::default(),
+                &development()
+            )
+            .is_err()
+        );
+        assert_eq!(
+            std::fs::read_dir(&outside).expect("outside folder").count(),
+            0
+        );
+        assert!(!root.root().join("current").exists());
+    }
+}
+
+#[test]
+fn rollback_refuses_a_corrupted_previous_payload_and_keeps_current() {
+    let root = InstallRoot::new(support::scratch("rollback-corrupt"));
+    for label in ["1.0.0", "2.0.0"] {
+        root.install_archive(
+            &payload(label),
+            &version(label),
+            &ExtractionPolicy::default(),
+            &development(),
+        )
+        .expect("install");
+    }
+    std::fs::write(
+        root.version_dir(&version("1.0.0")).join("stet-v2.exe"),
+        b"wrong",
+    )
+    .expect("corrupt old payload");
+    assert!(
+        root.rollback_to_previous().is_err(),
+        "rollback must verify retained bytes"
+    );
+    assert_eq!(
+        root.current_version().expect("pointer"),
+        Some(version("2.0.0"))
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn rollback_refuses_redirected_previous_version_or_versions_directory() {
+    for redirect_versions in [false, true] {
+        let root = InstallRoot::new(support::scratch("rollback-junction"));
+        for label in ["1.0.0", "2.0.0"] {
+            root.install_archive(
+                &payload(label),
+                &version(label),
+                &ExtractionPolicy::default(),
+                &development(),
+            )
+            .expect("install");
+        }
+        let redirected = if redirect_versions {
+            root.versions_dir()
+        } else {
+            root.version_dir(&version("1.0.0"))
+        };
+        let outside = support::scratch("rollback-junction-outside").join("retained");
+        std::fs::rename(&redirected, &outside).expect("retain fixture outside install tree");
+        let output = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&redirected)
+            .arg(&outside)
+            .output()
+            .expect("junction fixture");
+        assert!(
+            output.status.success(),
+            "junction fixture: {:?}",
+            output.stderr
+        );
+        assert!(
+            root.rollback_to_previous().is_err(),
+            "redirected payload must not be selected"
+        );
+        assert_eq!(
+            root.current_version().expect("pointer"),
+            Some(version("2.0.0"))
+        );
+        assert!(outside.is_dir(), "the original payload remains retained");
+    }
 }
 
 #[test]

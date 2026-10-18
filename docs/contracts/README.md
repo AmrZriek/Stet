@@ -1,6 +1,6 @@
 # Detailed contracts — read by task
 
-These five documents retain the approved 2026-09-26 text byte for byte. They supply detailed requirements, mappings and candidate prompt bodies; they are not session instructions or current implementation reports. Start at [../README](../README.md). Current owner instructions and [DECISIONS](../DECISIONS.md) supersede conflicting historical choices; [IMPLEMENTATION-PLAN](../IMPLEMENTATION-PLAN.md) is the current execution plan.
+These five documents retain the approved 2026-09-26 baseline with explicitly dated additions where present. Original prompt bodies and historical freeze identities remain intact; later appendices do not retroactively certify them. They supply detailed requirements, mappings and candidate prompt bodies; they are not session instructions or current implementation reports. Start at [../README](../README.md). Current owner instructions and [DECISIONS](../DECISIONS.md) supersede conflicting historical choices; [IMPLEMENTATION-PLAN](../IMPLEMENTATION-PLAN.md) is the current execution plan.
 
 | Open when | Contract |
 |---|---|

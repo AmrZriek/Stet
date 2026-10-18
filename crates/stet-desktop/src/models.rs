@@ -94,15 +94,39 @@ pub fn effective_task(settings: &SettingsDocument) -> (String, Option<String>) {
             let reason = task_reason(task);
             return (task.to_owned(), reason);
         }
-        if custom_entry(settings.templates(), &template).is_some() {
+        if let Some(entry) = custom_entry(settings.templates(), &template) {
             // A custom template body runs verbatim through the same protection path.
-            return ("custom".into(), None);
+            return ("custom".into(), entry_unavailable_reason(&entry));
         }
         return (strength_selected_task(settings), None);
+    }
+    if let Some(entry) = custom_entry(settings.tasks(), &settings.default_strength()) {
+        return ("custom".into(), entry_unavailable_reason(&entry));
     }
     let task = strength_selected_task(settings);
     let reason = task_reason(&task);
     (task, reason)
+}
+
+/// Imported instructions cannot silently lose their enabled state or structured output
+/// constraints. The host must enforce this same reason before preparing a stored row.
+pub fn entry_unavailable_reason(entry: &Value) -> Option<String> {
+    if entry["enabled"] == false || entry["row_extras"]["enabled"] == false {
+        return Some(
+            "This imported instruction is disabled. Its content has been preserved.".into(),
+        );
+    }
+    let control = &entry["generation_control"];
+    if control["conflict"] == true {
+        return Some("The imported grammar and JSON schema conflict. Both have been preserved; this instruction cannot run.".into());
+    }
+    if ["grammar", "json_schema"]
+        .iter()
+        .any(|field| !entry[*field].is_null() || !control[*field].is_null())
+    {
+        return Some("This instruction requires grammar or JSON schema generation, which this build does not support. Its constraints have been preserved.".into());
+    }
+    None
 }
 
 fn custom_entry(entries: Vec<Value>, id: &str) -> Option<Value> {
@@ -120,7 +144,7 @@ fn instructions_for(task_id: &str) -> String {
 /// The complete surfaces block: built-ins plus stored custom entries, with exact body text
 /// so editors never blank an owner's text, and an honest availability/reason per entry.
 pub fn surfaces(settings: &SettingsDocument) -> Value {
-    let selected_task = strength_selected_task(settings);
+    let selected_strength = settings.default_strength();
     let selected_template = settings.default_template();
     let tasks: Vec<Value> = Task::ALL
         .into_iter()
@@ -150,7 +174,7 @@ pub fn surfaces(settings: &SettingsDocument) -> Value {
                 "instructions": instructions_for(task),
                 "available": task_available(task),
                 "reason": task_reason(task),
-                "selected": selected_template.is_none() && selected_task == *task})
+                "selected": selected_template.is_none() && selected_strength == *id})
         })
         .collect();
     for entry in stored {
@@ -158,14 +182,15 @@ pub fn surfaces(settings: &SettingsDocument) -> Value {
         if STRENGTHS.iter().any(|(known, _, _)| *known == id) || id.is_empty() {
             continue;
         }
+        let reason = entry_unavailable_reason(&entry);
         strengths.push(json!({"id": id,
             "name": entry["name"].as_str().unwrap_or(id),
             "builtin": false,
             "taskId": entry["taskId"].as_str().or_else(|| entry["task"].as_str()).unwrap_or("custom"),
             "instructions": entry["prompt"].as_str().or_else(|| entry["instructions"].as_str()).unwrap_or_default(),
-            "available": true,
-            "reason": Value::Null,
-            "selected": false}));
+            "available": reason.is_none(),
+            "reason": reason,
+            "selected": selected_template.is_none() && selected_strength == id}));
     }
     let mut templates: Vec<Value> = TEMPLATES
         .iter()
@@ -182,13 +207,14 @@ pub fn surfaces(settings: &SettingsDocument) -> Value {
         if TEMPLATES.iter().any(|(known, _, _)| *known == id) || id.is_empty() {
             continue;
         }
+        let reason = entry_unavailable_reason(&entry);
         templates.push(json!({"id": id,
             "name": entry["name"].as_str().unwrap_or(id),
             "builtin": false,
             "taskId": "custom",
             "instructions": entry["prompt"].as_str().or_else(|| entry["instructions"].as_str()).unwrap_or_default(),
-            "available": true,
-            "reason": Value::Null,
+            "available": reason.is_none(),
+            "reason": reason,
             "selected": selected_template.as_deref() == Some(id)}));
     }
     json!({"tasks": tasks, "strengths": strengths, "templates": templates})
@@ -247,6 +273,83 @@ pub fn chunks(report: Option<&Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn imported_settings(writing: Value) -> SettingsDocument {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("stet-models-import-{stamp}"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join(crate::settings_store::DOCUMENT),
+            serde_json::to_vec(&json!({"schema":1,"writing":writing})).unwrap(),
+        )
+        .unwrap();
+        SettingsDocument::open(root)
+    }
+
+    #[test]
+    fn imported_and_custom_strength_selection_names_the_exact_preserved_row() {
+        for id in [
+            "spelling_only",
+            "full_correction",
+            "rewrite_polish",
+            "custom-own",
+        ] {
+            let prompt = "Keep MY exact wording.\r\nPreserve this body.";
+            let settings = imported_settings(json!({"default_task":{"resolved":id},
+                "tasks":[{"id":id,"name":"Full Correction","prompt":prompt,"builtin_class":"old_version","enabled":true}]}));
+            let surfaces = surfaces(&settings);
+            let strengths = surfaces["strengths"].as_array().unwrap();
+            let selected: Vec<_> = strengths
+                .iter()
+                .filter(|entry| entry["selected"] == true)
+                .collect();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0]["id"], id);
+            assert_eq!(selected[0]["instructions"], prompt);
+            assert_eq!(selected[0]["available"], true);
+            assert_eq!(effective_task(&settings), ("custom".into(), None));
+        }
+    }
+
+    #[test]
+    fn disabled_and_structured_rows_are_preserved_with_an_enforced_unavailable_reason() {
+        for fields in [
+            json!({"enabled":false}),
+            json!({"row_extras":{"enabled":false}}),
+            json!({"generation_control":{"grammar":"root ::= \"yes\"","json_schema":null,"conflict":false,"active":false}}),
+            json!({"generation_control":{"json_schema":{"type":"object"},"grammar":null,"conflict":false}}),
+            json!({"generation_control":{"conflict":true}}),
+            json!({"grammar":"root ::= \"yes\""}),
+        ] {
+            let mut entry = json!({"id":"custom-imported","name":"Full Correction","prompt":"Exact body.","builtin_class":"user_content"});
+            entry
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            let settings = imported_settings(
+                json!({"default_strength":"custom-imported", "tasks":[entry.clone()], "templates":[entry.clone()]}),
+            );
+            let view = surfaces(&settings);
+            let reason = entry_unavailable_reason(&entry).unwrap();
+            for kind in ["strengths", "templates"] {
+                let visible = view[kind]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == "custom-imported")
+                    .unwrap();
+                assert_eq!(visible["available"], false);
+                assert_eq!(visible["reason"], reason);
+                assert_eq!(visible["instructions"], "Exact body.");
+            }
+            assert_eq!(effective_task(&settings), ("custom".into(), Some(reason)));
+            assert_eq!(settings.tasks(), vec![entry]);
+        }
+        assert!(entry_unavailable_reason(&json!({"generation_control":{"grammar":null,"json_schema":null,"conflict":false,"active":false}})).is_none());
+    }
 
     #[test]
     fn availability_and_model_state_cannot_disagree() {

@@ -641,6 +641,47 @@ impl History {
         self.record(entry)
     }
 
+    /// Carry consented legacy records without enabling future recording. One
+    /// atomic commit preserves the previous opt-in state on failures or crashes.
+    pub fn import_retained(
+        &mut self,
+        entries: Vec<HistoryEntry>,
+        consent: Consent,
+    ) -> Result<usize, StoreError> {
+        if !consent.is_owner_consent() {
+            return Err(StoreError::InvalidDocument {
+                path: self.path(),
+                detail: "importing history requires explicit owner consent".to_owned(),
+            });
+        }
+        let mut records = self.records.clone();
+        let mut carried = 0;
+        for mut entry in entries {
+            if entry.id.is_empty()
+                || entry.original.is_empty()
+                || entry.corrected.as_deref() == Some(entry.original.as_str())
+                || records.iter().any(|known| known.id == entry.id)
+            {
+                continue;
+            }
+            entry.imported = true;
+            entry.schema = HISTORY_SCHEMA;
+            entry.delivery = DeliveryState::LegacyUnknown;
+            records.push(entry);
+            carried += 1;
+        }
+        if carried == 0 {
+            return Ok(0);
+        }
+        let mut undo = self.undo.clone();
+        while records.len() > self.cap {
+            let evicted = records.remove(0);
+            undo.remove(&evicted.id);
+        }
+        self.commit(self.enabled, records, undo)?;
+        Ok(carried)
+    }
+
     /// True when the journal file exists on disk.
     pub fn exists(&self) -> bool {
         self.path().exists()
@@ -672,6 +713,9 @@ impl History {
         records: Vec<HistoryEntry>,
         undo: BTreeMap<String, UndoGrant>,
     ) -> Result<(), StoreError> {
+        // Loading may have failed, or a newer Stet may have written the journal
+        // since our last read. Neither permits this build to replace future data.
+        self.load_from_disk()?;
         if self.preserve_before_write {
             self.store.preserve_unreadable(&self.spec)?;
             self.preserve_before_write = false;
@@ -691,8 +735,26 @@ impl History {
             Err(StoreError::Missing { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
+        refuse_future_history(&bytes, &self.path())?;
         Ok(Some(decode_history(&bytes)))
     }
+}
+
+fn refuse_future_history(bytes: &[u8], path: &std::path::Path) -> Result<(), StoreError> {
+    for line in String::from_utf8_lossy(bytes).lines() {
+        let body = line.strip_prefix(PROVENANCE_HEADER).unwrap_or(line);
+        if let Ok(value) = serde_json::from_str::<Value>(body)
+            && let Some(found) = value.get("schema").and_then(Value::as_u64)
+            && found > u64::from(HISTORY_SCHEMA)
+        {
+            return Err(StoreError::FutureSchema {
+                path: path.to_path_buf(),
+                found: u32::try_from(found).unwrap_or(u32::MAX),
+                supported: HISTORY_SCHEMA,
+            });
+        }
+    }
+    Ok(())
 }
 
 struct LoadedHistory {
@@ -761,9 +823,12 @@ fn decode_history(bytes: &[u8]) -> LoadedHistory {
             continue;
         }
         if let Some(rest) = line.strip_prefix(PROVENANCE_HEADER) {
-            provenance_seen = true;
             match serde_json::from_str::<Value>(rest) {
                 Ok(value) => {
+                    provenance_seen = value.get("schema").and_then(Value::as_u64)
+                        == Some(u64::from(HISTORY_SCHEMA))
+                        && value.get("enabled").and_then(Value::as_bool).is_some()
+                        && value.get("consent").and_then(Value::as_bool).is_some();
                     provenance = value.get("schema").and_then(Value::as_u64)
                         == Some(u64::from(HISTORY_SCHEMA))
                         && value.get("enabled").and_then(Value::as_bool) == Some(true)

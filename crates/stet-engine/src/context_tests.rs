@@ -56,6 +56,10 @@ fn fixed(text: &str) -> String {
     )
 }
 
+fn adds_blank_line(text: &str) -> String {
+    format!("{text}\n\n")
+}
+
 struct Server {
     address: SocketAddr,
     stop: Arc<AtomicBool>,
@@ -423,6 +427,36 @@ async fn overflow_splits_sequentially_and_reassembles_byte_exact() {
     }
     let (_, completions) = server.stop();
     assert_eq!(completions, chunks);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn overflow_never_trims_away_added_chunk_line_breaks() {
+    let original = "I recieved teh package yesterday.\n".repeat(500);
+    let mut job = job(1, &original);
+    let server = Server::start(2000, Tokens::Quarter, adds_blank_line, None, None);
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    assert_eq!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await
+            .map(|_| ()),
+        Err(EngineError::Admission(CorrectionError::Protection(
+            stet_v2_core::protection::ProtectionError::MarkerMismatch,
+        )))
+    );
+    assert_eq!(job.corrected(), None);
+    assert_eq!(
+        job.take_replacement(identity),
+        Err(CorrectionError::NotComplete)
+    );
+    assert_eq!(backend.state(), BackendState::Ready);
+    let (_, completions) = server.stop();
+    assert_eq!(
+        completions, 1,
+        "invalid first chunk must stop the transaction"
+    );
     backend.stop();
 }
 

@@ -259,7 +259,9 @@ export function hardwareRows(state) {
       label: field.label,
       value: unwrapped.value === undefined ? null : unwrapped.value,
       source: unwrapped.source,
-      note: unwrapped.source === "v1_value" ? "Imported V1 value; V2 has not applied a new policy." : "",
+      note: field.key !== "context_size"
+        ? "Preserved preference; this backend launcher does not apply it yet."
+        : (unwrapped.source === "v1_value" ? "Imported V1 value; V2 has not applied a new policy." : ""),
     };
   });
 }
@@ -361,7 +363,7 @@ export function generalModel(state) {
     historyEnabled: history.enabled === true,
     historySummary: history.enabled === true
       ? formatCount(count) + " of " + formatCount(cap) + " corrections stored locally"
-      : "History is off; nothing is stored.",
+      : "Recording is off; " + formatCount(count) + " of " + formatCount(cap) + " records retained locally.",
     welcomeSettable: isSettable(state, "general.show_welcome"),
     startupSettable: isSettable(state, "general.startup_requested"),
   };

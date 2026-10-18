@@ -17,6 +17,14 @@ test("messages render as role-labelled turns with their exact text", () => {
   assert.equal(model.empty, false);
 });
 
+test("streaming replies and failures reach the render model", () => {
+  const busy = chatModel(inspect({ chat: { available: true, busy: true, stream: "Partial 😀", error: null } }), "");
+  assert.equal(busy.stream, "Partial 😀");
+  const failed = chatModel(inspect({ chat: { busy: false, stream: "discarded", error: "Chat cancelled" } }), "");
+  assert.equal(failed.stream, "");
+  assert.equal(failed.error, "Chat cancelled");
+});
+
 test("composer rules: send only when available, idle, non-empty and focused", () => {
   assert.equal(chatModel(withMessages, "  ").canSend, false);
   assert.equal(chatModel(withMessages, "hi").canSend, true);

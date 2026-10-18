@@ -2,6 +2,26 @@
 
 Updated 2026-10-18. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
+**2026-10-18 comprehensive review supersedes the earlier “only owner verification”
+checkpoint below.** The 17-commit Package 4–9 batch contained native clipboard,
+cancellation, chat/config/import/history/update and integration defects. Repairs
+and regression evidence are in [the review](evidence/rewrite-review-2026-10-18.md).
+Its requirement matrix separates unfinished engineering from owner-only acceptance.
+Evaluation preparation/runs, capture fallback, remaining review actions, complete
+installed updating/signature verification and release engineering remain open.
+Earlier captured hashes and screenshot grades identify earlier artifacts and do
+not certify this repaired source. Follow the review's final verification receipt
+and [TODO](TODO.md) before asking for physical acceptance.
+
+**Current review build:** `target/release/stet-v2-desktop.exe`, 14,825,984 bytes,
+SHA-256 `BD34DA48E89065A04AC8CCD6BD620D07FD9D27260BB3E2B9AC8A40388E93ED97`.
+Root gates pass: **622 Rust tests passed / 7 intentionally ignored**, 8 evaluator
+tests, 129 frontend tests, strict Clippy/check/fmt/release build, six packaging
+guards and six offline evidence guards. See the review for helper hashes and
+exact limits. This build has no transferred native/pixel acceptance. The isolated
+clipboard probe compiled but was denied private-station creation before any
+clipboard access; its behavior remains unexecuted.
+
 2026-10-18 Release correction: the prototype top tab strip is gone (contract §12 already excluded it; §14 G18
 rules the removal), each secondary view — History, Settings, Chat, About — closes back to Review from its title
 row, the tray is rebuilt to contract §7 with live state and rebuild-on-change, and the model pickers write through
@@ -17,7 +37,7 @@ tray navigation and host notices never reached the webview. Both are fixed — t
 with no runtime exceptions, and the navigate event was exercised end-to-end (`review`→`history`).
 Per-change file:line citations and the non-claims are in [the report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
 
-**Build identity (single source for the owner): `target/release/stet-v2-desktop.exe`, 14,659,584 bytes,
+**Historical captured build identity: `target/release/stet-v2-desktop.exe`, 14,659,584 bytes,
 SHA-256 `F07C73A7851050D42DAF1D82C062CEBD82F55766E1CC1FC15B057EA18FE92843`, built 2026-10-18 01:16:57.** That hash
 identifies the captured artifact and nothing else, because a rebuild produces different bytes — Tauri re-embeds a
 Windows resource on every link (`crates/stet-desktop/build.rs:2`), recorded as release hygiene in [TODO](TODO.md).
@@ -36,7 +56,7 @@ pass, 0 fail** — the four tests added for this correction are the inline-diff 
 guard, the model-control states and the action-key map. Package 9 stays honest: nine `[ok]` packaging guards,
 `[blocked] ISCC.exe absent`, nothing signed, no clean-machine run.
 
-**Next, and the only thing left:** the owner runs [OWNER-VERIFICATION](OWNER-VERIFICATION.md) — 101 checks with
+**Historical next step, superseded by the comprehensive review above:** the owner runs [OWNER-VERIFICATION](OWNER-VERIFICATION.md) — 101 checks with
 steps and the observation that means pass, nothing claimed as passed — on the exact captured binary: hash it
 first, and do not rebuild it afterwards (a rebuild changes the hash). The two product decisions still open are
 Notes-from-prose (correction-only vs a generation mode) and whether silent mode's clipboard notice is enough

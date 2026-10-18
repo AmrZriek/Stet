@@ -24,6 +24,8 @@ export function chatModel(state, draft) {
     available: available,
     disabledReason: available ? null : disabledReason,
     busy: busy,
+    stream: busy && typeof chat.stream === "string" ? chat.stream : "",
+    error: typeof chat.error === "string" ? chat.error : null,
     turns: turns,
     empty: turns.length === 0,
     emptyTitle: available ? "Ask about your selected text" : "Chat is unavailable",

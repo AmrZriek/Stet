@@ -42,7 +42,7 @@ that is what makes rollback keep working.
   `stet-v2.iss` is lint-checked (install contract, versioned directory, pointer format,
   no profile writes) but not compiler-checked. The first ISCC run is the compile gate:
   fix any compiler diagnostic it prints before signing or publishing anything.
-- **Only one blocker remains on this machine: no installer can be built.** `ISCC.exe` is
+- **Installer qualification remains open.** `ISCC.exe` is
   absent (bullet above), so no setup file exists yet, and no clean-machine or signing run
   has happened. Everything else passes: `build-installer.ps1 -VerifyOnly` reports
   `[ok] payload binaries embed no build-machine or development data path`, because the
@@ -51,6 +51,12 @@ that is what makes rollback keep working.
   `tauri.conf.json` no longer pins an absolute WebView folder. `-AllowDevelopmentBuild`
   remains as an explicit escape hatch for a payload that would embed a developer path; a
   passing build does not need it, and such a setup must never be published.
+- **The installer now checks the destination at install time.** It refuses a reused
+  version directory, an unreadable pointer and an equal/older candidate, then publishes
+  `current` through a sibling and atomic Windows replacement. Start-menu and postinstall
+  launch call `stet-v2-update launch <install-root>`, which resolves `current` so update
+  and rollback change the launched host. These Inno changes still need compilation and
+  a disposable install/interruption rehearsal; script lint does not prove them.
 - **No clean-machine evidence exists.** Nothing in this folder has been run on a clean
   Windows 10/11 x64 machine; that is the owner's step below.
 
@@ -98,6 +104,10 @@ The script refuses to:
   machine-wide data paths, or has an `[UninstallDelete]` section;
 - finish when the profile folder fingerprint changed during the build.
 
+Guard tests pass a synthetic `-ProfileRoot` under their scratch directory and never
+inspect a personal profile. The build script accepts that same optional parameter for
+other disposable packaging checks.
+
 ## Update and rollback (the mechanics the installer layout relies on)
 
 The layout is the same one `crates/stet-update` implements and tests. On a machine with a
@@ -115,6 +125,9 @@ $root = Join-Path $env:LOCALAPPDATA "Programs\StetV2"
 
 # Return to the newest older installed version; both directories stay on disk.
 & "$root\versions\0.2.0\stet-v2-update.exe" rollback $root
+
+# Launch whichever version current now selects (the Start-menu shortcut does this).
+& "$root\versions\0.1.0\stet-v2-update.exe" launch $root
 
 # After an interrupted update: report leftovers. Nothing is deleted.
 & "$root\versions\0.1.0\stet-v2-update.exe" recover $root

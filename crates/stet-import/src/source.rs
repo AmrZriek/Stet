@@ -5,6 +5,7 @@
 //! globbed or inferred, and no file is ever opened for writing.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
@@ -91,7 +92,12 @@ impl SourceProfile {
             });
         }
         Ok(SourceProfile {
-            root: absolute(&root)?,
+            root: fs::canonicalize(absolute(&root)?).map_err(|error| {
+                ImportError::SourceUnreadable {
+                    path: root,
+                    detail: error.to_string(),
+                }
+            })?,
         })
     }
 
@@ -130,10 +136,33 @@ impl SourceProfile {
 
 /// Read one file without ever creating or opening it for writing.
 fn read_file(path: &Path) -> ImportResult<SourceFile> {
-    let bytes = fs::read(path).map_err(|error| ImportError::SourceUnreadable {
+    let unreadable = |error: std::io::Error| ImportError::SourceUnreadable {
         path: path.to_path_buf(),
         detail: error.to_string(),
-    })?;
+    };
+    // Every source file must later fit a verbatim store archive. Enforce that
+    // existing limit before allocating or parsing the owner's selected file,
+    // including a file that grows while it is being read.
+    let limit = stet_v2_store::DEFAULT_MAX_DOCUMENT_BYTES;
+    let file = fs::File::open(path).map_err(unreadable)?;
+    if file.metadata().map_err(unreadable)?.len() > limit {
+        return Err(ImportError::SourceUnreadable {
+            path: path.to_path_buf(),
+            detail: format!("source file exceeds the {limit}-byte limit for its verbatim archive"),
+        });
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > limit {
+        return Err(ImportError::SourceUnreadable {
+            path: path.to_path_buf(),
+            detail: format!(
+                "source file grew above the {limit}-byte limit for its verbatim archive"
+            ),
+        });
+    }
     Ok(SourceFile {
         path: path.to_path_buf(),
         sha256: v1::sha256_hex(&bytes),

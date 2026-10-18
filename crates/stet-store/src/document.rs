@@ -319,15 +319,12 @@ pub(crate) fn decode(
         }
     };
     let version = match body.get(VERSION_FIELD) {
-        Some(Value::Number(number)) => number
-            .as_u64()
-            .and_then(|version| u32::try_from(version).ok())
-            .ok_or_else(|| {
-                DecodeError::Invalid(format!(
-                    "schema version {:?} is not a positive 32-bit integer",
-                    Value::Number(number.clone())
-                ))
-            })?,
+        Some(Value::Number(number)) => number.as_u64().ok_or_else(|| {
+            DecodeError::Invalid(format!(
+                "schema version {:?} is not a positive integer",
+                Value::Number(number.clone())
+            ))
+        })?,
         Some(other) => {
             return Err(DecodeError::Invalid(format!(
                 "schema version {other} is not an integer"
@@ -344,13 +341,13 @@ pub(crate) fn decode(
             "schema 0 is not a stored version".to_owned(),
         ));
     }
-    if version > supported {
+    if version > u64::from(supported) {
         return Err(DecodeError::Future {
-            found: version,
+            found: u32::try_from(version).unwrap_or(u32::MAX),
             supported,
         });
     }
-    Ok((version, body))
+    Ok((version as u32, body))
 }
 
 /// Reject names that could escape the store root.

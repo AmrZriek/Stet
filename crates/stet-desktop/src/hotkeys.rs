@@ -1,7 +1,8 @@
 //! Thread-scoped Win32 pump: one registration per configured binding.
 //!
 //! Bindings come from the settings document (contract §3 shortcuts) and are registered at
-//! launch. A binding that cannot be registered reports a per-binding conflict string; a
+//! launch and changed on the same owner thread. A registration conflict rolls back the
+//! previous active bindings and reports their actual status; a
 //! product-level duplicate is refused before it is stored. Cancellation is not a separate
 //! global binding: a hotkey pressed while a correction runs cancels that operation in the
 //! host, so the review keeps its explicit Cancel button and safety wording.
@@ -20,6 +21,244 @@ pub struct BindingStatus {
     pub conflict: Option<String>,
 }
 
+/// Actual registration state after a proposed change or its rollback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BindingUpdate {
+    pub applied: bool,
+    pub status: String,
+    pub statuses: Vec<BindingStatus>,
+    pub error: Option<String>,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone)]
+struct Registered {
+    slot: i32,
+    request: BindingRequest,
+    key: crate::shortcuts::Key,
+}
+
+#[cfg(any(windows, test))]
+trait Registrar {
+    fn register(&mut self, slot: i32, key: &crate::shortcuts::Key) -> Result<(), String>;
+    fn unregister(&mut self, slot: i32) -> Result<(), String>;
+}
+
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Registrations {
+    configured: Vec<BindingRequest>,
+    active: Vec<Registered>,
+}
+
+#[cfg(any(windows, test))]
+impl Registrations {
+    fn report(&self, applied: bool, error: Option<String>) -> BindingUpdate {
+        let statuses: Vec<_> = self
+            .configured
+            .iter()
+            .map(|request| {
+                let active = self
+                    .active
+                    .iter()
+                    .any(|registered| registered.request == *request);
+                BindingStatus {
+                    id: request.id.clone(),
+                    binding: request.binding.clone(),
+                    conflict: (!active)
+                        .then(|| "This binding is not registered; use the in-app control.".into()),
+                }
+            })
+            .collect();
+        let count = statuses
+            .iter()
+            .filter(|status| status.conflict.is_none())
+            .count();
+        BindingUpdate {
+            applied,
+            status: format!(
+                "active: {count} of {} configured bindings registered",
+                statuses.len()
+            ),
+            statuses,
+            error,
+        }
+    }
+
+    fn planned(requests: &[BindingRequest]) -> Result<Vec<Registered>, String> {
+        if requests.len() > crate::shortcuts::IDS.len() {
+            return Err("Too many configured shortcuts.".into());
+        }
+        let mut planned: Vec<Registered> = Vec::new();
+        for (index, request) in requests.iter().enumerate() {
+            if !crate::shortcuts::IDS.contains(&request.id.as_str()) {
+                return Err(format!("{} is not a shortcut in this build.", request.id));
+            }
+            let key = crate::shortcuts::parse(&request.binding)?;
+            if planned
+                .iter()
+                .any(|known| known.request.id == request.id || known.key == key)
+            {
+                return Err("Duplicate shortcut id or binding; the change was not applied.".into());
+            }
+            planned.push(Registered {
+                slot: (index + 1) as i32,
+                request: request.clone(),
+                key,
+            });
+        }
+        Ok(planned)
+    }
+
+    /// Launch retains every binding it can register and reports individual failures.
+    fn initial(
+        &mut self,
+        requests: Vec<BindingRequest>,
+        registrar: &mut impl Registrar,
+    ) -> BindingUpdate {
+        if requests.len() > crate::shortcuts::IDS.len() {
+            self.configured = requests;
+            return self.report(false, Some("Too many configured shortcuts.".into()));
+        }
+        self.configured = requests;
+        let mut errors = Vec::new();
+        let mut outcomes = Vec::new();
+        for (index, request) in self.configured.iter().enumerate() {
+            let result = crate::shortcuts::parse(&request.binding).and_then(|key| {
+                if !crate::shortcuts::IDS.contains(&request.id.as_str())
+                    || self
+                        .active
+                        .iter()
+                        .any(|active| active.request.id == request.id)
+                {
+                    return Err("Unknown or duplicate shortcut id.".into());
+                }
+                if self.active.iter().any(|active| active.key == key) {
+                    return Err(
+                        "This key is already assigned to another configured shortcut.".into(),
+                    );
+                }
+                let binding = Registered {
+                    slot: (index + 1) as i32,
+                    request: request.clone(),
+                    key,
+                };
+                registrar.register(binding.slot, &binding.key)?;
+                self.active.push(binding);
+                Ok(())
+            });
+            if let Err(error) = &result {
+                errors.push(format!("{}: {error}", request.binding));
+            }
+            outcomes.push(result.err());
+        }
+        let mut report = self.report(
+            errors.is_empty(),
+            (!errors.is_empty()).then(|| errors.join(" ")),
+        );
+        for (status, outcome) in report.statuses.iter_mut().zip(outcomes) {
+            if let Some(error) = outcome {
+                status.conflict = Some(error);
+            }
+        }
+        report
+    }
+
+    fn remove_active(&mut self, registrar: &mut impl Registrar) -> Vec<String> {
+        let mut errors = Vec::new();
+        self.active
+            .retain(|binding| match registrar.unregister(binding.slot) {
+                Ok(()) => false,
+                Err(error) => {
+                    errors.push(format!(
+                        "{} could not be unregistered: {error}",
+                        binding.request.binding
+                    ));
+                    true
+                }
+            });
+        errors
+    }
+
+    fn restore(
+        &mut self,
+        previous: Vec<Registered>,
+        registrar: &mut impl Registrar,
+    ) -> Vec<String> {
+        let mut errors = Vec::new();
+        for binding in previous {
+            if self
+                .active
+                .iter()
+                .any(|active| active.request == binding.request)
+            {
+                continue;
+            }
+            if self.active.iter().any(|active| active.slot == binding.slot) {
+                errors.push(format!(
+                    "{} could not be restored because its registration slot is still occupied.",
+                    binding.request.binding
+                ));
+                continue;
+            }
+            match registrar.register(binding.slot, &binding.key) {
+                Ok(()) => self.active.push(binding),
+                Err(error) => errors.push(format!(
+                    "{} could not be restored: {error}",
+                    binding.request.binding
+                )),
+            }
+        }
+        errors
+    }
+
+    fn replace(
+        &mut self,
+        requests: Vec<BindingRequest>,
+        registrar: &mut impl Registrar,
+    ) -> BindingUpdate {
+        let planned = match Self::planned(&requests) {
+            Ok(planned) => planned,
+            Err(error) => return self.report(false, Some(error)),
+        };
+        if self.configured == requests
+            && self.active.len() == planned.len()
+            && planned.iter().all(|binding| {
+                self.active.iter().any(|active| {
+                    active.slot == binding.slot
+                        && active.request == binding.request
+                        && active.key == binding.key
+                })
+            })
+        {
+            return self.report(true, None);
+        }
+        let previous = self.active.clone();
+        let mut errors = self.remove_active(registrar);
+        if errors.is_empty() {
+            for binding in planned {
+                match registrar.register(binding.slot, &binding.key) {
+                    Ok(()) => self.active.push(binding),
+                    Err(error) => {
+                        errors.push(format!(
+                            "{} could not be registered: {error}; the saved bindings were kept.",
+                            binding.request.binding
+                        ));
+                        break;
+                    }
+                }
+            }
+            if errors.is_empty() {
+                self.configured = requests;
+                return self.report(true, None);
+            }
+            errors.extend(self.remove_active(registrar));
+        }
+        errors.extend(self.restore(previous, registrar));
+        self.report(false, Some(errors.join(" ")))
+    }
+}
+
 pub struct HotkeyEvent {
     pub id: String,
     pub binding: String,
@@ -28,9 +267,12 @@ pub struct HotkeyEvent {
 
 #[cfg(windows)]
 mod imp {
-    use super::{BindingRequest, BindingStatus, HotkeyEvent};
-    use crate::shortcuts;
+    use super::{
+        BindingRequest, BindingStatus, BindingUpdate, HotkeyEvent, Registrar, Registrations,
+        matches_message,
+    };
     use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+    use std::sync::{Arc, Mutex};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
@@ -47,6 +289,101 @@ mod imp {
         pub statuses: Vec<BindingStatus>,
         thread_id: u32,
         join: Option<JoinHandle<()>>,
+        controller: HotkeyController,
+    }
+
+    #[derive(Clone)]
+    pub struct HotkeyController {
+        thread_id: u32,
+        commands: SyncSender<Command>,
+    }
+
+    #[derive(Default)]
+    struct Completion {
+        cancelled: bool,
+        result: Option<BindingUpdate>,
+    }
+
+    struct Command {
+        bindings: Vec<BindingRequest>,
+        completion: Arc<Mutex<Completion>>,
+        notify: Sender<()>,
+    }
+
+    fn apply_command(
+        command: Command,
+        registered: &mut Registrations,
+        registrar: &mut impl Registrar,
+    ) {
+        if let Ok(mut completion) = command.completion.lock()
+            && !completion.cancelled
+        {
+            completion.result = Some(registered.replace(command.bindings, registrar));
+        }
+        let _ = command.notify.send(());
+    }
+
+    const WM_RECONFIGURE: u32 = 0x8000 + 31;
+
+    impl HotkeyPump {
+        pub fn controller(&self) -> HotkeyController {
+            self.controller.clone()
+        }
+    }
+
+    impl HotkeyController {
+        /// Register before saving. A refused update reports the restored binding table.
+        /// If a wait expires, the shared completion lock prevents a delayed application.
+        pub fn reconfigure(&self, bindings: Vec<BindingRequest>) -> Result<BindingUpdate, String> {
+            if self.thread_id == 0 {
+                return Err("The global hotkey pump is unavailable.".into());
+            }
+            let completion = Arc::new(Mutex::new(Completion::default()));
+            let (notify, ready) = mpsc::channel();
+            self.commands
+                .try_send(Command {
+                    bindings,
+                    completion: completion.clone(),
+                    notify,
+                })
+                .map_err(|_| "The global hotkey pump is busy or stopped.".to_string())?;
+            let posted = unsafe { PostThreadMessageW(self.thread_id, WM_RECONFIGURE, 0, 0) } != 0;
+            if posted {
+                let _ = ready.recv_timeout(READY_TIMEOUT);
+            }
+            let mut state = completion
+                .lock()
+                .map_err(|_| "The hotkey update failed.".to_string())?;
+            if let Some(result) = state.result.take() {
+                return Ok(result);
+            }
+            state.cancelled = true;
+            Err(
+                "The global hotkey pump did not apply the change; the saved bindings were kept."
+                    .into(),
+            )
+        }
+    }
+
+    struct Win32Registrar;
+    impl Registrar for Win32Registrar {
+        fn register(&mut self, slot: i32, key: &crate::shortcuts::Key) -> Result<(), String> {
+            if unsafe {
+                RegisterHotKey(core::ptr::null_mut(), slot, key.modifiers, key.virtual_key)
+            } != 0
+            {
+                Ok(())
+            } else {
+                Err(format!("Win32 error {}", unsafe { GetLastError() }))
+            }
+        }
+        fn unregister(&mut self, slot: i32) -> Result<(), String> {
+            if unsafe { UnregisterHotKey(core::ptr::null_mut(), slot) } != 0 {
+                Ok(())
+            } else {
+                Err(format!("Win32 error {}", unsafe { GetLastError() }))
+            }
+        }
     }
 
     const READY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -58,10 +395,11 @@ mod imp {
     pub fn start(bindings: Vec<BindingRequest>) -> HotkeyPump {
         let (event_tx, receiver) = mpsc::channel::<HotkeyEvent>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<PumpReport>(0);
+        let (commands, command_rx) = mpsc::sync_channel::<Command>(1);
         let planned = bindings.clone();
         let join = match thread::Builder::new()
             .name("hotkey-pump".into())
-            .spawn(move || pump_thread(planned, event_tx, ready_tx))
+            .spawn(move || pump_thread(planned, event_tx, ready_tx, command_rx))
         {
             Ok(join) => Some(join),
             Err(error) => {
@@ -78,6 +416,10 @@ mod imp {
                         .collect(),
                     thread_id: 0,
                     join: None,
+                    controller: HotkeyController {
+                        thread_id: 0,
+                        commands,
+                    },
                 };
             }
         };
@@ -100,6 +442,10 @@ mod imp {
             statuses,
             thread_id,
             join,
+            controller: HotkeyController {
+                thread_id,
+                commands,
+            },
         }
     }
 
@@ -107,39 +453,16 @@ mod imp {
         bindings: Vec<BindingRequest>,
         event_tx: Sender<HotkeyEvent>,
         ready_tx: SyncSender<PumpReport>,
+        commands: Receiver<Command>,
     ) {
         let thread_id = unsafe { GetCurrentThreadId() };
         if ready_tx.send((thread_id, None)).is_err() {
             return;
         }
         let hwnd: HWND = core::ptr::null_mut();
-        let mut registered: Vec<(i32, String, String)> = Vec::new();
-        let mut statuses = Vec::new();
-        for (index, request) in bindings.iter().enumerate() {
-            let slot = (index + 1) as i32;
-            let conflict = match shortcuts::parse(&request.binding) {
-                Ok(key) => {
-                    let ok =
-                        unsafe { RegisterHotKey(hwnd, slot, key.modifiers, key.virtual_key) } != 0;
-                    if ok {
-                        registered.push((slot, request.id.clone(), request.binding.clone()));
-                        None
-                    } else {
-                        let error = unsafe { GetLastError() };
-                        Some(format!(
-                            "{} could not be registered (Win32 error {error}); use the in-app control.",
-                            request.binding
-                        ))
-                    }
-                }
-                Err(error) => Some(error),
-            };
-            statuses.push(BindingStatus {
-                id: request.id.clone(),
-                binding: request.binding.clone(),
-                conflict,
-            });
-        }
+        let mut registered = Registrations::default();
+        let mut registrar = Win32Registrar;
+        let report = registered.initial(bindings, &mut registrar);
         unsafe {
             PeekMessageW(
                 &mut MSG::default(),
@@ -149,15 +472,11 @@ mod imp {
                 PM_NOREMOVE,
             );
         }
-        let active = registered.len();
-        let text = format!(
-            "active: {active} of {} configured bindings registered",
-            bindings.len()
-        );
-        if ready_tx.send((thread_id, Some((text, statuses)))).is_err() {
-            for (slot, _, _) in &registered {
-                unsafe { UnregisterHotKey(hwnd, *slot) };
-            }
+        if ready_tx
+            .send((thread_id, Some((report.status, report.statuses))))
+            .is_err()
+        {
+            registered.remove_active(&mut registrar);
             return;
         }
         let mut msg = MSG::default();
@@ -168,20 +487,24 @@ mod imp {
             }
             if msg.message == WM_HOTKEY {
                 let slot = msg.wParam as i32;
-                if let Some((_, id, binding)) =
-                    registered.iter().find(|(known, _, _)| *known == slot)
+                if let Some(binding) = registered
+                    .active
+                    .iter()
+                    .find(|known| known.slot == slot && matches_message(&known.key, msg.lParam))
                 {
                     let _ = event_tx.send(HotkeyEvent {
-                        id: id.clone(),
-                        binding: binding.clone(),
+                        id: binding.request.id.clone(),
+                        binding: binding.request.binding.clone(),
                         received_at: Instant::now(),
                     });
                 }
+            } else if msg.message == WM_RECONFIGURE {
+                while let Ok(command) = commands.try_recv() {
+                    apply_command(command, &mut registered, &mut registrar);
+                }
             }
         }
-        for (slot, _, _) in &registered {
-            unsafe { UnregisterHotKey(hwnd, *slot) };
-        }
+        registered.remove_active(&mut registrar);
     }
 
     impl Drop for HotkeyPump {
@@ -200,17 +523,68 @@ mod imp {
             }
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        struct NoRegistration;
+        impl Registrar for NoRegistration {
+            fn register(&mut self, _: i32, _: &crate::shortcuts::Key) -> Result<(), String> {
+                panic!("an expired command must never register a hotkey");
+            }
+            fn unregister(&mut self, _: i32) -> Result<(), String> {
+                panic!("an expired command must never unregister a hotkey");
+            }
+        }
+
+        #[test]
+        fn expired_queued_update_cannot_change_registration_later() {
+            let completion = Arc::new(Mutex::new(Completion {
+                cancelled: true,
+                result: None,
+            }));
+            let (notify, ready) = mpsc::channel();
+            let command = Command {
+                bindings: vec![BindingRequest {
+                    id: "review".into(),
+                    binding: "F11".into(),
+                }],
+                completion: completion.clone(),
+                notify,
+            };
+            let mut registered = Registrations::default();
+            apply_command(command, &mut registered, &mut NoRegistration);
+            ready.recv().unwrap();
+            assert!(completion.lock().unwrap().result.is_none());
+            assert!(registered.configured.is_empty());
+            assert!(registered.active.is_empty());
+        }
+    }
 }
 
 #[cfg(not(windows))]
 mod imp {
-    use super::{BindingRequest, BindingStatus, HotkeyEvent};
+    use super::{BindingRequest, BindingStatus, BindingUpdate, HotkeyEvent};
     use std::sync::mpsc::{self, Receiver};
 
     pub struct HotkeyPump {
         pub receiver: Receiver<HotkeyEvent>,
         pub status: String,
         pub statuses: Vec<BindingStatus>,
+    }
+
+    #[derive(Clone)]
+    pub struct HotkeyController;
+    impl HotkeyController {
+        pub fn reconfigure(&self, _: Vec<BindingRequest>) -> Result<BindingUpdate, String> {
+            Err("Global hotkeys require Windows.".into())
+        }
+    }
+    impl HotkeyPump {
+        pub fn controller(&self) -> HotkeyController {
+            HotkeyController
+        }
     }
 
     pub fn start(bindings: Vec<BindingRequest>) -> HotkeyPump {
@@ -231,4 +605,263 @@ mod imp {
     }
 }
 
-pub use imp::{HotkeyPump, start};
+pub use imp::{HotkeyController, HotkeyPump, start};
+
+#[cfg(any(windows, test))]
+fn matches_message(key: &crate::shortcuts::Key, parameter: isize) -> bool {
+    let parameter = parameter as u32;
+    let modifiers = parameter & 0xffff;
+    let virtual_key = (parameter >> 16) & 0xffff;
+    virtual_key == key.virtual_key && modifiers == key.modifiers & !crate::shortcuts::MOD_NOREPEAT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[derive(Default)]
+    struct FakeRegistrar {
+        active: BTreeMap<i32, (u32, u32)>,
+        blocked: BTreeSet<(u32, u32)>,
+        unregister_failures: BTreeSet<i32>,
+        block_after_failure: Option<(u32, u32)>,
+        fail_cleanup_after_failure: Option<i32>,
+        calls: usize,
+    }
+    fn key(binding: &str) -> (u32, u32) {
+        let key = crate::shortcuts::parse(binding).unwrap();
+        (key.modifiers, key.virtual_key)
+    }
+    impl Registrar for FakeRegistrar {
+        fn register(&mut self, slot: i32, key: &crate::shortcuts::Key) -> Result<(), String> {
+            self.calls += 1;
+            let key = (key.modifiers, key.virtual_key);
+            if self.blocked.contains(&key)
+                || self.active.contains_key(&slot)
+                || self.active.values().any(|active| *active == key)
+            {
+                if let Some(blocked) = self.block_after_failure.take() {
+                    self.blocked.insert(blocked);
+                }
+                if let Some(slot) = self.fail_cleanup_after_failure.take() {
+                    self.unregister_failures.insert(slot);
+                }
+                return Err("fixture registration conflict".into());
+            }
+            self.active.insert(slot, key);
+            Ok(())
+        }
+        fn unregister(&mut self, slot: i32) -> Result<(), String> {
+            self.calls += 1;
+            if self.unregister_failures.contains(&slot) {
+                return Err("fixture unregister failure".into());
+            }
+            self.active.remove(&slot).ok_or("fixture unknown slot")?;
+            Ok(())
+        }
+    }
+    fn requests(keys: [&str; 3]) -> Vec<BindingRequest> {
+        crate::shortcuts::IDS
+            .iter()
+            .zip(keys)
+            .map(|(id, binding)| BindingRequest {
+                id: (*id).into(),
+                binding: binding.into(),
+            })
+            .collect()
+    }
+    fn initialized() -> (Registrations, FakeRegistrar) {
+        let mut registrations = Registrations::default();
+        let mut registrar = FakeRegistrar::default();
+        assert!(
+            registrations
+                .initial(requests(["F9", "F10", "Shift+F9"]), &mut registrar)
+                .applied
+        );
+        (registrations, registrar)
+    }
+
+    #[test]
+    fn replacement_registers_new_keys_and_removes_old_keys() {
+        let (mut registrations, mut registrar) = initialized();
+        let requested = requests(["Ctrl+F9", "Alt+F10", "F11"]);
+        let update = registrations.replace(requested.clone(), &mut registrar);
+        assert!(update.applied);
+        assert_eq!(registrations.configured, requested);
+        assert_eq!(
+            registrar.active.values().copied().collect::<BTreeSet<_>>(),
+            [key("Ctrl+F9"), key("Alt+F10"), key("F11")]
+                .into_iter()
+                .collect()
+        );
+        assert!(
+            update
+                .statuses
+                .iter()
+                .all(|status| status.conflict.is_none())
+        );
+        assert_eq!(registrations.active[0].request.binding, "Ctrl+F9");
+    }
+
+    #[test]
+    fn startup_conflicts_or_invalid_keys_keep_other_bindings_available() {
+        let mut registrations = Registrations::default();
+        let mut registrar = FakeRegistrar::default();
+        let report =
+            registrations.initial(requests(["F9", "Hyper+F9", "Shift+F9"]), &mut registrar);
+        assert!(!report.applied);
+        assert_eq!(registrar.active.len(), 2);
+        assert!(report.statuses[0].conflict.is_none());
+        assert!(
+            report.statuses[1]
+                .conflict
+                .as_ref()
+                .unwrap()
+                .contains("supported modifier")
+        );
+        assert!(report.statuses[2].conflict.is_none());
+        let mut registrations = Registrations::default();
+        let mut registrar = FakeRegistrar::default();
+        registrar.blocked.insert(key("F10"));
+        let report = registrations.initial(requests(["F9", "F10", "Shift+F9"]), &mut registrar);
+        assert_eq!(registrar.active.len(), 2);
+        assert!(
+            report.statuses[1]
+                .conflict
+                .as_ref()
+                .unwrap()
+                .contains("fixture registration conflict")
+        );
+        let mut registrations = Registrations::default();
+        let mut registrar = FakeRegistrar::default();
+        let report = registrations.initial(requests(["F9", "F9", "Shift+F9"]), &mut registrar);
+        assert_eq!(registrar.active.len(), 2);
+        assert!(
+            report.statuses[1]
+                .conflict
+                .as_ref()
+                .unwrap()
+                .contains("already assigned")
+        );
+    }
+
+    #[test]
+    fn registration_conflict_removes_partial_new_keys_and_restores_previous_table() {
+        let (mut registrations, mut registrar) = initialized();
+        let before = registrar.active.clone();
+        let configured = registrations.configured.clone();
+        registrar.blocked.insert(key("F12"));
+        let update = registrations.replace(requests(["F11", "F12", "Shift+F9"]), &mut registrar);
+        assert!(!update.applied);
+        assert!(update.error.unwrap().contains("F12"));
+        assert_eq!(registrar.active, before);
+        assert_eq!(registrations.configured, configured);
+        assert!(
+            update
+                .statuses
+                .iter()
+                .all(|status| status.conflict.is_none())
+        );
+    }
+
+    #[test]
+    fn failed_rollback_reports_the_actual_missing_binding() {
+        let (mut registrations, mut registrar) = initialized();
+        registrar.blocked.insert(key("F12"));
+        registrar.block_after_failure = Some(key("F9"));
+        let update = registrations.replace(requests(["F11", "F12", "Shift+F9"]), &mut registrar);
+        assert!(!update.applied);
+        assert!(update.error.unwrap().contains("F9 could not be restored"));
+        assert!(update.statuses[0].conflict.is_some());
+        assert!(update.statuses[1].conflict.is_none());
+        assert_eq!(registrar.active.len(), 2);
+    }
+
+    #[test]
+    fn unregister_failure_restores_the_other_bindings_and_refuses_the_update() {
+        let (mut registrations, mut registrar) = initialized();
+        let before = registrar.active.clone();
+        registrar.unregister_failures.insert(2);
+        let update = registrations.replace(requests(["F11", "F12", "F13"]), &mut registrar);
+        assert!(!update.applied);
+        assert!(update.error.unwrap().contains("could not be unregistered"));
+        assert_eq!(registrar.active, before);
+        assert!(
+            update
+                .statuses
+                .iter()
+                .all(|status| status.conflict.is_none())
+        );
+    }
+
+    #[test]
+    fn failed_cleanup_retains_actual_mapping_and_reports_incomplete_rollback() {
+        let (mut registrations, mut registrar) = initialized();
+        registrar.blocked.insert(key("F12"));
+        registrar.fail_cleanup_after_failure = Some(1);
+        let update = registrations.replace(requests(["F11", "F12", "F13"]), &mut registrar);
+        assert!(!update.applied);
+        let error = update.error.unwrap();
+        assert!(error.contains("F11 could not be unregistered"));
+        assert!(error.contains("F9 could not be restored"));
+        assert!(update.statuses[0].conflict.is_some());
+        assert_eq!(registrar.active[&1], key("F11"));
+        assert_eq!(
+            registrations
+                .active
+                .iter()
+                .find(|binding| binding.slot == 1)
+                .unwrap()
+                .request
+                .binding,
+            "F11"
+        );
+        assert_eq!(registrar.active.len(), 3);
+    }
+
+    #[test]
+    fn matching_configuration_with_a_different_actual_key_is_repaired() {
+        let (mut registrations, mut registrar) = initialized();
+        registrations.active[0].key = crate::shortcuts::parse("F11").unwrap();
+        registrations.active[0].request.binding = "F11".into();
+        registrar.active.insert(1, key("F11"));
+        let before = registrar.calls;
+        let configured = registrations.configured.clone();
+        let update = registrations.replace(configured, &mut registrar);
+        assert!(update.applied);
+        assert!(registrar.calls > before);
+        assert_eq!(registrar.active[&1], key("F9"));
+    }
+
+    #[test]
+    fn invalid_or_duplicate_requests_never_touch_registration() {
+        let (mut registrations, mut registrar) = initialized();
+        let before = registrar.calls;
+        for requested in [
+            requests(["F11", "F11", "F13"]),
+            requests(["Hyper+F9", "F12", "F13"]),
+        ] {
+            assert!(!registrations.replace(requested, &mut registrar).applied);
+        }
+        assert_eq!(registrar.calls, before);
+        let current = registrations.configured.clone();
+        assert!(registrations.replace(current, &mut registrar).applied);
+        assert_eq!(
+            registrar.calls, before,
+            "unchanged bindings retain registration"
+        );
+    }
+
+    #[test]
+    fn queued_messages_for_old_slot_keys_never_trigger_a_new_binding() {
+        let old = crate::shortcuts::parse("F9").unwrap();
+        let changed = crate::shortcuts::parse("Ctrl+F11").unwrap();
+        let message = |key: &crate::shortcuts::Key| {
+            ((key.virtual_key << 16) | (key.modifiers & !crate::shortcuts::MOD_NOREPEAT)) as isize
+        };
+        assert!(matches_message(&old, message(&old)));
+        assert!(matches_message(&changed, message(&changed)));
+        assert!(!matches_message(&changed, message(&old)));
+    }
+}

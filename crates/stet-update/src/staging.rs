@@ -104,19 +104,46 @@ impl InstallRoot {
         pointer::read_pointer(&self.root)
     }
 
+    /// Resolve the host selected by the current pointer for a shortcut launch.
+    /// The launcher must never pin the version that created the shortcut.
+    pub fn launch_target(&self) -> Result<PathBuf, UpdateError> {
+        let version = self
+            .current_version()?
+            .ok_or(UpdateError::NoCurrentVersion)?;
+        let directory = self.version_dir(&version);
+        for path in [self.root.clone(), self.versions_dir(), directory.clone()] {
+            let metadata = link_metadata(&path, "inspect the launch directory")?;
+            if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_dir() {
+                return Err(UpdateError::EntryRefused {
+                    entry: path.display().to_string(),
+                    rule: "launch directory is not an ordinary folder",
+                });
+            }
+        }
+        let executable = directory.join("stet-v2-desktop.exe");
+        let metadata = link_metadata(&executable, "inspect the selected host")?;
+        if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_file() {
+            return Err(UpdateError::EntryRefused {
+                entry: executable.display().to_string(),
+                rule: "selected host is not an ordinary file",
+            });
+        }
+        Ok(executable)
+    }
+
     /// Create the layout folders when they do not exist yet.
     pub fn prepare(&self) -> Result<(), UpdateError> {
+        fs::create_dir_all(&self.root)
+            .map_err(|error| UpdateError::from_io("create the install root", &self.root, error))?;
+        let metadata = link_metadata(&self.root, "inspect the install root")?;
+        if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_dir() {
+            return Err(UpdateError::EntryRefused {
+                entry: self.root.display().to_string(),
+                rule: "install root is not an ordinary folder",
+            });
+        }
         for directory in [self.staging_dir(), self.versions_dir()] {
-            match fs::create_dir_all(&directory) {
-                Ok(()) => {}
-                Err(error) => {
-                    return Err(UpdateError::from_io(
-                        "create the update folders",
-                        &directory,
-                        error,
-                    ));
-                }
-            }
+            crate::fsutil::ensure_directory(&self.root, &directory)?;
         }
         Ok(())
     }
@@ -125,6 +152,21 @@ impl InstallRoot {
     /// left alone and not reported as installed.
     pub fn installed_versions(&self) -> Result<Vec<Version>, UpdateError> {
         let directory = self.versions_dir();
+        match link_metadata(&directory, "inspect installed versions directory") {
+            Ok(metadata) if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_dir() => {
+                return Err(UpdateError::EntryRefused {
+                    entry: directory.display().to_string(),
+                    rule: "installed versions directory is not an ordinary folder",
+                });
+            }
+            Err(UpdateError::PathUnavailable { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(error),
+            _ => {}
+        }
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -148,6 +190,11 @@ impl InstallRoot {
             };
             let path = entry.path();
             let metadata = link_metadata(&path, "inspect an installed version")?;
+            if crate::fsutil::is_reparse_point(&metadata) {
+                return Err(UpdateError::ReparsePointInPayload {
+                    path: name.to_owned(),
+                });
+            }
             if metadata.is_dir() {
                 versions.push(version);
             }
@@ -192,9 +239,26 @@ impl InstallRoot {
     }
 
     /// Move a verified staged update into `versions/<version>` and repoint.
-    pub fn switch(&self, staged: StagedUpdate) -> Result<SwitchOutcome, UpdateError> {
-        if staged.report.is_none() {
-            return Err(UpdateError::NotVerified);
+    pub fn switch(&self, mut staged: StagedUpdate) -> Result<SwitchOutcome, UpdateError> {
+        if staged.root != self.root {
+            return Err(UpdateError::EntryRefused {
+                entry: staged.staging_path.display().to_string(),
+                rule: "staged update belongs to another install root",
+            });
+        }
+        let verified = staged.report.take().ok_or(UpdateError::NotVerified)?;
+        // The payload directory is exposed for extraction and can change after
+        // verification. Recheck its bytes, manifest identity and upgrade policy
+        // immediately before publishing, including any intervening installation.
+        let policy = VerificationPolicy {
+            require_signature: !verified.unsigned_accepted_for_development,
+        };
+        let fresh = staged.verify(&policy)?;
+        if fresh.payload_digest != verified.payload_digest {
+            return Err(UpdateError::ManifestInvalid {
+                line: 1,
+                rule: "payload manifest changed after verification",
+            });
         }
         let previous = self.current_version()?;
         let target = self.version_dir(&staged.version);
@@ -238,6 +302,32 @@ impl InstallRoot {
             .filter(|version| version < &current)
             .max()
             .ok_or(UpdateError::NoPreviousVersion)?;
+        let payload = self.version_dir(&previous);
+        let manifest_path = payload.join(MANIFEST_FILE_NAME);
+        let metadata = link_metadata(&manifest_path, "inspect the rollback manifest")?;
+        if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_file() {
+            return Err(UpdateError::ReparsePointInPayload {
+                path: MANIFEST_FILE_NAME.to_owned(),
+            });
+        }
+        let text = fs::read_to_string(&manifest_path).map_err(|error| {
+            UpdateError::from_io("read the rollback manifest", &manifest_path, error)
+        })?;
+        let manifest = PayloadManifest::parse(&text)?;
+        if manifest.version() != &previous {
+            return Err(UpdateError::ManifestInvalid {
+                line: 2,
+                rule: "rollback manifest version does not match its directory",
+            });
+        }
+        // Retained payloads can change after installation. Current installation
+        // support accepts only explicit unsigned development payloads; signature
+        // support remains a separate release gate, unchanged by rollback.
+        verify_payload(
+            &payload,
+            &manifest,
+            &VerificationPolicy::development_unsigned(),
+        )?;
         pointer::write_pointer(&self.root, &previous)?;
         Ok(SwitchOutcome {
             installed: previous,
@@ -313,6 +403,9 @@ impl StagedUpdate {
         &mut self,
         policy: &VerificationPolicy,
     ) -> Result<&VerificationReport, UpdateError> {
+        // Every verification attempt revokes the old grant, including a stricter
+        // policy refusal or an unreadable or changed manifest.
+        self.report = None;
         let manifest_path = self.staging_path.join(MANIFEST_FILE_NAME);
         let text = match fs::read_to_string(&manifest_path) {
             Ok(text) => text,

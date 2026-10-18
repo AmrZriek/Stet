@@ -31,6 +31,33 @@ pub(crate) fn split_trailing(text: &str) -> (&str, &str) {
     (content, &text[content.len()..])
 }
 
+/// Restore only omitted source whitespace. Added line breaks remain a structural failure,
+/// just as they are on the unchunked reconstruction path.
+pub(crate) fn restore_trailing<'a>(
+    output: &'a str,
+    trailing: &str,
+) -> Result<&'a str, EngineError> {
+    fn breaks(text: &str) -> usize {
+        let mut previous = None;
+        text.bytes()
+            .filter(|byte| {
+                let is_break = *byte == b'\r' || (*byte == b'\n' && previous != Some(b'\r'));
+                previous = Some(*byte);
+                is_break
+            })
+            .count()
+    }
+    let content = output.trim_end();
+    if breaks(&output[content.len()..]) > breaks(trailing) {
+        return Err(EngineError::Admission(
+            stet_v2_core::correction::CorrectionError::Protection(
+                stet_v2_core::protection::ProtectionError::MarkerMismatch,
+            ),
+        ));
+    }
+    Ok(content)
+}
+
 /// The generated content delimiters and the masked selection inside the user message.
 pub(crate) fn split_wrapped(user: &str) -> Result<(&str, &str, &str), EngineError> {
     let (begin, rest) = user.split_once('\n').ok_or(EngineError::Protocol)?;
@@ -73,6 +100,19 @@ mod tests {
             );
             assert!(!content.ends_with(char::is_whitespace) || content.is_empty());
         }
+    }
+
+    #[test]
+    fn restored_tail_never_hides_an_added_logical_break() {
+        for separator in ["\n", "\r", "\r\n"] {
+            assert_eq!(
+                restore_trailing(&format!("text{separator}"), separator),
+                Ok("text")
+            );
+            assert!(restore_trailing(&format!("text{separator}{separator}"), separator).is_err());
+            assert!(restore_trailing(&format!("text{separator}"), "").is_err());
+        }
+        assert_eq!(restore_trailing("text  ", "\n"), Ok("text"));
     }
 
     #[test]

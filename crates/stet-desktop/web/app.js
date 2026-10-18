@@ -290,6 +290,8 @@ function renderReview(state) {
   setText("native-state", state.nativeReady === false ? "Capture unavailable: " + (state.nativeError || "starting") : "");
   setHidden("diagnostic-error", !state.diagnosticError);
   setText("diagnostic-error", state.diagnosticError || "");
+  setHidden("clipboard-recovery", state.clipboardRecovery !== true);
+  for (const button of document.querySelectorAll('#clipboard-recovery button')) button.disabled = state.busy === true;
 
   applyButton(model.actions.replace, "replace");
   applyButton(model.actions.copyCorrected, "copy-all");
@@ -550,6 +552,7 @@ function buildHardware() {
     }
     input.dataset.hardwareKey = row.key;
     label.append(input);
+    if (row.note) label.append(el("small", null, row.note));
     container.append(label);
   }
 }
@@ -862,7 +865,7 @@ function buildAboutMount(mount) {
   diagnostics.append(diagnosticActions);
 
   const importer = section("Import from Stet V1");
-  importer.append(el("p", "about-note", "Reads the V1 profile you choose and writes a fresh V2 profile. V1 itself is never modified."));
+  importer.append(el("p", "about-note", "Reads the V1 profile you choose. Existing V2 settings stay unless you explicitly replace them. V1 is never modified."));
   const sourceRow = el("p", "about-row");
   sourceRow.append(el("span", "rule-label", "Source"), el("span", "about-value"));
   sourceRow.lastChild.dataset.role = "import-source";
@@ -880,7 +883,7 @@ function buildAboutMount(mount) {
   const consent = el("input");
   consent.type = "checkbox";
   consent.dataset.role = "import-consent";
-  consentLabel.append(consent, el("span", null, "I understand the import writes a new V2 profile."));
+  consentLabel.append(consent, el("span", null, "Import the selected V1 settings into V2."));
   importer.append(consentLabel);
   const carryLabel = el("label", "toggle-line");
   const carry = el("input");
@@ -888,6 +891,12 @@ function buildAboutMount(mount) {
   carry.dataset.role = "import-carry";
   carryLabel.append(carry, el("span", null, "Include V1 history records"));
   importer.append(carryLabel);
+  const replaceLabel = el("label", "toggle-line");
+  const replace = el("input");
+  replace.type = "checkbox";
+  replace.dataset.role = "import-replace";
+  replaceLabel.append(replace, el("span", null, "Replace existing V2 settings with the selected V1 settings."));
+  importer.append(replaceLabel);
   const run = el("button", "btn compact primary", "Run import");
   run.type = "button";
   run.dataset.action = "import-run";
@@ -971,7 +980,7 @@ function renderAboutMount(mount, state) {
 function renderChat(state) {
   const input = byId("chat-input");
   const model = chatModel(state, input ? input.value : "");
-  setText("chat-state", model.busy ? "Waiting for the model\u2026" : model.modelState);
+  setText("chat-state", model.busy ? "Waiting for the model\u2026" : (model.error || model.modelState));
   const lamp = byId("chat-lamp");
   if (lamp) lamp.className = "lamp lamp-" + (model.available ? (model.busy ? "info" : "ok") : "bad");
   setText("chat-mode", model.modeLabel);
@@ -991,7 +1000,7 @@ function renderChat(state) {
   const clear = byId("chat-clear");
   if (clear) clear.disabled = !model.canClear;
 
-  if (signature("chat-turns", [model.turns, model.empty, model.emptyTitle, model.emptyBody, state.chat ? state.chat.available : null])) {
+  if (signature("chat-turns", [model.turns, model.stream, model.error, model.empty, model.emptyTitle, model.emptyBody, state.chat ? state.chat.available : null])) {
     const surface = byId("chat-surface");
     surface.replaceChildren();
     if (model.empty) {
@@ -1004,6 +1013,12 @@ function renderChat(state) {
       block.append(el("strong", null, turn.label), el("div", null, turn.text));
       surface.append(block);
     }
+    if (model.stream) {
+      const partial = el("div", "chat-turn assistant");
+      partial.append(el("strong", null, "Stet · writing"), el("div", null, model.stream));
+      surface.append(partial);
+    }
+    if (model.error) surface.append(el("p", "about-note", model.error));
     if (currentView === "chat") surface.scrollTop = surface.scrollHeight;
   }
 }
@@ -1110,6 +1125,8 @@ const CLICK_ACTIONS = {
   "copy-original": function () { copy("original"); },
   "copy-corrected": function () { copy("corrected"); },
   "replace": function () { send("replace", { revision: data.revision }); },
+  "clipboard-restore": function () { send("clipboard_restore", {}); },
+  "clipboard-keep": function () { send("clipboard_keep", {}); },
   "rerun": function () { send("rerun", { revision: data.revision }); },
   "retry": function () { send("retry", { revision: data.revision }); },
   "undo": function () { send("undo", { revision: data.revision }); },
@@ -1292,7 +1309,9 @@ const CLICK_ACTIONS = {
   "import-run": function () {
     const mount = byId("about-mount");
     const carry = mount && mount.querySelector('[data-role="import-carry"]');
-    send("import_run", { carryHistory: Boolean(carry && carry.checked) });
+    const replace = mount && mount.querySelector('[data-role="import-replace"]');
+    const consent = mount && mount.querySelector('[data-role="import-consent"]');
+    send("import_run", { consent: Boolean(consent && consent.checked), carryHistory: Boolean(carry && carry.checked), replaceSettings: Boolean(replace && replace.checked) });
   },
 };
 

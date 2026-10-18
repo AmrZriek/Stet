@@ -265,6 +265,7 @@ test("general, diagnostics, import and update read honest host state", () => {
   assert.equal(generalModel(inspect()).showWelcome, true);
   assert.equal(generalModel(inspect()).startupRequested, false);
   assert.match(generalModel(inspect({ history: { enabled: true, count: 3, cap: 200, entries: [], detail: null } })).historySummary, /3 of 200/);
+  assert.match(generalModel(inspect({ history: { enabled: false, count: 3, cap: 200, entries: [], detail: null } })).historySummary, /off; 3 of 200 records retained/);
   assert.deepEqual(diagnosticsModel(inspect()), { enabled: false, error: null, sessionOnly: true });
   const imported = importModel(inspect({ import: {
     sourcePath: "C:/V1/profile", lastOutcome: "imported", counts: { general: 2 }, warnings: ["one warning"], busy: false,

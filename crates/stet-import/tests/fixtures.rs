@@ -67,6 +67,223 @@ fn document_spec() -> DocumentSpec {
 }
 
 #[test]
+fn first_import_preserves_an_existing_v2_configuration() {
+    let work = scratch("existing-v2");
+    let source = SourceProfile::select(copy_case("01-normal", &work)).expect("select");
+    let destination = work.join("profile");
+    let store = Store::new(&destination);
+    let existing =
+        json!({"schema_version": 1, "writing": {"additional_instructions": "my V2 instructions"}});
+    store
+        .save(&document_spec(), &existing)
+        .expect("existing V2 config");
+    let before = fs::read(destination.join("config.v2.json")).expect("read existing");
+    let outcome = import(
+        &source,
+        &ImportRequest::new(&destination, Consent::for_settings_only()),
+    )
+    .expect("import archives source while preserving V2 edits");
+    assert!(outcome.v2_edits_preserved);
+    assert!(!outcome.document_written);
+    assert_eq!(
+        fs::read(destination.join("config.v2.json")).expect("read result"),
+        before
+    );
+}
+
+#[test]
+fn repeated_history_import_does_not_restore_records_cleared_in_v2() {
+    let work = scratch("history-cleared");
+    let source = SourceProfile::select(copy_case("01-normal", &work)).expect("select");
+    let destination = work.join("profile");
+    let request = ImportRequest::new(&destination, Consent::for_settings_and_history())
+        .with_history(HistoryChoice::Carry);
+    import(&source, &request).expect("initial import");
+    let mut history = History::new(&destination).expect("history");
+    history.load().expect("load history");
+    assert!(!history.entries().is_empty());
+    history.clear().expect("owner clear");
+    let before = fs::read(destination.join("history.v2.jsonl")).expect("cleared journal");
+    let repeated = import(&source, &request).expect("repeated import");
+    assert!(!repeated.document_written);
+    assert_eq!(
+        fs::read(destination.join("history.v2.jsonl")).expect("after import"),
+        before
+    );
+}
+
+#[test]
+fn changed_source_can_be_reimported_without_erasing_earlier_archives_or_v2_history_edits() {
+    let work = scratch("changed-source");
+    let source_dir = copy_case("01-normal", &work);
+    let source = SourceProfile::select(&source_dir).expect("select");
+    let destination = work.join("profile");
+    let request = ImportRequest::new(&destination, Consent::for_settings_and_history())
+        .with_history(HistoryChoice::Carry);
+    let first = import(&source, &request).expect("initial import");
+    let archive = destination
+        .join("migration")
+        .join(&first.import_id)
+        .join("source-config.json");
+    let archived = fs::read(&archive).expect("first archive");
+    let mut history = History::new(&destination).expect("history");
+    history.load().expect("load");
+    history.clear().expect("owner clears carried records");
+    let mut config = read_json(&source_dir.join("config.json"));
+    config["system_prompt"] = json!("changed in V1 after import");
+    fs::write(source_dir.join("config.json"), config.to_string()).expect("edit fixture source");
+    let second = import(&source, &request).expect("same source may be reimported after changing");
+    assert_ne!(first.import_id, second.import_id);
+    assert!(
+        second.document_written,
+        "unmodified V2 settings can receive the new source snapshot"
+    );
+    assert_eq!(
+        fs::read(&archive).expect("original archive retained"),
+        archived
+    );
+    assert_eq!(
+        read_json(&destination.join("config.v2.json"))["writing"]["additional_instructions"],
+        json!("changed in V1 after import")
+    );
+    history.load().expect("reload");
+    assert!(
+        history.entries().is_empty(),
+        "new source snapshots cannot resurrect already imported and cleared records"
+    );
+}
+
+#[test]
+fn equal_configs_from_different_source_profiles_are_not_the_same_import() {
+    let work = scratch("distinct-sources");
+    let first =
+        SourceProfile::select(copy_case("01-normal", &work.join("first"))).expect("first source");
+    let second =
+        SourceProfile::select(copy_case("01-normal", &work.join("second"))).expect("second source");
+    let destination = work.join("profile");
+    let request = ImportRequest::new(&destination, Consent::for_settings_only());
+    import(&first, &request).expect("first import");
+    assert!(
+        import(&second, &request).is_err(),
+        "a matching config does not authorize mixing profiles"
+    );
+}
+
+#[test]
+fn completed_import_can_recover_a_missing_destination_configuration() {
+    let work = scratch("missing-after-completion");
+    let source = SourceProfile::select(copy_case("01-normal", &work)).expect("select");
+    let destination = work.join("profile");
+    let request = ImportRequest::new(&destination, Consent::for_settings_only());
+    import(&source, &request).expect("initial import");
+    fs::rename(
+        destination.join("config.v2.json"),
+        destination.join("config.v2.previous.json"),
+    )
+    .expect("retain missing configuration as backup");
+    let recovered = import(&source, &request).expect("recover missing output");
+    assert!(recovered.document_written);
+    assert!(destination.join("config.v2.json").is_file());
+}
+
+#[test]
+fn changed_history_snapshot_carries_only_new_records_after_v2_clear() {
+    let work = scratch("new-history-snapshot");
+    let source_dir = copy_case("01-normal", &work);
+    let source = SourceProfile::select(&source_dir).expect("select");
+    let destination = work.join("profile");
+    let request = ImportRequest::new(&destination, Consent::for_settings_and_history())
+        .with_history(HistoryChoice::Carry);
+    let first = import(&source, &request).expect("initial import");
+    let old_archive = destination
+        .join("migration")
+        .join(&first.import_id)
+        .join("source-history.jsonl");
+    let archived = fs::read(&old_archive).expect("first history archive");
+    let mut history = History::new(&destination).expect("history");
+    history.load().expect("load");
+    history.clear().expect("owner clears history");
+    let text = fs::read_to_string(source_dir.join("history.jsonl")).expect("source history");
+    let mut record = text
+        .lines()
+        .find_map(|line| serde_json::from_str::<Value>(line).ok())
+        .expect("fixture record");
+    record["id"] = json!("new-v1-record");
+    record["original"] = json!("new original");
+    record["corrected"] = json!("new corrected");
+    fs::write(
+        source_dir.join("history.jsonl"),
+        format!("{text}\n{record}\n"),
+    )
+    .expect("new source history");
+    let second = import(&source, &request).expect("new history snapshot");
+    assert_ne!(first.import_id, second.import_id);
+    assert_eq!(
+        fs::read(&old_archive).expect("retained first archive"),
+        archived
+    );
+    history.load().expect("reload history");
+    assert_eq!(history.entries().len(), 1);
+    assert_eq!(history.entries()[0].original, "new original");
+}
+
+#[test]
+fn oversized_source_is_refused_before_preview_or_destination_writes() {
+    let work = scratch("oversized-source");
+    let source_dir = copy_case("01-normal", &work);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(source_dir.join("config.json"))
+        .expect("fixture file")
+        .set_len(stet_v2_store::DEFAULT_MAX_DOCUMENT_BYTES + 1)
+        .expect("oversized fixture");
+    let source = SourceProfile::select(&source_dir).expect("select");
+    let error = match preview(&source) {
+        Err(error) => error,
+        Ok(_) => panic!("oversized preview must refuse"),
+    };
+    assert_eq!(error.kind(), "source_unreadable");
+    assert!(error.to_string().contains("byte limit"));
+    let destination = work.join("profile");
+    assert!(
+        import(
+            &source,
+            &ImportRequest::new(&destination, Consent::for_settings_only())
+        )
+        .is_err()
+    );
+    assert!(!destination.exists());
+}
+
+#[test]
+fn failed_history_import_does_not_opt_the_profile_into_recording() {
+    let work = scratch("history-failure-consent");
+    let source_dir = copy_case("01-normal", &work);
+    let record = json!({"id": "large-record", "original": "x".repeat(stet_v2_store::DEFAULT_MAX_DOCUMENT_BYTES as usize - 100), "corrected": "corrected"});
+    let bytes = serde_json::to_vec(&record).expect("source record");
+    assert!(bytes.len() as u64 <= stet_v2_store::DEFAULT_MAX_DOCUMENT_BYTES);
+    fs::write(source_dir.join("history.jsonl"), bytes).expect("large fixture history");
+    let source = SourceProfile::select(&source_dir).expect("select");
+    let destination = work.join("profile");
+    assert!(
+        import(
+            &source,
+            &ImportRequest::new(&destination, Consent::for_settings_and_history())
+                .with_history(HistoryChoice::Carry)
+        )
+        .is_err()
+    );
+    let mut history = History::new(&destination).expect("history");
+    history
+        .load()
+        .expect("history is readable after failed import");
+    assert!(
+        !history.is_enabled(),
+        "carrying history never opts into new recording, even on a failed write"
+    );
+}
+
+#[test]
 fn selection_is_explicit_and_never_discovers() {
     let missing = scratch("select-missing").join("nope");
     match SourceProfile::select(&missing) {

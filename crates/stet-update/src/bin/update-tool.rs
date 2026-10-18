@@ -38,6 +38,7 @@ fn run(arguments: &[String]) -> Result<(), UpdateError> {
         "status" => command_status(rest),
         "rollback" => command_rollback(rest),
         "recover" => command_recover(rest),
+        "launch" => command_launch(rest),
         "help" | "--help" | "-h" => {
             usage();
         }
@@ -60,11 +61,28 @@ fn usage() -> ! {
          status <install-root>                             what is installed\n\
          rollback <install-root>                           return to the previous version\n\
          recover <install-root>                            report leftovers, delete nothing\n\
+         launch <install-root>                             start the host selected by current\n\
          \n\
          Nothing here is signed. These steps stay owner tasks:\n\
          {OWNER_BLOCKED_RELEASE_STEPS:#?}"
     );
     std::process::exit(2);
+}
+
+fn command_launch(arguments: &[String]) -> Result<(), UpdateError> {
+    let root = match arguments {
+        [root] => InstallRoot::new(root),
+        _ => usage(),
+    };
+    let executable = root.launch_target()?;
+    let mut command = std::process::Command::new(&executable);
+    if let Some(directory) = executable.parent() {
+        command.current_dir(directory);
+    }
+    command.spawn().map_err(|error| {
+        UpdateError::from_io("launch the selected Stet version", &executable, error)
+    })?;
+    Ok(())
 }
 
 fn command_manifest(arguments: &[String]) -> Result<(), UpdateError> {

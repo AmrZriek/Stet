@@ -662,6 +662,100 @@ async fn no_retry_after_streamed_output_started() {
     assert_eq!(fixture.requests(), 5);
     backend.stop();
 }
+
+#[tokio::test]
+async fn invalid_tokenizer_ids_refuse_admission_before_generation() {
+    for tokens in [
+        json!([]),
+        json!([null]),
+        json!([-1]),
+        json!([1.5]),
+        json!(["1"]),
+    ] {
+        for invalid_index in [1, 2] {
+            let mut job = job(1, "teh package");
+            let mut replies = setup_replies(&job, 8192);
+            replies[invalid_index] = Reply::Json(json!({"tokens": tokens}));
+            replies.truncate(invalid_index + 1);
+            let fixture = Fixture::serve(replies);
+            let mut backend = ready_backend(&fixture);
+            let identity = job.identity();
+            let mut displayed = false;
+            assert_eq!(
+                backend
+                    .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| {
+                        displayed = true;
+                        true
+                    })
+                    .await,
+                Err(EngineError::Protocol),
+            );
+            assert!(!displayed);
+            assert_eq!(job.corrected(), None);
+            assert_eq!(fixture.requests(), invalid_index + 1);
+            backend.stop();
+        }
+    }
+}
+
+#[tokio::test]
+async fn chat_token_cancellation_keeps_the_backend_ready_for_a_fresh_turn() {
+    let messages = json!([{"role":"user","content":"Say something long."}]);
+    let mut replies = chat_setup(&messages, 4096);
+    replies.push(sse(&complete_wire("Cancelled answer.")));
+    replies.extend(chat_setup(&messages, 4096));
+    replies.push(sse(&complete_wire("Fresh answer.")));
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    let cancel = CancellationToken::new();
+    let signal = cancel.clone();
+    assert_eq!(
+        backend
+            .converse_cancelable_sampled(&messages, Sampling::default(), cancel, |_| {
+                signal.cancel();
+                true
+            })
+            .await,
+        Err(EngineError::Cancelled),
+    );
+    assert_eq!(backend.state(), BackendState::Ready);
+    let report = backend
+        .converse_cancelable_sampled(
+            &messages,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(report["raw_output"], "Fresh answer.");
+    assert_eq!(fixture.requests(), 8);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn correction_cancel_during_last_display_never_leaves_an_eligible_proof() {
+    let mut job = job(1, "teh package");
+    let fixture = Fixture::serve(success_replies(&job, 8192, "the package"));
+    let mut backend = ready_backend(&fixture);
+    let identity = job.identity();
+    let cancel = CancellationToken::new();
+    let signal = cancel.clone();
+    let result = backend
+        .correct_cancelable(&mut job, identity, cancel, |_| {
+            signal.cancel();
+            true
+        })
+        .await;
+    assert_eq!(result.map(|_| ()), Err(EngineError::Cancelled));
+    assert_eq!(job.corrected(), None);
+    assert_eq!(
+        job.take_replacement(identity),
+        Err(CorrectionError::Cancelled)
+    );
+    assert_eq!(backend.state(), BackendState::Unloaded);
+    assert_eq!(fixture.requests(), 5);
+}
 /// The three setup requests a chat request makes before its completion request.
 fn chat_setup(messages: &Value, capacity: usize) -> Vec<Reply> {
     let prompt = messages

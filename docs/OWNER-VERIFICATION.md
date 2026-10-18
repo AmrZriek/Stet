@@ -1,5 +1,11 @@
 # Owner verification — remaining manual checks
 
+2026-10-18 review correction: this checklist does not mean that all engineering
+is complete. See the [review requirement matrix](evidence/rewrite-review-2026-10-18.md)
+and [TODO](TODO.md). Earlier artifact hashes/screenshot grades do not apply to the
+repaired source. Use the final review build receipt for new qualification; no
+existing checkbox is automatically accepted by a successful rebuild.
+
 Status: **living document, compiled by the Lead from every lane's manual-checklist fragment. Nothing on
 this list has been performed, and nothing on it is claimed as passed.** Every item is a check only a human
 at this machine can perform: an observation of the real window, a real external application, real

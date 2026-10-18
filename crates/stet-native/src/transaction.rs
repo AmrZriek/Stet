@@ -490,7 +490,7 @@ impl NativeSession {
                 outcome: "attempted".into(),
                 clipboard: format!("failed({})", e.code()),
                 inserted_events: inserted,
-                receipt: false,
+                receipt: paste.receipt_observed(),
                 undo_available: false,
                 undo_copy_original: false,
             },
@@ -521,6 +521,16 @@ impl NativeSession {
                 seen_document = true;
                 if expected.matches(&document) {
                     delivery.outcome = readback_outcome(delivery.receipt, true, true).into();
+                    if delivery.outcome == "verified" && delivery.clipboard == "deferred_unobserved"
+                    {
+                        // A quiet render alone cannot prove consumption. Only
+                        // restore after the exact target document is observed;
+                        // errors remain separate from verified native delivery.
+                        delivery.clipboard = match crate::clip::restore_retained_recovery() {
+                            Ok(restored) => clipboard_verdict(restored),
+                            Err(error) => format!("failed({})", error.code()),
+                        };
+                    }
                     // A grant exists only for the proven replacement, and the
                     // session holds exactly one: a second mint replaces it.
                     if delivery.outcome == "verified"
@@ -710,7 +720,7 @@ fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize)
             outcome: outcome.into(),
             clipboard: format!("failed({})", e.code()),
             inserted_events: inserted,
-            receipt: false,
+            receipt: paste.receipt_observed(),
             undo_available: false,
             undo_copy_original: false,
         },

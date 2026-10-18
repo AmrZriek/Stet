@@ -77,12 +77,69 @@ Name: "{app}\versions"
 Name: "{app}\staging"
 
 [Icons]
-Name: "{autoprograms}\{#AppName}.lnk"; Filename: "{app}\versions\{#AppVersion}\stet-v2-desktop.exe"; WorkingDir: "{app}\versions\{#AppVersion}"
+Name: "{autoprograms}\{#AppName}.lnk"; Filename: "{app}\versions\{#AppVersion}\stet-v2-update.exe"; Parameters: "launch ""{app}"""; WorkingDir: "{app}"; IconFilename: "{app}\versions\{#AppVersion}\stet-v2-desktop.exe"; Flags: runminimized
 
 [Run]
-Filename: "{app}\versions\{#AppVersion}\stet-v2-desktop.exe"; Description: "Start {#AppName}"; WorkingDir: "{app}\versions\{#AppVersion}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\versions\{#AppVersion}\stet-v2-update.exe"; Parameters: "launch ""{app}"""; Description: "Start {#AppName}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent unchecked runminimized
 
 [Code]
+function MoveFileEx(ExistingFile, NewFile: String; Flags: DWORD): BOOL;
+  external 'MoveFileExW@kernel32.dll stdcall';
+
+function ReadPointerVersion(var VersionText: String): Boolean;
+var
+  Lines: TArrayOfString;
+  Index: Integer;
+begin
+  Result := False;
+  if not LoadStringsFromFile(ExpandConstant('{app}\current'), Lines) then
+    Exit;
+  if GetArrayLength(Lines) < 2 then
+    Exit;
+  if (Lines[0] <> '{#PointerHeader}') or (Copy(Lines[1], 1, 8) <> 'version ') then
+    Exit;
+  for Index := 2 to GetArrayLength(Lines) - 1 do
+    if Trim(Lines[Index]) <> '' then
+      Exit;
+  VersionText := Trim(Copy(Lines[1], 9, Length(Lines[1])));
+  Result := VersionText <> '';
+end;
+
+function InstallRefusal(): String;
+var
+  VersionText: String;
+  CurrentVersion, CandidateVersion: Int64;
+begin
+  Result := '';
+  if DirExists(ExpandConstant('{app}\versions\{#AppVersion}')) or
+     FileExists(ExpandConstant('{app}\versions\{#AppVersion}')) then
+  begin
+    Result := 'This version directory already exists. Stet keeps it unchanged; use the updater or choose a newer installer.';
+    Exit;
+  end;
+  if FileExists(ExpandConstant('{app}\current')) then
+  begin
+    if not ReadPointerVersion(VersionText) then
+    begin
+      Result := 'The installed current-version pointer is unreadable. Recover it before installing.';
+      Exit;
+    end;
+    if not StrToVersion(VersionText, CurrentVersion) or
+       not StrToVersion('{#AppVersion}', CandidateVersion) then
+    begin
+      Result := 'The installed version cannot be compared safely. Use the updater recovery tools.';
+      Exit;
+    end;
+    if ComparePackedVersion(CandidateVersion, CurrentVersion) <= 0 then
+      Result := 'This installer is not newer than the installed version. Use explicit rollback to return to a previous version.';
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := InstallRefusal();
+end;
+
 // Write the current-version pointer in exactly the format stet-update reads:
 //   stet-update-pointer 1
 //   version <version>
@@ -91,16 +148,30 @@ Filename: "{app}\versions\{#AppVersion}\stet-v2-desktop.exe"; Description: "Star
 procedure WriteCurrentPointer();
 var
   PointerPath: String;
+  TemporaryPath: String;
   Contents: String;
 begin
   PointerPath := ExpandConstant('{app}\current');
+  TemporaryPath := ExpandConstant('{app}\current.new');
   Contents := '{#PointerHeader}' + #13#10 + 'version {#AppVersion}' + #13#10;
-  if not SaveStringToFile(PointerPath, Contents, False) then
+  if not SaveStringToFile(TemporaryPath, Contents, False) then
     RaiseException(Format('Stet could not write the current-version pointer at %s. The files for version {#AppVersion} are installed, but Stet will not start from them until this file exists.', [PointerPath]));
+  // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH. A failed publication
+  // leaves the previous pointer intact and the new version available for recovery.
+  if not MoveFileEx(TemporaryPath, PointerPath, 9) then
+    RaiseException('Stet could not publish the new version pointer. The previous current version is unchanged.');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Refusal: String;
 begin
+  if CurStep = ssInstall then
+  begin
+    Refusal := InstallRefusal();
+    if Refusal <> '' then
+      RaiseException(Refusal);
+  end;
   if CurStep = ssPostInstall then
     WriteCurrentPointer();
 end;
@@ -111,13 +182,14 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   PointerPath: String;
-  Contents: AnsiString;
+  VersionText: String;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
     PointerPath := ExpandConstant('{app}\current');
-    if FileExists(PointerPath) and LoadStringFromFile(PointerPath, Contents) then
-      if Pos('version {#AppVersion}', Contents) > 0 then
+    if FileExists(PointerPath) and ReadPointerVersion(VersionText) then
+      if (VersionText = '{#AppVersion}') or
+         not FileExists(ExpandConstant('{app}\versions\') + VersionText + '\stet-v2-desktop.exe') then
         DeleteFile(PointerPath);
   end;
 end;

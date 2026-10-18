@@ -3,6 +3,7 @@
 //! This pass never switches to an update: staging and verification are the floor, the
 //! pointer switch remains an owner step (contract §14, plan Task 5).
 use serde_json::{Value, json};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use stet_v2_update::archive::{self, CompressionMethod};
 use stet_v2_update::extract::ExtractionPolicy;
@@ -73,10 +74,22 @@ impl UpdateState {
 
     /// Stage and verify a local update archive. Never switches, never touches profiles.
     pub fn stage(&mut self, archive_path: &Path) -> Result<(), String> {
-        let bytes = std::fs::read(archive_path)
-            .map_err(|error| format!("The update archive could not be read: {error}"))?;
+        self.staged = None;
+        let result = self.stage_inner(archive_path);
+        self.error = result.as_ref().err().cloned();
+        result
+    }
+
+    fn stage_inner(&mut self, archive_path: &Path) -> Result<(), String> {
+        let bytes = read_bounded(archive_path, ExtractionPolicy::default().max_total_bytes)?;
         let manifest = read_manifest(&bytes)?;
         let candidate = manifest.version().clone();
+        let current = Version::parse(&self.current).map_err(|error| error.user_message())?;
+        if candidate <= current {
+            return Err(
+                "The selected archive is not newer than this app; nothing was staged.".into(),
+            );
+        }
         let mut staged = self
             .root
             .begin_staging(&candidate)
@@ -120,7 +133,12 @@ fn read_manifest(bytes: &[u8]) -> Result<PayloadManifest, String> {
         .find(|entry| entry.name == MANIFEST_FILE_NAME)
         .ok_or("The archive has no update manifest; nothing was staged.")?;
     let text = match entry.method {
-        CompressionMethod::Stored => entry.compressed.to_vec(),
+        CompressionMethod::Stored => {
+            if entry.compressed.len() > MAX_MANIFEST_BYTES {
+                return Err("The update manifest exceeds the size limit.".into());
+            }
+            entry.compressed.to_vec()
+        }
         CompressionMethod::Deflate => {
             inflate::inflate_bounded(entry.compressed, MAX_MANIFEST_BYTES)
                 .map_err(|error| format!("The update manifest could not be decoded: {error}"))?
@@ -135,4 +153,45 @@ fn read_manifest(bytes: &[u8]) -> Result<PayloadManifest, String> {
     let text = String::from_utf8(text)
         .map_err(|_| "The update manifest is not valid UTF-8.".to_owned())?;
     PayloadManifest::parse(&text).map_err(|error| error.user_message())
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("The update archive could not be read: {error}"))?;
+    if file.metadata().map_err(|error| error.to_string())?.len() > limit {
+        return Err("The update archive exceeds the supported size.".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err("The update archive exceeds the supported size.".into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_archives_are_refused_before_reading_and_stage_errors_are_visible() {
+        let root = std::env::temp_dir().join(format!(
+            "stet-update-ui-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let archive = root.join("archive.zip");
+        std::fs::write(&archive, [0_u8; 40]).unwrap();
+        assert!(read_bounded(&archive, 32).is_err());
+        let mut update = UpdateState::open(&root);
+        update.staged = Some("2.0".into());
+        assert!(update.stage(&archive).is_err());
+        assert!(update.view()["stagedVersion"].is_null());
+        assert!(update.view()["error"].is_string());
+    }
 }

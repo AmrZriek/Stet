@@ -688,20 +688,65 @@ impl Snapshot {
 // One unresolved recovery snapshot, not raw clipboard bytes in logs. A new
 // publication cannot replace the only retained original. Arc clones never
 // copy the blobs when errors cross channels or their receivers disappear.
-static RETAINED_RECOVERY: Mutex<Option<Arc<Snapshot>>> = Mutex::new(None);
+struct RetainedRecovery {
+    snapshot: Arc<Snapshot>,
+    guard: Option<RestoreGuard>,
+}
+
+static RETAINED_RECOVERY: Mutex<Option<RetainedRecovery>> = Mutex::new(None);
 
 pub fn take_retained_recovery() -> Option<Arc<Snapshot>> {
-    shared_lock(&RETAINED_RECOVERY).take()
+    shared_lock(&RETAINED_RECOVERY)
+        .take()
+        .map(|saved| saved.snapshot)
 }
 
 pub fn retained_recovery_evidence() -> Option<crate::json::Json> {
-    let snapshot = shared_lock(&RETAINED_RECOVERY).as_ref().map(Arc::clone)?;
+    let snapshot = shared_lock(&RETAINED_RECOVERY)
+        .as_ref()
+        .map(|saved| Arc::clone(&saved.snapshot))?;
     Some(snapshot.to_json())
+}
+
+pub fn retained_recovery_available() -> bool {
+    shared_lock(&RETAINED_RECOVERY).is_some()
+}
+
+/// Explicit recovery only. The deferred publication's exact lineage must still
+/// be present; a newer copy wins even when the user requests recovery.
+pub fn restore_retained_recovery() -> Result<RestoreDecision, ClipError> {
+    let (snapshot, guard) = {
+        let saved = shared_lock(&RETAINED_RECOVERY);
+        let saved = saved
+            .as_ref()
+            .ok_or_else(|| ClipError::Win32("no retained clipboard recovery".into()))?;
+        (Arc::clone(&saved.snapshot), saved.guard.ok_or_else(|| ClipError::Win32(
+            "automatic recovery is unavailable after a failed restoration; keep the current clipboard or recover the saved data separately".into()
+        ))?)
+    };
+    let original = Arc::clone(&snapshot);
+    let decision = run_on_sta_thread(move |hwnd| {
+        let prepared = prepare_restore(&original)?;
+        unsafe { restore_guarded(hwnd, &original, &guard, prepared) }
+    })?;
+    if decision != RestoreDecision::DeferUnobserved {
+        let mut saved = shared_lock(&RETAINED_RECOVERY);
+        if saved
+            .as_ref()
+            .is_some_and(|saved| Arc::ptr_eq(&saved.snapshot, &snapshot))
+        {
+            saved.take();
+        }
+    }
+    Ok(decision)
 }
 
 fn retain_recovery_error(error: &ClipError) {
     if let ClipError::RestoreFailed { snapshot, .. } = error {
-        shared_lock(&RETAINED_RECOVERY).get_or_insert_with(|| Arc::clone(snapshot));
+        shared_lock(&RETAINED_RECOVERY).get_or_insert_with(|| RetainedRecovery {
+            snapshot: Arc::clone(snapshot),
+            guard: None,
+        });
     }
 }
 
@@ -1803,6 +1848,9 @@ struct PasteState {
     /// Monotonic injection mark. Pre-mark requests are never made receipts
     /// retroactively, including requests in the same clock tick.
     injected_ms: Option<u64>,
+    /// A completed SendInput count. None after the mark conservatively means
+    /// the caller could have died during injection.
+    inserted_events: Option<usize>,
     /// Zero or partial chord insertion.
     chord_failed: bool,
     /// Monotonic times of eligible render requests.
@@ -1821,6 +1869,7 @@ impl PasteState {
         PasteState {
             published_ms,
             injected_ms: None,
+            inserted_events: None,
             chord_failed: false,
             receipts: Vec::new(),
             ownership_lost: false,
@@ -1854,6 +1903,12 @@ impl PasteState {
 
     fn has_counted_receipt(&self) -> bool {
         self.last_counted_receipt().is_some()
+    }
+
+    fn must_defer_restore(&self) -> bool {
+        // A materialization receipt is not proof of target consumption. The
+        // transaction restores only after exact target-document readback.
+        self.injected_ms.is_some() && self.inserted_events != Some(0)
     }
 
     fn inputs(&self, now: u64) -> WaitInputs {
@@ -2102,6 +2157,7 @@ impl PasteSession {
         }
         state.injected_ms = Some(now_ms());
         let count = send();
+        state.inserted_events = Some(count);
         if count < 4 {
             state.chord_failed = true;
         }
@@ -2114,6 +2170,10 @@ impl PasteSession {
         shared_lock(&self.shared.state).chord_failed = true;
     }
 
+    pub(crate) fn receipt_observed(&self) -> bool {
+        shared_lock(&self.shared.state).has_counted_receipt()
+    }
+
     /// Wait for the transaction to settle, then put the clipboard back.
     ///
     /// The wait ends on the first of: a counted read that has been quiet for
@@ -2124,12 +2184,10 @@ impl PasteSession {
     /// a newer copy is never overwritten, and is reported as
     /// [`RestoreDecision::SkipNewerCopy`].
     ///
-    /// With no receipt at all — the target never read, the chord went
-    /// somewhere else — `receipt` is `false` and the restore still runs under
-    /// the same guard: the clipboard provably still holds this session's
-    /// publication, so restoring it is what returns the user's copy, and the
-    /// honest verdict is the missing receipt, not a guessed one. Dropping the
-    /// session instead of finishing settles the same way.
+    /// With possible input, leave the corrected publication
+    /// available for a late consumer and retain the previous clipboard for
+    /// explicit guarded recovery. A deadline cannot establish consumption.
+    /// No-input cancellation and a proven zero-event insertion still restore.
     pub fn finish(&mut self) -> Result<PasteResult, ClipError> {
         if self.owner.is_none() {
             return Err(ClipError::Win32(
@@ -2427,10 +2485,10 @@ unsafe fn rollback_into_open_clipboard(
 /// keeps the same marker/owner/sequence guard authoritative either way.
 unsafe fn settle(hwnd: HWND, shared: &PasteShared) -> Result<PasteResult, ClipError> {
     unsafe {
-        let receipt = {
+        let (receipt, defer) = {
             let mut state = shared_lock(&shared.state);
             state.settling = true;
-            state.has_counted_receipt()
+            (state.has_counted_receipt(), state.must_defer_restore())
         };
         let snapshot = shared_lock(&shared.snapshot);
         let Some(snapshot) = snapshot.as_ref() else {
@@ -2447,6 +2505,10 @@ unsafe fn settle(hwnd: HWND, shared: &PasteShared) -> Result<PasteResult, ClipEr
             expected_seq: shared.expected_seq.load(Ordering::SeqCst),
             owner: shared.owner_hwnd.load(Ordering::SeqCst),
         };
+        if defer {
+            let restore = defer_publication(hwnd, shared, snapshot, &guard)?;
+            return Ok(PasteResult { receipt, restore });
+        }
         let prepared = shared_lock(&shared.restore_handles).take();
         let Some(prepared) = prepared else {
             return Err(restore_failure(
@@ -2475,6 +2537,57 @@ unsafe fn settle(hwnd: HWND, shared: &PasteShared) -> Result<PasteResult, ClipEr
             }
         };
         Ok(PasteResult { receipt, restore })
+    }
+}
+
+/// Persist the corrected text before its delayed-render owner exits. This is
+/// not a consumer receipt. Preserve the prior snapshot and exact publication
+/// guard so explicit recovery cannot overwrite a later user copy.
+unsafe fn defer_publication(
+    hwnd: HWND,
+    shared: &PasteShared,
+    snapshot: &Arc<Snapshot>,
+    guard: &RestoreGuard,
+) -> Result<RestoreDecision, ClipError> {
+    unsafe {
+        open_clipboard(hwnd)
+            .map_err(|err| restore_failure(snapshot, Vec::new(), err.describe()))?;
+        let decision = decide_locked_guard(guard);
+        let rendered = if matches!(decision, Ok(RestoreDecision::Restore)) {
+            // A pre-admission reader may already have rendered this text.
+            let already_rendered = shared_lock(&shared.render_handle).is_none();
+            already_rendered || render_prepared(shared)
+        } else {
+            true
+        };
+        let closed = CloseClipboard();
+        if closed.is_err() || !rendered {
+            return Err(restore_failure(
+                snapshot,
+                Vec::new(),
+                "could not persist the deferred corrected clipboard; original retained".into(),
+            ));
+        }
+        match decision.map_err(|error| restore_failure(snapshot, Vec::new(), error.describe()))? {
+            RestoreDecision::Restore => {}
+            decision => return Ok(decision),
+        }
+        let sequence = match finalize_publication(hwnd, &shared.identity, snapshot) {
+            Ok(sequence) => sequence,
+            Err(ClipError::ClipboardChanged) => return Ok(RestoreDecision::SkipNewerCopy),
+            Err(error) => return Err(error),
+        };
+        shared.expected_seq.store(sequence, Ordering::SeqCst);
+        *shared_lock(&RETAINED_RECOVERY) = Some(RetainedRecovery {
+            snapshot: Arc::clone(snapshot),
+            guard: Some(RestoreGuard::Publication {
+                marker_format: shared.identity.marker_format,
+                nonce: shared.identity.nonce,
+                expected_seq: sequence,
+                owner: shared.owner_hwnd.load(Ordering::SeqCst),
+            }),
+        });
+        Ok(RestoreDecision::DeferUnobserved)
     }
 }
 
@@ -3618,6 +3731,28 @@ mod tests {
     }
 
     #[test]
+    fn possible_input_defers_restore_until_target_document_verification() {
+        let mut state = PasteState::new(1_000);
+        // Publication refused/cancelled before input: safe to restore.
+        assert!(!state.must_defer_restore());
+        state.injected_ms = Some(1_100);
+        // A lost SendInput result, every partial count and a full chord may
+        // still cause a late paste. A clock expiry proves none of them safe.
+        assert!(state.must_defer_restore());
+        for inserted in 1..=4 {
+            state.inserted_events = Some(inserted);
+            assert!(state.must_defer_restore(), "{inserted}");
+        }
+        state.inserted_events = Some(0);
+        assert!(!state.must_defer_restore());
+        state.inserted_events = Some(4);
+        state.record_receipt(1_200);
+        // Even a receipt cannot establish who read or whether the target
+        // pasted. Only the transaction's complete-document readback can.
+        assert!(state.must_defer_restore());
+    }
+
+    #[test]
     fn clipboard_text_writes_crlf_and_changes_nothing_else() {
         assert_eq!(clipboard_text(""), "");
         assert_eq!(clipboard_text("single line"), "single line");
@@ -3649,6 +3784,286 @@ mod tests {
 #[cfg(feature = "test-support")]
 pub mod test_support {
     use super::*;
+
+    /// Explicit private-station integration executable only. Neither this path
+    /// nor its helper may read a clipboard before independently proving a
+    /// noninteractive station and desktop. No SendInput is used.
+    pub fn deferred_isolated_entry() -> Result<(), String> {
+        use std::io::Read;
+        use std::os::windows::process::CommandExt;
+        let mode = std::env::args().nth(1);
+        if mode.as_deref() == Some("clip-materialize") {
+            attach_deferred_station()?;
+            let code = crate::clipboard_helper_entry();
+            return if code == 0 {
+                Ok(())
+            } else {
+                Err(format!("private helper exit {code}"))
+            };
+        }
+        if mode.as_deref() == Some("--isolated-deferred-worker") {
+            create_deferred_station()?;
+            return deferred_owner_roundtrip();
+        }
+        let source = std::env::current_exe().map_err(|error| error.to_string())?;
+        let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.runtime/native-tests/deferred-isolated")
+            .join(format!("{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+        let worker = bin.join("deferred-worker.exe");
+        std::fs::copy(&source, &worker).map_err(|error| error.to_string())?;
+        std::fs::copy(&source, bin.join("stet-v2-clipboard.exe"))
+            .map_err(|error| error.to_string())?;
+        let mut child = std::process::Command::new(worker)
+            .arg("--isolated-deferred-worker")
+            .creation_flags(0x0800_0000)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(35);
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("private deferred worker exceeded 35 seconds; terminated without an interactive fallback".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut output = String::new();
+        if let Some(mut pipe) = child.stdout.take() {
+            pipe.read_to_string(&mut output)
+                .map_err(|error| error.to_string())?;
+        }
+        if let Some(mut pipe) = child.stderr.take() {
+            pipe.read_to_string(&mut output)
+                .map_err(|error| error.to_string())?;
+        }
+        print!("{output}");
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "private fixture not passed ({status}); no interactive fallback"
+            ))
+        }
+    }
+
+    fn deferred_object_name(handle: HANDLE) -> Result<String, String> {
+        use windows::Win32::System::StationsAndDesktops::{GetUserObjectInformationW, UOI_NAME};
+        let mut needed = 0;
+        let _ = unsafe { GetUserObjectInformationW(handle, UOI_NAME, None, 0, Some(&mut needed)) };
+        if needed == 0 || needed > 4096 || needed % 2 != 0 {
+            return Err("invalid isolation object name".into());
+        }
+        let mut buffer = vec![0u16; needed as usize / 2];
+        unsafe {
+            GetUserObjectInformationW(
+                handle,
+                UOI_NAME,
+                Some(buffer.as_mut_ptr().cast()),
+                needed,
+                None,
+            )
+        }
+        .map_err(|error| error.to_string())?;
+        let end = buffer
+            .iter()
+            .position(|unit| *unit == 0)
+            .ok_or("unterminated isolation name")?;
+        String::from_utf16(&buffer[..end]).map_err(|error| error.to_string())
+    }
+
+    fn verify_deferred_station() -> Result<(), String> {
+        use windows::Win32::System::StationsAndDesktops::{
+            GetProcessWindowStation, GetThreadDesktop, GetUserObjectInformationW, UOI_FLAGS,
+            USEROBJECTFLAGS,
+        };
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        let expected = std::env::var("STET_DEFERRED_PRIVATE_STATION")
+            .map_err(|_| "missing private station authority")?;
+        if !expected.starts_with("StetDeferred_") {
+            return Err("invalid private station authority".into());
+        }
+        let station = unsafe { GetProcessWindowStation() }.map_err(|error| error.to_string())?;
+        let actual = deferred_object_name(HANDLE(station.0))?;
+        let mut flags = USEROBJECTFLAGS::default();
+        unsafe {
+            GetUserObjectInformationW(
+                HANDLE(station.0),
+                UOI_FLAGS,
+                Some((&mut flags as *mut USEROBJECTFLAGS).cast()),
+                std::mem::size_of::<USEROBJECTFLAGS>() as u32,
+                None,
+            )
+        }
+        .map_err(|error| error.to_string())?;
+        if actual.eq_ignore_ascii_case("WinSta0") || actual != expected || flags.dwFlags & 1 != 0 {
+            return Err(
+                "clipboard fixture refused: station is not the verified noninteractive station"
+                    .into(),
+            );
+        }
+        let desktop =
+            unsafe { GetThreadDesktop(GetCurrentThreadId()) }.map_err(|error| error.to_string())?;
+        if deferred_object_name(HANDLE(desktop.0))? != "Default" {
+            return Err("private desktop mismatch".into());
+        }
+        Ok(())
+    }
+
+    fn create_deferred_station() -> Result<(), String> {
+        use windows::Win32::System::StationsAndDesktops::{
+            CreateDesktopW, CreateWindowStationW, DESKTOP_CONTROL_FLAGS, SetProcessWindowStation,
+            SetThreadDesktop,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{CWF_CREATE_ONLY, WINSTA_ALL_ACCESS};
+        let name = format!("StetDeferred_{}_{}", std::process::id(), now_ms());
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let station = unsafe {
+            CreateWindowStationW(
+                PCWSTR(wide.as_ptr()),
+                CWF_CREATE_ONLY,
+                WINSTA_ALL_ACCESS as u32,
+                None,
+            )
+        }
+        .map_err(|error| {
+            format!("BLOCKED before any clipboard access: CreateWindowStationW: {error}")
+        })?;
+        unsafe { SetProcessWindowStation(station) }.map_err(|error| error.to_string())?;
+        let desktop = unsafe {
+            CreateDesktopW(
+                w!("Default"),
+                PCWSTR::null(),
+                None,
+                DESKTOP_CONTROL_FLAGS(0),
+                0x01ff,
+                None,
+            )
+        }
+        .map_err(|error| error.to_string())?;
+        unsafe { SetThreadDesktop(desktop) }.map_err(|error| error.to_string())?;
+        // Dedicated child has created no windows or worker threads yet.
+        unsafe {
+            std::env::set_var("STET_DEFERRED_PRIVATE_STATION", &name);
+        }
+        verify_deferred_station()?;
+        println!(
+            "ISOLATED station={name}; nonvisible; desktop=Default; no clipboard accessed before verification"
+        );
+        // The dedicated process owns these handles until it exits. Never
+        // switch back to WinSta0 during cleanup.
+        Ok(())
+    }
+
+    fn attach_deferred_station() -> Result<(), String> {
+        use windows::Win32::System::StationsAndDesktops::{
+            DESKTOP_CONTROL_FLAGS, OpenDesktopW, OpenWindowStationW, SetProcessWindowStation,
+            SetThreadDesktop,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::WINSTA_ALL_ACCESS;
+        let name = std::env::var("STET_DEFERRED_PRIVATE_STATION")
+            .map_err(|_| "private helper missing isolation authority")?;
+        if !name.starts_with("StetDeferred_") {
+            return Err("invalid helper isolation authority".into());
+        }
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let station =
+            unsafe { OpenWindowStationW(PCWSTR(wide.as_ptr()), false, WINSTA_ALL_ACCESS as u32) }
+                .map_err(|error| error.to_string())?;
+        unsafe { SetProcessWindowStation(station) }.map_err(|error| error.to_string())?;
+        let desktop =
+            unsafe { OpenDesktopW(w!("Default"), DESKTOP_CONTROL_FLAGS(0), false, 0x01ff) }
+                .map_err(|error| error.to_string())?;
+        unsafe { SetThreadDesktop(desktop) }.map_err(|error| error.to_string())?;
+        verify_deferred_station()
+    }
+
+    fn deferred_owner_roundtrip() -> Result<(), String> {
+        use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+        verify_deferred_station()?;
+        for inserted in [4, 2] {
+            live_publish_text("synthetic prior clipboard Ω").map_err(|error| error.to_string())?;
+            let prior = formats(&snap()?);
+            let mut paste = PasteSession::begin("synthetic corrected clipboard 😀")
+                .map_err(|error| error.to_string())?;
+            let hwnd =
+                HWND(paste.shared.owner_hwnd.load(Ordering::SeqCst) as *mut core::ffi::c_void);
+            if paste
+                .commit_injection(|| true, || inserted)
+                .map_err(|error| error.to_string())?
+                != Some(inserted)
+            {
+                return Err("simulated injection count was not admitted".into());
+            }
+            let settled = paste.finish().map_err(|error| error.to_string())?;
+            if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+                return Err("paste owner HWND survived finish".into());
+            }
+            if settled.restore != RestoreDecision::DeferUnobserved || settled.receipt {
+                return Err("unconsumed input did not defer honestly".into());
+            }
+            let deferred = snap()?;
+            let unicode = deferred
+                .blobs
+                .iter()
+                .find(|blob| blob.format == F_UNICODETEXT)
+                .ok_or("corrected text missing after owner teardown")?;
+            let expected: Vec<u8> = "synthetic corrected clipboard 😀\0"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            if unicode.bytes != expected {
+                return Err("corrected bytes changed after owner teardown".into());
+            }
+            if restore_retained_recovery().map_err(|error| error.to_string())?
+                != RestoreDecision::Restore
+                || formats(&snap()?) != prior
+            {
+                return Err(
+                    "explicit recovery did not restore the exact prior supported formats".into(),
+                );
+            }
+            println!(
+                "PASS inserted={inserted}: no actual input, owner destroyed, corrected persisted, exact prior recovered"
+            );
+        }
+        live_publish_text("synthetic prior for newer-copy case")
+            .map_err(|error| error.to_string())?;
+        let mut paste = PasteSession::begin("synthetic corrected before newer copy")
+            .map_err(|error| error.to_string())?;
+        paste
+            .commit_injection(|| true, || 2)
+            .map_err(|error| error.to_string())?;
+        paste.finish().map_err(|error| error.to_string())?;
+        // Test-only competing writer bypasses normal new-publication refusal,
+        // representing a different application's newer user copy.
+        let newer = run_on_sta_thread(|hwnd| {
+            let identity = PublicationIdentity::new()?;
+            let units: Vec<u16> = "synthetic newer copy\0".encode_utf16().collect();
+            let prepared = prepare_text_publication(&identity, &units)?;
+            open_clipboard(hwnd)?;
+            let result = unsafe { publish_prepared(prepared) };
+            let close = unsafe { CloseClipboard() };
+            result?;
+            close.map_err(|_| win32_error("CloseClipboard(newer fixture)"))?;
+            Ok::<_, ClipError>(())
+        });
+        newer.map_err(|error| error.to_string())?;
+        let before = formats(&snap()?);
+        if restore_retained_recovery().map_err(|error| error.to_string())?
+            != RestoreDecision::SkipNewerCopy
+            || formats(&snap()?) != before
+        {
+            return Err("deferred recovery overwrote a newer copy".into());
+        }
+        println!("PASS newer copy preserved; no interactive clipboard or SendInput used");
+        Ok(())
+    }
 
     fn require_opt_in() -> Result<(), String> {
         if std::env::var("STET_GATE_CLIPBOARD").as_deref() == Ok("1") {

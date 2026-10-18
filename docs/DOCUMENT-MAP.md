@@ -78,7 +78,7 @@ Everything here is current. Nothing here is superseded.
 | [DOCUMENT-MAP.md](DOCUMENT-MAP.md) | This file | Locating any document |
 | [SEMANTIC-INDEX.md](SEMANTIC-INDEX.md) | Local semantic index over code and documents; document precedence and duplicate findings | Asking a question rather than looking for a named file |
 
-### docs/contracts — approved 2026-09-26 text, byte-identical
+### docs/contracts — approved baseline with dated additions
 
 Read by task, not end to end. [contracts/README.md](contracts/README.md) explains the
 superseded clauses.
@@ -109,6 +109,7 @@ task list or permission.
 | [evidence/p3-engine-readiness-budget-2026-10-03.md](evidence/p3-engine-readiness-budget-2026-10-03.md) | Engine readiness and token-budget follow-up |
 | [evidence/p6-product-surfaces-2026-10-17.md](evidence/p6-product-surfaces-2026-10-17.md) | Package 6 product-surfaces and wiring: per-card measured gaps, changes, defects before→after, command tails, limitations/PENDING, source appendix; **§11** is the 2026-10-17 build record and **§12** is the 2026-10-18 release correction (tab strip, tray, capture evidence, release hygiene) |
 | [evidence/p4-p9-backlog-2026-10-17.md](evidence/p4-p9-backlog-2026-10-17.md) | Packages 4–9 non-blocking backlog: per-card gap, change, defects, commands and remaining owner-observable items; also records the root gate results |
+| [evidence/rewrite-review-2026-10-18.md](evidence/rewrite-review-2026-10-18.md) | Comprehensive Package 4–9 review, repaired safety/integration defects, evaluator provenance, final checks and engineering-versus-owner requirement matrix; supersedes the claim that only owner verification remains |
 | [evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | V1 c220ed6d key-mapping audit verdict, the six stale map rules and the fixture corpus decisions |
 | [evidence/v1-import-audit-2026-10-17/key-table.md](evidence/v1-import-audit-2026-10-17/key-table.md) | Per-key table: 94 defaults + 2 non-default keys, verdict, cited line and evidence |
 | [evidence/v1-import-audit-2026-10-17/map-crosscheck.md](evidence/v1-import-audit-2026-10-17/map-crosscheck.md) | Machine cross-check of every MIGRATION-MAP row against the V1 AST scan |

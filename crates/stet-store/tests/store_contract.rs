@@ -154,6 +154,25 @@ fn future_schema_is_refused_and_its_bytes_are_preserved() {
 }
 
 #[test]
+fn a_schema_larger_than_u32_is_still_future_data() {
+    let root = temp_root("future-large-version");
+    let store = Store::new(&root);
+    let document = spec("config.v2.json", 1);
+    fs::create_dir_all(&root).unwrap();
+    let bytes = br#"{"schema":4294967296,"value":"future"}"#;
+    fs::write(root.join("config.v2.json"), bytes).unwrap();
+    assert!(matches!(
+        store.load(&document),
+        Err(StoreError::FutureSchema { .. })
+    ));
+    assert!(matches!(
+        store.save(&document, &body("replacement")),
+        Err(StoreError::FutureSchema { .. })
+    ));
+    assert_eq!(read_bytes(&root.join("config.v2.json")), bytes);
+}
+
+#[test]
 fn an_interrupted_staging_file_is_never_current() {
     let root = temp_root("interrupted");
     let store = Store::new(&root);

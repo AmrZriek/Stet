@@ -52,6 +52,15 @@ Recovery files remain local under `.runtime/native-tests/clipboard-recovery/`.
 
 Default, no clipboard writes: `cargo test -p stet-native-tests`.
 
+The 2026-10-18 repair adds a separate explicit private-station probe:
+`cargo run -p stet-v2-native --example deferred-clipboard-isolated --features test-support --locked`.
+It creates/verifies a noninteractive private station in a dedicated child before
+any clipboard access, simulates event counts without input, checks corrected-text
+survival after owner HWND teardown and guarded prior restoration/newer-copy behavior.
+It refuses station-creation failure and never falls back to the interactive clipboard.
+On the review machine creation returned Access denied before clipboard access;
+the behavioral assertions remain unexecuted. Compilation is not that OS proof.
+
 For explicit live tests, first build the helper beside the test `deps` directory:
 `cargo build -p stet-v2-native --bin stet-v2-clipboard`. In PowerShell set
 `$env:STET_GATE_CLIPBOARD='1'`, then run

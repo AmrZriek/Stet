@@ -76,6 +76,11 @@
     </div>
     <p class="status-line"><span id="status" role="status" aria-live="polite">Starting…</span><span id="native-state" hidden></span></p>
     <p class="error-line" id="diagnostic-error" role="status" hidden></p>
+    <div id="clipboard-recovery" hidden>
+      <p class="helper">Paste consumption is uncertain. The corrected text stays on the clipboard and the prior clipboard is held in memory. Restoring now can affect a delayed paste.</p>
+      <button class="btn compact" type="button" data-action="clipboard-restore">Restore prior clipboard</button>
+      <button class="btn compact" type="button" data-action="clipboard-keep">Keep current clipboard</button>
+    </div>
   </section>
 
   <section class="view" id="view-history" aria-label="Correction history">

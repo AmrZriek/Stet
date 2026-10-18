@@ -75,6 +75,7 @@ param(
     [string]$InstallRoot = "",
     [string]$IsccPath = "",
     [string]$IssPath = "",
+    [string]$ProfileRoot = "",
     [switch]$VerifyOnly,
     [switch]$SkipBuild,
     [switch]$AllowDevelopmentBuild
@@ -94,7 +95,7 @@ $TauriConfigPath = Join-Path $RepoRoot "crates\stet-desktop\tauri.conf.json"
 $SettingsSourcePath = Join-Path $RepoRoot "crates\stet-desktop\src\settings.rs"
 $RootManifestPath = Join-Path $RepoRoot "Cargo.toml"
 $ReleaseDir = Join-Path $RepoRoot "target\release"
-$ProfileRoot = Join-Path $env:LOCALAPPDATA "Stet"
+if (-not $ProfileRoot) { $ProfileRoot = Join-Path $env:LOCALAPPDATA "Stet" }
 $ProfileDataRoot = Join-Path $ProfileRoot "V2"
 
 # Exactly these four artifacts ship. The list is an allow-list, so test doubles that
@@ -177,7 +178,10 @@ function Test-IssContract([string]$path) {
         @("updater staging directory", 'Name: "{app}\staging"'),
         @("current-version pointer format", 'stet-update-pointer 1'),
         @("pointer written after files", 'ssPostInstall'),
-        @("uninstall pointer cleanup", 'CurUninstallStepChanged')
+        @("uninstall pointer cleanup", 'CurUninstallStepChanged'),
+        @("runtime existing-version guard", 'function PrepareToInstall'),
+        @("atomic pointer publication", 'MoveFileEx(TemporaryPath, PointerPath, 9)'),
+        @("pointer-based shortcut launcher", 'Parameters: "launch ""{app}"""')
     )
     foreach ($pair in $required) {
         if ($text.IndexOf($pair[1], [System.StringComparison]::Ordinal) -lt 0) {

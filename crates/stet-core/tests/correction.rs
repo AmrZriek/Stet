@@ -127,6 +127,7 @@ fn markers_cannot_be_dropped_duplicated_reordered_changed_or_invented() {
         "__STET_0_1__ __STET_0_0__",
         "__STET_0_0__ __STET_0_2__",
         "__STET_0_0__ __STET_0_1__ __STET_0_9__",
+        "__STET_0_0__ __STET_0_1__ __STET_7_9__",
         "__stet_0_0__ __STET_0_1__",
     ] {
         assert_eq!(

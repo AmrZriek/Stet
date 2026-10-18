@@ -10,6 +10,29 @@ The earlier read-back-floor and replay-root-cause explanations were incorrect;
 the G1–G5 evidence claims have been replaced with checks that reach their named paths.
 Full product/release acceptance remains separate from these repairs.
 
+## Comprehensive review — 2026-10-18
+
+The [review report](evidence/rewrite-review-2026-10-18.md) supersedes the earlier
+claim that only owner checks remain. Completed board cards do not close these
+surviving implementation-plan requirements:
+
+- [ ] Production clipboard-capture fallback and current native/browser/Undo qualification.
+- [ ] Capacity-bounded larger-output completeness retry, real-server chunking/template proof,
+      and actual application/measurement of preserved GPU-layer/flash-attention preferences.
+- [ ] Streamed red/green review, Keep all original / eligible Never change term actions,
+      custom shortcut task choices, acquisition/download setup and actual startup registration.
+- [ ] Complete independent model/prompt comparisons, prepare blinded results, author/run >=60
+      new independent confirmation cases, then request human judgment. Authoring/tooling/runs
+      are engineering work; human preference and disputed critical adjudication are owner gates.
+- [ ] Implement actual release signature verification and the installed updater journey;
+      qualify network acquisition, installer compilation/interruption and clean Windows 10/11.
+- [ ] Resolve the recorded Notes-from-prose admission and silent-delivery product choices.
+- [ ] Qualify the repaired native clipboard lifecycle on Windows; pure state tests do not
+      establish owner-window teardown or target consumption.
+
+Use the final review build identity for new checks. The older rebuild warning below
+preserves the earlier capture's provenance and does not prohibit building this repaired source.
+
 - [x] Close phases 0–2 at accepted probe scope: clipboard/target repairs, JSON/SHA library reuse, native tests/builds/protocol and practical document/clipboard postconditions. Retain missing-receipt and unsupported-format limits.
 - [x] Phase 3 foundation: core/backend, exact V1 Full body, complete/stale/edited/single-attempt policy, minimal isolated settings/model setup and review/recovery composition.
 - [x] Audit V1 and port typed content rejection, healthy-backend recovery and retained-original failure presentation; exclude hidden fallbacks and heuristic reconstruction. Current automated gates and independent review pass.

@@ -13,6 +13,7 @@ export const CONTRACT_ACTIONS = Object.freeze([
   "history_enable", "history_clear", "history_open", "history_close",
   "import_pick", "import_preview", "import_run",
   "update_check", "update_stage", "welcome_dismiss", "open_view",
+  "clipboard_restore", "clipboard_keep",
 ]);
 
 export const COMMANDS = Object.freeze([
@@ -125,7 +126,8 @@ function payload(name, args) {
     case "import_pick": return { path: requiredText(input, "path", "path") };
     case "import_run":
       if (typeof input.carryHistory !== "boolean") throw new Error("carryHistory must be true or false");
-      return { carryHistory: input.carryHistory };
+      if (input.consent !== true) throw new Error("Import consent is required");
+      return { carryHistory: input.carryHistory, consent: true, replaceSettings: input.replaceSettings === true };
     case "update_stage": return { archive: requiredText(input, "archive", "archive") };
     case "open_view": return { view: requiredText(input, "view", "view") };
     default:

@@ -470,3 +470,36 @@ Rules: no other behaviour changes, no network, nothing is written outside the ov
 and the app must behave exactly as today when `STET_VERIFY` is unset. The frontend opens the view
 named by `inspect.view` on boot (including a settings sub-view) and accepts the same ids from
 `stet://navigate`. This hook is documented as verification tooling, not a portable-profile feature.
+
+## 16. Review repairs — 2026-10-18
+
+These corrections retain the approved product and native policy:
+
+- `inspect.clipboardRecovery` reports an unresolved prior clipboard snapshot.
+  `clipboard_restore` requests guarded explicit restoration; `clipboard_keep`
+  explicitly releases the prior snapshot and retains the current clipboard.
+  Both run through the serialized worker and normal busy/job gates. A newer
+  copy wins; deferred ownership is not reported as restored/released.
+- `chat.error` and `chat.stream` expose failure and display-only partial output.
+  The host freezes selected source for a conversation, routes its own cancellation
+  token through loading/inference and clears old turns when source changes.
+  Chat never gains document/clipboard authority.
+- Shortcut changes register before saving and roll back OS registration when
+  persistence fails. Imported shortcuts also reach the pump. `conflict` reflects
+  the actual registered binding, not merely the stored ID. Pending/unregistered
+  keys must never be presented as active.
+- `import_run` includes explicit `consent: true`, `carryHistory: boolean` and
+  `replaceSettings: boolean` (default false). Preview is required. Existing V2
+  settings win unless replacement is explicitly selected. The outcome states
+  whether settings were applied or only source data preserved.
+- Imported default selection is resolved before default merging, with exact row
+  IDs/bodies preserved. Disabled or unsupported grammar/schema rows retain their
+  data and publish an unavailable reason; preparation/selection enforces it.
+- Config fallback after unreadable/unknown shapes is read-only. Failed settings
+  writes restore live values. GPU-layer/flash-attention settings are preserved but
+  inactive until the launcher implements them. Invalid context/sampling values
+  are refused rather than rounded or clamped.
+
+The [review report](../../docs/evidence/rewrite-review-2026-10-18.md) distinguishes
+remaining approved behavior from qualification gaps. These fixes do not accept
+the remaining release gates.

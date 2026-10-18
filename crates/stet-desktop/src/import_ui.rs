@@ -1,7 +1,7 @@
 //! V1 import surface: pick, preview and consented run through stet-v2-import.
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use stet_v2_import::{Consent, HistoryChoice, ImportRequest, SourceProfile};
+use stet_v2_import::{Consent, HistoryChoice, ImportMode, ImportRequest, SourceProfile};
 
 #[derive(Default)]
 pub struct ImportState {
@@ -58,7 +58,15 @@ impl ImportState {
 
     /// Consented import into the live V2 profile. V1 stays read-only; the importer keeps
     /// later V2 edits and surfaces an already-configured destination refusal honestly.
-    pub fn run(&mut self, root: &Path, carry_history: bool) -> Result<(), String> {
+    pub fn run(
+        &mut self,
+        root: &Path,
+        carry_history: bool,
+        replace_settings: bool,
+    ) -> Result<(), String> {
+        if self.counts.is_none() {
+            return Err("Preview the selected V1 profile before importing it.".into());
+        }
         let profile = self.profile()?;
         let history = if carry_history {
             HistoryChoice::Carry
@@ -72,7 +80,13 @@ impl ImportState {
         } else {
             Consent::for_settings_only()
         };
-        let request = ImportRequest::new(root, consent).with_history(history);
+        let request = ImportRequest::new(root, consent)
+            .with_history(history)
+            .with_mode(if replace_settings {
+                ImportMode::ReplaceRequested
+            } else {
+                ImportMode::PreserveV2Edits
+            });
         match stet_v2_import::import(&profile, &request) {
             Ok(outcome) => {
                 self.counts = Some(outcome.report["counts"].clone());
@@ -86,10 +100,14 @@ impl ImportState {
                             .collect()
                     })
                     .unwrap_or_default();
-                self.outcome = Some(format!(
-                    "Imported as {}. Later V2 edits preserved: {}. The V1 profile was not modified.",
-                    outcome.import_id, outcome.v2_edits_preserved
-                ));
+                self.outcome = Some(if outcome.v2_edits_preserved {
+                    "Existing V2 settings were preserved. The V1 source was archived; select Replace existing V2 settings if you want to apply it. V1 was not modified.".into()
+                } else {
+                    format!(
+                        "Imported as {}. The V1 profile was not modified.",
+                        outcome.import_id
+                    )
+                });
                 Ok(())
             }
             Err(error) => {

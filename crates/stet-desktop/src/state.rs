@@ -111,6 +111,84 @@ pub struct Host {
 }
 
 impl Host {
+    /// Apply OS registrations before persisting a shortcut edit. A save failure
+    /// restores the previous registrations and publishes any rollback failure.
+    pub fn shortcut_update(
+        &mut self,
+        name: &str,
+        args: &Value,
+        mut reconfigure: impl FnMut(
+            Vec<crate::hotkeys::BindingRequest>,
+        ) -> Result<crate::hotkeys::BindingUpdate, String>,
+    ) -> Result<(), String> {
+        let previous = self.settings.bindings();
+        let id = args["id"].as_str().unwrap_or("review");
+        let proposed = match name {
+            "shortcut_set" => shortcuts::apply(
+                &previous,
+                id,
+                args["binding"].as_str().ok_or("Missing binding")?,
+                args["mode"].as_str().unwrap_or("panel"),
+                args["taskId"].as_str().ok_or("Missing task")?,
+            ),
+            "shortcut_reset" => shortcuts::reset(&previous, id),
+            "settings_reset" if args["section"] == "shortcuts" => Ok(shortcuts::default_entries()),
+            _ => Err("Unknown shortcut change".into()),
+        }
+        .inspect_err(|error| {
+            self.shortcut_conflict = Some((id.to_owned(), error.clone()));
+        })?;
+        let requests = |entries: &[Value]| {
+            shortcuts::from_entries(entries)
+                .into_iter()
+                .map(|entry| crate::hotkeys::BindingRequest {
+                    id: entry.id,
+                    binding: entry.binding,
+                })
+                .collect()
+        };
+        let update = reconfigure(requests(&proposed))?;
+        self.note_shortcut_registration(&update);
+        if !update.applied {
+            let error = update.error.unwrap_or_else(|| {
+                "Shortcut registration failed; saved bindings were kept.".into()
+            });
+            self.shortcut_conflict = Some((id.to_owned(), error.clone()));
+            return Err(error);
+        }
+        if let Err(error) = self.settings.set_bindings(proposed) {
+            let rollback = reconfigure(requests(&previous));
+            let detail = match rollback {
+                Ok(update) => {
+                    self.note_shortcut_registration(&update);
+                    update.error.unwrap_or_default()
+                }
+                Err(detail) => {
+                    self.shortcut_status.clear();
+                    detail
+                }
+            };
+            let error = format!("Shortcut settings were not saved: {error}. {detail}");
+            self.shortcut_conflict = Some((id.to_owned(), error.clone()));
+            return Err(error);
+        }
+        self.shortcut_conflict = None;
+        self.pending_notice = Some("Shortcut saved and active.".into());
+        Ok(())
+    }
+
+    pub fn note_shortcut_registration(&mut self, update: &crate::hotkeys::BindingUpdate) {
+        self.shortcut_status = update
+            .statuses
+            .iter()
+            .map(|status| BindingStatus {
+                id: status.id.clone(),
+                binding: status.binding.clone(),
+                conflict: status.conflict.clone(),
+            })
+            .collect();
+    }
+
     pub fn open(root: PathBuf, startup_view: Option<String>) -> Host {
         let settings = SettingsDocument::open(&root);
         let warning = settings.warning().map(str::to_owned);
@@ -129,12 +207,20 @@ impl Host {
             .collect();
         let view = startup_view
             .filter(|view| VIEWS.contains(&view.as_str()))
-            .unwrap_or_else(|| "review".into());
+            .unwrap_or_else(|| {
+                if settings.boolean("general.show_welcome") == Some(true) {
+                    "welcome".into()
+                } else {
+                    "review".into()
+                }
+            });
+        let mut chat = ChatState::default();
+        chat.set_mode(settings.string("chat.session_mode") != Some("single"));
         Host {
             root,
             settings,
             history,
-            chat: ChatState::default(),
+            chat,
             import: ImportState::default(),
             update,
             diagnostics,
@@ -203,6 +289,9 @@ impl Host {
                                 "The template {template_id} is not available; choose another in Settings · Writing."
                             )
                         })?;
+                    if let Some(reason) = models::entry_unavailable_reason(&entry) {
+                        return Err(reason);
+                    }
                     let text = entry["prompt"]
                         .as_str()
                         .or_else(|| entry["instructions"].as_str())
@@ -240,6 +329,9 @@ impl Host {
                         "The strength {strength} is not available; choose another in Settings · Writing."
                     )
                 })?;
+            if let Some(reason) = models::entry_unavailable_reason(&entry) {
+                return Err(reason);
+            }
             let text = entry["prompt"]
                 .as_str()
                 .or_else(|| entry["instructions"].as_str())
@@ -296,6 +388,10 @@ impl Host {
         let chat_path = self.settings.chat_path();
         let chat_disabled = if availability != "Ready" {
             Some("Load the local model before asking Stet.".to_owned())
+        } else if view["busy"] == true {
+            Some("Wait for the current operation to finish before asking Stet.".to_owned())
+        } else if view["original"].as_str().is_none_or(str::is_empty) {
+            Some("Capture a selection before asking about it.".to_owned())
         } else if chat_path
             .as_deref()
             .is_some_and(|path| !Path::new(path).is_file())
@@ -387,10 +483,34 @@ impl Host {
         name: &str,
         args: &Value,
     ) -> Result<Option<Deferred>, String> {
+        if self.chat.busy
+            && matches!(
+                name,
+                "chat_send" | "chat_clear" | "chat_mode_set" | "chat_model_set" | "import_run"
+            )
+        {
+            return Err("A chat reply is running. Cancel it or wait for it to finish.".into());
+        }
+        if matches!(
+            name,
+            "paths_set" | "recents_use" | "hardware_set" | "import_run"
+        ) && (view["busy"] == true
+            || self.chat.busy
+            || view["job"].as_u64().unwrap_or(0) != 0
+            || view["availability"] == "Ready")
+        {
+            return Err("Discard the current proof and unload the model before changing the backend configuration.".into());
+        }
         match name {
             "settings_set" => {
                 let path = args["path"].as_str().ok_or("Missing settings path")?;
+                if path.starts_with("models.") {
+                    return Err("Use the dedicated model setting action.".into());
+                }
                 self.settings.set(path, args["value"].clone())?;
+                if path == "writing.additional_instructions" {
+                    self.after_selection_change(view, "Additional instructions");
+                }
                 Ok(None)
             }
             "settings_reset" => {
@@ -452,6 +572,9 @@ impl Host {
                                 && entry["builtin_class"].as_str() != Some("builtin")
                         })
                         .ok_or_else(|| format!("The {id} strength is not in this profile."))?;
+                    if let Some(reason) = models::entry_unavailable_reason(&entry) {
+                        return Err(reason);
+                    }
                     let text = entry["prompt"]
                         .as_str()
                         .or_else(|| entry["instructions"].as_str())
@@ -508,17 +631,34 @@ impl Host {
                         if !models::is_task_id(task_id) {
                             return Err(format!("{task_id} is not a task id."));
                         }
+                        let creating = id.is_none();
                         let custom = id.unwrap_or_else(|| slug(&name));
                         if custom.is_empty() {
                             return Err("A custom strength needs a usable name.".into());
                         }
+                        if models::strength_task(&custom).is_some()
+                            || (creating && tasks.iter().any(|entry| entry["id"] == custom))
+                        {
+                            return Err(
+                                "That strength name is already in use; choose another name.".into(),
+                            );
+                        }
+                        let mut entry = tasks
+                            .iter()
+                            .find(|entry| entry["id"] == custom)
+                            .cloned()
+                            .unwrap_or_else(|| json!({}));
+                        entry["id"] = json!(custom);
+                        entry["name"] = json!(name);
+                        entry["builtin_class"] = json!("custom");
+                        entry["task"] = json!(task_id);
+                        entry["prompt"] = json!(instructions);
                         tasks.retain(|entry| entry["id"].as_str() != Some(custom.as_str()));
-                        tasks.push(json!({"id": custom, "name": name,
-                            "builtin_class": "custom", "task": task_id,
-                            "prompt": instructions}));
+                        tasks.push(entry);
                     }
                 }
                 self.settings.set_tasks(tasks)?;
+                self.after_selection_change(view, "Strength instructions");
                 Ok(None)
             }
             "template_select" => {
@@ -533,6 +673,9 @@ impl Host {
                                 && entry["builtin_class"].as_str() != Some("builtin")
                         })
                         .ok_or_else(|| format!("{id} is not a template."))?;
+                    if let Some(reason) = models::entry_unavailable_reason(&entry) {
+                        return Err(reason);
+                    }
                     let text = entry["prompt"]
                         .as_str()
                         .or_else(|| entry["instructions"].as_str())
@@ -568,15 +711,30 @@ impl Host {
                             .into(),
                     );
                 }
+                let creating = id.is_none();
                 let custom = id.unwrap_or_else(|| slug(&name));
                 if custom.is_empty() {
                     return Err("A custom template needs a usable name.".into());
                 }
                 let mut templates = self.settings.templates();
+                if models::template_task(&custom).is_some()
+                    || (creating && templates.iter().any(|entry| entry["id"] == custom))
+                {
+                    return Err("That template name is already in use; choose another name.".into());
+                }
+                let mut entry = templates
+                    .iter()
+                    .find(|entry| entry["id"] == custom)
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                entry["id"] = json!(custom);
+                entry["name"] = json!(name);
+                entry["builtin_class"] = json!("custom");
+                entry["prompt"] = json!(instructions);
                 templates.retain(|entry| entry["id"].as_str() != Some(custom.as_str()));
-                templates.push(json!({"id": custom, "name": name,
-                    "builtin_class": "custom", "prompt": instructions}));
+                templates.push(entry);
                 self.settings.set_templates(templates)?;
+                self.after_selection_change(view, "Template instructions");
                 Ok(None)
             }
             "chat_model_set" => {
@@ -650,11 +808,10 @@ impl Host {
                         return Err("Temperature is limited to 2.0.".into());
                     }
                     "top_k" => {
-                        let top_k = value.round();
-                        if !(1.0..=65_536.0).contains(&top_k) {
+                        if value.fract() != 0.0 || !(1.0..=65_536.0).contains(&value) {
                             return Err("top_k must be an integer between 1 and 65536.".into());
                         }
-                        json!(top_k as u64)
+                        json!(value as u64)
                     }
                     "top_p" | "min_p" if value > 1.0 => {
                         return Err("top_p and min_p are limited to 1.0.".into());
@@ -682,6 +839,9 @@ impl Host {
             }
             "hardware_set" => {
                 let key = args["key"].as_str().ok_or("Missing hardware key")?;
+                if matches!(key, "gpu_layers" | "flash_attn") {
+                    return Err("This backend launcher does not apply that hardware preference yet; the stored value is preserved.".into());
+                }
                 let value = args.get("value").cloned().ok_or("Missing hardware value")?;
                 let path = match key {
                     "gpu_layers" => {
@@ -692,8 +852,10 @@ impl Host {
                     }
                     "context_size" => {
                         let size = value.as_i64().unwrap_or(0);
-                        if size < 512 {
-                            return Err("context_size must be at least 512 tokens.".into());
+                        if !(1024..=1_048_576).contains(&size) {
+                            return Err(
+                                "context_size must be between 1024 and 1048576 tokens.".into()
+                            );
                         }
                         "models.shared_hardware.context_size"
                     }
@@ -718,8 +880,8 @@ impl Host {
                 let conversation = args["conversation"]
                     .as_bool()
                     .ok_or("Missing conversation mode")?;
-                self.chat.set_mode(conversation);
                 self.settings.set_chat_session_mode(conversation)?;
+                self.chat.set_mode(conversation);
                 Ok(None)
             }
             "chat_clear" => {
@@ -728,6 +890,16 @@ impl Host {
             }
             "chat_send" => {
                 let text = args["text"].as_str().ok_or("Missing chat text")?;
+                if view["busy"] == true || view["availability"] != "Ready" {
+                    return Err(
+                        "Load the model and wait for the current operation before chatting.".into(),
+                    );
+                }
+                let source = view["original"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                    .ok_or("Capture a selection before asking about it.")?;
+                self.chat.set_source(source);
                 self.chat.push_user(text)?;
                 self.chat.begin()?;
                 self.chat_cancel = CancellationToken::new();
@@ -772,11 +944,19 @@ impl Host {
                 Ok(None)
             }
             "import_run" => {
+                if args["consent"] != true {
+                    return Err("Confirm the import scope before running it.".into());
+                }
                 let carry = args["carryHistory"].as_bool().unwrap_or(false);
+                let replace = args["replaceSettings"].as_bool().unwrap_or(false);
                 let root = self.root.clone();
-                self.import.run(&root, carry)?;
+                self.import.run(&root, carry, replace)?;
                 // Reload settings so an import that wrote config.v2.json is reflected.
                 self.settings = SettingsDocument::open(&root);
+                self.history = HistoryUi::open(&root);
+                self.chat.clear();
+                self.chat
+                    .set_mode(self.settings.string("chat.session_mode") != Some("single"));
                 self.refresh_shortcut_status();
                 Ok(None)
             }

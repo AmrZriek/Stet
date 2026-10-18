@@ -49,6 +49,7 @@ function Get-ContractViewIds {
 }
 function Test-Image([string]$Path, [string]$Sha, [long]$Bytes, [string]$Label) {
     if ([string]::IsNullOrWhiteSpace($Path)) { Add-Check "image.$Label" 'fail' "$Label has no recorded path"; return }
+    if ($Sha -notmatch '^[a-fA-F0-9]{64}$' -or $Bytes -le 0) { Add-Check "image.$Label" 'fail' "$Label has no valid recorded hash/size"; return }
     $full = if ([System.IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path $workspace $Path }
     if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { Add-Check "image.$Label" 'fail' "$Label image is missing: $full"; return }
     $actual = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -98,7 +99,7 @@ if ($entries.Count -gt 0) {
         $problems = @()
         if ([string]::IsNullOrWhiteSpace([string]$entry.view_observed)) { $problems += 'view_observed' }
         if ([string]::IsNullOrWhiteSpace([string]$entry.data_root)) { $problems += 'data_root' }
-        if ($null -eq $entry.data_root_proven) { $problems += 'data_root_proven' }
+        if ($entry.data_root_proven -isnot [bool] -or $entry.data_root_proven -ne $true) { $problems += 'data_root_proven must be true' }
         if ([string]::IsNullOrWhiteSpace([string]$entry.exe_sha256)) { $problems += 'exe_sha256' }
         if ($setHash -and $entry.exe_sha256 -ne $setHash) { $problems += 'exe_sha256!=set' }
         if ($problems.Count -gt 0) { $missingFields.Add("$($entry.name): $($problems -join ',')") }

@@ -210,12 +210,19 @@ pub fn import(source: &SourceProfile, request: &ImportRequest) -> ImportResult<I
     let plan = plan::build(&snapshot, request.history)?;
 
     let destination = absolute(&request.destination)?;
-    let state = inspect_destination(&destination, &plan.import_id)?;
+    let state = inspect_destination(&destination, &plan.import_id, &snapshot.profile_root)?;
 
+    let history_complete = state.complete
+        && state.prior_report.as_ref().is_some_and(|report| {
+            report.pointer("/history/choice").and_then(Value::as_str) == Some("carried")
+                && report.pointer("/source/history_sha256")
+                    == plan.report.pointer("/source/history_sha256")
+        });
     let converge = state.complete
+        && state.document_present
         && request.mode == ImportMode::PreserveV2Edits
         && !state.v2_edits
-        && plan.history_records.is_empty();
+        && (plan.history_records.is_empty() || history_complete);
     if converge {
         let report = state.prior_report.unwrap_or_else(|| plan.report.clone());
         return Ok(ImportOutcome {
@@ -258,7 +265,13 @@ pub fn import(source: &SourceProfile, request: &ImportRequest) -> ImportResult<I
     }
 
     // 3. Additive legacy history records (never configuration).
-    let carried = carry_history(&destination, &plan)?;
+    // A completed import stays completed even if the owner later clears or
+    // edits the carried journal in V2. Do not resurrect those records on rerun.
+    let carried = if history_complete {
+        0
+    } else {
+        carry_history(&destination, &plan, &state.history_record_ids)?
+    };
 
     // 4. Prove the source did not change while we read and staged it.
     snapshot.verify_unchanged()?;
@@ -329,30 +342,29 @@ fn migration_name(import_id: &str, file: &str) -> String {
 /// Copy V1 records into the V2 history journal as legacy/unknown.
 ///
 /// The store refuses new records unless history is enabled with provenance, so
-/// the importer enables it with the owner's consent for this one write and then
-/// restores the previous disabled state: carried history is retained and
+/// the importer carries records with the owner's separate consent while
+/// preserving the recording state in the same atomic write: history is retained and
 /// visible, but carrying it does not opt the profile into recording new
 /// history. Imported records can never become undo authority.
-fn carry_history(destination: &Path, plan: &ImportPlan) -> ImportResult<usize> {
+fn carry_history(
+    destination: &Path,
+    plan: &ImportPlan,
+    previous_ids: &[String],
+) -> ImportResult<usize> {
     if plan.history_records.is_empty() {
         return Ok(0);
     }
     let mut journal = History::with_document(destination, HISTORY_DOCUMENT)?;
     journal.load()?;
-    let was_enabled = journal.is_enabled();
-    if !was_enabled {
-        journal.enable(StoreConsent::owner_granted())?;
-    }
-    let mut carried = 0;
-    for record in &plan.history_records {
-        if journal.record_imported(crate::history::to_entry(record))? {
-            carried += 1;
-        }
-    }
-    if !was_enabled {
-        journal.disable()?;
-    }
-    Ok(carried)
+    let entries = plan
+        .history_records
+        .iter()
+        .filter(|record| !previous_ids.contains(&record.id))
+        .map(crate::history::to_entry)
+        .collect();
+    journal
+        .import_retained(entries, StoreConsent::owner_granted())
+        .map_err(ImportError::from)
 }
 
 /// What the destination already holds.
@@ -365,17 +377,26 @@ struct DestinationState {
     prior_report: Option<Value>,
     /// The stored configuration document differs from the one this import wrote.
     v2_edits: bool,
+    document_present: bool,
+    /// Already carried records stay imported even after V2 clear or pruning.
+    history_record_ids: Vec<String>,
 }
 
 /// Prove the destination is a fresh V2 profile or this same import, and read
 /// what it already holds.
-fn inspect_destination(destination: &Path, import_id: &str) -> ImportResult<DestinationState> {
+fn inspect_destination(
+    destination: &Path,
+    import_id: &str,
+    source_root: &Path,
+) -> ImportResult<DestinationState> {
     if !destination.exists() {
         return Ok(DestinationState {
             complete: false,
             pending: false,
             prior_report: None,
             v2_edits: false,
+            document_present: false,
+            history_record_ids: Vec::new(),
         });
     }
     if !destination.is_dir() {
@@ -384,7 +405,7 @@ fn inspect_destination(destination: &Path, import_id: &str) -> ImportResult<Dest
         });
     }
     assert_only_v2_artefacts(destination)?;
-    assert_no_other_import(destination, import_id)?;
+    let reports = reports_for_source(destination, import_id, source_root)?;
 
     let store = Store::new(destination);
     let prior_report = match store.load(&report_spec(import_id)?) {
@@ -404,22 +425,30 @@ fn inspect_destination(destination: &Path, import_id: &str) -> ImportResult<Dest
         Err(StoreError::Missing { .. }) | Err(StoreError::MissingDirectory { .. }) => None,
         Err(error) => return Err(ImportError::Store(error)),
     };
-    let v2_edits = match (&prior_report, &current_document) {
-        (Some(report), Some(document)) => {
-            let recorded = report
-                .get("document_digest")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            !recorded.is_empty() && recorded != plan::digest_value(document)
-        }
-        _ => false,
-    };
+    // Match against the snapshots this source actually imported. A profile with
+    // no migration report is owner-created V2 data, never an empty destination.
+    let v2_edits = current_document.as_ref().is_some_and(|document| {
+        let digest = plan::digest_value(document);
+        !reports.iter().any(|report| {
+            report.get("document_digest").and_then(Value::as_str) == Some(digest.as_str())
+                && report.get("document_written").and_then(Value::as_bool) != Some(false)
+        })
+    });
+    let history_record_ids = reports
+        .iter()
+        .filter_map(|report| report.get("history_record_ids").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
 
     Ok(DestinationState {
         complete,
         pending,
         prior_report,
         v2_edits,
+        document_present: current_document.is_some(),
+        history_record_ids,
     })
 }
 
@@ -470,22 +499,39 @@ fn is_v2_artefact(name: &str) -> bool {
 }
 
 /// Refuse to mix two different source profiles in one destination.
-fn assert_no_other_import(destination: &Path, import_id: &str) -> ImportResult<()> {
+fn reports_for_source(
+    destination: &Path,
+    import_id: &str,
+    source_root: &Path,
+) -> ImportResult<Vec<Value>> {
     let migrations = destination.join("migration");
     if !migrations.is_dir() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let entries = fs::read_dir(&migrations).map_err(|error| ImportError::SourceUnreadable {
         path: migrations.clone(),
         detail: error.to_string(),
     })?;
+    let store = Store::new(destination);
+    let mut reports = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| ImportError::SourceUnreadable {
             path: migrations.clone(),
             detail: error.to_string(),
         })?;
         let name = entry.file_name().to_string_lossy().to_string();
-        if name != import_id {
+        let report = match store.load(&report_spec(&name)?) {
+            Ok(loaded) => Some(loaded.body),
+            Err(error) if error.is_missing() && name == import_id => None,
+            Err(error) => return Err(ImportError::Store(error)),
+        };
+        let same_source = report.as_ref().is_some_and(|report| {
+            report
+                .pointer("/source/profile_root")
+                .and_then(Value::as_str)
+                .is_some_and(|root| same_profile_path(Path::new(root), source_root))
+        });
+        if report.is_some() && !same_source {
             return Err(ImportError::DestinationNotFresh {
                 path: destination.to_path_buf(),
                 detail: format!(
@@ -493,8 +539,32 @@ fn assert_no_other_import(destination: &Path, import_id: &str) -> ImportResult<(
                 ),
             });
         }
+        if let Some(report) = report {
+            reports.push(report);
+        }
     }
-    Ok(())
+    Ok(reports)
+}
+
+fn same_profile_path(left: &Path, right: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        // canonicalize uses Win32 extended prefixes; previous import reports
+        // stored ordinary absolute paths. Compare those spellings consistently.
+        let normalize = |path: &Path| {
+            let text = path.to_string_lossy().replace('/', "\\");
+            if let Some(unc) = text.strip_prefix("\\\\?\\UNC\\") {
+                format!("\\\\{unc}").to_lowercase()
+            } else {
+                text.strip_prefix("\\\\?\\").unwrap_or(&text).to_lowercase()
+            }
+        };
+        normalize(left) == normalize(right)
+    }
+    #[cfg(not(windows))]
+    {
+        left == right
+    }
 }
 
 /// Resolve a destination path to absolute form.

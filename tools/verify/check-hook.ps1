@@ -28,6 +28,7 @@ $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
 $dataBase = Join-Path $workspace '.runtime/verify/data'
 $positiveRoot = Join-Path $dataBase ("hook-positive-" + $stamp)
 $negativeRoot = Join-Path $dataBase ("hook-negative-" + $stamp)
+$negativeLocal = Join-Path $dataBase ("hook-negative-local-" + $stamp)
 New-Item -ItemType Directory -Force -Path $positiveRoot, $negativeRoot | Out-Null
 $launchFile = Join-Path $workspace ".runtime/verify/hook-$stamp.json"
 $exeHash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -73,27 +74,29 @@ try {
     }
 }
 
-# NEGATIVE: launch directly with only STET_DATA_ROOT set. The override must be
-# refused because STET_VERIFY is unset.
+# NEGATIVE: the verification override is refused, but the production fallback
+# is sandboxed too. Never discover/create the owner's actual release profile.
 $negativePid = $null
 $savedVerify = [Environment]::GetEnvironmentVariable('STET_VERIFY', 'Process')
 $savedRoot = [Environment]::GetEnvironmentVariable('STET_DATA_ROOT', 'Process')
 $savedView = [Environment]::GetEnvironmentVariable('STET_VERIFY_VIEW', 'Process')
+$savedLocal = [Environment]::GetEnvironmentVariable('LOCALAPPDATA', 'Process')
 try {
     Remove-Item Env:STET_VERIFY -ErrorAction SilentlyContinue
     Remove-Item Env:STET_VERIFY_VIEW -ErrorAction SilentlyContinue
     $env:STET_DATA_ROOT = $negativeRoot
+    $env:LOCALAPPDATA = $negativeLocal
     $process = Start-Process -FilePath $exePath -WorkingDirectory $workspace -PassThru
     $negativePid = $process.Id
     $null = Wait-MainWindow -Process $process -TimeoutSec 60
     Start-Sleep -Milliseconds 1500
     $negativeConfig = Join-Path $negativeRoot 'config.v2.json'
-    $devConfig = Join-Path $workspace '.runtime/p3-desktop/config.v2.json'
+    $fallbackConfig = Join-Path $negativeLocal 'Stet/V2/config.v2.json'
     $result.negative = [pscustomobject]@{
         error                = $null
         pid                  = $negativePid
         override_root_config = (Test-Path -LiteralPath $negativeConfig)
-        dev_root_config      = (Test-Path -LiteralPath $devConfig)
+        sandbox_fallback_config = (Test-Path -LiteralPath $fallbackConfig)
     }
 } catch {
     $result.negative = [pscustomobject]@{ error = $_.Exception.Message }
@@ -106,13 +109,14 @@ try {
     if ($null -ne $savedVerify) { $env:STET_VERIFY = $savedVerify }
     if ($null -ne $savedRoot) { $env:STET_DATA_ROOT = $savedRoot }
     if ($null -ne $savedView) { $env:STET_VERIFY_VIEW = $savedView }
+    [Environment]::SetEnvironmentVariable('LOCALAPPDATA', $savedLocal, 'Process')
     if ($null -ne $negativePid) {
         try { [void](Stop-AppByPid -ProcessId $negativePid) } catch { Write-Warning $_.Exception.Message }
     }
 }
 
 $positiveOk = $result.positive -and $null -eq $result.positive.error -and $result.positive.config_created
-$negativeOk = $result.negative -and $null -eq $result.negative.error -and -not $result.negative.override_root_config
+$negativeOk = $result.negative -and $null -eq $result.negative.error -and -not $result.negative.override_root_config -and $result.negative.sandbox_fallback_config
 if ($positiveOk -and $negativeOk) {
     $result.verdict = 'passed'
 } elseif ($positiveOk -and $result.negative -and $result.negative.override_root_config) {

@@ -414,6 +414,9 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     if shared.view["busy"].as_bool() == Some(true) {
         return Err("Busy. The next selection is not queued.".into());
     }
+    if shared.host.as_ref().is_some_and(|host| host.chat.busy) {
+        return Err("Chat is running. Wait for it to finish or cancel it before starting another operation.".into());
+    }
     if request.job != shared.view["job"].as_u64().unwrap_or(0) {
         return Err("This review is stale. Refresh the current job.".into());
     }
@@ -547,6 +550,7 @@ fn inspect(app: tauri::AppHandle, state: State<Controller>) -> Result<Value, Str
         .lock()
         .map_err(|_| "Application state unavailable")?;
     expire_undo(&mut shared.view, now_ms());
+    shared.view["clipboardRecovery"] = stet_v2_native::clipboard_recovery_available().into();
     let snapshot = shared.view.clone();
     drop(shared);
     // The tray is a projection of this same state document (contract §7): refresh it only after
@@ -599,15 +603,53 @@ fn action(
                 .map_err(|_| "Application state unavailable")?;
             let Shared { view, host, .. } = &mut *shared;
             let host = host.as_mut().ok_or("Host surfaces are unavailable")?;
-            let deferred = host.action(view, &name, &args)?;
+            let rebinding = matches!(name.as_str(), "shortcut_set" | "shortcut_reset")
+                || (name == "settings_reset" && args["section"] == "shortcuts");
+            let result = if rebinding {
+                let pump = app.try_state::<hotkeys::HotkeyController>();
+                host.shortcut_update(&name, &args, |requests| {
+                    pump.as_ref()
+                        .ok_or("Global shortcut registration is not ready")?
+                        .reconfigure(requests)
+                })
+                .map(|_| None)
+            } else {
+                host.action(view, &name, &args)
+            };
+            if name == "import_run" && result.is_ok() {
+                let requests = shortcuts::from_entries(&host.settings.bindings())
+                    .into_iter()
+                    .map(|binding| hotkeys::BindingRequest {
+                        id: binding.id,
+                        binding: binding.binding,
+                    })
+                    .collect();
+                let registration = app.try_state::<hotkeys::HotkeyController>()
+                    .ok_or_else(|| "Global shortcuts are not available; restart to register the imported bindings.".to_owned())
+                    .and_then(|pump| pump.reconfigure(requests));
+                match registration {
+                    Ok(update) => {
+                        host.note_shortcut_registration(&update);
+                        view["hotkey"] = update.status.into();
+                        if let Some(error) = update.error {
+                            host.warning = Some(error);
+                        }
+                    }
+                    Err(error) => {
+                        host.shortcut_status.clear();
+                        host.warning = Some(error);
+                    }
+                }
+            }
             let availability = view["availability"]
                 .as_str()
                 .unwrap_or("Unloaded")
                 .to_owned();
             let reason = view["availabilityReason"].as_str().map(str::to_owned);
             host.sync(view, &availability, reason.as_deref());
-            deferred
+            result
         };
+        let deferred = deferred?;
         let (navigate, notice) = take_pending(&state.shared);
         if let Some(view) = navigate {
             let _ = app.emit("stet://navigate", json!({"view": view}));
@@ -672,6 +714,7 @@ fn action(
                     })
                     .is_err()
                 {
+                    finish_chat(&state.shared, Err("The worker is not running.".into()));
                     return Err("The worker is not running.".into());
                 }
                 Ok(())
@@ -699,6 +742,8 @@ fn action(
             | "discard"
             | "cancel"
             | "undo"
+            | "clipboard_restore"
+            | "clipboard_keep"
     ) {
         return Err("Unknown action".into());
     }
@@ -1148,7 +1193,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         view["nativeError"] = native_error.clone().map(Value::from).unwrap_or(Value::Null);
     });
     let mut backend: Option<OwnedBackend> = None;
-    let mut chat_backend: Option<OwnedBackend> = None;
+    let mut chat_backend: Option<(ChatBackendKey, OwnedBackend)> = None;
     let mut job: Option<CorrectionJob> = None;
     let mut captured: Option<CapturedTarget> = None;
     let mut review: Option<review::Review> = None;
@@ -1180,7 +1225,6 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 &mut backend,
                 &mut chat_backend,
                 &mut model_epoch,
-                cancel,
             );
             publish(&shared, backend.as_ref());
             continue;
@@ -1191,6 +1235,23 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             .unwrap_or("the silent shortcut");
         let mut pass = |operation: &str| -> Result<(), String> {
             match operation {
+                "clipboard_restore" => {
+                    let decision = stet_v2_native::restore_clipboard_recovery()?;
+                    set(&shared, |view| {
+                        view["status"] = match decision {
+                        stet_v2_native::RestoreDecision::Restore => "Prior clipboard restored.".into(),
+                        stet_v2_native::RestoreDecision::SkipNewerCopy => "A newer clipboard was preserved; the prior snapshot was released.".into(),
+                        stet_v2_native::RestoreDecision::DeferUnobserved => "Clipboard ownership could not be verified; the prior snapshot is still retained.".into(),
+                    }
+                    });
+                }
+                "clipboard_keep" => {
+                    stet_v2_native::keep_current_clipboard();
+                    set(&shared, |view| {
+                        view["status"] =
+                            "Current clipboard kept; prior recovery snapshot released.".into()
+                    });
+                }
                 "choose_server" | "choose_model" => {
                     let server = operation == "choose_server";
                     let selected = rfd::FileDialog::new()
@@ -1264,7 +1325,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             BackendConfig {
                                 executable: server,
                                 model,
-                                context: settings_context(&shared),
+                                context: settings_context(&shared)?,
                                 loading_budget: Duration::from_secs(120),
                                 request_budget: Duration::from_secs(120),
                             },
@@ -1282,7 +1343,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     if let Some(mut old) = backend.take() {
                         old.stop();
                     }
-                    if let Some(mut old) = chat_backend.take() {
+                    if let Some((_, mut old)) = chat_backend.take() {
                         old.stop();
                     }
                     set(&shared, |view| {
@@ -1308,7 +1369,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     if let Some(mut old) = backend.take() {
                         old.stop();
                     }
-                    if let Some(mut old) = chat_backend.take() {
+                    if let Some((_, mut old)) = chat_backend.take() {
                         old.stop();
                     }
                     model_epoch += 1;
@@ -1322,7 +1383,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 BackendConfig {
                                     executable: server,
                                     model,
-                                    context: settings_context(&shared),
+                                    context: settings_context(&shared)?,
                                     loading_budget: Duration::from_secs(120),
                                     request_budget: Duration::from_secs(120),
                                 },
@@ -1736,22 +1797,19 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     if let Some(mut backend) = backend {
         backend.stop();
     }
-    if let Some(mut backend) = chat_backend {
+    if let Some((_, mut backend)) = chat_backend {
         backend.stop();
     }
 }
 
-fn settings_context(shared: &Arc<Mutex<Shared>>) -> usize {
-    let requested = shared
-        .lock()
-        .ok()
-        .and_then(|state| {
-            state.host.as_ref().and_then(|host| {
-                host.settings.body()["models"]["shared_hardware"]["context_size"].as_u64()
-            })
-        })
-        .unwrap_or(8192);
-    requested.clamp(1024, 1_048_576) as usize
+fn settings_context(shared: &Arc<Mutex<Shared>>) -> Result<usize, String> {
+    let state = shared.lock().map_err(|_| "Application state unavailable")?;
+    state
+        .host
+        .as_ref()
+        .ok_or("Settings unavailable")?
+        .settings
+        .context_size()
 }
 
 fn start_chat_backend(
@@ -1759,6 +1817,7 @@ fn start_chat_backend(
     server: &Path,
     model: &Path,
     context: usize,
+    cancel: CancellationToken,
 ) -> Result<OwnedBackend, String> {
     runtime
         .block_on(OwnedBackend::start_cancelable(
@@ -1769,20 +1828,26 @@ fn start_chat_backend(
                 loading_budget: Duration::from_secs(120),
                 request_budget: Duration::from_secs(180),
             },
-            CancellationToken::new(),
+            cancel,
         ))
         .map_err(|error| format!("Chat model load failed: {}", engine_reason(&error)))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ChatBackendKey {
+    server: PathBuf,
+    model: PathBuf,
+    context: usize,
 }
 
 fn chat_turn(
     shared: &Arc<Mutex<Shared>>,
     runtime: &tokio::runtime::Runtime,
     backend: &mut Option<OwnedBackend>,
-    chat_backend: &mut Option<OwnedBackend>,
+    chat_backend: &mut Option<(ChatBackendKey, OwnedBackend)>,
     model_epoch: &mut u64,
-    cancel: CancellationToken,
 ) {
-    let (turns, sampling, server, correction_path, chat_path) = match shared.lock() {
+    let (turns, sampling, server, correction_path, chat_path, cancel) = match shared.lock() {
         Ok(state) => {
             let Some(host) = state.host.as_ref() else {
                 return;
@@ -1793,6 +1858,7 @@ fn chat_turn(
                 host.settings.backend_executable(),
                 host.settings.correction_path(),
                 host.settings.chat_path(),
+                host.chat_cancel.clone(),
             )
         }
         Err(_) => return,
@@ -1801,26 +1867,51 @@ fn chat_turn(
         finish_chat(shared, Err("Choose a server before chatting.".into()));
         return;
     };
+    let context = match settings_context(shared) {
+        Ok(context) => context,
+        Err(error) => {
+            finish_chat(shared, Err(error));
+            return;
+        }
+    };
     let separate = chat_path
         .as_deref()
         .is_some_and(|path| Some(path) != correction_path.as_deref());
     let result = if separate {
         let path = chat_path.clone().unwrap_or_default();
+        let key = ChatBackendKey {
+            server: server.clone().into(),
+            model: path.clone().into(),
+            context,
+        };
+        if chat_backend.as_ref().is_some_and(|(loaded, backend)| {
+            loaded != &key || backend.state() != BackendState::Ready
+        }) && let Some((_, mut old)) = chat_backend.take()
+        {
+            old.stop();
+        }
         if chat_backend.is_none() {
             match start_chat_backend(
                 runtime,
                 Path::new(&server),
                 Path::new(&path),
-                settings_context(shared),
+                key.context,
+                cancel.clone(),
             ) {
-                Ok(loaded) => *chat_backend = Some(loaded),
+                Ok(loaded) => *chat_backend = Some((key, loaded)),
                 Err(error) => {
                     finish_chat(shared, Err(error));
                     return;
                 }
             }
         }
-        converse(shared, chat_backend.as_mut(), &turns, sampling, cancel)
+        converse(
+            shared,
+            chat_backend.as_mut().map(|(_, backend)| backend),
+            &turns,
+            sampling,
+            cancel,
+        )
     } else {
         if backend.is_none() {
             let Some(model) = correction_path else {
@@ -1831,7 +1922,8 @@ fn chat_turn(
                 runtime,
                 Path::new(&server),
                 Path::new(&model),
-                settings_context(shared),
+                context,
+                cancel.clone(),
             ) {
                 Ok(loaded) => {
                     *backend = Some(loaded);
@@ -1865,12 +1957,11 @@ fn converse(
             if cancel.is_cancelled() {
                 return false;
             }
-            if let Ok(mut state) = shared.lock() {
-                let previous = state.view["chat"]["stream"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                state.view["chat"]["stream"] = json!(format!("{previous}{chunk}"));
+            if let Ok(mut state) = shared.lock()
+                && let Some(host) = state.host.as_mut()
+            {
+                host.chat.stream.push_str(chunk);
+                state.view["chat"]["stream"] = json!(host.chat.stream);
             }
             true
         },
@@ -2140,7 +2231,7 @@ fn main() {
     }
     let root = settings_store::data_root();
     let host = Host::open(root, startup_view.clone());
-    let startup = startup_view.clone().unwrap_or_else(|| "review".into());
+    let startup = host.view.clone();
     let mut view = initial_view(&startup);
     if let Some(warning) = host.warning.clone() {
         view["hostWarning"] = json!(warning);
@@ -2248,6 +2339,7 @@ fn main() {
             let hotkey_handle = app.handle().clone();
             std::thread::spawn(move || {
                 let pump = hotkeys::start(requests);
+                hotkey_handle.manage(pump.controller());
                 set(&shared, |view| view["hotkey"] = pump.status.clone().into());
                 if let Ok(mut state) = shared.lock()
                     && let Some(host) = state.host.as_mut()
@@ -2292,7 +2384,22 @@ fn main() {
                             .ok()
                             .map(|state| state.view["operation"].clone())
                             .unwrap_or(Value::Null);
-                        let binding = bindings.iter().find(|binding| binding.id == event.id);
+                        let current_bindings = shared
+                            .lock()
+                            .ok()
+                            .and_then(|state| {
+                                state
+                                    .host
+                                    .as_ref()
+                                    .map(|host| shortcuts::from_entries(&host.settings.bindings()))
+                            })
+                            .unwrap_or_default();
+                        let binding = current_bindings.iter().find(|binding| {
+                            binding.id == event.id && binding.binding == event.binding
+                        });
+                        if binding.is_none() {
+                            continue;
+                        }
                         match hotkey_action(job, busy, operation, retry, binding, &event.id) {
                             HotkeyAction::Cancel { job, operation } => {
                                 let _ = enqueue(
@@ -2344,6 +2451,9 @@ fn main() {
             if let Ok(state) = shutdown_shared.lock() {
                 state.cancel.cancel();
                 state.native_cancel.cancel();
+                if let Some(host) = state.host.as_ref() {
+                    host.chat_cancel.cancel();
+                }
             }
             let _ = shutdown_sender.send(Request {
                 name: "shutdown".into(),

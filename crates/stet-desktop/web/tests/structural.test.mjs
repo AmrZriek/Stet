@@ -92,10 +92,10 @@ test("CSP: no inline style, script or handlers, no external assets", () => {
 test("dev harness cannot leak into the shipped page", () => {
   assert.ok(!html.includes("dev.html"), "index.html must not reference dev.html");
   assert.ok(!html.includes("dev-mock.js"), "index.html must not reference the mock");
-  const normalized = dev
+  const normalized = dev.replace(/\r\n/g, "\n")
     .replace('<script src="dev-mock.js"></script>\n', "")
     .replace("<title>Stet V2 \u2014 design preview</title>", "<title>Stet V2</title>");
-  assert.equal(normalized, html, "dev.html drifted from index.html; regenerate it");
+  assert.equal(normalized, html.replace(/\r\n/g, "\n"), "dev.html drifted from index.html; regenerate it");
 });
 
 test("events and polling follow contract section 6", () => {

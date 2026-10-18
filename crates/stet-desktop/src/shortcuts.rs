@@ -202,6 +202,9 @@ pub fn reset(entries: &[Value], id: &str) -> Result<Vec<Value>, String> {
         .into_iter()
         .find(|entry| entry["id"].as_str() == Some(id))
         .ok_or_else(|| format!("{id} is not a built-in shortcut."))?;
+    if let Some(message) = conflict(entries, id, default["binding"].as_str().unwrap_or_default()) {
+        return Err(message);
+    }
     let mut updated = entries.to_vec();
     match updated
         .iter_mut()
@@ -224,13 +227,19 @@ pub fn inspect(
         from_entries(entries)
             .into_iter()
             .map(|binding| {
-                let registered = statuses.iter().find(|status| status.id == binding.id);
-                let conflict = registered
-                    .and_then(|status| status.conflict.clone())
-                    .or_else(|| {
-                        let (id, message) = pending.as_ref()?;
-                        (*id == binding.id).then(|| message.clone())
-                    });
+                let registered = statuses
+                    .iter()
+                    .find(|status| status.id == binding.id && status.binding == binding.binding);
+                let conflict = (|| {
+                    let (id, message) = pending.as_ref()?;
+                    (*id == binding.id).then(|| message.clone())
+                })()
+                .or_else(|| registered.and_then(|status| status.conflict.clone()))
+                .or_else(|| {
+                    registered.is_none().then(|| {
+                        "This binding is not registered; use the in-app control.".to_owned()
+                    })
+                });
                 json!({"id": binding.id, "binding": binding.binding, "mode": binding.mode,
                     "taskId": binding.task_id, "conflict": conflict})
             })
@@ -307,6 +316,15 @@ mod tests {
     }
 
     #[test]
+    fn reset_refuses_a_default_key_now_owned_by_another_binding() {
+        let entries = apply(&default_entries(), "review", "F11", "panel", "full").unwrap();
+        let entries = apply(&entries, "silent", "F9", "silent", "spelling").unwrap();
+        let before = entries.clone();
+        assert!(reset(&entries, "review").unwrap_err().contains("silent"));
+        assert_eq!(entries, before);
+    }
+
+    #[test]
     fn imported_binding_shapes_are_read_tolerantly() {
         let entries = vec![
             json!({"id":"review","shortcut":"Ctrl+Alt+F8","mode":"panel","resolved_task":"full"}),
@@ -316,5 +334,35 @@ mod tests {
         assert_eq!(bindings[0].task_id, "full");
         // Missing entries fall back to built-in tuples instead of disappearing.
         assert_eq!(bindings[1].binding, "F10");
+    }
+
+    #[test]
+    fn registration_status_applies_only_to_the_actual_key() {
+        let entries = apply(&default_entries(), "review", "F11", "panel", "full").unwrap();
+        let statuses = vec![BindingStatus {
+            id: "review".into(),
+            binding: "F9".into(),
+            conflict: None,
+        }];
+        let stale = inspect(&entries, &statuses, None);
+        assert!(
+            stale[0]["conflict"]
+                .as_str()
+                .unwrap()
+                .contains("not registered")
+        );
+        let statuses = vec![BindingStatus {
+            id: "review".into(),
+            binding: "F11".into(),
+            conflict: None,
+        }];
+        let matching = inspect(&entries, &statuses, None);
+        assert!(matching[0]["conflict"].is_null());
+        assert!(
+            matching[1]["conflict"]
+                .as_str()
+                .unwrap()
+                .contains("not registered")
+        );
     }
 }
