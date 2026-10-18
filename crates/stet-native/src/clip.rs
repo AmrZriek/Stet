@@ -693,6 +693,18 @@ struct RetainedRecovery {
     guard: Option<RestoreGuard>,
 }
 
+impl RetainedRecovery {
+    fn restoration_failed(&mut self, snapshot: &Arc<Snapshot>) {
+        // EmptyClipboard or some SetClipboardData calls may have succeeded.
+        // The old publication sequence can no longer distinguish that partial
+        // restoration from a newer user copy. Keep the original without a
+        // retry guard so a second request cannot discard it as SkipNewerCopy.
+        if Arc::ptr_eq(&self.snapshot, snapshot) {
+            self.guard = None;
+        }
+    }
+}
+
 static RETAINED_RECOVERY: Mutex<Option<RetainedRecovery>> = Mutex::new(None);
 
 pub fn take_retained_recovery() -> Option<Arc<Snapshot>> {
@@ -743,10 +755,12 @@ pub fn restore_retained_recovery() -> Result<RestoreDecision, ClipError> {
 
 fn retain_recovery_error(error: &ClipError) {
     if let ClipError::RestoreFailed { snapshot, .. } = error {
-        shared_lock(&RETAINED_RECOVERY).get_or_insert_with(|| RetainedRecovery {
-            snapshot: Arc::clone(snapshot),
-            guard: None,
-        });
+        shared_lock(&RETAINED_RECOVERY)
+            .get_or_insert_with(|| RetainedRecovery {
+                snapshot: Arc::clone(snapshot),
+                guard: None,
+            })
+            .restoration_failed(snapshot);
     }
 }
 
@@ -3268,6 +3282,31 @@ mod tests {
         assert_eq!(calls, COMMIT_ATTEMPTS);
         assert_eq!(outcome.failed.len(), 1);
         assert_eq!(outcome.failed[0].format, 13);
+    }
+
+    #[test]
+    fn failed_explicit_restore_keeps_original_without_a_stale_retry_guard() {
+        let original = Arc::new(Snapshot::empty(7));
+        let guard = RestoreGuard::Publication {
+            marker_format: 13,
+            nonce: [1; 16],
+            expected_seq: 8,
+            owner: 42,
+        };
+        let mut retained = RetainedRecovery {
+            snapshot: Arc::clone(&original),
+            guard: Some(guard),
+        };
+        // An unrelated session's failure cannot change this recovery.
+        retained.restoration_failed(&Arc::new(Snapshot::empty(9)));
+        assert_eq!(retained.guard, Some(guard));
+        retained.restoration_failed(&original);
+        assert_eq!(retained.guard, None);
+        assert!(Arc::ptr_eq(&retained.snapshot, &original));
+        // Repeated failures keep the only original retained too.
+        retained.restoration_failed(&original);
+        assert_eq!(retained.guard, None);
+        assert!(Arc::ptr_eq(&retained.snapshot, &original));
     }
 
     #[test]

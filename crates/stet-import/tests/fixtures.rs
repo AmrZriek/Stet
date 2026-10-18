@@ -92,6 +92,59 @@ fn first_import_preserves_an_existing_v2_configuration() {
 }
 
 #[test]
+fn import_accepts_other_desktop_profile_artifacts_and_preserves_them() {
+    let work = scratch("existing-update-stage");
+    let source = SourceProfile::select(copy_case("01-normal", &work)).expect("select");
+    let destination = work.join("profile");
+    let stage = destination.join("update/staging/synthetic-pending");
+    fs::create_dir_all(&stage).expect("desktop update staging");
+    fs::write(stage.join("retained.txt"), b"unfinished local update").expect("stage contents");
+    for artifact in ["settings.json", "history.v2.rejected-123.jsonl"] {
+        fs::write(destination.join(artifact), b"retained desktop artifact")
+            .expect("desktop fixture");
+    }
+    let outcome = import(
+        &source,
+        &ImportRequest::new(&destination, Consent::for_settings_only()),
+    )
+    .expect("a desktop-owned update directory is a V2 artifact");
+    assert!(outcome.document_written);
+    assert_eq!(
+        fs::read(stage.join("retained.txt")).expect("preserved stage"),
+        b"unfinished local update"
+    );
+    for artifact in ["settings.json", "history.v2.rejected-123.jsonl"] {
+        assert_eq!(
+            fs::read(destination.join(artifact)).unwrap(),
+            b"retained desktop artifact"
+        );
+    }
+}
+
+#[test]
+fn import_refuses_a_changed_preview_before_any_destination_write() {
+    let work = scratch("preview-identity");
+    let source_dir = copy_case("01-normal", &work);
+    let source = SourceProfile::select(&source_dir).expect("select");
+    let plan = preview(&source).expect("preview");
+    let destination = work.join("profile");
+    let request = ImportRequest::new(&destination, Consent::for_settings_only())
+        .with_expected_import_id(plan.import_id.clone());
+    let mut config = read_json(&source_dir.join("config.json"));
+    config["additional_instructions"] = Value::from("changed after preview");
+    fs::write(source_dir.join("config.json"), config.to_string()).expect("change source");
+    let error = import(&source, &request).expect_err("changed preview must refuse");
+    assert_eq!(error.kind(), "invalid_request");
+    assert!(
+        !destination.exists(),
+        "no pending marker, archive, config, or history"
+    );
+    let current = preview(&source).expect("new preview");
+    import(&source, &request.with_expected_import_id(current.import_id))
+        .expect("fresh consented snapshot");
+}
+
+#[test]
 fn repeated_history_import_does_not_restore_records_cleared_in_v2() {
     let work = scratch("history-cleared");
     let source = SourceProfile::select(copy_case("01-normal", &work)).expect("select");

@@ -409,7 +409,13 @@ impl Host {
         view["import"] = self.import.view();
         view["update"] = self.update.view();
         view["tray"] = json!({"available": self.tray_available});
-        view["hostWarning"] = self.warning.clone().map(Value::from).unwrap_or(Value::Null);
+        view["hostWarning"] = self
+            .warning
+            .as_deref()
+            .or_else(|| self.settings.warning())
+            .or_else(|| self.history.warning())
+            .map(Value::from)
+            .unwrap_or(Value::Null);
         // One sampling key (contract §14 G17): requested is stored, effective is what the
         // engine actually applied on the last measured run, never an implication.
         view["sampling"] = json!({
@@ -587,7 +593,6 @@ impl Host {
                     }
                 }
                 self.settings.set_strength(id)?;
-                self.settings.set_template(None)?;
                 self.after_selection_change(view, "Strength");
                 Ok(None)
             }
@@ -899,6 +904,9 @@ impl Host {
                     .as_str()
                     .filter(|text| !text.is_empty())
                     .ok_or("Capture a selection before asking about it.")?;
+                // Refusing a draft must not clear the previous conversation when
+                // a different capture is now displayed.
+                ChatState::validate_message(text)?;
                 self.chat.set_source(source);
                 self.chat.push_user(text)?;
                 self.chat.begin()?;
@@ -950,14 +958,25 @@ impl Host {
                 let carry = args["carryHistory"].as_bool().unwrap_or(false);
                 let replace = args["replaceSettings"].as_bool().unwrap_or(false);
                 let root = self.root.clone();
-                self.import.run(&root, carry, replace)?;
-                // Reload settings so an import that wrote config.v2.json is reflected.
+                let previous_settings = self.settings.body().clone();
+                let previous_bindings = self.settings.bindings();
+                let result = self.import.run(&root, carry, replace);
+                // Configuration is committed before the report/completion marker,
+                // and history may be written before configuration. A later error
+                // must still expose the actual persisted state.
                 self.settings = SettingsDocument::open(&root);
                 self.history = HistoryUi::open(&root);
-                self.chat.clear();
-                self.chat
-                    .set_mode(self.settings.string("chat.session_mode") != Some("single"));
-                self.refresh_shortcut_status();
+                if self.settings.body() != &previous_settings {
+                    self.chat.clear();
+                    self.chat
+                        .set_mode(self.settings.string("chat.session_mode") != Some("single"));
+                }
+                if self.settings.bindings() != previous_bindings {
+                    // The entry point reconciles actual OS registrations after
+                    // reload, including imports with a late completion error.
+                    self.shortcut_status.clear();
+                }
+                result?;
                 Ok(None)
             }
             "update_check" => {
@@ -1042,4 +1061,118 @@ fn slug(text: &str) -> String {
         .collect::<String>()
         .trim_matches('-')
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary_host(name: &str) -> Host {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("stet-state-{name}-{stamp}"));
+        std::fs::create_dir_all(&root).unwrap();
+        Host::open(root, Some("review".into()))
+    }
+
+    #[test]
+    fn invalid_chat_drafts_preserve_the_conversation_from_a_previous_capture() {
+        let mut host = temporary_host("invalid-chat");
+        host.chat.set_source("first capture");
+        host.chat
+            .push_user("Question about the first capture")
+            .unwrap();
+        host.chat.push_assistant("The first answer");
+        let previous = host.chat.turns("System");
+        let mut view = json!({"busy":false,"availability":"Ready","original":"new capture"});
+        for text in [
+            " ".to_owned(),
+            "x".repeat(crate::chat::MAX_MESSAGE_SCALARS + 1),
+        ] {
+            assert!(
+                host.action(&mut view, "chat_send", &json!({"text":text}))
+                    .is_err()
+            );
+            assert_eq!(host.chat.turns("System"), previous);
+            assert!(!host.chat.busy);
+        }
+        assert_eq!(
+            host.action(&mut view, "chat_send", &json!({"text":"New question"}))
+                .unwrap(),
+            Some(Deferred::ChatSend)
+        );
+        let turns = host.chat.turns("System");
+        assert!(
+            turns[1]["content"]
+                .as_str()
+                .unwrap()
+                .contains("new capture")
+        );
+        assert_eq!(host.chat.messages.len(), 1);
+    }
+
+    #[test]
+    fn history_load_warnings_reach_the_host_surface() {
+        let mut host = temporary_host("history-warning");
+        std::fs::write(host.root.join("history.v2.jsonl"), br#"{"schema":999}"#).unwrap();
+        host.history = HistoryUi::open(&host.root);
+        let mut view = json!({});
+        host.sync(&mut view, "Unloaded", None);
+        assert_eq!(view["hostWarning"], host.history.warning().unwrap());
+        assert!(
+            view["hostWarning"]
+                .as_str()
+                .unwrap()
+                .contains("History could not be read")
+        );
+    }
+
+    #[test]
+    fn import_completion_failure_reloads_settings_that_already_committed() {
+        let mut host = temporary_host("partial-import");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/v1-profiles/06-legacy-profile");
+        let profile = stet_v2_import::SourceProfile::select(&source).unwrap();
+        let plan = stet_v2_import::preview(&profile).unwrap();
+        let completion = host
+            .root
+            .join("migration")
+            .join(plan.import_id)
+            .join(stet_v2_import::COMPLETE_MARKER);
+        // A directory at the final marker path fails its atomic publication,
+        // after configuration was committed. All artifacts are synthetic.
+        std::fs::create_dir_all(&completion).unwrap();
+        host.import.pick(source.to_str().unwrap()).unwrap();
+        host.import.preview().unwrap();
+        host.chat.push_user("Previous conversation").unwrap();
+        let mut view = json!({"job":0,"busy":false,"availability":"Unloaded"});
+        let error = host
+            .action(
+                &mut view,
+                "import_run",
+                &json!({
+                    "consent":true,"carryHistory":false,"replaceSettings":true
+                }),
+            )
+            .unwrap_err();
+        assert!(
+            error.contains(
+                "Some V2 settings, history or recovery files may already have been written"
+            ),
+            "{error}"
+        );
+        let disk = SettingsDocument::open(&host.root);
+        assert_eq!(host.settings.body(), disk.body());
+        assert_eq!(host.settings.string("chat.session_mode"), Some("single"));
+        assert!(!host.chat.conversation);
+        assert!(host.chat.messages.is_empty());
+        assert!(
+            host.import.view()["lastOutcome"]
+                .as_str()
+                .unwrap()
+                .contains("did not complete")
+        );
+    }
 }

@@ -72,6 +72,16 @@ impl ChatState {
     }
 
     pub fn push_user(&mut self, text: &str) -> Result<(), String> {
+        let trimmed = Self::validate_message(text)?;
+        if !self.conversation {
+            self.messages.clear();
+        }
+        self.messages.push(json!({"role": "user", "text": trimmed}));
+        self.error = None;
+        Ok(())
+    }
+
+    pub fn validate_message(text: &str) -> Result<&str, String> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return Err("Type a message before sending.".into());
@@ -79,12 +89,7 @@ impl ChatState {
         if trimmed.chars().count() > MAX_MESSAGE_SCALARS {
             return Err("That message exceeds the supported chat size.".into());
         }
-        if !self.conversation {
-            self.messages.clear();
-        }
-        self.messages.push(json!({"role": "user", "text": trimmed}));
-        self.error = None;
-        Ok(())
+        Ok(trimmed)
     }
 
     pub fn push_assistant(&mut self, text: &str) {

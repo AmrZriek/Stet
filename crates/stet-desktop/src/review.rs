@@ -2,6 +2,7 @@
 use serde_json::{Value, json};
 use similar::{ChangeTag, TextDiff};
 
+#[derive(Clone)]
 pub struct Segment {
     pub original: String,
     pub corrected: String,
@@ -9,6 +10,7 @@ pub struct Segment {
     pub restored: bool,
 }
 
+#[derive(Clone)]
 pub struct Review {
     segments: Vec<Segment>,
 }
@@ -89,6 +91,14 @@ impl Review {
         }
         Ok(())
     }
+
+    pub fn keep_all_original(&mut self) {
+        for segment in &mut self.segments {
+            if segment.changed {
+                segment.restored = true;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -128,5 +138,36 @@ mod tests {
         let deletion = Review::new("one three two", "one two");
         assert_eq!(deletion.text(), "one two");
         assert!(review.change(0, None).is_err());
+    }
+
+    #[test]
+    fn keep_all_restores_insertions_deletions_and_edits_without_changing_ids() {
+        let original = "teh first\r\nمرحبا café old ending";
+        let mut review = Review::new(original, "the first\r\nمرحبا café new ending!");
+        let before = review.snapshot();
+        let ids = |snapshot: &Value| {
+            snapshot
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|segment| segment["id"].as_u64())
+                .collect::<Vec<_>>()
+        };
+        let original_ids = ids(&before);
+        review
+            .change(original_ids[0] as usize, Some("another edit".into()))
+            .unwrap();
+        review.keep_all_original();
+        assert_eq!(review.text(), original);
+        assert_eq!(ids(&review.snapshot()), original_ids);
+        assert!(
+            review
+                .snapshot()
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|segment| segment["id"].is_number())
+                .all(|segment| segment["restored"] == true)
+        );
     }
 }

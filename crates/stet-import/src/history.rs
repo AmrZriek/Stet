@@ -167,6 +167,23 @@ pub fn to_entry(record: &ParsedRecord) -> stet_v2_store::history::HistoryEntry {
 /// Only the shape V1 actually writes is accepted: `YYYY-MM-DDTHH:MM:SS`. A
 /// value with an offset or fractional seconds is refused rather than guessed.
 pub fn parse_v1_timestamp(text: &str) -> Option<i64> {
+    // datetime.isoformat(timespec="seconds") is fixed-width. Bounding the year
+    // before calendar arithmetic also keeps hostile imported numbers from
+    // overflowing days_from_civil or the conversion to seconds.
+    let bytes = text.as_bytes();
+    if bytes.len() != 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+        || bytes
+            .iter()
+            .enumerate()
+            .any(|(index, byte)| !matches!(index, 4 | 7 | 10 | 13 | 16) && !byte.is_ascii_digit())
+    {
+        return None;
+    }
     let (date, time) = text.split_once('T')?;
     let mut date_parts = date.split('-');
     let year: i64 = date_parts.next()?.parse().ok()?;
@@ -183,12 +200,22 @@ pub fn parse_v1_timestamp(text: &str) -> Option<i64> {
         return None;
     }
     let second: i64 = second_text.parse().ok()?;
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 60
+    if !(1..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=59).contains(&second)
     {
+        return None;
+    }
+    let leap_year = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        2 if leap_year => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=days_in_month).contains(&day) {
         return None;
     }
     Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
@@ -209,4 +236,30 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[allow(dead_code)]
 fn fallback_id(line: &[u8]) -> String {
     v1::sha256_hex(line)[..32].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_v1_timestamp;
+
+    #[test]
+    fn timestamp_parser_accepts_only_real_v1_calendar_values() {
+        assert_eq!(parse_v1_timestamp("1970-01-01T00:00:00"), Some(0));
+        assert_eq!(parse_v1_timestamp("2000-02-29T12:00:00"), Some(951_825_600));
+        assert!(parse_v1_timestamp("0001-01-01T00:00:00").is_some());
+        assert!(parse_v1_timestamp("9999-12-31T23:59:59").is_some());
+        for invalid in [
+            "9223372036854775807-12-31T23:59:59",
+            "2026-02-29T12:00:00",
+            "1900-02-29T12:00:00",
+            "2026-04-31T12:00:00",
+            "2026-01-01T-1:00:00",
+            "2026-01-01T12:00:60",
+            "2026-1-01T12:00:00",
+            "0000-01-01T00:00:00",
+            "2026-01-01T12:00:00Z",
+        ] {
+            assert_eq!(parse_v1_timestamp(invalid), None, "{invalid}");
+        }
+    }
 }

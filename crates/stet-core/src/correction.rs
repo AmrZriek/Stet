@@ -363,6 +363,19 @@ impl CorrectionJob {
         self.corrected = Some(visible.to_owned());
         Ok(())
     }
+    /// Keep every captured original byte in an already complete, unattempted
+    /// review. This accepts no caller text: exact source restoration cannot
+    /// confuse repeated visible protected atoms with newly supplied edits.
+    /// It never revives an incomplete, cancelled or consumed proof.
+    pub fn restore_original_proof(&mut self, identity: Identity) -> Result<(), CorrectionError> {
+        self.check(identity)?;
+        let corrected = self
+            .corrected
+            .as_mut()
+            .ok_or(CorrectionError::NotComplete)?;
+        *corrected = self.document.original().to_owned();
+        Ok(())
+    }
     pub fn original(&self) -> &str {
         self.document.original()
     }

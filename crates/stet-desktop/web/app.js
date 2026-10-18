@@ -3,7 +3,7 @@
 // dispatches frozen action names. No file access, no native API outside the bridge,
 // no delivery verdicts computed here.
 import { actionRequest } from "./views/actions.mjs";
-import { reviewModel, reviewSegments } from "./views/review.mjs";
+import { reviewModel, reviewSegments, protectableTerm } from "./views/review.mjs";
 import { historyModel } from "./views/history.mjs";
 import {
   availabilityModel, shortcutRows, shortcutFooter, strengthRows, templateRows, protectedTerms,
@@ -60,7 +60,7 @@ let currentView = "review";
 let settingsPage = "general";
 let welcomeDismissedLocally = false;
 let navigationTouched = false;
-let renderedRevision = -1;
+let renderedRevision = null;
 let localStatus = null;
 let noticeTimer = null;
 let pendingConfirm = null;
@@ -70,6 +70,7 @@ let historySelection = { id: null, query: "" };
 let shortcutEditing = null;
 let strengthEditing = null;
 let templateEditing = null;
+let chatSubmitting = false;
 const signatures = {};
 const aboutMounts = [];
 
@@ -104,7 +105,8 @@ async function send(name, args, options) {
     return false;
   }
   try {
-    const request = actionRequest(name, data, args || {});
+    const snapshot = options && options.snapshot ? options.snapshot : data;
+    const request = actionRequest(name, snapshot, args || {});
     await invokeNative("action", request);
     await poll();
     return true;
@@ -127,18 +129,20 @@ async function command(name, payload) {
   }
 }
 
-async function copy(source, selection) {
+async function copy(source, selection, snapshot, historyId) {
   if (!invokeNative) return;
   try {
     const count = await invokeNative("clipboard_copy", {
       source: source,
       selection: selection === undefined ? null : selection,
-      job: data ? data.job : 0,
-      revision: data ? data.revision : 0,
+      job: snapshot ? snapshot.job : (data ? data.job : 0),
+      revision: snapshot ? snapshot.revision : (data ? data.revision : 0),
+      historyId: historyId === undefined ? null : String(historyId),
     });
     tell(count ? "Copied " + Number(count).toLocaleString() + " characters to the clipboard." : "No text selected. Clipboard unchanged.");
   } catch (error) {
     tell(messageOf(error));
+    notice(messageOf(error), "error");
   }
 }
 
@@ -196,6 +200,7 @@ function askConfirm(title, text, acceptLabel, onAccept, onCancel) {
   setText("confirm-title", title);
   setText("confirm-text", text);
   byId("confirm-accept").textContent = acceptLabel || "Confirm";
+  dialog.returnValue = "";
   pendingConfirm = { onAccept: onAccept, onCancel: onCancel };
   dialog.showModal();
   byId("confirm-accept").focus();
@@ -244,7 +249,7 @@ function openMenu(target, x, y, focus) {
   };
   const menu = byId("actions");
   const protect = byId("protect-term");
-  if (protect) protect.hidden = !String(segment.original || "").trim();
+  if (protect) protect.hidden = protectableTerm(segment.original) === null;
   menu.hidden = false;
   menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + "px";
   menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + "px";
@@ -302,6 +307,8 @@ function renderReview(state) {
   applyButton(model.actions.discard, "discard");
   applyButton(model.actions.cancel, "cancel");
   applyButton(model.actions.ask, "ask-about-text");
+  const keepAll = byId("keep-all");
+  if (keepAll) keepAll.disabled = !model.actions.replace.available || model.changes === 0;
 
   const reason = byId("action-reason");
   if (reason) {
@@ -323,7 +330,8 @@ function renderReview(state) {
 
   const documentNode = byId("review");
   if (model.documentKind === "diff") {
-    if (renderedRevision !== state.revision) {
+    const identity = String(state.job) + ":" + String(state.revision);
+    if (renderedRevision !== identity) {
       closeMenu(false);
       const fragment = document.createDocumentFragment();
       for (const segment of reviewSegments(state)) {
@@ -341,7 +349,7 @@ function renderReview(state) {
         fragment.append(span);
       }
       documentNode.replaceChildren(fragment);
-      renderedRevision = state.revision;
+      renderedRevision = identity;
     } else {
       documentNode.querySelectorAll(".change").forEach(function (span) {
         const segment = state.segments.find(function (item) { return item && item.id === Number(span.dataset.id); });
@@ -356,7 +364,7 @@ function renderReview(state) {
     }
     setHidden("diff-key", false);
   } else {
-    renderedRevision = -1;
+    renderedRevision = null;
     if (documentNode.textContent !== model.documentText) documentNode.textContent = model.documentText;
     setHidden("diff-key", true);
   }
@@ -468,11 +476,13 @@ function renderHistory(state) {
       const copyOriginal = el("button", "btn compact", "Copy original");
       copyOriginal.type = "button";
       copyOriginal.dataset.historyCopy = "original";
-      copyOriginal.disabled = !model.detail.original;
+      copyOriginal.disabled = !model.detail.canCopyOriginal;
+      copyOriginal.title = model.detail.copyReason;
       const copyCorrected = el("button", "btn compact", "Copy corrected");
       copyCorrected.type = "button";
       copyCorrected.dataset.historyCopy = "corrected";
-      copyCorrected.disabled = !model.detail.corrected;
+      copyCorrected.disabled = !model.detail.canCopyCorrected;
+      copyCorrected.title = model.detail.copyReason;
       actions.append(copyOriginal, copyCorrected);
       holder.append(actions);
       const documentBox = el("div", "history-document");
@@ -941,6 +951,14 @@ function renderAboutMount(mount, state) {
     diagnosticsError.textContent = diagnostics.error || "";
   }
   const imported = importModel(state);
+  const sourceKey = imported.sourcePath || "";
+  if (mount.dataset.importSource !== sourceKey) {
+    mount.dataset.importSource = sourceKey;
+    for (const role of ["import-consent", "import-carry", "import-replace"]) {
+      const input = mount.querySelector('[data-role="' + role + '"]');
+      if (input) input.checked = false;
+    }
+  }
   const source = mount.querySelector('[data-role="import-source"]');
   if (source) source.textContent = imported.sourcePath || "No V1 profile chosen";
   const consent = mount.querySelector('[data-role="import-consent"]');
@@ -988,7 +1006,7 @@ function renderChat(state) {
   setText("chat-model", model.modelLine);
   const sendButton = byId("chat-send");
   if (sendButton) {
-    sendButton.disabled = !model.canSend;
+    sendButton.disabled = chatSubmitting || !model.canSend;
     sendButton.title = model.available ? (model.busy ? "Waiting for the current answer." : "Send this message.") : (model.disabledReason || "");
   }
   if (input) {
@@ -1125,6 +1143,7 @@ const CLICK_ACTIONS = {
   "copy-original": function () { copy("original"); },
   "copy-corrected": function () { copy("corrected"); },
   "replace": function () { send("replace", { revision: data.revision }); },
+  "keep-all": function () { send("keep_all", { revision: data.revision }); },
   "clipboard-restore": function () { send("clipboard_restore", {}); },
   "clipboard-keep": function () { send("clipboard_keep", {}); },
   "rerun": function () { send("rerun", { revision: data.revision }); },
@@ -1132,19 +1151,34 @@ const CLICK_ACTIONS = {
   "undo": function () { send("undo", { revision: data.revision }); },
   "discard": function () { send("discard", { revision: data.revision }); },
   "cancel": function () { send("cancel", { operation: data.operation }); },
-  "keep-original": function () { if (menuContext) send("edit", { id: menuContext.id, restore: true, revision: menuContext.revision }); closeMenu(false); },
-  "edit-replacement": function () { const id = menuContext ? menuContext.id : null; closeMenu(false); if (id !== null) editSegment(id); },
+  "keep-original": function () { if (menuContext) send("edit", { id: menuContext.id, restore: true, revision: menuContext.revision }, { snapshot: menuContext }); closeMenu(false); },
+  "edit-replacement": function () {
+    const context = menuContext;
+    closeMenu(false);
+    if (!context) return;
+    if (context.job !== data.job || context.revision !== data.revision) {
+      notice("The proof changed. Open the change again before editing.", "error");
+      return;
+    }
+    editSegment(context.id);
+  },
   "copy-change": function () {
     if (!menuContext) return;
+    const context = menuContext;
     const segment = (data.segments || []).find(function (item) { return item && item.id === menuContext.id; });
     closeMenu(false);
-    if (segment && typeof segment.text === "string") copy("corrected", segment.text);
+    if (segment && typeof segment.text === "string") copy("corrected", segment.text, context);
   },
   "protect-term": function () {
     if (!menuContext) return;
+    const context = menuContext;
     const segment = (data.segments || []).find(function (item) { return item && item.id === menuContext.id; });
     closeMenu(false);
-    const term = String(segment && segment.original ? segment.original : "").trim();
+    if (context.job !== data.job || context.revision !== data.revision) {
+      notice("The proof changed. Open the change again before protecting a term.", "error");
+      return;
+    }
+    const term = protectableTerm(segment && segment.original);
     if (term) send("protected_term_add", { term: term });
   },
   "reset-section": function (control) { send("settings_reset", { section: control.dataset.section }); },
@@ -1162,22 +1196,27 @@ const CLICK_ACTIONS = {
     byId("shortcut-editor").hidden = false;
     byId("shortcut-key").focus();
   },
-  "shortcut-save": function () {
-    if (!shortcutEditing) return;
-    send("shortcut_set", {
+  "shortcut-save": async function () {
+    if (!shortcutEditing || shortcutEditing.saving) return;
+    const editing = shortcutEditing;
+    editing.saving = true;
+    const accepted = await send("shortcut_set", {
       id: shortcutEditing.id,
       binding: fieldValue("shortcut-key").trim(),
       mode: fieldValue("shortcut-mode"),
       taskId: fieldValue("shortcut-task"),
     });
+    editing.saving = false;
+    if (!accepted || shortcutEditing !== editing) return;
     byId("shortcut-editor").hidden = true;
     shortcutEditing = null;
   },
   "shortcut-cancel": function () { byId("shortcut-editor").hidden = true; shortcutEditing = null; },
   "shortcut-reset": function (control) { send("shortcut_reset", { id: control.dataset.id }); },
-  "strength-select": function (control) {
-    send("strength_select", { id: control.dataset.id });
-    notice("Strength saved. The next capture uses it; an existing proof must be rerun from the original.");
+  "strength-select": async function (control) {
+    if (await send("strength_select", { id: control.dataset.id })) {
+      notice("Strength saved. The next capture uses it; an existing proof must be rerun from the original.");
+    }
   },
   "strength-new": function () {
     strengthEditing = { id: null };
@@ -1208,20 +1247,25 @@ const CLICK_ACTIONS = {
     byId("strength-editor").hidden = false;
     byId("strength-name").focus();
   },
-  "strength-save": function () {
-    if (!strengthEditing) return;
+  "strength-save": async function () {
+    if (!strengthEditing || strengthEditing.saving) return;
+    const editing = strengthEditing;
     const name = fieldValue("strength-name").trim();
     if (!name) { notice("A strength needs a name.", "error"); return; }
     const args = { name: name, taskId: fieldValue("strength-task"), instructions: fieldValue("strength-instructions") };
     if (strengthEditing.id) args.id = strengthEditing.id;
-    send("strength_upsert", args);
+    editing.saving = true;
+    const accepted = await send("strength_upsert", args);
+    editing.saving = false;
+    if (!accepted || strengthEditing !== editing) return;
     byId("strength-editor").hidden = true;
     strengthEditing = null;
   },
   "strength-cancel": function () { byId("strength-editor").hidden = true; strengthEditing = null; },
-  "template-select": function (control) {
-    send("template_select", { id: control.dataset.id });
-    notice("Template saved. The next capture uses it; an existing proof must be rerun from the original.");
+  "template-select": async function (control) {
+    if (await send("template_select", { id: control.dataset.id })) {
+      notice("Template saved. The next capture uses it; an existing proof must be rerun from the original.");
+    }
   },
   "template-new": function () {
     templateEditing = { id: null };
@@ -1241,23 +1285,27 @@ const CLICK_ACTIONS = {
     byId("template-editor").hidden = false;
     byId("template-name").focus();
   },
-  "template-save": function () {
-    if (!templateEditing) return;
+  "template-save": async function () {
+    if (!templateEditing || templateEditing.saving) return;
+    const editing = templateEditing;
     const name = fieldValue("template-name").trim();
     if (!name) { notice("A template needs a name.", "error"); return; }
     const args = { name: name, instructions: fieldValue("template-instructions") };
     if (templateEditing.id) args.id = templateEditing.id;
-    send("template_upsert", args);
+    editing.saving = true;
+    const accepted = await send("template_upsert", args);
+    editing.saving = false;
+    if (!accepted || templateEditing !== editing) return;
     byId("template-editor").hidden = true;
     templateEditing = null;
   },
   "template-cancel": function () { byId("template-editor").hidden = true; templateEditing = null; },
-  "protected-term-add": function () {
+  "protected-term-add": async function () {
     const input = byId("term-input");
+    const draft = input.value;
     const term = input.value.trim();
     if (!term) { notice("Enter a term to protect.", "error"); input.focus(); return; }
-    input.value = "";
-    send("protected_term_add", { term: term });
+    if (await send("protected_term_add", { term: term }) && input.value === draft) input.value = "";
   },
   "protected-term-remove": function (control) { send("protected_term_remove", { term: control.dataset.term }); },
   "additional-instructions-save": function () { send("additional_instructions_set", { text: fieldValue("additional-instructions") }); },
@@ -1306,8 +1354,8 @@ const CLICK_ACTIONS = {
     if (typeof path === "string" && path) send("import_pick", { path: path });
   },
   "import-preview": function () { send("import_preview", {}); },
-  "import-run": function () {
-    const mount = byId("about-mount");
+  "import-run": function (control) {
+    const mount = control.closest(".about-mount");
     const carry = mount && mount.querySelector('[data-role="import-carry"]');
     const replace = mount && mount.querySelector('[data-role="import-replace"]');
     const consent = mount && mount.querySelector('[data-role="import-consent"]');
@@ -1324,13 +1372,21 @@ async function setDiagnostics(enabled) {
   }
 }
 
-function sendChat() {
+async function sendChat() {
   const input = byId("chat-input");
   if (!input) return;
-  const text = input.value.trim();
+  const draft = input.value;
+  const text = draft.trim();
   if (!text) { input.focus(); return; }
-  input.value = "";
-  send("chat_send", { text: text });
+  if (chatSubmitting || !chatModel(data, draft).canSend) return;
+  chatSubmitting = true;
+  try {
+    const accepted = await send("chat_send", { text: text });
+    if (accepted && input.value === draft) input.value = "";
+  } finally {
+    chatSubmitting = false;
+    if (data) renderChat(data);
+  }
 }
 
 /* ----------------------------------------------------------- event wiring */
@@ -1377,8 +1433,8 @@ document.addEventListener("click", function (event) {
   if (historyCopy) {
     const model = historyModel(data, { selectedId: historySelection.id, query: historySelection.query });
     if (!model.detail) return;
-    const text = historyCopy.dataset.historyCopy === "original" ? model.detail.original : model.detail.corrected;
-    if (text) copy(historyCopy.dataset.historyCopy === "original" ? "original" : "corrected", text);
+    const source = historyCopy.dataset.historyCopy === "original" ? "history-original" : "history-corrected";
+    copy(source, undefined, data, model.detail.id);
     return;
   }
   const change = event.target.closest(".change");
@@ -1401,7 +1457,7 @@ document.addEventListener("input", function (event) {
   }
 });
 
-document.addEventListener("change", function (event) {
+document.addEventListener("change", async function (event) {
   const target = event.target;
   if (target.matches("#history-enabled")) {
     const wanted = target.checked;
@@ -1434,8 +1490,9 @@ document.addEventListener("change", function (event) {
   }
   if (target.matches("#strength-select")) {
     if (target.value) {
-      send("strength_select", { id: target.value });
-      notice("Strength saved. The next capture uses it; an existing proof must be rerun from the original.");
+      if (await send("strength_select", { id: target.value })) {
+        notice("Strength saved. The next capture uses it; an existing proof must be rerun from the original.");
+      }
     }
     return;
   }
@@ -1494,7 +1551,7 @@ byId("editor").addEventListener("close", function () {
   const dialog = byId("editor");
   if (dialog.returnValue === "save" && editorContext) {
     const text = byId("replacement").value;
-    send("edit", { id: editorContext.id, text: text, revision: editorContext.revision }, { quiet: false });
+    send("edit", { id: editorContext.id, text: text, revision: editorContext.revision }, { quiet: false, snapshot: editorContext });
   } else if (editorContext && editorContext.returnFocus && editorContext.returnFocus.isConnected) {
     editorContext.returnFocus.focus();
   }
@@ -1514,7 +1571,6 @@ byId("replacement").addEventListener("keydown", function (event) {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     byId("save").click();
-    if (byId("editor").open) byId("editor").close("save");
   }
 });
 

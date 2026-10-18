@@ -49,7 +49,7 @@ test("every click action in the markup is dispatched by app.js", () => {
   assert.ok(actions.length >= 30, "expected product controls, found " + actions.length);
   for (const name of actions) {
     assert.ok(app.includes('"' + name + '"'), name + " has no dispatcher string in app.js");
-    const handlers = [...app.matchAll(/^\s{2}"([a-z-]+)": function \(/gm)].map((match) => match[1]);
+    const handlers = [...app.matchAll(/^\s{2}"([a-z-]+)": (?:async )?function \(/gm)].map((match) => match[1]);
     assert.ok(handlers.includes(name), name + " is not in CLICK_ACTIONS");
   }
 });

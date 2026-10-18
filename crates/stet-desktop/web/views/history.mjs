@@ -96,6 +96,9 @@ export function historyModel(state, selection) {
       undoAuthority: rawDetail.undoAuthority === true,
       original: typeof rawDetail.original === "string" ? rawDetail.original : "",
       corrected: typeof rawDetail.corrected === "string" ? rawDetail.corrected : "",
+      canCopyOriginal: state?.busy !== true && typeof rawDetail.original === "string" && rawDetail.original !== "",
+      canCopyCorrected: state?.busy !== true && typeof rawDetail.corrected === "string" && rawDetail.corrected !== "",
+      copyReason: state?.busy === true ? "An operation is running. Wait before copying text." : "",
       readOnly: true,
       undoText: rawDetail.undoAuthority === true
         ? "This record reports a live undo token."

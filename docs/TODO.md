@@ -19,8 +19,10 @@ surviving implementation-plan requirements:
 - [ ] Production clipboard-capture fallback and current native/browser/Undo qualification.
 - [ ] Capacity-bounded larger-output completeness retry, real-server chunking/template proof,
       and actual application/measurement of preserved GPU-layer/flash-attention preferences.
-- [ ] Streamed red/green review, Keep all original / eligible Never change term actions,
-      custom shortcut task choices, acquisition/download setup and actual startup registration.
+- [x] Follow-up review: Keep all original and eligible contextual Never change term;
+      automated proof/handler checks recorded in the review report. Native/pixel acceptance is separate.
+- [ ] Streamed red/green review, custom shortcut task choices, acquisition/download setup
+      and actual startup registration.
 - [ ] Complete independent model/prompt comparisons, prepare blinded results, author/run >=60
       new independent confirmation cases, then request human judgment. Authoring/tooling/runs
       are engineering work; human preference and disputed critical adjudication are owner gates.

@@ -503,3 +503,25 @@ These corrections retain the approved product and native policy:
 The [review report](../../docs/evidence/rewrite-review-2026-10-18.md) distinguishes
 remaining approved behavior from qualification gaps. These fixes do not accept
 the remaining release gates.
+
+### Follow-up review
+
+- `keep_all {revision}` restores the exact captured original through the serialized
+  edit gates. It requires a current complete, unattempted, uncancelled proof and
+  matching job/revision. It accepts no arbitrary text and preserves change IDs.
+  Ordinary edits retain their existing protection and ambiguity checks.
+- Contextual Never change term appears only for a single identifiable original
+  term within the existing length limit; phrases/punctuation-only changes are
+  ineligible. The full protected-term settings editor remains separate.
+- `clipboard_copy` accepts `source: "history-original" | "history-corrected"`
+  with `historyId`, alongside current job/revision. Only that exact open record
+  supplies text; caller selection cannot substitute it, and no live review text
+  is required. Closing/changing the detail revokes the record's copy admission.
+- Edit/menu requests retain the job/revision that opened them. Failed saves keep
+  drafts and cannot claim success. Cancelled confirmations cannot reuse an old
+  acceptance result. Chat dispatch waits for host acceptance before clearing its
+  submitted draft and blocks duplicate pending submissions.
+- Import executes only the source snapshot that was previewed. Changed source
+  bytes require a fresh preview; changing source clears frontend consent choices.
+  A late import failure reloads actual persisted settings/history and reconciles
+  shortcuts instead of claiming that no destination writes occurred.

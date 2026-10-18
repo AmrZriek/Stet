@@ -16,9 +16,13 @@ use crate::UpdateError;
 use crate::fsutil::{sha256_file, sha256_hex, walk_files};
 use crate::paths::SafePath;
 use crate::version::Version;
+use std::io::Read;
+use std::path::Path;
 
 /// File name a payload carries its manifest under, at the payload root.
 pub const MANIFEST_FILE_NAME: &str = "stet-update-manifest.txt";
+/// The same manifest byte limit enforced by the desktop archive preview.
+pub const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
 const MANIFEST_HEADER: &str = "stet-update-manifest 1";
 const VERSION_PREFIX: &str = "version ";
@@ -44,6 +48,43 @@ pub struct PayloadManifest {
 }
 
 impl PayloadManifest {
+    /// Read an ordinary manifest file with a limit before and during the read.
+    pub fn read(path: &Path) -> Result<Self, UpdateError> {
+        let metadata = crate::fsutil::link_metadata(path, "inspect the update manifest")?;
+        if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_file() {
+            return Err(UpdateError::EntryRefused {
+                entry: path.display().to_string(),
+                rule: "update manifest is not an ordinary file",
+            });
+        }
+        let file = std::fs::File::open(path)
+            .map_err(|error| UpdateError::from_io("read the update manifest", path, error))?;
+        let size = file
+            .metadata()
+            .map_err(|error| UpdateError::from_io("inspect the update manifest", path, error))?
+            .len();
+        let too_large = |declared| UpdateError::EntryTooLarge {
+            entry: MANIFEST_FILE_NAME.to_owned(),
+            declared,
+            limit: MAX_MANIFEST_BYTES,
+        };
+        if size > MAX_MANIFEST_BYTES {
+            return Err(too_large(size));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_MANIFEST_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| UpdateError::from_io("read the update manifest", path, error))?;
+        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(too_large(bytes.len() as u64));
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|_| UpdateError::ManifestInvalid {
+            line: 1,
+            rule: "manifest is not UTF-8",
+        })?;
+        Self::parse(text)
+    }
+
     /// The version this payload installs.
     pub fn version(&self) -> &Version {
         &self.version
@@ -71,9 +112,17 @@ impl PayloadManifest {
 
     /// Parse manifest text, refusing anything ambiguous.
     pub fn parse(text: &str) -> Result<Self, UpdateError> {
+        if text.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(UpdateError::EntryTooLarge {
+                entry: MANIFEST_FILE_NAME.to_owned(),
+                declared: text.len() as u64,
+                limit: MAX_MANIFEST_BYTES,
+            });
+        }
         let mut header_seen = false;
         let mut version: Option<Version> = None;
         let mut files: Vec<PayloadFile> = Vec::new();
+        let mut total_bytes = 0u64;
         let mut last_line = 0usize;
 
         for (index, raw) in text.lines().enumerate() {
@@ -130,6 +179,9 @@ impl PayloadManifest {
                 if files.iter().any(|file| file.path == path) {
                     return Err(invalid("duplicate file path"));
                 }
+                total_bytes = total_bytes
+                    .checked_add(size)
+                    .ok_or_else(|| invalid("total size exceeds the supported byte count"))?;
                 files.push(PayloadFile {
                     path,
                     size,
@@ -229,6 +281,19 @@ mod tests {
         assert_eq!(manifest.files()[0].path.as_str(), "placeholder.txt");
         assert_eq!(manifest.files()[0].size, 0);
         assert_eq!(manifest.declared_total_bytes(), 0);
+    }
+
+    #[test]
+    fn refuses_manifest_sizes_that_overflow_the_total() {
+        let digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        let text = format!(
+            "stet-update-manifest 1\nversion 1.0\nfile {digest} {} a.txt\nfile {digest} 1 b.txt\n",
+            u64::MAX
+        );
+        assert!(matches!(
+            PayloadManifest::parse(&text),
+            Err(UpdateError::ManifestInvalid { .. })
+        ));
     }
 
     #[test]

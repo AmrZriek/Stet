@@ -52,6 +52,29 @@ fn failed_reverification_revokes_the_previous_report() {
 }
 
 #[test]
+fn oversized_manifest_is_refused_without_losing_the_current_version() {
+    let root = InstallRoot::new(support::scratch("manifest-quota"));
+    root.install_archive(
+        &payload("1.0.0"),
+        &version("1.0.0"),
+        &ExtractionPolicy::default(),
+        &development(),
+    )
+    .expect("initial install");
+    let mut staged = root.begin_staging(&version("2.0.0")).expect("stage");
+    let file = std::fs::File::create(staged.payload_dir().join(MANIFEST_FILE_NAME))
+        .expect("synthetic sparse manifest");
+    file.set_len(stet_v2_update::manifest::MAX_MANIFEST_BYTES + 1)
+        .expect("manifest quota fixture");
+    assert!(matches!(
+        staged.verify(&development()),
+        Err(UpdateError::EntryTooLarge { .. })
+    ));
+    assert!(staged.verification().is_none());
+    assert_eq!(root.current_version().unwrap(), Some(version("1.0.0")));
+}
+
+#[test]
 fn switch_rechecks_the_verified_payload_before_publishing() {
     let root = InstallRoot::new(support::scratch("switch-tamper"));
     let mut staged = root.begin_staging(&version("1.0.0")).expect("stage");
@@ -194,6 +217,45 @@ fn update_layout_refuses_junction_directories_before_writing_payloads() {
             0
         );
         assert!(!root.root().join("current").exists());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn switching_refuses_layout_ancestors_redirected_after_verification() {
+    for child in ["staging", "versions"] {
+        let root = InstallRoot::new(support::scratch("switch-layout-redirect"));
+        let mut staged = root.begin_staging(&version("1.0.0")).expect("stage");
+        extract_archive(
+            &payload("1.0.0"),
+            staged.payload_dir(),
+            &ExtractionPolicy::default(),
+        )
+        .expect("extract");
+        staged
+            .verify(&development())
+            .expect("verify before redirection");
+        let original = root.root().join(child);
+        let retained = support::scratch("switch-layout-retained").join(child);
+        std::fs::rename(&original, &retained).expect("retain original fixture directory");
+        let output = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&original)
+            .arg(&retained)
+            .output()
+            .expect("junction fixture");
+        assert!(
+            output.status.success(),
+            "junction fixture: {:?}",
+            output.stderr
+        );
+        assert!(
+            root.switch(staged).is_err(),
+            "redirected {child} must be refused"
+        );
+        assert!(!root.root().join("current").exists());
+        assert!(retained.is_dir());
+        assert!(!root.version_dir(&version("1.0.0")).exists());
     }
 }
 

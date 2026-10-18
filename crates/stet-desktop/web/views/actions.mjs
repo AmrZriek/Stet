@@ -14,6 +14,7 @@ export const CONTRACT_ACTIONS = Object.freeze([
   "import_pick", "import_preview", "import_run",
   "update_check", "update_stage", "welcome_dismiss", "open_view",
   "clipboard_restore", "clipboard_keep",
+  "keep_all",
 ]);
 
 export const COMMANDS = Object.freeze([

@@ -13,14 +13,19 @@ Earlier captured hashes and screenshot grades identify earlier artifacts and do
 not certify this repaired source. Follow the review's final verification receipt
 and [TODO](TODO.md) before asking for physical acceptance.
 
-**Current review build:** `target/release/stet-v2-desktop.exe`, 14,825,984 bytes,
-SHA-256 `BD34DA48E89065A04AC8CCD6BD620D07FD9D27260BB3E2B9AC8A40388E93ED97`.
-Root gates pass: **622 Rust tests passed / 7 intentionally ignored**, 8 evaluator
-tests, 129 frontend tests, strict Clippy/check/fmt/release build, six packaging
+**Current follow-up review build:** `target/release/stet-v2-desktop.exe`, 14,852,608 bytes,
+SHA-256 `077B683EFC10645103C78A4483662DDB354F74441106F18F975DE784C9BA2144`.
+Root gates pass: **646 Rust tests passed / 7 intentionally ignored**, 8 evaluator
+tests, 147 frontend tests, strict Clippy/check/fmt/release build, six packaging
 guards and six offline evidence guards. See the review for helper hashes and
 exact limits. This build has no transferred native/pixel acceptance. The isolated
 clipboard probe compiled but was denied private-station creation before any
 clipboard access; its behavior remains unexecuted.
+
+The follow-up fixes additional handler/state/import/update/native defects and
+completes Keep all original plus eligible contextual term protection. See the
+[follow-up receipt](evidence/rewrite-review-2026-10-18.md#follow-up-review-after-fee5f0f).
+Other engineering and physical acceptance gates remain open.
 
 2026-10-18 Release correction: the prototype top tab strip is gone (contract §12 already excluded it; §14 G18
 rules the removal), each secondary view — History, Settings, Chat, About — closes back to Review from its title

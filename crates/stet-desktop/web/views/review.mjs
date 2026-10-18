@@ -128,3 +128,12 @@ export function reviewSegments(state) {
   }
   return out;
 }
+
+// Contextual protection is deliberately narrower than the full settings list:
+// a whole phrase, deletion of punctuation or blank insertion is not one term.
+export function protectableTerm(original) {
+  if (typeof original !== "string") return null;
+  const term = original.trim();
+  if ([...term].length > 60 || !/^[\p{L}\p{N}][\p{L}\p{N}\p{M}'’_-]*$/u.test(term)) return null;
+  return term;
+}

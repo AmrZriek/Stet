@@ -13,6 +13,96 @@ fn job(text: &str) -> CorrectionJob {
 }
 
 #[test]
+fn exact_original_restoration_handles_ambiguous_atoms_without_relaxing_manual_edits() {
+    let original = "Amr and Amrish recieved teh package.\r\nمرحبا café 🎯  \r\n";
+    let document = full_correction(original, &["Amr".into()]).unwrap();
+    let response = document
+        .masked()
+        .replace("recieved", "received")
+        .replace("teh", "the");
+    let corrected = document.reconstruct(&response).unwrap();
+    assert_eq!(
+        document.validate_edit(&corrected, original),
+        Err(ProtectionError::AmbiguousEdit),
+        "ordinary visible edits must still refuse ambiguous atom positions"
+    );
+    let mut job = CorrectionJob::new(id(), document);
+    job.complete(id(), &response, "stop", false).unwrap();
+    for stale in [
+        Identity { job: 9, ..id() },
+        Identity { model: 9, ..id() },
+        Identity { config: 9, ..id() },
+    ] {
+        assert_eq!(
+            job.restore_original_proof(stale),
+            Err(CorrectionError::StaleResult)
+        );
+        assert_eq!(job.corrected(), Some(corrected.as_str()));
+    }
+    job.restore_original_proof(id()).unwrap();
+    assert_eq!(job.corrected(), Some(original));
+    assert_eq!(
+        job.take_replacement(id()).unwrap().as_bytes(),
+        original.as_bytes()
+    );
+}
+
+#[test]
+fn original_restoration_never_revives_missing_cancelled_or_consumed_proofs() {
+    let mut missing = job("teh package");
+    assert_eq!(
+        missing.restore_original_proof(id()),
+        Err(CorrectionError::NotComplete)
+    );
+    missing
+        .complete(id(), "the package", "stop", false)
+        .unwrap();
+    missing.begin_generation(id()).unwrap();
+    assert_eq!(
+        missing.restore_original_proof(id()),
+        Err(CorrectionError::NotComplete)
+    );
+    assert!(missing.corrected().is_none());
+
+    let mut cancelled = job("teh package");
+    cancelled
+        .complete(id(), "the package", "stop", false)
+        .unwrap();
+    cancelled.cancel();
+    assert_eq!(
+        cancelled.restore_original_proof(id()),
+        Err(CorrectionError::Cancelled)
+    );
+    assert!(cancelled.corrected().is_none());
+
+    let mut consumed = job("teh package");
+    consumed
+        .complete(id(), "the package", "stop", false)
+        .unwrap();
+    consumed.take_replacement(id()).unwrap();
+    assert_eq!(
+        consumed.restore_original_proof(id()),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+    assert_eq!(consumed.corrected(), Some("the package"));
+    assert_eq!(
+        consumed.take_replacement(id()),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+
+    let mut refused = job("teh `code`");
+    refused
+        .complete(id(), "the __STET_0_0__", "stop", false)
+        .unwrap();
+    assert!(refused.edit_proof(id(), "the changed code").is_err());
+    assert_eq!(
+        refused.restore_original_proof(id()),
+        Err(CorrectionError::NotComplete)
+    );
+    assert!(refused.corrected().is_none());
+}
+
+#[test]
 fn exact_ranges_restore_unicode_crlf_trailing_spaces_and_overlap() {
     let source = "مرحبا café 🧑🏽‍💻\r\nURL  ";
     let start = source.find("café").unwrap();

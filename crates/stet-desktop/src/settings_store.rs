@@ -522,6 +522,10 @@ impl SettingsDocument {
 
     pub fn set_strength(&mut self, id: &str) -> Result<(), String> {
         self.body["writing"]["default_strength"] = json!(id);
+        // Selecting a strength also leaves template mode. Publish both leaves in
+        // one transaction so a failed second write cannot leave an active proof
+        // paired with a partially changed selection.
+        self.body["writing"]["default_template"] = Value::Null;
         self.save()
     }
 
@@ -903,6 +907,30 @@ mod tests {
         std::fs::rename(&root, &preserved).unwrap();
         std::fs::write(&root, b"not a directory").unwrap();
         assert!(document.set("general.show_welcome", json!(false)).is_err());
+        assert_eq!(document.body(), &before);
+        let stored: Value =
+            serde_json::from_slice(&std::fs::read(preserved.join(DOCUMENT)).unwrap()).unwrap();
+        assert_eq!(stored, before);
+    }
+
+    #[test]
+    fn selecting_a_strength_changes_both_selection_leaves_atomically() {
+        let root = fixture("strength-transaction");
+        let mut document = SettingsDocument::open(&root);
+        document.set_template(Some("professional")).unwrap();
+        document.set_strength("spelling").unwrap();
+        assert_eq!(document.default_strength(), "spelling");
+        assert_eq!(document.default_template(), None);
+        let reopened = SettingsDocument::open(&root);
+        assert_eq!(reopened.default_strength(), "spelling");
+        assert_eq!(reopened.default_template(), None);
+
+        document.set_template(Some("dictation")).unwrap();
+        let before = document.body().clone();
+        let preserved = root.with_extension("preserved");
+        std::fs::rename(&root, &preserved).unwrap();
+        std::fs::write(&root, b"not a directory").unwrap();
+        assert!(document.set_strength("rewrite").is_err());
         assert_eq!(document.body(), &before);
         let stored: Value =
             serde_json::from_slice(&std::fs::read(preserved.join(DOCUMENT)).unwrap()).unwrap();

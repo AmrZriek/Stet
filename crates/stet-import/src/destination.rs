@@ -125,6 +125,7 @@ pub struct ImportRequest {
     consent: Consent,
     history: HistoryChoice,
     mode: ImportMode,
+    expected_import_id: Option<String>,
 }
 
 impl ImportRequest {
@@ -135,6 +136,7 @@ impl ImportRequest {
             consent,
             history: HistoryChoice::Decline,
             mode: ImportMode::PreserveV2Edits,
+            expected_import_id: None,
         }
     }
 
@@ -147,6 +149,13 @@ impl ImportRequest {
     /// Choose how V2 edits are treated.
     pub fn with_mode(mut self, mode: ImportMode) -> ImportRequest {
         self.mode = mode;
+        self
+    }
+
+    /// Bind execution to the source snapshot the owner previewed. The snapshot
+    /// is checked again inside import before any destination writes occur.
+    pub fn with_expected_import_id(mut self, import_id: impl Into<String>) -> ImportRequest {
+        self.expected_import_id = Some(import_id.into());
         self
     }
 
@@ -208,6 +217,16 @@ pub fn import(source: &SourceProfile, request: &ImportRequest) -> ImportResult<I
     // Read the source once, classify it, and never read it again for content.
     let snapshot = source.snapshot()?;
     let plan = plan::build(&snapshot, request.history)?;
+    if request
+        .expected_import_id
+        .as_ref()
+        .is_some_and(|expected| expected != &plan.import_id)
+    {
+        return Err(ImportError::InvalidRequest {
+            detail: "the source profile changed after preview; preview it again before importing"
+                .to_owned(),
+        });
+    }
 
     let destination = absolute(&request.destination)?;
     let state = inspect_destination(&destination, &plan.import_id, &snapshot.profile_root)?;
@@ -485,6 +504,7 @@ fn is_v2_artefact(name: &str) -> bool {
     matches!(
         name,
         CONFIG_DOCUMENT
+            | "settings.json"
             | "config.v2.previous.json"
             | "config.v2.next.json"
             | "config.previous.json"
@@ -494,8 +514,10 @@ fn is_v2_artefact(name: &str) -> bool {
             | "history.v2.next.jsonl"
             | "migration"
             | "logs"
+            | "update"
     ) || name.starts_with("config.rejected-")
         || name.starts_with("config.v2.rejected-")
+        || name.starts_with("history.v2.rejected-")
 }
 
 /// Refuse to mix two different source profiles in one destination.

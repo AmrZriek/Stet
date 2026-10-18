@@ -388,6 +388,32 @@ fn expire_undo(view: &mut Value, now: u64) {
     }
 }
 
+/// Publish a review mutation only after the core accepts its complete text.
+/// A refused edit still revokes engine eligibility, as required by the core.
+fn revise_review(
+    proof: &mut CorrectionJob,
+    current: &mut review::Review,
+    id: Option<usize>,
+    replacement: Option<String>,
+) -> Result<(), String> {
+    let mut candidate = current.clone();
+    if let Some(id) = id {
+        candidate.change(id, replacement)?;
+    } else {
+        candidate.keep_all_original();
+    }
+    let admitted = if id.is_none() {
+        proof.restore_original_proof(proof.identity())
+    } else {
+        proof.edit_proof(proof.identity(), &candidate.text())
+    };
+    admitted.map_err(|error| {
+        format!("Edit cannot be admitted: {error:?}. Rerun from the original to recover.")
+    })?;
+    *current = candidate;
+    Ok(())
+}
+
 fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> {
     let mut shared = controller
         .shared
@@ -420,15 +446,21 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     if request.job != shared.view["job"].as_u64().unwrap_or(0) {
         return Err("This review is stale. Refresh the current job.".into());
     }
-    if matches!(request.name.as_str(), "edit" | "replace" | "undo")
-        && request.args["revision"] != shared.view["revision"]
+    if matches!(
+        request.name.as_str(),
+        "edit" | "keep_all" | "replace" | "undo"
+    ) && request.args["revision"] != shared.view["revision"]
     {
         return Err("The proof changed. Review the current result before acting.".into());
     }
-    if matches!(request.name.as_str(), "edit" | "replace") && shared.view["eligible"] != true {
+    if matches!(request.name.as_str(), "edit" | "keep_all" | "replace")
+        && shared.view["eligible"] != true
+    {
         return Err("No eligible correction. Rerun from the original to recover.".into());
     }
-    if matches!(request.name.as_str(), "edit" | "replace") && shared.view["taskChanged"] == true {
+    if matches!(request.name.as_str(), "edit" | "keep_all" | "replace")
+        && shared.view["taskChanged"] == true
+    {
         return Err(
             "The task selection changed after this capture. Rerun from the captured original before replacing text."
                 .into(),
@@ -616,7 +648,9 @@ fn action(
             } else {
                 host.action(view, &name, &args)
             };
-            if name == "import_run" && result.is_ok() {
+            // A late importer error can follow committed config/history writes.
+            // Reconcile the reloaded persisted table even on that error path.
+            if name == "import_run" {
                 let requests = shortcuts::from_entries(&host.settings.bindings())
                     .into_iter()
                     .map(|binding| hotkeys::BindingRequest {
@@ -736,6 +770,7 @@ fn action(
             | "capture"
             | "rerun"
             | "edit"
+            | "keep_all"
             | "replace"
             | "retry"
             | "retry_capture"
@@ -757,16 +792,31 @@ fn clipboard_copy(
     revision: u64,
     source: String,
     selection: Option<String>,
+    history_id: Option<String>,
 ) -> Result<usize, String> {
     let shared = state
         .shared
         .lock()
         .map_err(|_| "Application state unavailable")?;
+    if shared.view["busy"] == true {
+        return Err("An operation is running. Wait before copying text.".into());
+    }
     if shared.view["job"].as_u64() != Some(job)
         || shared.view["revision"].as_u64() != Some(revision)
-        || shared.view["busy"] == true
     {
-        return Err("Review is stale or still running".into());
+        return Err("Application state changed. Refresh before copying text.".into());
+    }
+    if matches!(source.as_str(), "history-original" | "history-corrected") {
+        let id = history_id
+            .as_deref()
+            .ok_or("Missing history record identity")?;
+        let text = shared
+            .host
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .history
+            .copy_text(id, &source)?;
+        return publish_clipboard_text(&text);
     }
     let admitted = match source.as_str() {
         "corrected" => shared.view["corrected"]
@@ -1540,15 +1590,19 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         &mut last_history,
                     );
                 }
-                "edit" => {
+                "edit" | "keep_all" => {
                     if attempted {
                         return Err(
                             "Replacement already attempted; the recovery text is read-only".into(),
                         );
                     }
                     let proof = job.as_mut().ok_or("No completed correction")?;
-                    let id = request.args["id"].as_u64().ok_or("Missing change")? as usize;
-                    let replacement = if request.args["restore"] == true {
+                    let id = if operation == "keep_all" {
+                        None
+                    } else {
+                        Some(request.args["id"].as_u64().ok_or("Missing change")? as usize)
+                    };
+                    let replacement = if id.is_none() || request.args["restore"] == true {
                         None
                     } else {
                         Some(
@@ -1558,13 +1612,20 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 .to_owned(),
                         )
                     };
-                    review
-                        .as_mut()
-                        .ok_or("No complete review")?
-                        .change(id, replacement)?;
-                    let text = review.as_ref().ok_or("No review")?.text();
-                    proof.edit_proof(proof.identity(), &text).map_err(|error| format!("Edit cannot be admitted: {error:?}. Rerun from the original to recover."))?;
+                    revise_review(
+                        proof,
+                        review.as_mut().ok_or("No complete review")?,
+                        id,
+                        replacement,
+                    )?;
                     proof_view(&shared, proof, &review, true);
+                    if let Some(id) = &last_history
+                        && let Some(corrected) = proof.corrected()
+                        && let Ok(mut state) = shared.lock()
+                        && let Some(host) = state.host.as_mut()
+                    {
+                        host.history.revise(id, corrected);
+                    }
                     set(&shared, |view| {
                         view["status"] = "Review updated. Protected text remains exact.".into()
                     });
@@ -1662,6 +1723,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     });
                 }
                 "discard" => {
+                    last_history = None;
                     if let Some(session) = native.as_mut() {
                         session.clear_undo();
                     }
@@ -2005,6 +2067,9 @@ fn remember_history(
     job_number: u64,
     last_history: &mut Option<String>,
 ) {
+    // A failed/disabled recording must never leave the previous job's identity
+    // available to later edits or delivery transitions.
+    *last_history = None;
     let Some(proof) = job.as_ref() else {
         return;
     };
@@ -2561,6 +2626,10 @@ mod operation_tests {
             ("edit", 7, 8, false, true),
             ("replace", 7, 9, false, false),
             ("edit", 7, 9, false, false),
+            ("keep_all", 6, 9, false, true),
+            ("keep_all", 7, 8, false, true),
+            ("keep_all", 7, 9, true, true),
+            ("keep_all", 7, 9, false, false),
         ] {
             let mut view = current.clone();
             view["busy"] = busy.into();
@@ -2680,6 +2749,95 @@ mod operation_tests {
         proof_view(&controller.shared, &job, &review, false);
         assert_eq!(controller.shared.lock().unwrap().view["revision"], settled);
         assert!(settled > 9);
+    }
+
+    #[test]
+    fn review_edits_publish_only_after_admission_and_keep_all_restores_the_original() {
+        let identity = Identity {
+            job: 7,
+            model: 1,
+            config: 1,
+        };
+        let original = "Helo `one` and teh rest";
+        let document = full_correction(original, &[]).unwrap();
+        let response = document
+            .masked()
+            .replace("Helo", "Hello")
+            .replace("teh", "the");
+        let mut proof = CorrectionJob::new(identity, document);
+        proof.complete(identity, &response, "stop", false).unwrap();
+        let mut current = review::Review::new(original, proof.corrected().unwrap());
+        let before = current.snapshot();
+        let id = before
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|segment| segment["id"].as_u64())
+            .unwrap() as usize;
+        assert!(
+            revise_review(
+                &mut proof,
+                &mut current,
+                Some(id),
+                Some("Bad `changed`".into())
+            )
+            .is_err()
+        );
+        assert_eq!(
+            current.snapshot(),
+            before,
+            "failed edit must not publish any review mutation"
+        );
+        assert!(
+            proof.corrected().is_none(),
+            "core refusal still revokes eligibility"
+        );
+        proof.begin_generation(identity).unwrap();
+        proof.complete(identity, &response, "stop", false).unwrap();
+        revise_review(&mut proof, &mut current, None, None).unwrap();
+        assert_eq!(proof.corrected(), Some(original));
+        assert_eq!(current.text(), original);
+    }
+
+    #[test]
+    fn a_failed_history_record_cannot_reuse_the_previous_jobs_record_id() {
+        let root = std::env::temp_dir().join(format!("stet-history-worker-{}", now_ms()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut host = Host::open(root.clone(), Some("review".into()));
+        host.history.set_enabled(true).unwrap();
+        host.history
+            .record("previous", "full", "old", "Old")
+            .unwrap();
+        // Preserve the journal and force a real write/read failure using a
+        // directory at its path, entirely within this synthetic profile.
+        std::fs::rename(
+            root.join("history.v2.jsonl"),
+            root.join("history-kept.jsonl"),
+        )
+        .unwrap();
+        std::fs::create_dir(root.join("history.v2.jsonl")).unwrap();
+        let (controller, _receiver) = fixture(initial_view("review"));
+        controller.shared.lock().unwrap().host = Some(host);
+        let identity = Identity {
+            job: 8,
+            model: 1,
+            config: 1,
+        };
+        let mut proof = CorrectionJob::new(identity, full_correction("new", &[]).unwrap());
+        proof.complete(identity, "New", "stop", false).unwrap();
+        let mut last_history = Some("previous".to_owned());
+        remember_history(
+            &controller.shared,
+            &Some(proof),
+            "full",
+            8,
+            &mut last_history,
+        );
+        assert!(last_history.is_none());
+        let state = controller.shared.lock().unwrap();
+        let host = state.host.as_ref().unwrap();
+        assert!(host.history.warning().is_some());
+        assert_eq!(host.history.view()["entries"][0]["preview"], "Old");
     }
 
     #[test]

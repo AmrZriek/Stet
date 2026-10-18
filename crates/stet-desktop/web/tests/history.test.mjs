@@ -9,6 +9,18 @@ const entries = [
 ];
 const enabled = inspect({ history: { enabled: true, count: 2, cap: 200, entries, detail: null } });
 
+test("History Copy needs the open record and stays disabled while an operation runs", () => {
+  const state = inspect({ job: 0, history: { detail: { id: "saved", original: "teh", corrected: "the" } } });
+  const idle = historyModel(state, { selectedId: "saved" }).detail;
+  assert.equal(idle.canCopyOriginal, true);
+  assert.equal(idle.canCopyCorrected, true);
+  const busy = historyModel({ ...state, busy: true }, { selectedId: "saved" }).detail;
+  assert.equal(busy.canCopyOriginal, false);
+  assert.equal(busy.canCopyCorrected, false);
+  assert.match(busy.copyReason, /operation is running/i);
+  assert.equal(historyModel(state, { selectedId: "other" }).detail, null);
+});
+
 test("a fresh profile explains why nothing is recorded", () => {
   const model = historyModel(inspect());
   assert.equal(model.enabled, false);

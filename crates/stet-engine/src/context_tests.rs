@@ -431,6 +431,34 @@ async fn overflow_splits_sequentially_and_reassembles_byte_exact() {
 }
 
 #[tokio::test]
+async fn overflow_splits_standalone_cr_lines_and_preserves_separators() {
+    let original = "I recieved teh package yesterday.\r".repeat(500);
+    let mut job = job(1, &original);
+    let server = Server::start(2000, Tokens::Quarter, fixed, None, None);
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    let result = backend
+        .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+        .await;
+    let (_, completions) = server.stop();
+    backend.stop();
+    assert!(
+        result.is_ok(),
+        "standalone CR lines were refused: {result:?}"
+    );
+    assert!(completions > 1);
+    assert_eq!(
+        job.corrected(),
+        Some(
+            original
+                .replace("recieved", "received")
+                .replace("teh", "the")
+                .as_str()
+        )
+    );
+}
+
+#[tokio::test]
 async fn overflow_never_trims_away_added_chunk_line_breaks() {
     let original = "I recieved teh package yesterday.\n".repeat(500);
     let mut job = job(1, &original);

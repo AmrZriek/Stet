@@ -4,6 +4,7 @@
 //! described. It performs no signing and no network access; `install` refuses an
 //! unsigned payload unless the development flag is passed, in which case it says so.
 
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -121,9 +122,7 @@ fn command_verify(arguments: &[String]) -> Result<(), UpdateError> {
         .map(PathBuf::from)
         .unwrap_or_else(|| usage());
     let manifest_path = payload_dir.join(MANIFEST_FILE_NAME);
-    let text = std::fs::read_to_string(&manifest_path)
-        .map_err(|error| UpdateError::from_io("read the manifest", &manifest_path, error))?;
-    let manifest = PayloadManifest::parse(&text)?;
+    let manifest = PayloadManifest::read(&manifest_path)?;
     let policy = if release {
         VerificationPolicy::release()
     } else {
@@ -148,8 +147,7 @@ fn command_extract(arguments: &[String]) -> Result<(), UpdateError> {
         [archive, destination] => (PathBuf::from(archive), PathBuf::from(destination)),
         _ => usage(),
     };
-    let bytes = std::fs::read(&archive)
-        .map_err(|error| UpdateError::from_io("read the update archive", &archive, error))?;
+    let bytes = read_archive(&archive, ExtractionPolicy::default().max_total_bytes)?;
     let report = extract_archive(&bytes, &destination, &ExtractionPolicy::default())?;
     println!(
         "extracted {} files into {} directories ({} bytes)",
@@ -175,8 +173,7 @@ fn command_install(arguments: &[String]) -> Result<(), UpdateError> {
         _ => usage(),
     };
     let candidate = Version::parse(version_text)?;
-    let bytes = std::fs::read(&archive)
-        .map_err(|error| UpdateError::from_io("read the update archive", &archive, error))?;
+    let bytes = read_archive(&archive, ExtractionPolicy::default().max_total_bytes)?;
     let policy = if development {
         VerificationPolicy::development_unsigned()
     } else {
@@ -219,6 +216,31 @@ fn command_status(arguments: &[String]) -> Result<(), UpdateError> {
     Ok(())
 }
 
+fn read_archive(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, UpdateError> {
+    let file = std::fs::File::open(path)
+        .map_err(|error| UpdateError::from_io("read the update archive", path, error))?;
+    let size = file
+        .metadata()
+        .map_err(|error| UpdateError::from_io("inspect the update archive", path, error))?
+        .len();
+    let too_large = |declared| UpdateError::EntryTooLarge {
+        entry: path.display().to_string(),
+        declared,
+        limit,
+    };
+    if size > limit {
+        return Err(too_large(size));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| UpdateError::from_io("read the update archive", path, error))?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large(bytes.len() as u64));
+    }
+    Ok(bytes)
+}
+
 fn command_rollback(arguments: &[String]) -> Result<(), UpdateError> {
     let root = match arguments {
         [root] => PathBuf::from(root),
@@ -258,4 +280,25 @@ fn command_recover(arguments: &[String]) -> Result<(), UpdateError> {
     );
     println!("{}", report.note);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_read_enforces_the_input_quota_and_preserves_bytes() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp/update-cli-read")
+            .join(format!("{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("archive.zip");
+        std::fs::write(&path, b"fixture bytes").unwrap();
+        assert!(matches!(
+            read_archive(&path, 4),
+            Err(UpdateError::EntryTooLarge { .. })
+        ));
+        assert_eq!(read_archive(&path, 13).unwrap(), b"fixture bytes");
+        assert_eq!(std::fs::read(path).unwrap(), b"fixture bytes");
+    }
 }

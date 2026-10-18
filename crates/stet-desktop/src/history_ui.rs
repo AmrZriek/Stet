@@ -64,18 +64,57 @@ impl HistoryUi {
         let mut entry = HistoryEntry::new(id, original);
         entry.task_id = Some(task_id.to_owned());
         entry.corrected = Some(corrected.to_owned());
-        self.history
+        let result = self
+            .history
             .record(entry)
             .map(|_| ())
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string());
+        if let Err(error) = &result {
+            self.warning = Some(format!("History could not be saved: {error}"));
+        }
+        result
     }
 
     pub fn transition(&mut self, id: &str, delivery: DeliveryState) {
-        let _ = self.history.transition(id, delivery);
+        if let Err(error) = self.history.transition(id, delivery) {
+            self.warning = Some(format!("History delivery could not be saved: {error}"));
+        }
     }
 
     pub fn mark_undone(&mut self, id: &str) {
-        let _ = self.history.mark_undone(id);
+        if let Err(error) = self.history.mark_undone(id) {
+            self.warning = Some(format!("History undo state could not be saved: {error}"));
+        }
+    }
+
+    /// Keep this generated record consistent with the text the owner actually
+    /// reviewed and delivered. Never recreate a cleared/evicted record.
+    pub fn revise(&mut self, id: &str, corrected: &str) {
+        let Some(mut entry) = self
+            .history
+            .entries()
+            .iter()
+            .find(|entry| {
+                entry.id == id
+                    && entry.delivery != DeliveryState::Verified
+                    && !entry.undone
+                    && !entry.imported
+            })
+            .cloned()
+        else {
+            return;
+        };
+        entry.corrected = Some(corrected.to_owned());
+        if let Err(error) = self.history.record(entry) {
+            self.warning = Some(format!("History edit could not be saved: {error}"));
+        }
+        if self
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail["id"].as_str() == Some(id))
+        {
+            let _ = self.open_detail(id);
+        }
     }
 
     pub fn open_detail(&mut self, id: &str) -> Result<(), String> {
@@ -103,6 +142,27 @@ impl HistoryUi {
 
     pub fn close_detail(&mut self) {
         self.detail = None;
+    }
+
+    /// History Copy is admitted by the open record, independently of a live
+    /// correction. Closing/changing the detail revokes this exact record's copy.
+    pub fn copy_text(&self, id: &str, source: &str) -> Result<String, String> {
+        let detail = self
+            .detail
+            .as_ref()
+            .ok_or("Open a history record before copying.")?;
+        if detail["id"].as_str() != Some(id) {
+            return Err("The history record changed. Open it again before copying.".into());
+        }
+        let field = match source {
+            "history-original" => "original",
+            "history-corrected" => "corrected",
+            _ => return Err("Unknown history copy source".into()),
+        };
+        detail[field]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "That history record has no text for this copy action.".into())
     }
 
     /// The contract §3 block: enabled/count/cap/entries/detail. Entries are newest first and
@@ -237,6 +297,72 @@ mod tests {
         assert_eq!(snippet.chars().count(), 121);
         assert!(snippet.ends_with('…'));
         assert_eq!(preview(&"a".repeat(10)), "a".repeat(10));
+    }
+
+    #[test]
+    fn copy_reads_only_the_exact_open_history_record() {
+        let root = fixture("copy");
+        let mut ui = HistoryUi::open(&root);
+        ui.set_enabled(true).unwrap();
+        ui.record("one", "full", "teh 😀", "the 😀").unwrap();
+        ui.record("two", "full", "second", "other").unwrap();
+        assert!(ui.copy_text("one", "history-original").is_err());
+        ui.open_detail("one").unwrap();
+        assert_eq!(ui.copy_text("one", "history-original").unwrap(), "teh 😀");
+        assert_eq!(ui.copy_text("one", "history-corrected").unwrap(), "the 😀");
+        assert!(ui.copy_text("two", "history-original").is_err());
+        assert!(ui.copy_text("one", "corrected").is_err());
+        ui.open_detail("two").unwrap();
+        assert!(ui.copy_text("one", "history-original").is_err());
+        ui.close_detail();
+        assert!(ui.copy_text("two", "history-original").is_err());
+    }
+
+    #[test]
+    fn history_keeps_the_final_edited_text_and_never_resurrects_cleared_records() {
+        let root = fixture("revise");
+        let mut ui = HistoryUi::open(&root);
+        ui.set_enabled(true).unwrap();
+        ui.record("one", "full", "teh", "the").unwrap();
+        ui.open_detail("one").unwrap();
+        ui.revise("one", "the edited result");
+        assert_eq!(
+            ui.copy_text("one", "history-corrected").unwrap(),
+            "the edited result"
+        );
+        ui.transition("one", DeliveryState::Verified);
+        let mut reloaded = HistoryUi::open(&root);
+        reloaded.open_detail("one").unwrap();
+        assert_eq!(
+            reloaded.copy_text("one", "history-corrected").unwrap(),
+            "the edited result"
+        );
+        ui.clear().unwrap();
+        ui.revise("one", "do not resurrect");
+        assert_eq!(ui.view()["count"], 0);
+    }
+
+    #[test]
+    fn a_fresh_retry_can_revise_failed_or_uncertain_history_before_delivery() {
+        for delivery in [
+            DeliveryState::Failed,
+            DeliveryState::Uncertain,
+            DeliveryState::Attempted,
+        ] {
+            let root = fixture("revise-retry");
+            let mut ui = HistoryUi::open(&root);
+            ui.set_enabled(true).unwrap();
+            ui.record("one", "full", "teh", "the").unwrap();
+            ui.transition("one", delivery);
+            ui.revise("one", "the retried edit");
+            ui.transition("one", DeliveryState::Verified);
+            let mut reloaded = HistoryUi::open(&root);
+            reloaded.open_detail("one").unwrap();
+            assert_eq!(
+                reloaded.copy_text("one", "history-corrected").unwrap(),
+                "the retried edit"
+            );
+        }
     }
 
     #[test]

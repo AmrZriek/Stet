@@ -148,6 +148,22 @@ impl InstallRoot {
         Ok(())
     }
 
+    // A staged handle outlives prepare(). Recheck every managed ancestor before
+    // reading through it or publishing a payload; checking only the leaf misses
+    // a staging/versions junction substituted since the handle was created.
+    fn validate_layout(&self) -> Result<(), UpdateError> {
+        for directory in [self.root.clone(), self.staging_dir(), self.versions_dir()] {
+            let metadata = link_metadata(&directory, "inspect the update layout")?;
+            if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_dir() {
+                return Err(UpdateError::EntryRefused {
+                    entry: directory.display().to_string(),
+                    rule: "update layout is not an ordinary folder",
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Installed versions, sorted oldest first. Names that are not versions are
     /// left alone and not reported as installed.
     pub fn installed_versions(&self) -> Result<Vec<Version>, UpdateError> {
@@ -310,10 +326,7 @@ impl InstallRoot {
                 path: MANIFEST_FILE_NAME.to_owned(),
             });
         }
-        let text = fs::read_to_string(&manifest_path).map_err(|error| {
-            UpdateError::from_io("read the rollback manifest", &manifest_path, error)
-        })?;
-        let manifest = PayloadManifest::parse(&text)?;
+        let manifest = PayloadManifest::read(&manifest_path)?;
         if manifest.version() != &previous {
             return Err(UpdateError::ManifestInvalid {
                 line: 2,
@@ -406,30 +419,26 @@ impl StagedUpdate {
         // Every verification attempt revokes the old grant, including a stricter
         // policy refusal or an unreadable or changed manifest.
         self.report = None;
+        let root = InstallRoot::new(self.root.clone());
+        root.validate_layout()?;
         let manifest_path = self.staging_path.join(MANIFEST_FILE_NAME);
-        let text = match fs::read_to_string(&manifest_path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        let manifest = match PayloadManifest::read(&manifest_path) {
+            Ok(manifest) => manifest,
+            Err(UpdateError::PathUnavailable { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
                 return Err(UpdateError::MissingFile {
                     path: MANIFEST_FILE_NAME.to_string(),
                 });
             }
-            Err(error) => {
-                return Err(UpdateError::from_io(
-                    "read the update manifest",
-                    &manifest_path,
-                    error,
-                ));
-            }
+            Err(error) => return Err(error),
         };
-        let manifest = PayloadManifest::parse(&text)?;
         if manifest.version() != &self.version {
             return Err(UpdateError::ManifestInvalid {
                 line: 2,
                 rule: "manifest version does not match the requested version",
             });
         }
-        let root = InstallRoot::new(self.root.clone());
         if let Some(current) = root.current_version()? {
             require_upgrade(&current, &self.version)?;
         }

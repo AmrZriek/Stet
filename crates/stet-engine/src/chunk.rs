@@ -20,8 +20,14 @@ pub(crate) struct Chunk {
 
 /// Byte offsets just after each line break in the text, in document order.
 pub(crate) fn boundaries(text: &str) -> Vec<usize> {
-    text.match_indices('\n')
-        .map(|(index, _)| index + 1)
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, byte)| {
+            (*byte == b'\n' || (*byte == b'\r' && bytes.get(index + 1) != Some(&b'\n')))
+                .then_some(index + 1)
+        })
         .collect()
 }
 
@@ -87,6 +93,9 @@ mod tests {
             assert!(text.is_char_boundary(offset));
             assert_eq!(&text[offset - 1..offset], "\n");
         }
+        // CRLF stays one boundary; standalone CR is the same logical break
+        // used by protection admission and native delivery.
+        assert_eq!(boundaries("a\rb\r\nc\nd\r"), vec![2, 5, 7, 9]);
     }
 
     #[test]

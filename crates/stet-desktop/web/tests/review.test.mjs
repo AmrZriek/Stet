@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reviewModel, reviewSegments } from "../views/review.mjs";
+import { reviewModel, reviewSegments, protectableTerm } from "../views/review.mjs";
 import { inspect } from "./fixtures.mjs";
 
 const complete = inspect({
@@ -10,6 +10,15 @@ const complete = inspect({
     { id: 1, text: "there", original: "their", restored: false },
     { text: "." },
   ], history: { enabled: true, count: 1, cap: 200, entries: [] },
+});
+
+test("contextual term protection accepts only one identifiable original term", () => {
+  for (const term of ["Stet", "can't", "well-known", "مرحبا", "café", "V2"]) {
+    assert.equal(protectableTerm(term), term);
+  }
+  for (const original of ["", " ", "two words", "foo,", "!", "😀", "a".repeat(61)]) {
+    assert.equal(protectableTerm(original), null, original);
+  }
 });
 
 test("a complete proof exposes replace and copy corrected", () => {

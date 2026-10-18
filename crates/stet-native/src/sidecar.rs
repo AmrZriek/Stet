@@ -847,7 +847,8 @@ pub fn build_command_line(exe: &Path, args: &[String]) -> Vec<u16> {
 }
 
 fn push_quoted(line: &mut Vec<u16>, argument: &str) {
-    let needs_quotes = argument.is_empty() || argument.chars().any(|c| c == ' ' || c == '\t');
+    let needs_quotes =
+        argument.is_empty() || argument.chars().any(|c| matches!(c, ' ' | '\t' | '"'));
     if !needs_quotes {
         line.extend(argument.encode_utf16());
         return;
@@ -1791,6 +1792,32 @@ mod tests {
         let line = build_command_line(Path::new("plain.exe"), &[r#"say "hi""#.to_string()]);
         let text = String::from_utf16_lossy(&line[..line.len() - 1]);
         assert_eq!(text, r#"plain.exe "say \"hi\"""#);
+    }
+
+    #[test]
+    fn command_line_round_trips_quotes_without_spaces() {
+        use windows::Win32::Foundation::{HLOCAL, LocalFree};
+        use windows::Win32::UI::Shell::CommandLineToArgvW;
+        use windows::core::PCWSTR;
+
+        let arguments = [r#"say"hi""#, r#"path\"quoted"#, "", "plain", "🎯"];
+        let line = build_command_line(
+            Path::new("plain.exe"),
+            &arguments
+                .iter()
+                .map(|value| (*value).to_owned())
+                .collect::<Vec<_>>(),
+        );
+        let mut count = 0;
+        let argv = unsafe { CommandLineToArgvW(PCWSTR(line.as_ptr()), &mut count) };
+        assert!(!argv.is_null());
+        let parsed: Vec<String> = unsafe { std::slice::from_raw_parts(argv, count as usize) }
+            .iter()
+            .map(|value| unsafe { value.to_string().unwrap() })
+            .collect();
+        unsafe { LocalFree(Some(HLOCAL(argv.cast()))) };
+        assert_eq!(parsed[0], "plain.exe");
+        assert_eq!(&parsed[1..], arguments);
     }
 
     #[test]
