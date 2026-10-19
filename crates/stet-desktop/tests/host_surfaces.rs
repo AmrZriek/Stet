@@ -61,19 +61,15 @@ fn the_inspect_document_carries_every_frozen_surface_key() {
     // Availability is canonical and modelState cannot disagree with it.
     assert_eq!(view["availability"], "Unloaded");
     assert_eq!(view["modelState"], models::model_state_alias("Unloaded"));
-    // Every frozen task id is published; notes_prose is refused by policy.
+    // Every task is published, including owner-approved structured Notes generation.
     let tasks = view["surfaces"]["tasks"].as_array().unwrap();
     assert_eq!(tasks.len(), 7);
     let notes = tasks
         .iter()
         .find(|task| task["id"] == "notes_prose")
         .unwrap();
-    assert_eq!(notes["available"], false);
-    assert!(
-        notes["reason"]
-            .as_str()
-            .is_some_and(|reason| reason.to_lowercase().contains("exact reconstruction"))
-    );
+    assert_eq!(notes["available"], true);
+    assert!(notes["reason"].is_null());
     // The spelling id is its own route, available in this build.
     assert!(
         tasks
@@ -568,12 +564,8 @@ fn the_false_inactive_labels_are_gone() {
         .iter()
         .find(|task| task["id"] == "notes_prose")
         .unwrap();
-    assert_eq!(notes["available"], false);
-    assert!(
-        notes["reason"]
-            .as_str()
-            .is_some_and(|reason| reason.to_lowercase().contains("exact reconstruction"))
-    );
+    assert_eq!(notes["available"], true);
+    assert!(notes["reason"].is_null());
 }
 
 #[test]
@@ -602,4 +594,243 @@ fn a_custom_template_runs_verbatim_through_options_custom() {
         Some("Turn this into a short memo.")
     );
     assert_eq!(selection.options().unwrap().wrapper_id(), WRAPPER_ID);
+}
+
+#[test]
+fn hardware_requests_save_exactly_and_generic_settings_cannot_bypass_the_load_gate() {
+    let (mut app, mut view) = host("hardware-launch");
+    for (key, value) in [
+        ("gpu_layers", json!(0)),
+        ("flash_attn", json!(true)),
+        ("flash_attn", json!("auto")),
+    ] {
+        app.action(&mut view, "hardware_set", &json!({"key":key,"value":value}))
+            .unwrap();
+        assert_eq!(app.settings.body()["models"]["shared_hardware"][key], value);
+    }
+    let before = app.settings.body().clone();
+    for (key, value) in [
+        ("gpu_layers", json!(-1)),
+        ("gpu_layers", json!(1.5)),
+        ("flash_attn", json!("bad")),
+    ] {
+        assert!(
+            app.action(&mut view, "hardware_set", &json!({"key":key,"value":value}))
+                .is_err()
+        );
+        assert_eq!(app.settings.body(), &before);
+    }
+    view["availability"] = json!("Ready");
+    assert!(
+        app.action(
+            &mut view,
+            "hardware_set",
+            &json!({"key":"gpu_layers","value":4})
+        )
+        .is_err()
+    );
+    assert!(
+        app.action(
+            &mut view,
+            "settings_set",
+            &json!({"path":"models.shared_hardware.gpu_layers","value":4})
+        )
+        .is_err()
+    );
+    assert_eq!(app.settings.body(), &before);
+    let reopened = stet_v2_desktop::settings_store::SettingsDocument::open(&app.settings.root);
+    assert_eq!(
+        reopened.body()["models"]["shared_hardware"]["gpu_layers"],
+        0
+    );
+    assert_eq!(
+        reopened.body()["models"]["shared_hardware"]["flash_attn"],
+        "auto"
+    );
+}
+
+#[test]
+fn a_shortcut_custom_choice_runs_its_exact_stored_body_frozen_at_invocation() {
+    let (mut app, mut view) = host("shortcut-custom");
+    app.action(
+        &mut view,
+        "strength_upsert",
+        &json!({"id": "typos", "name": "Typos Only", "taskId": "full",
+                "instructions": "Fix only obvious typos."}),
+    )
+    .unwrap();
+    app.action(
+        &mut view,
+        "template_upsert",
+        &json!({"id": "memo", "name": "Memo", "instructions": "Turn this into a short memo."}),
+    )
+    .unwrap();
+    let default_strength = app.settings.default_strength();
+    let default_template = app.settings.default_template();
+
+    let strength = app.run_selection(Some("typos")).unwrap();
+    assert_eq!(strength.task_id, "custom");
+    assert_eq!(strength.strength_id, "typos");
+    assert_eq!(strength.template_id, None);
+    assert_eq!(
+        strength.instructions.as_deref(),
+        Some("Fix only obvious typos.")
+    );
+    assert_eq!(strength.options().unwrap().wrapper_id(), WRAPPER_ID);
+
+    // The body is captured, not re-read from the profile after the shortcut starts.
+    app.action(
+        &mut view,
+        "strength_upsert",
+        &json!({"id": "typos", "name": "Typos Only", "taskId": "full",
+                "instructions": "A later body."}),
+    )
+    .unwrap();
+    assert_eq!(
+        strength.instructions.as_deref(),
+        Some("Fix only obvious typos.")
+    );
+    assert_eq!(
+        app.run_selection(Some("typos"))
+            .unwrap()
+            .instructions
+            .as_deref(),
+        Some("A later body.")
+    );
+
+    let template = app.run_selection(Some("memo")).unwrap();
+    assert_eq!(template.task_id, "custom");
+    assert_eq!(template.template_id.as_deref(), Some("memo"));
+    assert_eq!(
+        template.instructions.as_deref(),
+        Some("Turn this into a short memo.")
+    );
+    assert_eq!(template.options().unwrap().wrapper_id(), WRAPPER_ID);
+    // A per-invocation shortcut override never rewrites the persisted selection.
+    assert_eq!(app.settings.default_strength(), default_strength);
+    assert_eq!(app.settings.default_template(), default_template);
+}
+
+#[test]
+fn shortcut_edits_accept_custom_targets_and_refuse_unknown_or_ambiguous_ids() {
+    let (mut app, _view) = host("shortcut-custom-save");
+    app.settings
+        .set_tasks(vec![json!({"id":"typos", "name":"Typos Only",
+            "prompt":"Fix only obvious typos.", "builtin_class":"custom", "task":"full"})])
+        .unwrap();
+    app.settings
+        .set_templates(vec![json!({"id":"memo", "name":"Memo",
+            "prompt":"Turn this into a short memo.", "builtin_class":"custom"})])
+        .unwrap();
+    app.shortcut_update(
+        "shortcut_set",
+        &json!({"id":"silent", "binding":"F10", "mode":"silent", "taskId":"typos"}),
+        |requests| Ok(registered(requests, true)),
+    )
+    .unwrap();
+    assert_eq!(app.settings.bindings()[1]["task"], "typos");
+    let stored: Value =
+        serde_json::from_slice(&std::fs::read(app.root.join("config.v2.json")).unwrap()).unwrap();
+    assert_eq!(stored["shortcuts"]["bindings"][1]["task"], "typos");
+
+    let mut reconfigured = false;
+    let missing = app
+        .shortcut_update(
+            "shortcut_set",
+            &json!({"id":"review", "binding":"F9", "mode":"panel", "taskId":"gone"}),
+            |requests| {
+                reconfigured = true;
+                Ok(registered(requests, true))
+            },
+        )
+        .unwrap_err();
+    assert!(
+        !reconfigured,
+        "a refused target never reaches the hotkey pump"
+    );
+    assert!(
+        missing.contains("not a task, strength or template"),
+        "{missing}"
+    );
+    assert_eq!(app.settings.bindings()[0]["task"], "full");
+
+    app.settings
+        .set_templates(vec![
+            json!({"id":"memo", "name":"Memo", "prompt":"Turn this into a short memo.",
+                "builtin_class":"custom"}),
+            json!({"id":"typos", "name":"Shared template", "prompt":"Another body.",
+                "builtin_class":"custom"}),
+        ])
+        .unwrap();
+    let ambiguous = app
+        .shortcut_update(
+            "shortcut_set",
+            &json!({"id":"review", "binding":"F9", "mode":"panel", "taskId":"typos"}),
+            |requests| Ok(registered(requests, true)),
+        )
+        .unwrap_err();
+    assert!(ambiguous.contains("both a custom strength"), "{ambiguous}");
+    assert_eq!(app.settings.bindings()[0]["task"], "full");
+}
+
+#[test]
+fn disabled_empty_missing_and_structured_custom_shortcuts_refuse_before_capture() {
+    let (mut app, mut view) = host("shortcut-custom-refusals");
+    app.settings
+        .set_tasks(vec![
+            json!({"id":"off", "name":"Off", "prompt":"A body.",
+                "builtin_class":"custom", "enabled":false}),
+            json!({"id":"hollow", "name":"Hollow", "prompt":"   ",
+                "builtin_class":"custom"}),
+            json!({"id":"grammar", "name":"Grammar", "prompt":"A body.",
+                "builtin_class":"custom",
+                "generation_control":{"grammar":"root ::= \"x\"", "json_schema":null, "conflict":false}}),
+        ])
+        .unwrap();
+    for (id, expected) in [
+        ("off", "disabled"),
+        ("hollow", "no instructions"),
+        ("grammar", "grammar or json schema"),
+        ("gone", "not a task, strength or template"),
+    ] {
+        let error = match app.run_selection(Some(id)) {
+            Ok(_) => panic!("{id} must refuse before capture"),
+            Err(error) => error,
+        };
+        assert!(
+            error.to_lowercase().contains(expected),
+            "{id}: expected {expected:?}, got {error}"
+        );
+    }
+    // The same reasons are published on the row before a hotkey is pressed.
+    app.settings
+        .set_bindings(vec![
+            json!({"id":"review", "binding":"F9", "mode":"panel", "task":"off"}),
+            json!({"id":"silent", "binding":"F10", "mode":"silent", "task":"hollow"}),
+            json!({"id":"rewrite", "binding":"Shift+F9", "mode":"panel", "task":"gone"}),
+        ])
+        .unwrap();
+    app.sync(&mut view, "Unloaded", None);
+    let rows = view["shortcuts"].as_array().unwrap();
+    assert_eq!(rows[0]["taskName"], "Off");
+    assert_eq!(rows[0]["taskKind"], "strength");
+    assert_eq!(rows[0]["taskAvailable"], false);
+    assert!(
+        rows[0]["taskReason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("disabled"))
+    );
+    assert_eq!(rows[1]["taskAvailable"], false);
+    assert!(
+        rows[1]["taskReason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("no instructions"))
+    );
+    assert_eq!(rows[2]["taskKind"], "missing");
+    assert_eq!(rows[2]["taskAvailable"], false);
+    assert!(
+        rows[2]["taskReason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("not a task, strength or template"))
+    );
 }

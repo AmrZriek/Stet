@@ -6,8 +6,8 @@
 //! replaces only the body slot, an empty custom body is a typed error, and neither addition
 //! can weaken protection or authorize new document structure.
 use stet_v2_core::correction::{
-    BodyError, CorrectionError, CorrectionJob, Identity, Options, Task, WRAPPER_ID,
-    WRAPPER_WITH_INSTRUCTION_ID, messages, task_messages,
+    BodyError, CorrectionError, CorrectionJob, EVALUATION_FEATURE_ENABLED, Identity, Options, Task,
+    WRAPPER_ID, WRAPPER_WITH_INSTRUCTION_ID, messages, task_messages,
 };
 use stet_v2_core::protection::{ProtectionError, full_correction};
 
@@ -33,7 +33,7 @@ fn built_in_routes_are_byte_identical_to_the_frozen_composition() {
         assert_eq!(direct.system, via_options.system, "{}", task.id());
         assert_eq!(direct.user, via_options.user, "{}", task.id());
         assert!(direct.system.starts_with(task.body()), "{}", task.id());
-        assert_eq!(Options::builtin(task).wrapper_id(), WRAPPER_ID);
+        assert_eq!(Options::builtin(task).wrapper_id(), task.wrapper_id());
     }
     // The default options and the pre-existing constructors are the same run.
     let default = messages_for(source, Options::default());
@@ -212,6 +212,143 @@ fn an_additional_instruction_cannot_weaken_protection_or_structure() {
     );
     job.complete(id(), &reply, "stop", false).unwrap();
     assert_eq!(job.take_replacement(id()).unwrap(), "the `code` stays");
+}
+
+#[cfg(not(feature = "evaluation"))]
+#[test]
+fn evaluation_candidate_requires_the_nondefault_feature() {
+    const { assert!(!EVALUATION_FEATURE_ENABLED) };
+    assert_eq!(
+        Options::evaluation_candidate(Task::FullCorrection, "archived body"),
+        Err(BodyError::EvaluationFeatureDisabled)
+    );
+    assert!(format!("{}", BodyError::EvaluationFeatureDisabled).contains("evaluation"));
+}
+
+#[cfg(feature = "evaluation")]
+#[test]
+fn an_exact_candidate_body_reproduces_each_built_in_route_byte_for_byte() {
+    const { assert!(EVALUATION_FEATURE_ENABLED) };
+    let source = "teh quick note";
+    for task in Task::ALL {
+        let builtin = messages_for(source, Options::builtin(task));
+        let candidate = messages_for(
+            source,
+            Options::evaluation_candidate(task, task.body()).unwrap(),
+        );
+        assert_eq!(candidate.system, builtin.system, "{}", task.id());
+        assert_eq!(candidate.user, builtin.user, "{}", task.id());
+        assert_eq!(
+            Options::evaluation_candidate(task, task.body())
+                .unwrap()
+                .wrapper_id(),
+            task.wrapper_id(),
+            "{}",
+            task.id()
+        );
+    }
+}
+
+#[cfg(feature = "evaluation")]
+#[test]
+fn a_nonempty_candidate_body_keeps_whitespace_and_crlf_exactly() {
+    let source = "teh quick note";
+    let body = "\r\n  Candidate body line\r\n\tkeeps trailing spaces  \r\n";
+    let builtin = task_messages(&full_correction(source, &[]).unwrap(), Task::FullCorrection);
+    let wrapper = builtin
+        .system
+        .strip_prefix(Task::FullCorrection.body())
+        .unwrap();
+    let messages = messages_for(
+        source,
+        Options::evaluation_candidate(Task::FullCorrection, body).unwrap(),
+    );
+    assert_eq!(messages.system, format!("{body}{wrapper}"));
+    assert_eq!(messages.user, builtin.user);
+    // Unlike `custom`, the evaluation body is not trimmed.
+    assert!(messages.system.starts_with(body));
+    for empty in ["", " ", "\n\t", "\r\n  "] {
+        assert_eq!(
+            Options::evaluation_candidate(Task::FullCorrection, empty),
+            Err(BodyError::Empty),
+            "{empty:?}"
+        );
+    }
+    assert!(Options::evaluation_candidate(Task::FullCorrection, "  Keep it simple.  ").is_ok());
+}
+
+#[cfg(feature = "evaluation")]
+#[test]
+fn an_evaluation_candidate_retains_the_notes_structure_policy() {
+    let source = "teh `code` stays\nSecond `atom` line";
+    let document = full_correction(source, &[]).unwrap();
+    let masked = document.masked();
+    assert!(masked.contains("__STET_0_0__"), "{masked}");
+    assert!(masked.contains("__STET_0_1__"), "{masked}");
+    let structured = format!(
+        "# Notes\n\n- {}",
+        masked.replace("teh", "the").replace('\n', "\n- ")
+    );
+    let mut job = CorrectionJob::with_options(
+        id(),
+        full_correction(source, &[]).unwrap(),
+        Options::evaluation_candidate(Task::NotesProse, Task::NotesProse.body()).unwrap(),
+    );
+    assert!(job.structured_notes());
+    job.complete(id(), &structured, "stop", false).unwrap();
+    assert_eq!(
+        job.take_replacement(id()).unwrap(),
+        "# Notes\n\n- the `code` stays\n- Second `atom` line"
+    );
+    // Marker mutation, loss and reordering stay refused for the candidate body.
+    let mutated = structured.replace("__STET_0_0__", "__STET_0_9__");
+    let lost = structured.replace("__STET_0_1__", "");
+    let duplicated = structured.replace("__STET_0_0__", "__STET_0_0__ __STET_0_0__");
+    let reordered = structured
+        .replace("__STET_0_0__", "__STET_SWAP__")
+        .replace("__STET_0_1__", "__STET_0_0__")
+        .replace("__STET_SWAP__", "__STET_0_1__");
+    for draft in [mutated, lost, duplicated, reordered] {
+        let mut job = CorrectionJob::with_options(
+            id(),
+            full_correction(source, &[]).unwrap(),
+            Options::evaluation_candidate(Task::NotesProse, Task::NotesProse.body()).unwrap(),
+        );
+        assert_eq!(
+            job.complete(id(), &draft, "stop", false),
+            Err(CorrectionError::Protection(ProtectionError::MarkerMismatch)),
+            "{draft}"
+        );
+        assert_eq!(
+            job.take_replacement(id()),
+            Err(CorrectionError::NotComplete)
+        );
+    }
+}
+
+#[cfg(feature = "evaluation")]
+#[test]
+fn an_evaluation_candidate_keeps_ordinary_structural_refusal() {
+    let source = "Meeting notes. The budget is due Friday. Amr owns the call.";
+    let draft = "## Notes\n\n- The budget is due Friday.\n- Amr owns the call.";
+    for options in [
+        Options::evaluation_candidate(Task::FullCorrection, "Turn this into headings and bullets.")
+            .unwrap(),
+        Options::evaluation_candidate(Task::ExistingNotes, "Turn this into headings and bullets.")
+            .unwrap(),
+        Options::custom("Turn this into headings and bullets.").unwrap(),
+    ] {
+        let mut job =
+            CorrectionJob::with_options(id(), full_correction(source, &[]).unwrap(), options);
+        assert_eq!(
+            job.complete(id(), draft, "stop", false),
+            Err(CorrectionError::Protection(ProtectionError::MarkerMismatch))
+        );
+        assert_eq!(
+            job.take_replacement(id()),
+            Err(CorrectionError::NotComplete)
+        );
+    }
 }
 
 #[test]

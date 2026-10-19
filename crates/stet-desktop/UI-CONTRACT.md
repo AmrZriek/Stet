@@ -81,8 +81,7 @@ New keys:
                   {"id":"full","name":"Full Correction","builtin":true,"available":true},
                   {"id":"rewrite","name":"Rewrite & Polish","builtin":true,"available":true},
                   {"id":"dictation","name":"Dictation Cleanup","builtin":true,"available":true},
-                  {"id":"notes_prose","name":"Notes from prose","builtin":true,"available":false,
-                   "unavailableReason":"exact reconstruction admits in-place edits only"},
+                  {"id":"notes_prose","name":"Notes from prose","builtin":true,"available":true},
                   {"id":"notes_existing","name":"Edit existing notes","builtin":true,"available":true},
                   {"id":"professional","name":"Professional Tone","builtin":true,"available":true}],
     "strengths": [{"id":"spelling","name":"Spelling Only","builtin":true,"taskId":"spelling",
@@ -238,7 +237,7 @@ approved design (`docs/design/ui-draft-proof-workbench.html`, Tray menu) and the
 Stet · <model status>              (header, disabled; e.g. "Stet · model not loaded")
 Correct Text ▸ Spelling Only / Full Correction / Rewrite & Polish
                 ─────
-                Dictation Cleanup / Notes from Prose (disabled) / Edit Existing Notes / Professional Tone
+                Dictation Cleanup / Notes from Prose / Edit Existing Notes / Professional Tone
 Copy last correction               (disabled until a correction exists)
 Undo last replacement              (enabled only while `undoAvailable`)
 ─────
@@ -249,7 +248,7 @@ Settings                           → navigate settings
 Help & Diagnostics ▸ Check for updates / Open log folder / Copy debug info /
                       Stage update archive… / About & Diagnostics
 ─────
-Run at Startup                     (check item; writes `general.startup_requested` only)
+Run at Startup                     (check item; explicit verified V2 registration)
 Quit
 ```
 
@@ -259,7 +258,8 @@ template item selects it through the same action the Review controls use (`stren
 `template_select`), then captures without a task override, so custom entries behave exactly as
 they do from Review. The strength/template list and Recent models are rebuilt when they change.
 `Copy debug info` copies the same redacted report the About surface exports, with no file
-dialog. `Run at Startup` never registers anything (side-by-side trial). Any submenu not listed
+dialog. `Run at Startup` uses the same verified explicit toggle as General settings;
+import/inspection never transfer registration. Any submenu not listed
 is not part of this pass.
 
 ## 8. Surface inventory (what each view must expose)
@@ -419,18 +419,21 @@ things. They are part of the contract.
     network request this pass.
 11. **G11 — the silent binding's task is the one silent mode uses.** It is shown on the Shortcuts
     page and used by the silent invocation; tray "Correct" uses the persisted default strength.
-12. **G12 — spelling has its own body; Notes-from-prose stays unavailable this pass.**
+12. **G12 — spelling has its own body; Notes-from-prose uses structured generation
+    (2026-10-18 owner decision).**
     (a) `spelling` uses the review's own Spelling Only wording **SOL-S1** (extracted by script from
     `PROMPT-ENGINEERING-REVIEW.md` §SOL-S1, never hand-typed). The pre-existing V1 dictation body
     keeps its own task id `dictation` for the Dictation Cleanup template. The three strengths are
     therefore `spelling`/`full`/`rewrite` and the four templates map to
     `dictation`/`notes_prose`/`notes_existing`/`professional`.
-    (b) `notes_prose` is **not usable in this pass**: producing headings/bullets requires inserting
-    line breaks, and the frozen exact-reconstruction contract admits in-place edits only. Rather than
-    weaken a gated invariant or invent a second admission mode, the host publishes it
-    `available:false` with that reason, the UI disables it honestly, and the decision to add a
-    generation admission mode is recorded as an owner decision in `OWNER-VERIFICATION.md`. The task
-    route itself stays in `stet-core` for that later decision.
+    (b) The owner selected structured Notes from prose while protected source text stays exact
+    (`docs/DECISIONS.md`, 2026-10-18). `notes_prose` is available for the built-in route only and uses
+    the separately identified `WRAP-V2-NOTES-1` wrapper and admission mode: headings/bullets may be
+    inserted while protected atoms remain exact, once and in order, and XML syntax is retained.
+    Ordinary correction, existing-notes editing and custom/custom-template routes keep the in-place
+    layout contract; a custom instruction cannot authorize structure. The earlier 2026-10-17
+    “unavailable” ruling is superseded and retained only as history. Availability is not model,
+    task or human quality acceptance.
 13. **G13 — path leaves have one shape** (see §3 field details): importer-compatible objects/strings;
     the host recomputes `unavailable` on every set and never persists a bare string in place of an
     object. A settings document that disagrees is refused as invalid rather than silently coerced.
@@ -525,3 +528,39 @@ the remaining release gates.
   bytes require a fresh preview; changing source clears frontend consent choices.
   A late import failure reloads actual persisted settings/history and reconciles
   shortcuts instead of claiming that no destination writes occurred.
+
+### Remaining implementation — 2026-10-18
+
+- While a correction is running, `streamSegments` contains display-only inline
+  changes plus a `pending` source suffix. It has no change IDs or edit authority.
+  The complete result still passes normal admission before any action is enabled.
+  A completeness retry resets presentation to the exact completed-chunk prefix.
+- Built-in Notes from Prose uses the owner-approved `WRAP-V2-NOTES-1` wrapper.
+  Headings/bullets may be generated while protected atoms remain exact, once and
+  in order, and XML syntax is retained. Other/custom routes retain their layout
+  contract. This supersedes earlier Notes-unavailable records without changing
+  frozen evaluation case text or historical results.
+- Shortcut task IDs may name built-ins or exact stored custom strength/template
+  rows. Inspection adds `taskName`, `taskKind`, `taskAvailable` and `taskReason`.
+  Missing, ambiguous, disabled, empty and unsupported rows refuse before capture.
+- Silent corrections report through the V1-style non-activating on-screen status
+  window. It has no clipboard/edit/Undo authority. Failure to create/render it
+  falls back to the visible main status path. DOM acknowledgment is not physical
+  display/focus acceptance.
+- GPU layers accepts `null` for Auto or an unsigned 32-bit number; flash attention
+  accepts `"auto"`, `true` (On), or `false` (Off). Dedicated hardware actions require
+  an unloaded backend and no active proof or chat operation. Imported V1 sentinel
+  values retain their provenance and resolve through the documented V2 launch
+  policy. Engine diagnostics identify requested flags, not measured GPU usage.
+- `startup` adds `requested`, nullable `effective`, `status` and `reason` to
+  inspection. Effective means a matching registration with a usable launcher;
+  Windows policy and actual login behavior remain physical acceptance. Read,
+  import, launch and General reset never register startup. General reset retains
+  the existing startup preference. Explicit `settings_set` of
+  `general.startup_requested` reconciles only the V2 Run value, verifies readback,
+  then saves settings. Failures attempt guarded rollback and report uncertainty;
+  foreign values are preserved. These checks are not an atomic registry CAS.
+- Installed startup commands follow `current` through the updater, forwarding
+  only `--start-in-tray`. The main window begins hidden for that flag; tray
+  creation failure shows it. Settings and tray project registration rather than
+  treating an imported request as registration. Normal launches stay visible.

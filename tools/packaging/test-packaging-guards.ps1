@@ -9,9 +9,13 @@
       1. an existing version directory in the install root is refused;
       2. an installer script that would write under the profile root is refused;
       3. an existing stage folder is never reused;
-      4. -VerifyOnly writes nothing at all;
+      4. -VerifyOnly writes nothing at all and runs the read-only notice check;
       5. the real stet-v2.iss passes the install-contract lint;
-      6. the profile folder is unchanged by every case in this file.
+      6. a notice-scanner failure or missing Python refuses before archive/setup;
+      7. an actual -SkipBuild staging exercise bundles the notices when the
+         existing release binaries and ISCC are present (packaging exercise only;
+         those binaries may predate current source);
+      8. the profile folder is unchanged by every case in this file.
 
     The tests only create scratch folders under target\packaging-guard-tests and delete
     nothing. Exit code 0 means every guard behaved; 1 means at least one guard did not.
@@ -105,14 +109,102 @@ $outFour = Join-Path $RunRoot "out-four"
 $installFour = Join-Path $RunRoot "install-four"
 $caseFour = Invoke-Build @("-VerifyOnly", "-InstallRoot", $installFour, "-OutputRoot", $outFour)
 $wroteSomething = (Test-Path -LiteralPath $outFour) -or (Test-Path -LiteralPath $installFour)
-Assert-Case "verify-only writes nothing" ((-not $wroteSomething) -and (($caseFour.ExitCode -eq 0) -or ($caseFour.ExitCode -eq 2)) -and ($caseFour.Output -match "nothing was written")) ($caseFour.Output)
+Assert-Case "verify-only writes nothing and runs the read-only notice check" ((-not $wroteSomething) -and (($caseFour.ExitCode -eq 0) -or ($caseFour.ExitCode -eq 2)) -and ($caseFour.Output -match "nothing was written") -and ($caseFour.Output -match "dependency notices verified read-only")) ($caseFour.Output)
 
 # Case 5: the real installer script must pass the install-contract lint.
 $installFive = Join-Path $RunRoot "install-five"
 $caseFive = Invoke-Build @("-VerifyOnly", "-InstallRoot", $installFive, "-OutputRoot", (Join-Path $RunRoot "out-five"))
 Assert-Case "real stet-v2.iss passes the install-contract lint" ($caseFive.Output -match "installer script passes the install-contract lint") ($caseFive.Output)
 
-# Case 6: no case may have touched profile or model data.
+# Case 6: a notice-scanner failure must refuse before archive or installer.
+$fakePython = Join-Path $RunRoot "fake-python.cmd"
+Set-Content -LiteralPath $fakePython -Value "@echo off`r`nexit /b 2`r`n"
+$outBlocked = Join-Path $RunRoot "out-blocked"
+$installBlocked = Join-Path $RunRoot "install-blocked"
+$caseBlocked = Invoke-Build @("-Version", "0.1.0", "-SkipBuild", "-PythonPath", $fakePython, "-InstallRoot", $installBlocked, "-OutputRoot", $outBlocked)
+$blockedWroteNothing = (-not (Test-Path -LiteralPath $outBlocked)) -and (-not (Test-Path -LiteralPath $installBlocked))
+Assert-Case "notice scanner failure refuses before archive/setup" (($caseBlocked.ExitCode -eq 1) -and ($caseBlocked.Output -match "dependency notice check failed") -and ($caseBlocked.Output -match "refusing to build an archive or installer") -and $blockedWroteNothing) ($caseBlocked.Output)
+
+# Case 7: a missing Python executable must fail closed, not skip notices.
+$missingPython = Join-Path $RunRoot "missing-python.exe"
+$outMissing = Join-Path $RunRoot "out-missing-tool"
+$installMissing = Join-Path $RunRoot "install-missing-tool"
+$caseMissing = Invoke-Build @("-Version", "0.1.0", "-SkipBuild", "-PythonPath", $missingPython, "-InstallRoot", $installMissing, "-OutputRoot", $outMissing)
+$missingWroteNothing = (-not (Test-Path -LiteralPath $outMissing)) -and (-not (Test-Path -LiteralPath $installMissing))
+Assert-Case "missing Python fails closed before archive/setup" (($caseMissing.ExitCode -eq 1) -and ($caseMissing.Output -match "Python executable not found") -and ($caseMissing.Output -match "refusing to build an archive or installer") -and $missingWroteNothing) ($caseMissing.Output)
+
+# Case 8: actual staging exercise when the existing binaries and ISCC are present.
+# The binaries may predate current source; this proves packaging flow, not source freshness.
+$releaseArtifactsPresent = $true
+foreach ($name in @("stet-v2-desktop.exe", "stet-v2-uia.exe", "stet-v2-clipboard.exe", "stet-v2-update.exe")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot ("target\release\" + $name)) -PathType Leaf)) {
+        $releaseArtifactsPresent = $false
+    }
+}
+$isccKnown = Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe") -PathType Leaf
+if ($releaseArtifactsPresent -and $isccKnown) {
+    Write-Host "[info] running a -SkipBuild packaging exercise with existing release binaries; not a source-fresh release claim"
+    $outBuild = Join-Path $RunRoot "out-build"
+    $installBuild = Join-Path $RunRoot "install-build"
+    $caseBuild = Invoke-Build @("-Version", "0.1.0", "-SkipBuild", "-InstallRoot", $installBuild, "-OutputRoot", $outBuild)
+    $payloadBuild = Join-Path $outBuild "stage-0.1.0\payload"
+    $licensesBuild = Join-Path $payloadBuild "licenses"
+    $inventoryBuild = Join-Path $licensesBuild "dependency-inventory.json"
+    $thirdPartyBuild = Join-Path $licensesBuild "THIRD-PARTY-NOTICES.txt"
+    $gplBuild = Join-Path $licensesBuild "GPL-3.0.txt"
+    $manifestBuild = Join-Path $payloadBuild "stet-update-manifest.txt"
+    $archiveBuild = Join-Path $outBuild "stage-0.1.0\stet-v2-0.1.0.zip"
+    $setupBuild = Join-Path $outBuild "stage-0.1.0\stet-v2-0.1.0-x64-unsigned.exe"
+    $inventoryOk = $false
+    if (Test-Path -LiteralPath $inventoryBuild -PathType Leaf) {
+        try {
+            $inventoryData = Get-Content -LiteralPath $inventoryBuild -Raw | ConvertFrom-Json
+            $lockHashBuild = (Get-FileHash -LiteralPath (Join-Path $RepoRoot "Cargo.lock") -Algorithm SHA256).Hash.ToLowerInvariant()
+            $inventoryOk = ($inventoryData.schema -eq "stet-v2-dependency-inventory-1") -and (@($inventoryData.blockers).Count -eq 0) -and ([string]$inventoryData.cargo_lock_sha256 -eq $lockHashBuild)
+        }
+        catch { $inventoryOk = $false }
+    }
+    $manifestOk = $false
+    if (Test-Path -LiteralPath $manifestBuild -PathType Leaf) {
+        $manifestLines = Get-Content -LiteralPath $manifestBuild
+        $manifestOk = $true
+        $licensePaths = @{
+            "licenses/dependency-inventory.json" = $inventoryBuild
+            "licenses/THIRD-PARTY-NOTICES.txt" = $thirdPartyBuild
+            "licenses/GPL-3.0.txt" = $gplBuild
+        }
+        foreach ($relative in $licensePaths.Keys) {
+            $line = $manifestLines | Where-Object { $_ -match ('^file [0-9a-f]{64} [0-9]+ ' + [regex]::Escape($relative) + '$') } | Select-Object -First 1
+            if (-not $line) { $manifestOk = $false; continue }
+            $parts = $line -split ' ', 4
+            $actualHash = (Get-FileHash -LiteralPath $licensePaths[$relative] -Algorithm SHA256).Hash.ToLowerInvariant()
+            $actualSize = (Get-Item -LiteralPath $licensePaths[$relative]).Length
+            if (($parts[1] -ne $actualHash) -or ([int64]$parts[2] -ne $actualSize)) { $manifestOk = $false }
+        }
+    }
+    $zipOk = $false
+    if (Test-Path -LiteralPath $archiveBuild -PathType Leaf) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($archiveBuild)
+        try { $zipNames = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }) }
+        finally { $archive.Dispose() }
+        $zipOk = $true
+        foreach ($relative in @("licenses/dependency-inventory.json", "licenses/THIRD-PARTY-NOTICES.txt", "licenses/GPL-3.0.txt")) {
+            if ($zipNames -notcontains $relative) { $zipOk = $false }
+        }
+    }
+    $bundleOk = (Test-Path -LiteralPath $thirdPartyBuild -PathType Leaf) -and (Test-Path -LiteralPath $gplBuild -PathType Leaf)
+    $setupOk = Test-Path -LiteralPath $setupBuild -PathType Leaf
+    $isccIncludedNotices = ($caseBuild.Output -match [regex]::Escape("licenses\THIRD-PARTY-NOTICES.txt")) -and
+        ($caseBuild.Output -match [regex]::Escape("licenses\GPL-3.0.txt")) -and
+        ($caseBuild.Output -match [regex]::Escape("licenses\dependency-inventory.json"))
+    Assert-Case "packaging exercise bundles notices in payload, manifest, archive and setup" (($caseBuild.ExitCode -eq 0) -and $bundleOk -and $inventoryOk -and $manifestOk -and $zipOk -and $setupOk -and $isccIncludedNotices -and ($caseBuild.Output -match "dependency notices bundled under payload/licenses")) ($caseBuild.Output)
+}
+else {
+    Write-Host "[skip] packaging exercise requires target\release binaries and ISCC.exe"
+}
+
+# Case 9: no case may have touched profile or model data.
 $profileAfter = Get-ProfileStamp
 Assert-Case "profile data is unchanged by every case" ($profileBefore -eq $profileAfter) ("before=" + $profileBefore + " after=" + $profileAfter)
 

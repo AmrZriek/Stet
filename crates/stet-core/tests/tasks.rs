@@ -209,7 +209,15 @@ fn every_body_is_non_empty_and_byte_frozen() {
             "{task_id} body starts at the first word"
         );
         assert_eq!(sha256_hex(body.as_bytes()), expected, "{task_id} body hash");
-        assert_eq!(task.wrapper_id(), WRAPPER_ID, "{task_id} shared wrapper");
+        assert_eq!(
+            task.wrapper_id(),
+            if task == Task::NotesProse {
+                stet_v2_core::correction::NOTES_WRAPPER_ID
+            } else {
+                WRAPPER_ID
+            },
+            "{task_id} wrapper"
+        );
     }
 }
 
@@ -300,12 +308,7 @@ fn every_route_composes_through_the_one_message_and_protection_path() {
     }
 }
 #[test]
-fn notes_prose_draft_output_is_refused_and_the_original_is_retained() {
-    // Measured admission behaviour, not routing. The notes_prose route resolves and
-    // composes correctly, but a draft/heading-style reply adds line breaks, and the frozen
-    // reconstruct contract requires the original's exact ordered separator runs. This
-    // refusal is the evidence behind the owner decision; the host publishes the template
-    // as available:false with the reason "exact reconstruction admits in-place edits only".
+fn notes_prose_can_generate_structure_while_corrections_keep_their_layout_contract() {
     let source = "Meeting notes. The budget is due Friday. Amr owns the vendor call. Priya reviews the draft.";
     let draft = "## Meeting notes\n\n- The budget is due Friday.\n- Amr owns the vendor call.\n- Priya reviews the draft.";
     let document = full_correction(source, &[]).unwrap();
@@ -315,22 +318,92 @@ fn notes_prose_draft_output_is_refused_and_the_original_is_retained() {
     );
     assert_eq!(document.original(), source);
     assert_eq!(document.reconstruct(document.masked()).unwrap(), source);
-    // The job layer refuses the same reply and leaves no replacement eligible.
+    // Only the explicitly selected Notes route admits structural generation.
     let mut job = CorrectionJob::with_task(
         id(),
         full_correction(source, &[]).unwrap(),
         Task::NotesProse,
     );
-    assert_eq!(
-        job.complete(id(), draft, "stop", false),
-        Err(CorrectionError::Protection(ProtectionError::MarkerMismatch))
+    assert!(
+        !job.messages()
+            .system
+            .contains("Keep the original line breaks and formatting.")
     );
-    assert_eq!(
-        job.take_replacement(id()),
-        Err(CorrectionError::NotComplete)
-    );
+    assert_eq!(job.complete(id(), draft, "stop", false), Ok(()));
+    assert_eq!(job.take_replacement(id()), Ok(draft.to_owned()));
     assert_eq!(job.original(), source);
     // In-place notes editing stays admitted, so the route is usable without restructure.
     let in_place = "Meeting notes. The budget is due on Friday. Amr owns the vendor call. Priya reviews the draft.";
     assert_eq!(document.reconstruct(in_place), Ok(in_place.to_owned()));
+}
+
+#[test]
+fn notes_generation_preserves_exact_atoms_and_all_complete_single_attempt_gates() {
+    let original = "Amr owns [[Order|the order]] at https://example.test/a. The code is `a_b`.";
+    let make = || {
+        CorrectionJob::with_task(
+            id(),
+            full_correction(original, &["Amr".into()]).unwrap(),
+            Task::NotesProse,
+        )
+    };
+    let document = full_correction(original, &["Amr".into()]).unwrap();
+    let notes = format!("## Orders\n\n- {}\n", document.masked());
+    let mut valid = make();
+    valid.complete(id(), &notes, "stop", false).unwrap();
+    let expected = format!("## Orders\n\n- {original}\n");
+    assert_eq!(valid.corrected(), Some(expected.as_str()));
+    let edited = expected.replace("## Orders", "# Orders and references");
+    valid.edit_proof(id(), &edited).unwrap();
+    assert_eq!(valid.corrected(), Some(edited.as_str()));
+    valid.restore_original_proof(id()).unwrap();
+    assert_eq!(valid.corrected(), Some(original));
+    valid.complete(id(), &notes, "stop", false).unwrap();
+    assert_eq!(valid.take_replacement(id()).unwrap(), expected);
+    assert_eq!(
+        valid.take_replacement(id()),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+    let markers: Vec<_> = document.protected().map(|(marker, _)| marker).collect();
+    for broken in [
+        notes.replace(markers[0], ""),
+        notes.replace(markers[0], &format!("{0}{0}", markers[0])),
+        notes.replace(markers[0], markers[1]),
+        format!("{notes}__STET_0_999__"),
+    ] {
+        let mut invalid = make();
+        assert!(invalid.complete(id(), &broken, "stop", false).is_err());
+        assert_eq!(invalid.corrected(), None);
+        assert_eq!(
+            invalid.take_replacement(id()),
+            Err(CorrectionError::NotComplete)
+        );
+    }
+    for finish in ["length", "content_filter"] {
+        let mut incomplete = make();
+        assert_eq!(
+            incomplete.complete(id(), &notes, finish, false),
+            Err(CorrectionError::IncompleteOutput)
+        );
+        assert_eq!(incomplete.corrected(), None);
+    }
+    let mut cancelled = make();
+    cancelled.cancel();
+    assert_eq!(
+        cancelled.complete(id(), &notes, "stop", false),
+        Err(CorrectionError::Cancelled)
+    );
+    let mut stale = make();
+    assert_eq!(
+        stale.complete(Identity { job: 99, ..id() }, &notes, "stop", false),
+        Err(CorrectionError::StaleResult)
+    );
+    let mut changed_atom = make();
+    changed_atom.complete(id(), &notes, "stop", false).unwrap();
+    assert!(
+        changed_atom
+            .edit_proof(id(), &expected.replace("Amr", "Another person"))
+            .is_err()
+    );
+    assert_eq!(changed_atom.corrected(), None);
 }

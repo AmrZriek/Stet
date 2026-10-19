@@ -26,6 +26,140 @@ fn bounded_log(root: &Path) -> BoundedLog {
     BoundedLog::new(root, "corrections.jsonl").unwrap()
 }
 
+#[cfg(windows)]
+#[test]
+fn diagnostic_reads_and_exports_refuse_links_including_dangling_slots() {
+    for dangling in [false, true] {
+        for rotated in [false, true] {
+            let root = temp_root("diagnostic-read-link");
+            fs::create_dir_all(&root).unwrap();
+            let outside = temp_root("diagnostic-read-target");
+            fs::create_dir_all(&outside).unwrap();
+            let target = outside.join("private.jsonl");
+            let original = b"{\"event\":\"outside.secret\"}\n";
+            if !dangling {
+                fs::write(&target, original).unwrap();
+            }
+            let log = bounded_log(&root);
+            let entry = if rotated {
+                log.rotated_path(1)
+            } else {
+                log.active_path()
+            };
+            std::os::windows::fs::symlink_file(&target, &entry).unwrap();
+            assert!(matches!(
+                log.read_lines(),
+                Err(stet_v2_store::StoreError::InvalidPath { .. })
+            ));
+            let diagnostics = ContentDiagnostics::new(&root).unwrap();
+            assert!(matches!(
+                diagnostics.export_redacted(),
+                Err(stet_v2_store::StoreError::InvalidPath { .. })
+            ));
+            assert!(
+                fs::symlink_metadata(&entry)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            if dangling {
+                assert!(!target.exists());
+            } else {
+                assert_eq!(fs::read(&target).unwrap(), original);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn diagnostic_reads_refuse_an_active_writer_and_skip_oversized_retained_files() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = temp_root("diagnostic-read-stability");
+    fs::create_dir_all(&root).unwrap();
+    let log = bounded_log(&root);
+    let active = log.active_path();
+    fs::write(&active, b"{\"event\":\"inside.safe\"}\n").unwrap();
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(1 | 2 | 4)
+        .open(&active)
+        .unwrap();
+    assert!(matches!(
+        log.read_lines(),
+        Err(stet_v2_store::StoreError::Io { .. })
+    ));
+    drop(writer);
+    assert_eq!(log.read_lines().unwrap().len(), 1);
+    let oversized = log.rotated_path(1);
+    let large = fs::File::create(&oversized).unwrap();
+    large.set_len(MAX_FILE_BYTES + 1).unwrap();
+    drop(large);
+    assert_eq!(log.read_lines().unwrap().len(), 1);
+    assert_eq!(fs::metadata(&oversized).unwrap().len(), MAX_FILE_BYTES + 1);
+    assert!(
+        bounded_log(&temp_root("diagnostic-never-created"))
+            .read_lines()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn diagnostic_append_and_clear_never_mutate_a_link_target() {
+    for hard_link in [false, true] {
+        let root = temp_root("diagnostic-linked-file");
+        fs::create_dir_all(&root).unwrap();
+        let outside = temp_root("diagnostic-link-target");
+        fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("private.bin");
+        fs::write(&target, b"private bytes stay unchanged").unwrap();
+        let active = root.join("corrections.jsonl");
+        if hard_link {
+            fs::hard_link(&target, &active).unwrap();
+        } else {
+            std::os::windows::fs::symlink_file(&target, &active).unwrap();
+        }
+        let log = bounded_log(&root);
+        assert!(matches!(
+            log.append_line(b"new record\n"),
+            Err(stet_v2_store::StoreError::InvalidPath { .. })
+        ));
+        assert!(matches!(
+            log.truncate_all(),
+            Err(stet_v2_store::StoreError::InvalidPath { .. })
+        ));
+        assert_eq!(fs::read(&target).unwrap(), b"private bytes stay unchanged");
+        assert_eq!(fs::read(&active).unwrap(), b"private bytes stay unchanged");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn log_rotation_refuses_a_dangling_link_slot_without_overwriting_any_entry() {
+    let root = temp_root("diagnostic-occupied-rotation");
+    fs::create_dir_all(&root).unwrap();
+    let log = bounded_log(&root);
+    let active = log.active_path();
+    let original = vec![b'x'; MAX_FILE_BYTES as usize - 1];
+    fs::write(&active, &original).unwrap();
+    let slot = log.rotated_path(1);
+    let missing = root.join("not-created.bin");
+    std::os::windows::fs::symlink_file(&missing, &slot).unwrap();
+    assert!(!slot.exists(), "exercise the dangling-entry case");
+    assert!(log.append_line(b"new record\n").is_err());
+    assert_eq!(fs::read(&active).unwrap(), original);
+    assert!(
+        fs::symlink_metadata(&slot)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!missing.exists());
+    assert!(!log.rotated_path(2).exists());
+}
+
 #[test]
 fn a_routine_record_cannot_carry_content() {
     const SECRET: &str = "The owners secret payload 12345";

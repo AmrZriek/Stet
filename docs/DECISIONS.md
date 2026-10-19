@@ -134,3 +134,19 @@ that contract.
 
 Open product decision recorded rather than assumed: **Notes-from-prose** (accept correction-only, or
 approve a generation admission mode) and **silent-mode UX** are in `docs/TODO.md`.
+
+## Owner decisions: Notes generation and on-screen feedback, 2026-10-18
+
+The owner explicitly selected structured Notes from Prose: headings and bullets may
+be generated while protected source text remains exact. This supersedes the earlier
+Notes-from-prose layout refusal and the pending-choice wording above. It does not
+relax ordinary correction, existing-notes editing, custom instruction admission,
+complete-output, marker order/uniqueness, stale-result, cancellation or native gates.
+The Notes route uses a separately identified wrapper and admission mode; semantic
+fidelity still requires independent evaluation and human judgment.
+
+The owner requested the same directly-on-screen status surface as V1, rather than a
+Windows notification. Use the V1 bottom-center, non-activating floating status pattern
+with loading and completion/error states. Feedback must describe V2's actual result:
+silent mode currently copies a complete correction, and must not claim a paste or
+mint an Undo action. The V1 source remains read-only.

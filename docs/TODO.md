@@ -1,6 +1,6 @@
 # Stet V2 task list
 
-Updated 2026-10-18. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
+Updated 2026-10-20. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
 cards it was given for Packages 4–9; its per-card record is the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
 The board now carries 20 done cards, but the 2026-10-18 release correction (tab strip, tray, capture evidence,
 these docs) has no card of its own — its record is the [p6 report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
@@ -17,20 +17,85 @@ claim that only owner checks remain. Completed board cards do not close these
 surviving implementation-plan requirements:
 
 - [ ] Production clipboard-capture fallback and current native/browser/Undo qualification.
-- [ ] Capacity-bounded larger-output completeness retry, real-server chunking/template proof,
-      and actual application/measurement of preserved GPU-layer/flash-attention preferences.
+- [ ] Capacity-bounded larger-output completeness retry and actual measurement of preserved
+      GPU-layer/flash-attention preferences.
+      2026-10-18 progress: retry regressions pass. 2026-10-19 bounded engine evidence: real
+      `Loading`→`Ready` tokenizer/template readiness and three sequential chunks with Ling,
+      explicit `0`/off and `auto`/on both Ready with three chunks; all 64 parcel repairs match
+      logically after LF/CRLF normalization (exact-byte comparison false). This is not native,
+      model-quality, default-winner or actual-GPU-layer acceptance; measured GPU execution and
+      integrated real-model qualification remain open.
+      2026-10-20: real release engine smokes now pass Ready and an admitted spelling
+      correction in CPU/CUDA/Auto with Ling. Backend facts report 0/25 GPU layers
+      and Flash off for CPU; 12/25 and Flash on for CUDA/Auto. Requested settings
+      remain unchanged. Native UI and other hardware/OS qualification remain open.
 - [x] Follow-up review: Keep all original and eligible contextual Never change term;
       automated proof/handler checks recorded in the review report. Native/pixel acceptance is separate.
 - [ ] Streamed red/green review, custom shortcut task choices, acquisition/download setup
       and actual startup registration.
+      2026-10-18 progress: streamed display and custom choices have behavioral evidence;
+      startup and V1-style OSD are integrated with fake-registry/DOM evidence;
+      acquisition and native/login/focus acceptance remain open.
 - [ ] Complete independent model/prompt comparisons, prepare blinded results, author/run >=60
       new independent confirmation cases, then request human judgment. Authoring/tooling/runs
       are engineering work; human preference and disputed critical adjudication are owner gates.
-- [ ] Implement actual release signature verification and the installed updater journey;
-      qualify network acquisition, installer compilation/interruption and clean Windows 10/11.
-- [ ] Resolve the recorded Notes-from-prose admission and silent-delivery product choices.
+      2026-10-18 progress: 60 new cases and blinding/analysis tooling are authored and
+      integrity-checked; confirmation inference and human judgments have not run.
+      2026-10-19: 25 exact candidate bodies and seven original-source snapshots
+      are archived with distinct IDs, routes and exclusions. All 51 evaluation
+      tooling tests pass independently. 2026-10-20: the Rust runner now executes
+      exact candidate bodies through each route's wrapper/protection policy;
+      21 evaluator tests pass with and without the evaluation feature. Runtime
+      inventory includes companion DLL hashes. Comparative runs, finalists and
+      confirmation remain open.
+- [ ] Complete release signing and installed-update qualification; network check/acquisition,
+      switch/restart integration and installed-update races remain open engineering.
+      2026-10-19 progress: Inno Setup 6.7.3 installed with owner approval; the current `.iss`
+      compiled with explicit ISCC (including uninstall startup reconciliation), exit 0; setup
+      5,374,166 bytes, SHA-256 `f1123696af18fcf8ef95413cdc3f8f367c6b58c2e71184892918933252af35e3`,
+      Authenticode NotSigned, packaging integration build 02. Manifest Ed25519 verification and
+      rollback are implemented with synthetic tests and under root review; no production signing
+      key is configured. No product setup was executed, no Stet Run value was written; signing,
+      install/interruption, uninstall, clean-machine and broad installed-update engineering remain open.
+- [x] Resolve the recorded Notes-from-prose admission and silent-delivery product choices.
+      Owner chose structured Notes with exact protected text and V1-style on-screen status
+      on 2026-10-18; implementation/qualification evidence remains separately tracked.
 - [ ] Qualify the repaired native clipboard lifecycle on Windows; pure state tests do not
       establish owner-window teardown or target consumption.
+- [ ] Complete handle-based filesystem publication review for updater pointers/payloads
+      and concurrent profile transactions. 2026-10-19: profile writes now retain the
+      checked staging handle through publication; ancestor guards, no-follow bounded
+      reads, backup/quarantine copies and diagnostic append/clear/rotation pass their
+      affected tests and strict Clippy. Pre-existing pointer partials are preserved,
+      and updater reads check opened identities. Pointer/payload publication and
+      verification-to-publication authority remain engineering work.
+      2026-10-20: held payload/pointer authority passes its independent checks;
+      a physical-directory profile writer lease now precedes desktop profile
+      reads and lasts until process termination. Cross-process exclusion,
+      ordinary publication and abandoned-owner recovery pass. The lease covers
+      cooperating desktop instances; external profile editors remain outside it.
+      Later 2026-10-19: pointer publication uses the held staging identity;
+      retained `current.new` entries are reported with no-follow metadata and
+      actionable CLI guidance. Root-only guards fix sibling-rename interference;
+      the original desktop fixtures pass full run 09 (816 passed, 8 ignored).
+      Subsequent 2026-10-19 source: payload directory publication uses the held
+      destination and no-replace native rename; final verification retains the
+      manifest/signature/declared-file handles through pointer commit. Exclusive
+      prepared pointer transactions serialize the version decision. Root checks
+      pass 271 store/update tests and strict Clippy, including retained partials,
+      reparse conversion, write quota/budget and unavailable rollback recovery.
+      This source needs a fresh integration build and Windows qualification;
+      concurrent profile transaction authority remains open.
+- [x] Finish distribution notices and wire them into packaging. 2026-10-19: offline
+      inventory tooling passes 29 independently rerun tests; the current real scan
+      covers 324 resolved packages with zero missing-text blockers. Eleven exact
+      crate bindings use reviewed upstream texts, including the author-referenced
+      selectors MPL text; package-local `LICENCE` remains recognized. Packaging
+      guards pass 9/9, including actual notice inclusion in the payload, manifest,
+      ZIP and compiled unsigned setup. The later source-fresh build-05 setup also
+      compiles, and root verified all eight ZIP entries against staged bytes.
+      This inventory does not establish legal
+      compatibility, notice sufficiency or distribution acceptance.
 
 Use the final review build identity for new checks. The older rebuild warning below
 preserves the earlier capture's provenance and does not prohibit building this repaired source.
@@ -55,7 +120,9 @@ preserves the earlier capture's provenance and does not prohibit building this r
       (gates G1–G8), engine lifecycle/finish-reason/SSE completeness, measured overflow-only chunking,
       and protection breadth in core (four measured editable-through defects fixed). Live verified
       replacement/undo, real UIA/desktop provider paths and real-server chunked correction stay in the
-      owner batch and are not closed here. See the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
+      owner batch and are not closed here. (2026-10-19: real-server chunking with Ling ran as bounded
+      engine evidence; native/live acceptance and model quality remain open — see the engine item below.)
+      See the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
 
 ## Owner testing — needs your hands
 
@@ -208,12 +275,17 @@ observation. The tray popup itself now has rendered evidence (`.runtime/verify/t
 - [x] Package 5/6 task routes (2026-10-17): seven ids with SOL-S1 spelling, SOL-P1 professional,
       SOL-N1A notes and SOL-N1B edit-existing-notes; 163298c. Professional Tone's five cases are now
       executable.
-- [ ] Notes from prose: route exists but structural output is refused by exact reconstruction. Owner
-      decision needed — accept a correction-only Notes path, or approve a generation admission mode.
-- [x] Silent mode (2026-10-17): implemented on the same capture/gates path — a verified result is
-      copied once through the existing clipboard path with a notice, nothing is replaced, no undo
-      authority is minted; non-verified outcomes copy nothing and state the reason. **Owner test
-      required on a live editor** (OV-SET-KEY-04 / silent-mode rows in OWNER-VERIFICATION).
+- [x] Notes from prose (2026-10-18 owner decision; 2026-10-19 reconciliation): structured generation
+      approved while protected text stays exact, implemented through `WRAP-V2-NOTES-1` for the built-in
+      route only; ordinary/custom/existing-notes routes keep in-place layout. Swift's bounded smoke
+      produced structured Notes; Ling returned unchanged prose. Historical 2026-10-17 `MarkerMismatch`
+      refusal evidence is retained in OWNER-VERIFICATION/UI-CONTRACT; this closes the product choice,
+      not model/task/human quality.
+- [x] Silent mode (2026-10-17; feedback choice 2026-10-18): implemented on the same capture/gates path —
+      a verified result is copied once through the existing clipboard path, nothing is replaced, no undo
+      authority is minted; non-verified outcomes copy nothing and state the reason. Feedback uses the
+      owner-chosen V1-style direct bottom-center on-screen overlay, not a Windows notification.
+      **Owner test required on a live editor**; paint/focus and native OSD behavior remain unclaimed.
 - [x] Custom strengths/templates, additional instructions and per-run sampling (2026-10-17): runnable
       through the same protection/reconstruction path (core Options + engine Sampling; host wiring;
       sampling validated, never clamped; default request byte-identical). **Owner test required** for
@@ -230,11 +302,20 @@ observation. The tray popup itself now has rendered evidence (`.runtime/verify/t
       hash as identifying one captured artifact only (not the source tree).
 - [ ] Import: run against a real owner profile under explicit consent. Only the synthesized corpus has
       been exercised; V1 was never launched and no real personal data was touched.
-- [ ] Packaging: clean-machine Windows 10/11 x64 proof, real Authenticode signing, an installer
-      artifact and a real interrupted-update rehearsal remain owner-blocked. Nothing is signed.
-- [ ] Engine: real llama-server chunked correction and the real `Loading`→`Ready`/template probe.
-- [ ] Evaluation: keep the frozen 48-case screen as preregistered; do not run model qualification or
-      request blind judgment until the missing routes exist and the owner schedules it.
+- [ ] Packaging: unsigned setup artifact now compiled (2026-10-19,
+      `.runtime/remaining-2026-10-18/installer-compile-01/`); clean-machine Windows 10/11 x64 proof,
+      real Authenticode signing, physical install/uninstall and a real interrupted-update rehearsal
+      remain open. Nothing is signed; no Stet Run value was written.
+- [x] Engine (2026-10-19 bounded evidence; original 2026-10-17 item: “real llama-server chunked
+      correction and the real `Loading`→`Ready`/template probe”): real llama-server tokenizer/template
+      readiness and three sequential chunks with Ling, including explicit `0`/off and `auto`/on; all 64
+      parcel repairs match logically after LF/CRLF normalization (exact-byte comparison false). This is
+      not native acceptance, model quality, a default winner or actual GPU-layer measurement; those remain
+      under the GPU item above.
+- [ ] Evaluation: keep the frozen 48-case screen and confirmation corpus as preregistered. Preparing
+      candidate arms, running development/confirmation inference and generating blinded material are
+      authorized engineering; human preference/ties and disputed critical adjudication follow only after
+      those materials exist. No default/winner is declared.
 
 [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) and detailed contracts retain all required exits. Do not transplant V1 silent fallbacks, expand icon work, weaken exact reconstruction or infer passes from missing observations. Diagnose a current product refusal before choosing a native repair.
 

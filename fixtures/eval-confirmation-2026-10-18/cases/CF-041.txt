@@ -1,0 +1,4 @@
+# Clinic rota
+
+- [ ] Call Layla
+- [x] Send the room booking

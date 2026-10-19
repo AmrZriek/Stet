@@ -1,13 +1,41 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+
+test("startup distinguishes an imported request from verified registration", () => {
+  const pending = generalModel(inspect({ settings: { general: { startup_requested: true } },
+    startup: { effective: false, status: "disabled", reason: "Request not applied." } }));
+  assert.equal(pending.startupRequested, true);
+  assert.equal(pending.startupChecked, false);
+  assert.equal(pending.startupSettable, true);
+  const unknown = generalModel(inspect({ settings: { general: { startup_requested: true } }, startup: { effective: null, status: "unreadable", reason: "Access denied." } }));
+  assert.equal(unknown.startupSettable, false);
+  assert.equal(unknown.startupChecked, false);
+  assert.equal(unknown.startupReason, "Access denied.");
+  const registered = generalModel(inspect({ startup: { effective: true, status: "enabled" } }));
+  assert.equal(registered.startupChecked, true);
+});
 import {
-  availabilityModel, hardwareRows, modelPaths, samplingRows, shortcutRows, shortcutFooter, strengthRows,
+  availabilityModel, hardwareRows, modelPaths, samplingRows, samplingNote, conciseReason, shortcutRows, shortcutChoices, shortcutFooter, strengthRows,
   templateRows, protectedTerms, additionalInstructions, importModel, updateModel,
   diagnosticsModel, generalModel, chatSettingsModel, aboutModel, readonlyRows,
   isSettable, currentStrengthId, currentTemplateId, modelControlState, MODEL_CONTROL_ACTIONS,
-  unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
+  unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly, backendDeviceModel,
 } from "../views/settings.mjs";
 import { inspect } from "./fixtures.mjs";
+
+test("imported Auto launch policy is distinct from an explicit V2 request", () => {
+  const state = inspect({ settings: { models: {shared_hardware: {
+    gpu_layers: {v1_value: 999, effective: "auto"},
+    flash_attn: {v1_value: true, requested: "auto"},
+  }}}});
+  const rows = hardwareRows(state);
+  assert.equal(rows.find(row => row.key === "gpu_layers").value, null);
+  assert.equal(rows.find(row => row.key === "flash_attn").value, "auto");
+  assert.match(rows[0].note, /Imported 999.*preserved.*Auto/);
+  const explicit = hardwareRows(inspect({settings: {models: {shared_hardware: {gpu_layers:999,flash_attn:true}}}}));
+  assert.equal(explicit.find(row => row.key === "gpu_layers").value, 999);
+  assert.equal(explicit.find(row => row.key === "flash_attn").value, true);
+});
 
 test("model control action names map to published keys", () => {
   const keys = Object.keys(modelControlState(inspect()));
@@ -68,6 +96,63 @@ test("shortcut rows surface conflicts and mode labels", () => {
   assert.equal(rows[1].modeLabel, "Copy corrected text silently");
   assert.equal(rows[1].conflict, "F9 is already used by review");
   assert.match(rows[0].taskName, /Full Correction/);
+});
+
+test("shortcut choices add custom strengths/templates without duplicating task ids", () => {
+  const choices = shortcutChoices(inspect());
+  assert.ok(choices.some((choice) => choice.id === "full" && choice.kind === "task"));
+  assert.ok(choices.some((choice) => choice.id === "tighten" && choice.kind === "strength"));
+  assert.ok(choices.some((choice) => choice.id === "memo" && choice.kind === "template"));
+  assert.equal(choices.filter((choice) => choice.id === "full").length, 1,
+    "a built-in strength id is already a built-in task and appears once");
+  assert.ok(!choices.some((choice) => choice.id === "notes"),
+    "built-in templates are not injected into the shortcut task list");
+  const policyRefused = shortcutChoices(inspect({ surfaces: {
+    tasks: [{ id: "notes_prose", name: "Notes from prose", builtin: true, available: false, reason: "policy" }],
+    strengths: [], templates: [],
+  } }));
+  assert.equal(policyRefused[0].available, true,
+    "existing built-in ids stay selectable; the capture gate reports the refusal");
+});
+
+test("a shared custom strength/template id is refused in the shortcut list", () => {
+  const state = inspect({
+    surfaces: {
+      tasks: [],
+      strengths: [{ id: "shared", name: "Shared strength", builtin: false, available: true, instructions: "A" }],
+      templates: [{ id: "shared", name: "Shared template", builtin: false, available: true, instructions: "B" }],
+    },
+  });
+  const choices = shortcutChoices(state);
+  assert.equal(choices.length, 1);
+  assert.equal(choices[0].kind, "ambiguous");
+  assert.equal(choices[0].available, false);
+  assert.match(choices[0].reason, /both a custom strength and a custom template/);
+});
+
+test("shortcut rows keep the host's resolved custom name, kind and refusal reason", () => {
+  const rows = shortcutRows(inspect({ shortcuts: [
+    { id: "silent", binding: "F10", mode: "silent", taskId: "tighten",
+      taskName: "Tighten", taskKind: "strength", taskAvailable: true, taskReason: null, conflict: null },
+    { id: "rewrite", binding: "Shift+F9", mode: "panel", taskId: "gone",
+      taskName: "gone", taskKind: "missing", taskAvailable: false,
+      taskReason: "The correction gone is not a task, strength or template in this profile.", conflict: null },
+  ] }));
+  assert.equal(rows[0].taskName, "Tighten");
+  assert.equal(rows[0].taskKind, "strength");
+  assert.equal(rows[0].taskAvailable, true);
+  assert.equal(rows[0].taskReason, null);
+  assert.equal(rows[1].taskAvailable, false);
+  assert.match(rows[1].taskReason, /not a task, strength or template/);
+});
+
+test("the footer does not present an unavailable custom choice as active", () => {
+  const footer = shortcutFooter(inspect({ shortcuts: [
+    { id: "review", binding: "F9", mode: "panel", taskId: "full", conflict: null },
+    { id: "silent", binding: "F10", mode: "silent", taskId: "tighten", taskAvailable: false,
+      taskReason: "This imported instruction is disabled.", conflict: null },
+  ] }));
+  assert.equal(footer, "1 of 2 shortcuts configured");
 });
 
 test("strength rows use surface instructions and mark the persisted selection", () => {
@@ -153,9 +238,10 @@ test("custom strengths are editable, built-ins are not", () => {
 
 test("template rows use published instructions and are upsertable only when custom", () => {
   const rows = templateRows(inspect());
-  assert.deepEqual(rows.map((row) => row.name), ["Dictation Cleanup", "Notes", "Professional Tone"]);
+  assert.deepEqual(rows.map((row) => row.name), ["Dictation Cleanup", "Notes", "Professional Tone", "Memo"]);
   assert.equal(rows[0].instructions, "Clean dictated text.");
-  assert.ok(rows.every((row) => row.editable === false));
+  assert.ok(rows.slice(0, 3).every((row) => row.editable === false));
+  assert.equal(rows[3].editable, true);
   const custom = templateRows(inspect({ surfaces: { templates: [{ id: "custom-1", name: "Email", builtin: false, instructions: "Shorten." }] } }));
   assert.equal(custom[0].editable, true);
 });
@@ -190,6 +276,37 @@ test("sampling rows separate requested values from last measured values", () => 
   } }), "writing");
   assert.match(noted[0].effectiveText, /Not yet measured/);
   assert.match(noted[0].effectiveText, /does not vary temperature/);
+});
+
+test("unmeasured sampling is stated once per group, measured values stay per field", () => {
+  const state = inspect({ sampling: { chat: {
+    requested: { temperature: 0.8, top_k: 40, top_p: 0.95, min_p: 0.05 },
+    effective: null,
+    note: "Effective is null until a chat turn has been measured.",
+  } } });
+  assert.match(samplingNote(state, "chat"), /not yet measured/i);
+  assert.match(samplingNote(state, "chat"), /chat turn/i);
+  assert.doesNotMatch(samplingNote(state, "chat"), /\.\.$/);
+  const measured = inspect({ sampling: { chat: {
+    requested: { temperature: 0.8, top_k: 40, top_p: 0.95, min_p: 0.05 },
+    effective: { temperature: 0.2, top_k: 40, top_p: 0.95, min_p: 0.05 },
+  } } });
+  assert.equal(samplingNote(measured, "chat"), "");
+  assert.equal(samplingNote(inspect({ sampling: {} }), "chat").includes("Not yet measured"), true);
+});
+
+test("long refusal reasons stay concise while the full host text is kept", () => {
+  const reason = "Exact reconstruction admits in-place edits only: structural note generation is refused by the frozen contract (measured MarkerMismatch) and this pass adds no second admission mode.";
+  const short = conciseReason(reason);
+  assert.equal(short, "Exact reconstruction admits in-place edits only.");
+  const row = strengthRows(inspect({ surfaces: { strengths: [{
+    id: "notes", name: "Notes from Prose", builtin: true, taskId: "notes_prose",
+    instructions: "Convert prose into notes.", available: false, reason,
+  }] } }))[0];
+  assert.equal(row.reason, reason);
+  assert.equal(row.reasonShort, short);
+  assert.match(conciseReason("Short reason."), /^Short reason\.$/);
+  assert.match(conciseReason("the host did not report availability"), /availability/);
 });
 
 test("host warnings and unverified staging are reported honestly", () => {
@@ -228,6 +345,52 @@ test("surfaces publish the selection and availability; the settings leaf is only
   ] } }));
   assert.equal(templates[0].available, false);
   assert.equal(templates[0].reason, "disabled by host");
+});
+
+test("backend device separates saved request, launch flags and backend report", () => {
+  const auto = backendDeviceModel(inspect());
+  assert.equal(auto.requested, "auto");
+  assert.match(auto.note, /Auto lets the server choose/);
+  assert.match(auto.observedText, /unknown/i);
+  assert.doesNotMatch(auto.observedText, /active GPU|GPU execution is confirmed/i);
+
+  const cpu = backendDeviceModel(inspect({
+    settings: { backend: { device: "cpu" } },
+    hardware: {
+      launched: { status: "launched", device: "none", gpu_layers: 0, flash_attention: "off" },
+      observed: { status: "observed", layers_on_gpu: 0, total_layers: 33, device: "CPU", flash_attention: "off" },
+      error: null,
+    },
+  }));
+  assert.equal(cpu.requested, "cpu");
+  assert.match(cpu.note, /0 GPU layers/);
+  assert.match(cpu.launchedText, /none, GPU layers 0, Flash Attention off/);
+  assert.match(cpu.observedText, /Backend reported: 0\/33 layers on GPU/);
+  const cpuRows = hardwareRows(inspect({ settings: { backend: { device: "cpu" } } }));
+  assert.match(cpuRows.find((row) => row.key === "gpu_layers").note, /CPU launch applies 0 GPU layers/);
+  assert.match(cpuRows.find((row) => row.key === "flash_attn").note, /Flash Attention Off/);
+
+  const mixed = backendDeviceModel(inspect({
+    hardware: { observed: { status: "observed", devices: ["CUDA0", "CPU"], mixed: true, layers_on_gpu: 33, total_layers: 33 } },
+  }));
+  assert.match(mixed.observedText, /mixed devices CUDA0, CPU/);
+
+  const unavailable = backendDeviceModel(inspect({
+    settings: { backend: { device: "cuda" } },
+    hardware: { launched: null, observed: null, error: "CUDA was requested, but no usable device was reported." },
+  }));
+  assert.equal(unavailable.requested, "cuda");
+  assert.match(unavailable.note, /no usable device/);
+  assert.match(unavailable.observedText, /unknown/i);
+
+  const unknown = backendDeviceModel(inspect({ settings: { backend: { device: "vulkan" } } }));
+  assert.equal(unknown.requested, null);
+  assert.match(unknown.note, /preserved/);
+
+  const nonstring = backendDeviceModel(inspect({ settings: { backend: { device: { future: true } } } }));
+  assert.equal(nonstring.requested, null);
+  assert.match(nonstring.requestedText, /Unsupported stored value/);
+  assert.match(nonstring.note, /preserved/);
 });
 
 test("hardware rows unwrap preserved v1 values and keep their source explicit", () => {

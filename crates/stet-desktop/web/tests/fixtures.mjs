@@ -22,6 +22,7 @@ export function inspect(overrides = {}) {
       general: { show_welcome: true, startup_requested: false },
       backend: {
         executable: { path: "", unavailable: true },
+        device: "auto",
         preference: { requested: "auto", active_on_this_platform: false, detail: "inert on Windows" },
       },
       models: {
@@ -53,11 +54,13 @@ export function inspect(overrides = {}) {
         { id: "spelling", name: "Spelling Only", builtin: true, available: true, taskId: "spelling", instructions: "Fix obvious typing and spelling errors." },
         { id: "full", name: "Full Correction", builtin: true, available: true, taskId: "full", instructions: "Correct grammar and punctuation." },
         { id: "rewrite", name: "Rewrite & Polish", builtin: true, available: true, taskId: "rewrite", instructions: "Improve clarity while keeping voice." },
+        { id: "tighten", name: "Tighten", builtin: false, available: true, taskId: "full", instructions: "Cut filler and keep the point." },
       ],
       templates: [
         { id: "dictation", name: "Dictation Cleanup", builtin: true, available: true, instructions: "Clean dictated text." },
         { id: "notes", name: "Notes", builtin: true, available: true, instructions: "Convert prose to notes." },
         { id: "professional", name: "Professional Tone", builtin: true, available: true, instructions: "Use a professional tone." },
+        { id: "memo", name: "Memo", builtin: false, available: true, instructions: "Turn this into a short memo." },
       ],
     },
     shortcuts: [
@@ -66,9 +69,15 @@ export function inspect(overrides = {}) {
       { id: "rewrite", binding: "Shift+F9", mode: "panel", taskId: "rewrite", conflict: null },
     ],
     history: { enabled: false, count: 0, cap: 200, entries: [], detail: null },
+    hardware: {
+      requested: { device: "auto", gpu_layers: null, flash_attention: "auto" },
+      launched: null,
+      observed: null,
+      error: null,
+    },
     settingsPaths: [
       "general.show_welcome", "general.startup_requested",
-      "backend.executable", "models.correction.path", "models.chat.path",
+      "backend.executable", "backend.device", "models.correction.path", "models.chat.path",
       "models.shared_hardware.gpu_layers", "models.shared_hardware.context_size",
       "models.shared_hardware.flash_attn",
       "writing.additional_instructions", "writing.sampling",

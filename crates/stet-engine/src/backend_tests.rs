@@ -232,6 +232,7 @@ fn test_backend(address: SocketAddr, state: BackendState, budget: Duration) -> O
             loading_budget: Duration::from_secs(5),
             request_budget: budget,
         },
+        hardware: LaunchHardware::default(),
         properties: Value::Null,
         last_run: None,
         retries: 0,
@@ -240,6 +241,196 @@ fn test_backend(address: SocketAddr, state: BackendState, budget: Duration) -> O
 
 fn ready_backend(fixture: &Fixture) -> OwnedBackend {
     test_backend(fixture.address, BackendState::Ready, Duration::from_secs(5))
+}
+
+#[tokio::test]
+async fn structured_notes_reaches_the_same_complete_stream_and_native_authority_gates() {
+    let identity = Identity {
+        job: 1,
+        model: 1,
+        config: 1,
+    };
+    let source = "The budget is due Friday. Amr owns the vendor call.";
+    let mut notes = CorrectionJob::with_task(
+        identity,
+        stet_v2_core::protection::full_correction(source, &[]).unwrap(),
+        stet_v2_core::correction::Task::NotesProse,
+    );
+    let draft = "# Meeting\n\n- The budget is due Friday.\n- Amr owns the vendor call.\n";
+    let fixture = Fixture::serve(success_replies(&notes, 8192, draft));
+    let mut backend = ready_backend(&fixture);
+    backend
+        .correct_cancelable(&mut notes, identity, CancellationToken::new(), |_| true)
+        .await
+        .unwrap();
+    assert_eq!(notes.corrected(), Some(draft));
+    assert_eq!(notes.original(), source);
+    assert_eq!(notes.take_replacement(identity).unwrap(), draft);
+    assert_eq!(
+        notes.take_replacement(identity),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+    assert_eq!(fixture.requests(), 5);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn length_retry_increases_reservation_and_resets_the_partial_presentation() {
+    let mut source = job(1, "teh package");
+    let identity = source.identity();
+    let mut replies = setup_replies(&source, 8192);
+    replies.extend([
+        sse(&(content_event("unfinished", "length") + "data: [DONE]\n\n")),
+        Reply::Json(json!([{"n_ctx":8192}])),
+        sse(&complete_wire("the package")),
+    ]);
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    let displayed = std::cell::RefCell::new(String::new());
+    let resets = std::cell::Cell::new(0);
+    let report = backend
+        .correct_cancelable_sampled_with_reset(
+            &mut source,
+            identity,
+            Sampling::default(),
+            CancellationToken::new(),
+            |delta| {
+                displayed.borrow_mut().push_str(delta);
+                true
+            },
+            |prefix| {
+                *displayed.borrow_mut() = prefix.to_owned();
+                resets.set(resets.get() + 1);
+                true
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(source.corrected(), Some("the package"));
+    assert_eq!(*displayed.borrow(), "the package");
+    assert_eq!(resets.get(), 1);
+    assert_eq!(report["completion_attempts"][0]["raw_output"], "unfinished");
+    assert_eq!(report["requested"]["output_tokens"], 512);
+    let bodies = fixture.bodies();
+    assert_eq!(bodies.len(), 7);
+    assert_eq!(bodies[4]["max_tokens"], 256);
+    assert_eq!(bodies[6]["max_tokens"], 512);
+    assert_eq!(bodies[4]["messages"], bodies[6]["messages"]);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn length_retry_is_single_use_and_a_filtered_result_never_retries() {
+    for finish in ["length", "content_filter"] {
+        let mut source = job(1, "teh package");
+        let identity = source.identity();
+        let mut replies = setup_replies(&source, 8192);
+        replies.push(sse(
+            &(content_event("unfinished", finish) + "data: [DONE]\n\n")
+        ));
+        if finish == "length" {
+            replies.push(Reply::Json(json!([{"n_ctx":8192}])));
+            replies.push(sse(
+                &(content_event("still unfinished", "length") + "data: [DONE]\n\n")
+            ));
+        }
+        let fixture = Fixture::serve(replies);
+        let mut backend = ready_backend(&fixture);
+        assert_eq!(
+            backend
+                .correct_cancelable(&mut source, identity, CancellationToken::new(), |_| true)
+                .await,
+            Err(EngineError::Admission(CorrectionError::IncompleteOutput))
+        );
+        assert_eq!(source.corrected(), None);
+        assert_eq!(
+            source.take_replacement(identity),
+            Err(CorrectionError::NotComplete)
+        );
+        assert_eq!(backend.state(), BackendState::Ready);
+        assert_eq!(fixture.requests(), if finish == "length" { 7 } else { 5 });
+        backend.stop();
+    }
+}
+
+#[tokio::test]
+async fn length_retry_refuses_without_capacity_and_reset_can_cancel_before_regeneration() {
+    for capacity in [321, 8192] {
+        let mut source = job(1, "teh package");
+        let identity = source.identity();
+        let mut replies = setup_replies(&source, 8192);
+        replies.push(sse(
+            &(content_event("unfinished", "length") + "data: [DONE]\n\n")
+        ));
+        replies.push(Reply::Json(json!([{"n_ctx":capacity}])));
+        let fixture = Fixture::serve(replies);
+        let mut backend = ready_backend(&fixture);
+        let result = backend
+            .correct_cancelable_sampled_with_reset(
+                &mut source,
+                identity,
+                Sampling::default(),
+                CancellationToken::new(),
+                |_| true,
+                |_| false,
+            )
+            .await;
+        assert_eq!(
+            result,
+            Err(if capacity == 321 {
+                EngineError::Admission(CorrectionError::IncompleteOutput)
+            } else {
+                EngineError::Cancelled
+            })
+        );
+        assert_eq!(source.corrected(), None);
+        assert!(source.take_replacement(identity).is_err());
+        assert_eq!(fixture.requests(), 6);
+        backend.stop();
+    }
+}
+
+#[tokio::test]
+async fn length_without_done_is_a_protocol_failure_with_no_regeneration() {
+    let mut source = job(1, "teh package");
+    let identity = source.identity();
+    let mut replies = setup_replies(&source, 8192);
+    replies.push(sse(&content_event("unfinished", "length")));
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    assert_eq!(
+        backend
+            .correct_cancelable(&mut source, identity, CancellationToken::new(), |_| true)
+            .await,
+        Err(EngineError::Protocol)
+    );
+    assert_eq!(source.corrected(), None);
+    assert_eq!(fixture.requests(), 5);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn transport_failure_after_an_empty_length_attempt_cannot_restart_the_job() {
+    let mut source = job(1, "teh package");
+    let identity = source.identity();
+    let mut replies = setup_replies(&source, 8192);
+    replies.extend([
+        sse("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"),
+        Reply::Json(json!([{"n_ctx":8192}])),
+        Reply::Raw(http(500, "application/json", "{}")),
+    ]);
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    assert_eq!(
+        backend
+            .correct_cancelable(&mut source, identity, CancellationToken::new(), |_| true)
+            .await,
+        Err(EngineError::Http)
+    );
+    assert_eq!(source.corrected(), None);
+    assert_eq!(backend.retries, 0);
+    assert_eq!(fixture.requests(), 7);
+    backend.stop();
 }
 
 #[tokio::test]
@@ -356,6 +547,7 @@ fn ready_reports_an_owned_child_exit_and_never_reattaches() {
             loading_budget: Duration::from_secs(5),
             request_budget: Duration::from_secs(1),
         },
+        hardware: LaunchHardware::default(),
         properties: Value::Null,
         last_run: None,
         retries: 0,
@@ -898,6 +1090,33 @@ async fn supplied_sampling_reaches_the_request_body_and_the_report() {
     assert_eq!(requested["top_p"], 0.9);
     assert_eq!(requested["min_p"], 0.05);
     assert_eq!(job.corrected(), Some("the package"));
+    backend.stop();
+}
+
+#[tokio::test]
+async fn diagnostics_report_requested_launch_hardware_without_effective_claims() {
+    let mut job = job(1, "teh package");
+    let fixture = Fixture::serve(success_replies(&job, 8192, "the package"));
+    let mut backend = ready_backend(&fixture);
+    backend.hardware = LaunchHardware {
+        gpu_layers: Some(99),
+        flash_attention: FlashAttention::Off,
+    };
+    let identity = job.identity();
+    assert!(
+        backend
+            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+            .await
+            .is_ok()
+    );
+    let last_run = backend.last_run.as_ref().unwrap();
+    let hardware = &last_run["requested"]["launch_hardware"];
+    assert_eq!(hardware["status"], "requested");
+    assert_eq!(hardware["gpu_layers"], 99);
+    assert_eq!(hardware["flash_attention"], "off");
+    assert!(hardware.get("effective").is_none());
+    assert!(last_run.get("effective_gpu_layers").is_none());
+    assert!(last_run.get("effective_flash_attention").is_none());
     backend.stop();
 }
 

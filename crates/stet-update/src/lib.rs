@@ -15,9 +15,13 @@
 //! - [`error`] owns the user-visible failure surface, including permission and
 //!   disk-space failures.
 //!
-//! Nothing in this crate signs anything. [`verify::SignatureStatus`] exists so the
-//! honest state ("nothing is signed yet") is recorded rather than assumed away;
-//! see [`OWNER_BLOCKED_RELEASE_STEPS`].
+//! Nothing in this crate signs anything. [`verify::SignatureStatus`] reports what
+//! actually happened: a manifest signature is marked verified only after strict
+//! Ed25519 verification under a caller-pinned key, and successful verification
+//! binds the declared payload files by size and SHA-256. Verification remains
+//! fail-closed when a release policy has no usable trust anchor. Authenticode on
+//! the host, helper and installer is still a separate owner gate; see
+//! [`OWNER_BLOCKED_RELEASE_STEPS`].
 //!
 //! Invariants:
 //! - The current-version pointer moves only after the staged payload verified.
@@ -34,6 +38,7 @@ pub mod inflate;
 pub mod manifest;
 pub mod paths;
 pub mod pointer;
+pub mod signature;
 pub mod staging;
 pub mod verify;
 pub mod version;
@@ -42,6 +47,10 @@ pub use error::{ErrorCategory, UpdateError};
 pub use extract::{ExtractionPolicy, ExtractionReport};
 pub use manifest::{MANIFEST_FILE_NAME, PayloadFile, PayloadManifest};
 pub use paths::SafePath;
+pub use signature::{
+    MANIFEST_SIGNATURE_ALGORITHM, MANIFEST_SIGNATURE_DOMAIN, MAX_SIGNATURE_SIDECAR_BYTES,
+    TrustedUpdateKey, manifest_signing_input,
+};
 pub use staging::{InstallRoot, RecoveryReport, StagedUpdate, SwitchOutcome};
 pub use verify::{SignatureStatus, VerificationPolicy, VerificationReport};
 

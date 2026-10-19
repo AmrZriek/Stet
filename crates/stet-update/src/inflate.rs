@@ -410,6 +410,7 @@ impl<'a> BitReader<'a> {
         if end > self.data.len() {
             return Err(InflateError::Truncated);
         }
+        self.byte = end;
         Ok(&self.data[start..end])
     }
 
@@ -543,6 +544,33 @@ mod tests {
             inflate_bounded(&[], 64).expect_err("empty input is truncated"),
             InflateError::Truncated
         );
+    }
+
+    #[test]
+    fn stored_blocks_advance_before_the_next_block() {
+        // RFC 1951 stored blocks, followed by another stored block or the
+        // independently compressed SHORT vector. No compressor is needed at runtime.
+        let first = hex("000300fcff616263"); // nonfinal stored "abc"
+        let final_stored = hex("010200fdff6465"); // final stored "de"
+        let cases = [
+            (hex("010300fcff616263"), b"abc".to_vec()),
+            ([first.clone(), final_stored].concat(), b"abcde".to_vec()),
+            (
+                [first, hex(SHORT)].concat(),
+                [b"abc".as_slice(), SHORT_TEXT].concat(),
+            ),
+        ];
+        for (stream, expected) in cases {
+            let inflated = inflate_bounded(&stream, expected.len()).unwrap();
+            assert_eq!(inflated.output, expected);
+            assert_eq!(inflated.input_consumed, stream.len());
+            assert!(inflated.finished);
+            assert_eq!(
+                inflate_bounded(&stream, expected.len() - 1).unwrap_err(),
+                InflateError::OutputOverflow
+            );
+            assert!(inflate_bounded(&stream[..stream.len() - 1], expected.len()).is_err());
+        }
     }
 
     #[test]

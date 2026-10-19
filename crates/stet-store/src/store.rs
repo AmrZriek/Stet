@@ -11,8 +11,6 @@
 //! A document that declares a newer schema than the specification is refused at
 //! both read and write time and its bytes are left untouched.
 
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,7 +22,40 @@ use crate::document::{
     DecodeError, DocumentSource, DocumentSpec, LoadedDocument, SaveReport, StoreWarning,
     VERSION_FIELD, WarningKind, decode,
 };
-use crate::error::{IoOperation, StoreError, read_io, write_io};
+use crate::error::{IoOperation, StoreError};
+
+/// A prepared exclusive raw write. The staging entry is created with
+/// `create_new` and held; `commit` writes, flushes and renames it once.
+pub struct PreparedRawWrite {
+    inner: atomic::PreparedStagedWrite,
+    staging: PathBuf,
+    target: PathBuf,
+}
+
+impl PreparedRawWrite {
+    /// The exclusive staging path (`<name>.new`).
+    pub fn staging_path(&self) -> &Path {
+        &self.staging
+    }
+
+    /// The destination path this transaction will publish to.
+    pub fn target_path(&self) -> &Path {
+        &self.target
+    }
+
+    /// Write, flush and atomically replace. Consumes the transaction; on failure
+    /// the exclusive staging entry remains for recovery.
+    pub fn commit(self, bytes: &[u8]) -> Result<SaveReport, StoreError> {
+        let staged = self.inner.commit_with(bytes)?;
+        Ok(SaveReport {
+            path: staged.target,
+            staging: staged.staging,
+            bytes: staged.bytes,
+            previous: None,
+            quarantined: None,
+        })
+    }
+}
 
 /// A directory of versioned documents.
 #[derive(Clone, Debug)]
@@ -55,6 +86,14 @@ impl Store {
         &self.root
     }
 
+    /// Create or re-check the store root using the same checked directory
+    /// admission as every write. Creates only ordinary directories; no document,
+    /// staging, backup or marker file is created. Existing roots are never
+    /// truncated or replaced.
+    pub fn ensure_root(&self) -> Result<(), StoreError> {
+        atomic::ensure_directory(&self.root)
+    }
+
     /// The limits this store applies.
     pub fn policy(&self) -> &WritePolicy {
         &self.policy
@@ -70,6 +109,8 @@ impl Store {
     /// Errors: [`StoreError::Missing`] when the document is absent and the root
     /// exists, [`StoreError::MissingDirectory`] when the root is absent,
     /// [`StoreError::FutureSchema`] without touching a newer document,
+    /// [`StoreError::QuotaExceeded`] without mutating an unclassifiable oversized
+    /// document (its schema may belong to a newer build),
     /// [`StoreError::Corrupt`] when neither the current document nor its backup
     /// is readable, and [`StoreError::Migration`] when an older document cannot
     /// be upgraded.
@@ -196,6 +237,7 @@ impl Store {
         bytes: &[u8],
     ) -> Result<SaveReport, StoreError> {
         let current = spec.current_path(&self.root);
+        atomic::check_write_size(&current, bytes, &self.policy)?;
         atomic::ensure_directory(&self.root)?;
         let mut previous = None;
         if current.is_file() {
@@ -203,8 +245,12 @@ impl Store {
             if let Some(parent) = backup.parent() {
                 atomic::ensure_directory(parent)?;
             }
-            fs::copy(&current, &backup)
-                .map_err(|error| write_io(IoOperation::CopyBackup, &backup, error))?;
+            atomic::copy_retained(
+                &current,
+                &backup,
+                Some(&staging_sibling(&backup)),
+                IoOperation::CopyBackup,
+            )?;
             previous = Some(backup);
         }
         let staging = spec.staging_path(&self.root);
@@ -238,6 +284,7 @@ impl Store {
     /// The shared backup, quarantine and staged-replace sequence.
     fn write_document(&self, spec: &DocumentSpec, bytes: &[u8]) -> Result<SaveReport, StoreError> {
         let current = spec.current_path(&self.root);
+        atomic::check_write_size(&current, bytes, &self.policy)?;
         atomic::ensure_directory(&self.root)?;
 
         let mut previous = None;
@@ -249,8 +296,12 @@ impl Store {
                 if let Some(parent) = backup.parent() {
                     atomic::ensure_directory(parent)?;
                 }
-                fs::copy(&current, &backup)
-                    .map_err(|error| write_io(IoOperation::CopyBackup, &backup, error))?;
+                atomic::copy_retained(
+                    &current,
+                    &backup,
+                    Some(&staging_sibling(&backup)),
+                    IoOperation::CopyBackup,
+                )?;
                 previous = Some(backup);
             }
             CurrentState::Corrupt(_) => {
@@ -288,6 +339,7 @@ impl Store {
     /// Atomically write a raw file inside the store, preserving its bytes.
     pub fn save_raw(&self, name: &str, bytes: &[u8]) -> Result<SaveReport, StoreError> {
         let path = self.resolve(name)?;
+        atomic::check_write_size(&path, bytes, &self.policy)?;
         if let Some(parent) = path.parent() {
             atomic::ensure_directory(parent)?;
         }
@@ -302,6 +354,49 @@ impl Store {
         })
     }
 
+    /// Write a raw record using a newly created `<name>.new` staging sibling.
+    ///
+    /// Unlike ordinary profile saves, this refuses any retained staging entry
+    /// and requires the parent directory to exist. Updater version pointers use
+    /// it to retain interruption evidence while sharing the held-file guards.
+    pub fn save_raw_with_new_staging(
+        &self,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<SaveReport, StoreError> {
+        self.begin_raw_with_new_staging(name, bytes)?.commit(bytes)
+    }
+
+    /// Create the exclusive `<name>.new` staging entry without writing it.
+    ///
+    /// Parent admission is held while opening the staging file; the returned
+    /// `WRITE|DELETE` file handle pins its nonempty parent. `commit` writes,
+    /// flushes and renames it exactly once; dropping it leaves the entry in place
+    /// for recovery. This is
+    /// the pointer decision lock: only one caller can own the entry at a time.
+    pub fn begin_new_raw(&self, name: &str) -> Result<PreparedRawWrite, StoreError> {
+        let path = self.resolve(name)?;
+        let staging = self.resolve(&format!("{name}.new"))?;
+        let inner = atomic::begin_new_staged(&staging, &path, &self.policy)?;
+        Ok(PreparedRawWrite {
+            inner,
+            staging,
+            target: path,
+        })
+    }
+
+    /// Like [`Self::begin_new_raw`], but checks the caller's bytes against the
+    /// store policy before creating the entry.
+    pub fn begin_raw_with_new_staging(
+        &self,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<PreparedRawWrite, StoreError> {
+        let path = self.resolve(name)?;
+        atomic::check_write_size(&path, bytes, &self.policy)?;
+        self.begin_new_raw(name)
+    }
+
     /// Resolve a caller-supplied raw name and prove it stays inside the root.
     fn resolve(&self, name: &str) -> Result<PathBuf, StoreError> {
         crate::document::validate_relative_name(name)?;
@@ -310,21 +405,16 @@ impl Store {
 
     /// Read the current document without exposing its body on failure.
     fn inspect(&self, path: &Path, supported: u32) -> Result<CurrentState, StoreError> {
-        let metadata = match fs::metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        let bytes = match atomic::read_limited(path, &self.policy) {
+            Ok(bytes) => bytes,
+            Err(error) if error.is_missing() => {
                 return Ok(CurrentState::Missing);
             }
-            Err(error) => return Err(read_io(IoOperation::Inspect, path, error)),
+            // An over-limit document cannot be classified safely. In particular
+            // it might belong to a newer schema: never turn an unknown version
+            // into corruption recovery that can authorize overwriting it.
+            Err(error) => return Err(error),
         };
-        if metadata.len() > self.policy.max_document_bytes() {
-            return Ok(CurrentState::Corrupt(format!(
-                "document is {} bytes, above the {}-byte limit",
-                metadata.len(),
-                self.policy.max_document_bytes()
-            )));
-        }
-        let bytes = fs::read(path).map_err(|error| read_io(IoOperation::Read, path, error))?;
         Ok(match decode(&bytes, supported) {
             Ok((version, body)) => CurrentState::Parsed { version, body },
             Err(DecodeError::Invalid(detail)) => CurrentState::Corrupt(detail),
@@ -412,8 +502,7 @@ impl Store {
     /// Copy unreadable bytes to a unique `.rejected-<stamp>` sibling.
     fn quarantine(&self, spec: &DocumentSpec, path: &Path) -> Result<PathBuf, StoreError> {
         let target = self.unique_quarantine_path(spec)?;
-        fs::copy(path, &target)
-            .map_err(|error| write_io(IoOperation::CopyQuarantine, &target, error))?;
+        atomic::copy_retained(path, &target, None, IoOperation::CopyQuarantine)?;
         Ok(target)
     }
 

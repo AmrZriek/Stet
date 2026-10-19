@@ -133,6 +133,9 @@ Python scripts that reproduce every number in that audit.
 | [../tools/packaging/README.md](../tools/packaging/README.md) | Installer build/guard scripts, honest unsigned status and the owner clean-machine checklist |
 | [../.semantic-index/README.md](../.semantic-index/README.md) | Local semantic index over code and docs; index, not authority |
 | [../fixtures/eval-2026-10-17/README.md](../fixtures/eval-2026-10-17/README.md) | Frozen 48-case development screen: ids, invariants, corpus digest and the later run command |
+| [../fixtures/eval-confirmation-2026-10-18/README.md](../fixtures/eval-confirmation-2026-10-18/README.md) | Frozen independent confirmation sources, provenance and execution sequencing |
+| [../fixtures/eval-spelling-2026-10-18/README.md](../fixtures/eval-spelling-2026-10-18/README.md) | Eight-case independent spelling development supplement; leaves baseline and confirmation bytes intact |
+| [../tools/evaluation/README.md](../tools/evaluation/README.md) | Confirmation integrity, blinded result packages and paired human-rating analysis commands |
 | [../spikes/p0-native/README.md](../spikes/p0-native/README.md) | Package 2 disposable native capture/clipboard/target probe |
 | [../spikes/p0-ui-hotkey/README.md](../spikes/p0-ui-hotkey/README.md) | Package 1 Iced UI/hotkey fixture proof |
 | [../spikes/p3-shell/README.md](../spikes/p3-shell/README.md) | Package 3 isolated Tauri 2.11.5/WebView2 shell candidate; fixture, not the product |
@@ -389,12 +392,12 @@ stated policy.
 | `docs/archive/` | 83 |
 | `docs/design/` | 3 |
 | `crates/` | 5 |
-| `fixtures/` | 2 |
-| `tools/` | 2 |
+| `fixtures/` | 4 |
+| `tools/` | 3 |
 | `spikes/` (first-party only) | 11 |
 | `.semantic-index/` | 1 |
 | `evidence/` (gitignored, not counted) | — |
-| **First-party total** | **142** |
+| **First-party total** | **145** |
 | Third-party Markdown in disposable browser profiles | 32, excluded |
 
 ## 10. Maintenance

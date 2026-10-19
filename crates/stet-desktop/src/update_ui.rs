@@ -106,6 +106,11 @@ impl UpdateState {
         self.signature = match &report.signature {
             SignatureStatus::Unsigned => "unsigned".into(),
             SignatureStatus::UnverifiedSignature { .. } => "unverified".into(),
+            SignatureStatus::VerifiedManifestSignature {
+                key_fingerprint, ..
+            } => {
+                format!("verified-manifest:{key_fingerprint}")
+            }
         };
         self.staged = Some(candidate.as_str().to_owned());
         self.pending.retain(|version| version != candidate.as_str());

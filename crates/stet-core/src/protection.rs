@@ -25,7 +25,70 @@ pub struct ProtectedDocument {
     syntax: Option<Vec<String>>,
 }
 
+/// Display-only restoration of complete known markers. It has no admission or
+/// edit authority; incomplete marker suffixes stay hidden until the next delta.
+pub struct StreamPreview {
+    prefix: String,
+    atoms: Vec<(String, String)>,
+}
+
+impl StreamPreview {
+    pub fn render(&self, raw: &str) -> String {
+        let mut shown = String::new();
+        let mut rest = raw;
+        while let Some(start) = rest.find(&self.prefix) {
+            shown.push_str(&rest[..start]);
+            rest = &rest[start..];
+            let after = &rest[self.prefix.len()..];
+            let Some(end) = after.find("__") else {
+                // This can be a split marker. Foreign/malformed completed text
+                // remains diagnostic text and will still fail final admission.
+                if after
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || byte == b'_')
+                {
+                    return shown;
+                }
+                shown.push_str(&rest[..self.prefix.len()]);
+                rest = after;
+                continue;
+            };
+            let marker_len = self.prefix.len() + end + 2;
+            let marker = &rest[..marker_len];
+            if let Some((_, original)) = after[..end]
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| self.atoms.get(index))
+                .filter(|(known, _)| known == marker)
+            {
+                shown.push_str(original);
+            } else {
+                shown.push_str(marker);
+            }
+            rest = &rest[marker_len..];
+        }
+        let visible_end = rest
+            .char_indices()
+            .rev()
+            .take_while(|(index, _)| rest.len() - index < self.prefix.len())
+            .filter_map(|(index, _)| self.prefix.starts_with(&rest[index..]).then_some(index))
+            .last()
+            .unwrap_or(rest.len());
+        shown.push_str(&rest[..visible_end]);
+        shown
+    }
+}
+
 impl ProtectedDocument {
+    pub fn stream_preview(&self) -> StreamPreview {
+        StreamPreview {
+            prefix: self.prefix.clone(),
+            atoms: self
+                .protected()
+                .map(|(marker, original)| (marker.to_owned(), original.to_owned()))
+                .collect(),
+        }
+    }
     pub fn from_spans(
         original: &str,
         mut spans: Vec<Range<usize>>,
@@ -94,6 +157,17 @@ impl ProtectedDocument {
     /// Visible editor admission never guesses where a repeated protected atom came from.
     /// Initial review text is reconstructed first; manual edits retain its exact atom sequence.
     pub fn validate_edit(&self, previous: &str, edited: &str) -> Result<(), ProtectionError> {
+        self.validate_edit_inner(previous, edited, true)
+    }
+    pub fn validate_notes_edit(&self, previous: &str, edited: &str) -> Result<(), ProtectionError> {
+        self.validate_edit_inner(previous, edited, false)
+    }
+    fn validate_edit_inner(
+        &self,
+        previous: &str,
+        edited: &str,
+        keep_syntax: bool,
+    ) -> Result<(), ProtectionError> {
         if edited.trim().is_empty() {
             return Err(ProtectionError::EmptyOutput);
         }
@@ -125,10 +199,15 @@ impl ProtectedDocument {
             before += old + atom.len();
             after += new + atom.len();
         }
-        if let Some(expected) = &self.syntax
-            && &syntax_signature(edited)? != expected
-        {
-            return Err(ProtectionError::MarkerMismatch);
+        if let Some(expected) = &self.syntax {
+            let matches = if keep_syntax {
+                &syntax_signature(edited)? == expected
+            } else {
+                xml_signature(edited)? == xml_signature(&self.original)?
+            };
+            if !matches {
+                return Err(ProtectionError::MarkerMismatch);
+            }
         }
         Ok(())
     }
@@ -137,6 +216,20 @@ impl ProtectedDocument {
     /// line breaks: a model that merges or splits lines changes the document, so that is
     /// refused rather than repaired. No fuzzy repair or semantic gate.
     pub fn reconstruct(&self, output: &str) -> Result<String, ProtectionError> {
+        self.reconstruct_inner(output, true)
+    }
+
+    /// Notes generation may add structure; exact ordered marker restoration and
+    /// the source XML contract still apply. Ordinary corrections never use this.
+    pub fn reconstruct_notes(&self, output: &str) -> Result<String, ProtectionError> {
+        self.reconstruct_inner(output, false)
+    }
+
+    fn reconstruct_inner(
+        &self,
+        output: &str,
+        keep_layout: bool,
+    ) -> Result<String, ProtectionError> {
         if output.trim().is_empty() {
             return Err(ProtectionError::EmptyOutput);
         }
@@ -161,20 +254,27 @@ impl ProtectedDocument {
         // A chat template may trim the reply's trailing whitespace. The original's own tail is known text, so it is
         // restored verbatim instead of refused - while breaks the model *added* to the tail
         // are its own structure change and stay refused.
-        let original_tail = &self.original[self.original.trim_end().len()..];
-        let result_tail = result.trim_end().len();
-        if line_breaks(&result[result_tail..]) > line_breaks(original_tail) {
-            return Err(ProtectionError::MarkerMismatch);
+        if keep_layout {
+            let original_tail = &self.original[self.original.trim_end().len()..];
+            let result_tail = result.trim_end().len();
+            if line_breaks(&result[result_tail..]) > line_breaks(original_tail) {
+                return Err(ProtectionError::MarkerMismatch);
+            }
+            result.truncate(result_tail);
+            result.push_str(original_tail);
+            if break_runs(&result) != break_runs(&self.original) {
+                return Err(ProtectionError::MarkerMismatch);
+            }
         }
-        result.truncate(result_tail);
-        result.push_str(original_tail);
-        if break_runs(&result) != break_runs(&self.original) {
-            return Err(ProtectionError::MarkerMismatch);
-        }
-        if let Some(expected) = &self.syntax
-            && &syntax_signature(&result)? != expected
-        {
-            return Err(ProtectionError::MarkerMismatch);
+        if let Some(expected) = &self.syntax {
+            let matches = if keep_layout {
+                &syntax_signature(&result)? == expected
+            } else {
+                xml_signature(&result)? == xml_signature(&self.original)?
+            };
+            if !matches {
+                return Err(ProtectionError::MarkerMismatch);
+            }
         }
         Ok(result)
     }
@@ -340,6 +440,13 @@ fn syntax_signature(source: &str) -> Result<Vec<String>, ProtectionError> {
     spans.extend(ENTITIES.find_iter(source).map(|m| m.range()));
     spans.sort_by_key(|span| (span.start, span.end));
     Ok(spans
+        .into_iter()
+        .map(|span| signature_token(&source[span]))
+        .collect())
+}
+
+fn xml_signature(source: &str) -> Result<Vec<String>, ProtectionError> {
+    Ok(xml_spans(source)?
         .into_iter()
         .map(|span| signature_token(&source[span]))
         .collect())

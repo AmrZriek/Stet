@@ -99,6 +99,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .param-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:8px 0}
 .param{display:block;font-size:11px;color:var(--sub);min-width:0}
 .param small{display:block;color:var(--muted);font-size:10px;margin-bottom:2px}
+.param small[hidden]{display:none}
 .param .field{margin-top:3px}
 .toggle-line{display:flex;align-items:center;gap:8px;min-height:26px;color:var(--ink);font-size:12px}
 .toggle-line input{accent-color:var(--amber);width:15px;height:15px;flex:none}
@@ -126,6 +127,9 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .review-document .change del{color:var(--red);background:var(--red-bg);text-decoration-color:var(--red);text-decoration-thickness:1px;padding:1px 2px}
 .review-document .change ins{color:var(--green);background:var(--green-bg);text-decoration:none;font-weight:600;padding:1px 2px;margin-left:1px}
 .review-document .change::after{content:"\00b7";color:var(--amber);font-family:Consolas,monospace;font-size:.6em;vertical-align:super}
+.review-document .stream-change del{color:var(--red);background:var(--red-bg);text-decoration-color:var(--red);padding:1px 2px}
+.review-document .stream-change ins{color:var(--green);background:var(--green-bg);text-decoration:none;font-weight:600;padding:1px 2px;margin-left:1px}
+.review-document .pending-source{color:var(--muted)}
 .review-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:5px 11px;border-top:1px solid var(--rule-soft);flex:none}
 .review-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 11px 5px;flex:none}
 .model-hint{color:var(--muted);font-size:11px;max-width:340px;text-align:right}
@@ -212,6 +216,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 
 /* Chat */
 .chat-surface{flex:1;min-height:120px;overflow:auto;padding:12px 14px;background:#1a1b1b;box-shadow:inset 0 0 0 1px #52504b;margin:9px 11px 0;scrollbar-color:var(--rule) #1a1b1b}
+.chat-surface.compact-empty{flex:0 0 auto;min-height:0}
 .chat-empty h3{font-size:14px;margin-bottom:4px}
 .chat-empty p{color:var(--sub);font-size:12px}
 .chat-turn{padding:7px 0;border-bottom:1px solid var(--rule-soft);white-space:pre-wrap;overflow-wrap:anywhere}

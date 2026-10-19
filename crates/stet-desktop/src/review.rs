@@ -15,6 +15,22 @@ pub struct Review {
     segments: Vec<Segment>,
 }
 
+/// Provisional display only. The ungenerated tail remains ordinary source text,
+/// and these segments deliberately have no change ids or mutation authority.
+pub fn streaming_snapshot(original: &str, partial: &str) -> Value {
+    let review = Review::new(original, partial);
+    let last = review.segments.len().saturating_sub(1);
+    Value::Array(review.segments.iter().enumerate().map(|(index, segment)| {
+        if index == last && segment.changed && segment.corrected.is_empty() {
+            json!({"text": segment.original, "pending": true})
+        } else if segment.changed {
+            json!({"text": segment.corrected, "original": segment.original, "changed": true})
+        } else {
+            json!({"text": segment.corrected})
+        }
+    }).collect())
+}
+
 impl Review {
     pub fn new(original: &str, corrected: &str) -> Self {
         let diff = TextDiff::configure().diff_unicode_words(original, corrected);
@@ -104,6 +120,22 @@ impl Review {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn streaming_changes_are_visible_without_authority_and_the_tail_is_pending() {
+        let snapshot = streaming_snapshot("teh package arrived. More follows.", "the package ");
+        let segments = snapshot.as_array().unwrap();
+        assert!(
+            segments
+                .iter()
+                .any(|s| s["changed"] == true && s["original"] == "teh" && s["text"] == "the")
+        );
+        assert!(segments.iter().all(|s| s.get("id").is_none()));
+        assert!(segments.last().unwrap()["pending"] == true);
+        assert_eq!(segments.last().unwrap()["text"], "arrived. More follows.");
+        let empty = streaming_snapshot("مرحبا café 🎯", "");
+        assert_eq!(empty[0]["text"], "مرحبا café 🎯");
+        assert_eq!(empty[0]["pending"], true);
+    }
     #[test]
     fn arbitrary_diff_reconstructs_both_inputs_and_preserves_unicode() {
         let original = "I recieved a note. مرحبا café 🧑🏽‍💻!";

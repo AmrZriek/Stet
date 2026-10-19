@@ -51,6 +51,24 @@ fn launch_subcommand_starts_the_host_selected_by_the_pointer() {
         stderr.contains("stet-v2-update <command>"),
         "child ran: {stderr}"
     );
+    let (code, _, stderr) = run(&["launch", root.to_str().expect("path"), "--start-in-tray"]);
+    assert_eq!(code, 0, "startup launcher spawns: {stderr}");
+    assert!(
+        stderr.contains("unknown command '--start-in-tray'"),
+        "the harmless fixture received the exact startup flag: {stderr}"
+    );
+}
+
+#[test]
+fn launcher_refuses_arbitrary_forwarded_arguments() {
+    for flag in ["--model", "--help", "--start-in-tray=1"] {
+        let (code, _, stderr) = run(&["launch", "C:/missing-fixture-root", flag]);
+        assert_eq!(
+            code, 2,
+            "unexpected launch arguments must refuse before filesystem access: {stderr}"
+        );
+        assert!(stderr.contains("stet-v2-update <command>"));
+    }
 }
 
 #[test]
@@ -115,7 +133,7 @@ fn install_status_and_rollback_work_end_to_end() {
     let (code, stdout, _stderr) = run(&["status", root.to_str().expect("path")]);
     assert_eq!(code, 0);
     assert!(stdout.contains("current version: 1.0.0"));
-    assert!(stdout.contains("signature status: unsigned"));
+    assert!(stdout.contains("signature status: not recorded for installed versions"));
     assert!(stdout.contains("owner steps still open"));
 
     let (code, stdout, stderr) = run(&[
@@ -133,10 +151,15 @@ fn install_status_and_rollback_work_end_to_end() {
     assert!(stdout.contains("current version: 1.1.0"));
     assert!(stdout.contains("  1.0.0") && stdout.contains("  1.1.0"));
 
-    let (code, stdout, stderr) = run(&["rollback", root.to_str().expect("path")]);
+    let (code, stdout, stderr) = run(&[
+        "rollback",
+        root.to_str().expect("path"),
+        "--development-unsigned",
+    ]);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert!(stdout.contains("current version is now 1.0.0"));
     assert!(stdout.contains("version 1.1.0 is kept on disk"));
+    assert!(stdout.contains("manifest signature verification was skipped"));
     assert_eq!(
         std::fs::read_to_string(root.join("versions/1.0.0/stet-v2.exe"))
             .expect("old version still runnable"),
@@ -147,6 +170,48 @@ fn install_status_and_rollback_work_end_to_end() {
             .expect("left version kept"),
         "two"
     );
+}
+
+#[test]
+fn rollback_without_the_development_flag_refuses_unsigned_versions() {
+    let root = support::scratch("cli-rollback-unsigned");
+    let archive_dir = support::scratch("cli-rollback-archives");
+    for label in ["1.0.0", "1.1.0"] {
+        let archive = write_archive(
+            &archive_dir,
+            &format!("{label}.zip"),
+            &payload_archive(label, &[("stet-v2.exe", label.as_bytes())]),
+        );
+        let (code, _, stderr) = run(&[
+            "install",
+            root.to_str().expect("path"),
+            archive.to_str().expect("path"),
+            label,
+            "--development-unsigned",
+        ]);
+        assert_eq!(code, 0, "fixture install failed: {stderr}");
+    }
+
+    let (code, stdout, stderr) = run(&["rollback", root.to_str().expect("path")]);
+    assert_ne!(code, 0, "normal rollback must refuse unsigned versions");
+    assert!(stderr.contains("not signed"), "stderr: {stderr}");
+    assert!(!stdout.contains("current version is now"));
+    let (code, stdout, _) = run(&["status", root.to_str().expect("path")]);
+    assert_eq!(code, 0);
+    assert!(stdout.contains("current version: 1.1.0"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("versions/1.0.0/stet-v2.exe"))
+            .expect("previous version still present"),
+        "1.0.0"
+    );
+}
+
+#[test]
+fn rollback_rejects_unknown_flags_before_touching_the_install() {
+    let root = support::scratch("cli-rollback-flags");
+    let (code, _, stderr) = run(&["rollback", root.to_str().expect("path"), "--unknown"]);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("stet-v2-update <command>"));
 }
 
 #[test]

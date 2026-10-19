@@ -36,6 +36,7 @@
     general: { show_welcome: scenario === "welcome", startup_requested: false },
     backend: {
       executable: { path: "C:/llama/llama-server.exe", unavailable: false },
+      device: "auto",
       preference: { requested: "auto", active_on_this_platform: false, detail: "inert on Windows; kept visible" }
     },
     models: {
@@ -127,6 +128,12 @@
       hotkey: "F9",
       view: params.get("view") || (scenario === "welcome" ? "welcome" : "review"),
       settings: settings,
+      hardware: {
+        requested: { device: settings.backend.device, gpu_layers: settings.models.shared_hardware.gpu_layers, flash_attention: settings.models.shared_hardware.flash_attn },
+        launched: { status: "launched", device: settings.backend.device === "cpu" ? "none" : "auto", gpu_layers: settings.models.shared_hardware.gpu_layers, flash_attention: settings.models.shared_hardware.flash_attn, fit: "on" },
+        observed: { status: "unknown", source: null, layers_on_gpu: null, total_layers: null, device: null, flash_attention: null, flash_note: null },
+        error: null
+      },
       surfaces: {
         tasks: [
           { id: "spelling", name: "Spelling Only", builtin: true, available: true },
@@ -159,7 +166,7 @@
       },
       settingsPaths: [
         "general.show_welcome", "general.startup_requested", "general.startup_registered_when_imported",
-        "backend.executable", "backend.preference", "models.correction.path", "models.chat.path",
+        "backend.executable", "backend.device", "backend.preference", "models.correction.path", "models.chat.path",
         "models.correction.keep_loaded", "models.correction.idle_seconds", "models.chat.separate",
         "models.chat.keep_loaded", "models.chat.idle_seconds",
         "models.shared_hardware.gpu_layers", "models.shared_hardware.context_size",
@@ -282,7 +289,18 @@
       state.model = args.path;
       state.pathsRevision += 1;
     },
-    hardware_set: function (args) { state.settings.models.shared_hardware[args.key] = args.value; },
+    hardware_set: function (args) {
+      if (args.key === "device") {
+        state.settings.backend.device = args.value;
+        state.hardware.requested.device = args.value;
+        state.hardware.launched.device = args.value === "cpu" ? "none" : "auto";
+        if (args.value === "cuda") state.hardware.error = "CUDA was requested, but the selected server reported no usable CUDA device. The request was kept.";
+        else state.hardware.error = null;
+      } else {
+        state.settings.models.shared_hardware[args.key] = args.value;
+        state.hardware.requested[args.key] = args.value;
+      }
+    },
     model_unload: function () { state.availability = "Unloaded"; state.modelState = "Unloaded"; state.availabilityReason = "no model file"; },
     model_restart: function () { state.availability = "Loading"; state.modelState = "Loading"; state.availabilityReason = null; },
     chat_send: function (args) {

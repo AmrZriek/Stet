@@ -102,6 +102,25 @@ test("history open/close carry the record id and nothing else", () => {
   assert.deepEqual(actionRequest("history_close", state, {}).args, {});
 });
 
+test("hardware Auto accepts null only for GPU layers", () => {
+  assert.deepEqual(actionRequest("hardware_set", state, { key: "gpu_layers", value: null }).args,
+    { key: "gpu_layers", value: null });
+  for (const key of ["context", "flash_attention"]) {
+    assert.throws(() => actionRequest("hardware_set", state, { key, value: null }), /hardware/i);
+  }
+  assert.throws(() => actionRequest("hardware_set", state, { key: "gpu_layers" }), /value/i);
+});
+
+test("backend device accepts only Auto, CPU and CUDA", () => {
+  for (const device of ["auto", "cpu", "cuda"]) {
+    assert.deepEqual(actionRequest("hardware_set", state, { key: "device", value: device }).args,
+      { key: "device", value: device });
+  }
+  for (const value of ["vulkan", "AUTO", "", null, 1]) {
+    assert.throws(() => actionRequest("hardware_set", state, { key: "device", value }), /backend device/i);
+  }
+});
+
 test("chat payloads never carry a native authority argument", () => {
   assert.deepEqual(actionRequest("chat_send", state, { text: "Explain this." }).args, { text: "Explain this." });
   assert.deepEqual(actionRequest("chat_cancel", state, {}).args, {});

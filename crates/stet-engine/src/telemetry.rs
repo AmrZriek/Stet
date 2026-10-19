@@ -1,0 +1,363 @@
+//! Narrow startup-log filtering for the owned backend.
+//!
+//! The child can write arbitrary text, including model paths and prompt content. This module
+//! never retains a log line: it keeps only the small set of hardware facts named below, and
+//! anything else is consumed and discarded immediately.
+
+use crate::FlashAttention;
+use serde_json::{Value, json};
+
+const MAX_LINE_BYTES: usize = 4096;
+const MAX_DEVICE_BYTES: usize = 32;
+const MAX_DEVICES: usize = 8;
+const KNOWN_PREFIXES: [&str; 3] = ["llama_model_loader: ", "load_tensors: ", "llama_context: "];
+
+/// What the backend itself reported at startup. Missing fields stay empty; requested launch
+/// flags are never copied into this structure.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HardwareObservation {
+    pub layers_on_gpu: Option<u32>,
+    pub total_layers: Option<u32>,
+    pub devices: Vec<String>,
+    pub flash_attention: Option<FlashAttention>,
+    pub flash_note: Option<&'static str>,
+    /// Reports from stdout and stderr disagreed, or a bounded set overflowed.
+    pub ambiguous: bool,
+}
+
+impl HardwareObservation {
+    pub fn is_observed(&self) -> bool {
+        self.layers_on_gpu.is_some()
+            || self.total_layers.is_some()
+            || !self.devices.is_empty()
+            || self.flash_attention.is_some()
+            || self.ambiguous
+    }
+
+    pub fn device(&self) -> Option<&str> {
+        (self.devices.len() == 1).then(|| self.devices[0].as_str())
+    }
+
+    /// The honest UI/diagnostic surface. `unknown` means the backend did not report a fact;
+    /// it does not mean the requested flag was applied.
+    pub fn report(&self) -> Value {
+        json!({
+            "status": if self.is_observed() { "observed" } else { "unknown" },
+            "source": if self.is_observed() { json!("startup-log") } else { Value::Null },
+            "layers_on_gpu": self.layers_on_gpu,
+            "total_layers": self.total_layers,
+            "device": self.device(),
+            "devices": self.devices,
+            "mixed": self.ambiguous || self.devices.len() > 1,
+            "flash_attention": self.flash_attention.map(FlashAttention::as_flag),
+            "flash_note": self.flash_note,
+        })
+    }
+
+    fn add_device(&mut self, device: String) {
+        if !self.devices.contains(&device) {
+            if self.devices.len() < MAX_DEVICES {
+                self.devices.push(device);
+            } else {
+                self.ambiguous = true;
+            }
+        }
+    }
+
+    /// Merge two independent stream observations without joining their raw bytes.
+    pub(crate) fn merge(left: &Self, right: &Self) -> Self {
+        let mut merged = Self::default();
+        match (left.layers_on_gpu, right.layers_on_gpu) {
+            (Some(a), Some(b)) if a == b => merged.layers_on_gpu = Some(a),
+            (Some(_), Some(_)) => merged.ambiguous = true,
+            (Some(a), None) => merged.layers_on_gpu = Some(a),
+            (None, Some(b)) => merged.layers_on_gpu = Some(b),
+            (None, None) => {}
+        }
+        match (left.total_layers, right.total_layers) {
+            (Some(a), Some(b)) if a == b => merged.total_layers = Some(a),
+            (Some(_), Some(_)) => merged.ambiguous = true,
+            (Some(a), None) => merged.total_layers = Some(a),
+            (None, Some(b)) => merged.total_layers = Some(b),
+            (None, None) => {}
+        }
+        for device in left.devices.iter().chain(right.devices.iter()) {
+            merged.add_device(device.clone());
+        }
+        match (left.flash_attention, right.flash_attention) {
+            (Some(a), Some(b)) if a == b => merged.flash_attention = Some(a),
+            (Some(_), Some(_)) => merged.ambiguous = true,
+            (Some(a), None) => merged.flash_attention = Some(a),
+            (None, Some(b)) => merged.flash_attention = Some(b),
+            (None, None) => {}
+        }
+        match (left.flash_note, right.flash_note) {
+            (Some(a), Some(b)) if a == b => merged.flash_note = Some(a),
+            (Some(_), Some(_)) => merged.ambiguous = true,
+            (Some(note), None) | (None, Some(note)) => merged.flash_note = Some(note),
+            (None, None) => {}
+        }
+        merged.ambiguous |= left.ambiguous || right.ambiguous;
+        merged
+    }
+}
+
+/// Bounded line assembler. A line longer than the cap is discarded through its newline rather
+/// than growing memory or being partially interpreted. One instance exists per stream.
+#[derive(Default)]
+pub(crate) struct LineFilter {
+    line: Vec<u8>,
+    discarding: bool,
+    observation: HardwareObservation,
+}
+
+impl LineFilter {
+    pub(crate) fn push(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            match byte {
+                b'\n' => {
+                    if !self.discarding {
+                        self.finish_line();
+                    }
+                    self.line.clear();
+                    self.discarding = false;
+                }
+                b'\r' => {}
+                _ if self.discarding => {}
+                _ if self.line.len() < MAX_LINE_BYTES => self.line.push(byte),
+                _ => {
+                    self.line.clear();
+                    self.discarding = true;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn finish(&mut self) {
+        if !self.discarding {
+            self.finish_line();
+        }
+        self.line.clear();
+        self.discarding = false;
+    }
+
+    pub(crate) fn abandon(&mut self) {
+        self.line.clear();
+        self.discarding = false;
+    }
+
+    pub(crate) fn observation(&self) -> &HardwareObservation {
+        &self.observation
+    }
+
+    fn finish_line(&mut self) {
+        if self.line.is_empty() {
+            return;
+        }
+        let Ok(text) = std::str::from_utf8(&self.line) else {
+            return;
+        };
+        parse_hardware_line(text, &mut self.observation);
+    }
+}
+
+/// Parse only known pinned-backend message formats. A malformed/foreign line is ignored in
+/// full; it can never create a device capability or crash the drain thread.
+pub(crate) fn parse_hardware_line(line: &str, observation: &mut HardwareObservation) {
+    let trimmed = line.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|character| character.is_control() && character != '\t')
+    {
+        return;
+    }
+    let Some(rest) = KNOWN_PREFIXES
+        .iter()
+        .find_map(|prefix| trimmed.strip_prefix(prefix))
+    else {
+        return;
+    };
+
+    if let Some((on_gpu, total)) = offloaded_layers(rest) {
+        observation.layers_on_gpu = Some(on_gpu);
+        observation.total_layers = Some(total);
+        return;
+    }
+
+    if let Some(device) = assigned_device(rest) {
+        observation.add_device(device);
+        return;
+    }
+
+    if let Some(value) = flash_value(rest) {
+        observation.flash_attention = Some(value);
+        observation.flash_note = None;
+    } else if rest.starts_with("flash attention disabled") {
+        observation.flash_attention = Some(FlashAttention::Off);
+        observation.flash_note = Some("backend reported Flash Attention disabled");
+    } else if rest.starts_with("flash attention is not supported")
+        || rest.starts_with("flash attention not supported")
+    {
+        observation.flash_attention = Some(FlashAttention::Off);
+        observation.flash_note = Some("backend reported Flash Attention unsupported");
+    }
+}
+
+fn offloaded_layers(rest: &str) -> Option<(u32, u32)> {
+    let count = rest
+        .strip_prefix("offloaded ")?
+        .strip_suffix(" layers to GPU")?;
+    let (on_gpu, total) = count.split_once('/')?;
+    let on_gpu = on_gpu.parse::<u32>().ok()?;
+    let total = total.parse::<u32>().ok()?;
+    if total == 0 || on_gpu > total {
+        return None;
+    }
+    Some((on_gpu, total))
+}
+
+fn assigned_device(rest: &str) -> Option<String> {
+    let rest = rest
+        .strip_prefix("layer ")?
+        .split_once(" assigned to device ")?
+        .1;
+    let token = rest.split(',').next()?.trim();
+    if token.is_empty() || token.len() > MAX_DEVICE_BYTES || !known_device(token) {
+        return None;
+    }
+    Some(token.to_owned())
+}
+
+fn known_device(token: &str) -> bool {
+    if token == "CPU" {
+        return true;
+    }
+    let Some(suffix) = token.strip_prefix("CUDA") else {
+        return false;
+    };
+    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn flash_value(rest: &str) -> Option<FlashAttention> {
+    let rest = rest.strip_prefix("flash_attn")?;
+    let value = rest.split_once('=')?.1.split_whitespace().next()?;
+    match value.trim_matches(|character: char| !character.is_ascii_alphanumeric()) {
+        "1" | "on" | "true" | "enabled" => Some(FlashAttention::On),
+        "0" | "off" | "false" | "disabled" => Some(FlashAttention::Off),
+        "auto" => Some(FlashAttention::Auto),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn observe(lines: &[&str]) -> HardwareObservation {
+        let mut filter = LineFilter::default();
+        for line in lines {
+            filter.push(line.as_bytes());
+            filter.push(b"\n");
+        }
+        filter.finish();
+        filter.observation().clone()
+    }
+
+    #[test]
+    fn pinned_b10944_hardware_messages_use_enabled_and_disabled() {
+        let observed = observe(&[
+            "load_tensors: offloaded 12/34 layers to GPU",
+            "llama_context: flash_attn            = enabled",
+        ]);
+        assert_eq!(observed.layers_on_gpu, Some(12));
+        assert_eq!(observed.total_layers, Some(34));
+        assert_eq!(observed.flash_attention, Some(FlashAttention::On));
+        assert_eq!(
+            observe(&["llama_context: flash_attn = disabled"]).flash_attention,
+            Some(FlashAttention::Off)
+        );
+    }
+
+    #[test]
+    fn parses_only_known_hardware_facts_and_ignores_content() {
+        let observation = observe(&[
+            "llama_model_loader: model path E:/private/model.gguf",
+            "load_tensors: layer   0 assigned to device CUDA0, is_swa = 0",
+            "load_tensors: layer  33 assigned to device CUDA0, is_swa = 0",
+            "llama_model_loader: offloaded 33/33 layers to GPU",
+            "llama_model_loader: flash_attn            = 1",
+            "prompt text must never become a hardware fact",
+        ]);
+        assert_eq!(observation.layers_on_gpu, Some(33));
+        assert_eq!(observation.total_layers, Some(33));
+        assert_eq!(observation.device(), Some("CUDA0"));
+        assert_eq!(observation.flash_attention, Some(FlashAttention::On));
+        assert!(observation.flash_note.is_none());
+    }
+
+    #[test]
+    fn unknown_prefixes_and_arbitrary_tokens_grant_nothing() {
+        let observation = observe(&[
+            "prompt: offloaded 33/33 layers to GPU",
+            "path: assigned to device SECRET",
+            "load_tensors: layer 0 assigned to device SECRET, is_swa = 0",
+            "llama_model_loader: offloaded 9/3 layers to GPU",
+            "llama_model_loader: offloaded nope/3 layers to GPU",
+            "llama_model_loader: flash_attn = maybe",
+            "llama_model_loader: flash attention is not supported by the current backend",
+        ]);
+        assert!(observation.layers_on_gpu.is_none());
+        assert!(observation.device().is_none());
+        assert!(observation.devices.is_empty());
+        assert_eq!(observation.flash_attention, Some(FlashAttention::Off));
+        assert_eq!(
+            observation.flash_note,
+            Some("backend reported Flash Attention unsupported")
+        );
+    }
+
+    #[test]
+    fn mixed_device_reports_are_explicit_not_last_wins() {
+        let observation = observe(&[
+            "load_tensors: layer 0 assigned to device CUDA0, is_swa = 0",
+            "load_tensors: layer 33 assigned to device CPU, is_swa = 0",
+        ]);
+        assert_eq!(observation.devices, ["CUDA0", "CPU"]);
+        assert!(observation.device().is_none());
+        assert!(!observation.ambiguous);
+    }
+
+    #[test]
+    fn long_lines_are_discarded_whole_and_unknown_stays_unknown() {
+        let mut filter = LineFilter::default();
+        filter.push(&vec![b'x'; MAX_LINE_BYTES + 10]);
+        filter.push(b"\n");
+        filter.push(b"llama_model_loader: offloaded 2/4 layers to GPU\n");
+        filter.finish();
+        assert_eq!(filter.observation().layers_on_gpu, Some(2));
+        assert_eq!(filter.observation().total_layers, Some(4));
+
+        let empty = LineFilter::default().observation().report();
+        assert_eq!(empty["status"], "unknown");
+        assert!(empty["layers_on_gpu"].is_null());
+    }
+
+    #[test]
+    fn cross_stream_partials_do_not_join_into_a_fact() {
+        let mut stdout = LineFilter::default();
+        let mut stderr = LineFilter::default();
+        stdout.push(b"llama_model_loader: offloa");
+        stderr.push(b"ded 33/33 layers to GPU\n");
+        assert!(stdout.observation().layers_on_gpu.is_none());
+        assert!(stderr.observation().layers_on_gpu.is_none());
+        let merged = HardwareObservation::merge(stdout.observation(), stderr.observation());
+        assert!(merged.layers_on_gpu.is_none());
+
+        stdout.push(b"\nllama_model_loader: offloaded 2/2 layers to GPU\n");
+        stderr.push(b"load_tensors: layer 0 assigned to device CUDA0, is_swa = 0\n");
+        let merged = HardwareObservation::merge(stdout.observation(), stderr.observation());
+        assert_eq!(merged.layers_on_gpu, Some(2));
+        assert_eq!(merged.device(), Some("CUDA0"));
+    }
+}

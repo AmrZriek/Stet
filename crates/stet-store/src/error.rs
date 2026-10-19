@@ -80,7 +80,7 @@ pub enum StoreError {
         limit: u64,
         attempted: u64,
     },
-    /// A caller-supplied document name is absolute, escapes the root, or is empty.
+    /// A document name or managed storage path is unsafe or redirects elsewhere.
     InvalidPath { path: PathBuf, detail: String },
     /// A document body is not storable under its declared schema.
     InvalidDocument { path: PathBuf, detail: String },
@@ -187,7 +187,7 @@ impl fmt::Display for StoreError {
             StoreError::InvalidPath { path, detail } => {
                 write!(
                     formatter,
-                    "unsafe document name {}: {detail}",
+                    "unsafe storage path {}: {detail}",
                     path.display()
                 )
             }

@@ -19,10 +19,8 @@ pub fn task_ids() -> Vec<&'static str> {
 }
 
 /// A frozen product refusal that applies even when the core body exists.
-pub fn task_policy_reason(id: &str) -> Option<&'static str> {
-    (id == "notes_prose").then_some(
-        "Exact reconstruction admits in-place edits only: structural note generation is refused by the frozen contract (measured MarkerMismatch) and this pass adds no second admission mode.",
-    )
+pub fn task_policy_reason(_id: &str) -> Option<&'static str> {
+    None
 }
 
 pub fn task_available(id: &str) -> bool {
@@ -133,6 +131,104 @@ fn custom_entry(entries: Vec<Value>, id: &str) -> Option<Value> {
     entries.into_iter().find(|entry| {
         entry["id"].as_str() == Some(id) && entry["builtin_class"].as_str() != Some("builtin")
     })
+}
+
+/// One selectable target for a shortcut's Correction field. Built-in task ids keep their
+/// existing meaning; a custom strength or template is found by its exact stored id so a
+/// shortcut runs the body the owner saved rather than a display-name guess. An id carried
+/// by both custom lists is refused instead of choosing one silently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutTarget {
+    pub id: String,
+    pub name: String,
+    /// `task`, `strength`, `template`, `missing` or `ambiguous`.
+    pub kind: &'static str,
+    /// The core route for a built-in target.
+    pub task: Option<Task>,
+    /// The exact stored custom body (trimmed), when the target is a custom row.
+    pub instructions: Option<String>,
+    pub available: bool,
+    pub reason: Option<String>,
+}
+
+pub fn shortcut_target(settings: &SettingsDocument, id: &str) -> ShortcutTarget {
+    if let Ok(task) = Task::from_id(id) {
+        let reason = task_reason(id);
+        return ShortcutTarget {
+            id: id.to_owned(),
+            name: task.name().to_owned(),
+            kind: "task",
+            task: Some(task),
+            instructions: None,
+            available: reason.is_none(),
+            reason,
+        };
+    }
+    let writing = &settings.body()["writing"];
+    let strength = writing["tasks"]
+        .as_array()
+        .and_then(|entries| custom_entry_ref(entries, id));
+    let template = writing["templates"]
+        .as_array()
+        .and_then(|entries| custom_entry_ref(entries, id));
+    match (strength, template) {
+        (Some(_), Some(_)) => ShortcutTarget {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            kind: "ambiguous",
+            task: None,
+            instructions: None,
+            available: false,
+            reason: Some(format!(
+                "The correction {id} names both a custom strength and a custom template. Rename one in Settings · Writing before using it in a shortcut."
+            )),
+        },
+        (Some(entry), None) => custom_shortcut_target(id, "strength", entry),
+        (None, Some(entry)) => custom_shortcut_target(id, "template", entry),
+        (None, None) => ShortcutTarget {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            kind: "missing",
+            task: None,
+            instructions: None,
+            available: false,
+            reason: Some(format!(
+                "The correction {id} is not a task, strength or template in this profile. Choose another on Settings · Shortcuts."
+            )),
+        },
+    }
+}
+
+fn custom_entry_ref<'a>(entries: &'a [Value], id: &str) -> Option<&'a Value> {
+    entries.iter().find(|entry| {
+        entry["id"].as_str() == Some(id) && entry["builtin_class"].as_str() != Some("builtin")
+    })
+}
+
+fn custom_shortcut_target(id: &str, kind: &'static str, entry: &Value) -> ShortcutTarget {
+    let name = entry["name"].as_str().unwrap_or(id).to_owned();
+    let text = entry["prompt"]
+        .as_str()
+        .or_else(|| entry["instructions"].as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let reason = entry_unavailable_reason(entry).or_else(|| {
+        text.is_empty().then(|| {
+            format!(
+                "The custom {kind} {id} has no instructions. Add instruction text in Settings · Writing before running."
+            )
+        })
+    });
+    ShortcutTarget {
+        id: id.to_owned(),
+        name,
+        kind,
+        task: None,
+        instructions: (!text.is_empty()).then_some(text),
+        available: reason.is_none(),
+        reason,
+    }
 }
 
 fn instructions_for(task_id: &str) -> String {
@@ -391,13 +487,10 @@ mod tests {
     }
 
     #[test]
-    fn notes_prose_is_refused_by_policy_with_its_frozen_reason() {
+    fn notes_prose_is_available_after_the_structured_notes_owner_decision() {
         assert!(task_route("notes_prose").is_some());
-        assert!(!task_available("notes_prose"));
-        assert!(
-            task_reason("notes_prose")
-                .is_some_and(|reason| reason.to_lowercase().contains("exact reconstruction"))
-        );
+        assert!(task_available("notes_prose"));
+        assert_eq!(task_reason("notes_prose"), None);
         assert!(task_available("full"));
         assert!(task_available("dictation"));
         assert!(task_available("notes_existing"));

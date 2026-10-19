@@ -23,7 +23,7 @@ export const COMMANDS = Object.freeze([
 ]);
 
 const SAMPLING_KEYS = ["temperature", "top_k", "top_p", "min_p"];
-const HARDWARE_KEYS = ["gpu_layers", "context_size", "flash_attn"];
+const HARDWARE_KEYS = ["gpu_layers", "context_size", "flash_attn", "device"];
 
 function asText(value) {
   return typeof value === "string" ? value : "";
@@ -109,7 +109,8 @@ function payload(name, args) {
     };
     case "hardware_set": {
       var hwKey = oneOf(input.key, HARDWARE_KEYS, "hardware key");
-      if (!["number", "string", "boolean"].includes(typeof input.value)) throw new Error("hardware value is required");
+      if (hwKey === "device") return { key: hwKey, value: oneOf(input.value, ["auto", "cpu", "cuda"], "backend device") };
+      if (!(hwKey === "gpu_layers" && input.value === null) && !["number", "string", "boolean"].includes(typeof input.value)) throw new Error("hardware value is required");
       return { key: hwKey, value: input.value };
     }
     case "chat_send": return { text: requiredText(input, "text", "message") };

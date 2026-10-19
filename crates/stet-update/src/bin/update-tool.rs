@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! Command-line surface for release staging.
 //!
 //! This tool exists so the packaging steps are runnable and reviewable rather than
@@ -17,12 +18,59 @@ use stet_v2_update::{
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    // Login launches stay invisible. Interactive commands retain their parent's
+    // console; explicit redirected stdout/stderr remain inherited Windows handles.
+    #[cfg(windows)]
+    if !arguments.iter().any(|arg| arg == "--start-in-tray") {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(process: u32) -> i32;
+        }
+        unsafe {
+            AttachConsole(u32::MAX);
+        }
+    }
     match run(&arguments) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
+            #[cfg(windows)]
+            show_unobserved_launch_error(&arguments, &error.to_string());
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(windows)]
+fn show_unobserved_launch_error(arguments: &[String], message: &str) {
+    if arguments.first().map(String::as_str) != Some("launch") {
+        return;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(kind: u32) -> *mut std::ffi::c_void;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            window: *mut std::ffi::c_void,
+            message: *const u16,
+            title: *const u16,
+            flags: u32,
+        ) -> i32;
+    }
+    let stderr = unsafe { GetStdHandle((-12i32) as u32) };
+    if !stderr.is_null() && stderr as isize != -1 {
+        return;
+    }
+    // Explorer/login launches have no console or pipe to carry the failure.
+    let message: Vec<_> = format!("Stet could not start.\n\n{message}")
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let title: Vec<_> = "Stet startup".encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), 0x10);
     }
 }
 
@@ -60,30 +108,53 @@ fn usage() -> ! {
          extract <archive.zip> <destination>               bounded extraction only\n\
          install <install-root> <archive.zip> <version> [--development-unsigned]\n\
          status <install-root>                             what is installed\n\
-         rollback <install-root>                           return to the previous version\n\
-         recover <install-root>                            report leftovers, delete nothing\n\
-         launch <install-root>                             start the host selected by current\n\
+         rollback <install-root> [--development-unsigned]  return to the previous version\n\
+         recover <install-root>                            report leftovers including current.new, change nothing\n\
+         launch <install-root> [--start-in-tray]             start the host selected by current\n\
          \n\
-         Nothing here is signed. These steps stay owner tasks:\n\
+         This tool does not sign. These steps stay owner tasks:\n\
          {OWNER_BLOCKED_RELEASE_STEPS:#?}"
     );
     std::process::exit(2);
 }
 
 fn command_launch(arguments: &[String]) -> Result<(), UpdateError> {
-    let root = match arguments {
-        [root] => InstallRoot::new(root),
+    let (root, start_in_tray) = match arguments {
+        [root] => (InstallRoot::new(root), false),
+        [root, flag] if flag == "--start-in-tray" => (InstallRoot::new(root), true),
         _ => usage(),
     };
     let executable = root.launch_target()?;
-    let mut command = std::process::Command::new(&executable);
-    if let Some(directory) = executable.parent() {
-        command.current_dir(directory);
-    }
+    let mut command = launch_command(&executable, start_in_tray);
     command.spawn().map_err(|error| {
         UpdateError::from_io("launch the selected Stet version", &executable, error)
     })?;
     Ok(())
+}
+
+fn launch_command(executable: &std::path::Path, start_in_tray: bool) -> std::process::Command {
+    let mut command = std::process::Command::new(executable);
+    if let Some(directory) = executable.parent() {
+        command.current_dir(directory);
+    }
+    if start_in_tray {
+        command.arg("--start-in-tray");
+    }
+    command
+}
+
+#[cfg(test)]
+mod launch_tests {
+    #[test]
+    fn startup_forwards_only_the_explicit_tray_flag() {
+        let executable = std::path::Path::new("C:/Stet/versions/1.2.3/stet-v2-desktop.exe");
+        let normal = super::launch_command(executable, false);
+        assert_eq!(normal.get_args().count(), 0);
+        let startup = super::launch_command(executable, true);
+        assert_eq!(startup.get_args().collect::<Vec<_>>(), ["--start-in-tray"]);
+        assert_eq!(startup.get_program(), executable.as_os_str());
+        assert_eq!(startup.get_current_dir(), executable.parent());
+    }
 }
 
 fn command_manifest(arguments: &[String]) -> Result<(), UpdateError> {
@@ -188,7 +259,7 @@ fn command_install(arguments: &[String]) -> Result<(), UpdateError> {
     }
     if development {
         println!(
-            "warning: unsigned development install; this build performs no signature verification"
+            "warning: unsigned development install; manifest signature verification was skipped for this install"
         );
     }
     Ok(())
@@ -208,7 +279,17 @@ fn command_status(arguments: &[String]) -> Result<(), UpdateError> {
     for version in root.installed_versions()? {
         println!("  {version}");
     }
-    println!("signature status: unsigned (this build performs no signature verification)");
+    println!("signature status: not recorded for installed versions");
+    let release = VerificationPolicy::release();
+    match release.trusted_key() {
+        Some(key) => println!("release trust key fingerprint: {}", key.fingerprint()),
+        None => println!(
+            "release trust key: unavailable ({}); release install and rollback refuse",
+            release
+                .trust_configuration_error()
+                .unwrap_or("no usable pinned key")
+        ),
+    }
     println!("owner steps still open:");
     for step in OWNER_BLOCKED_RELEASE_STEPS {
         println!("  - {step}");
@@ -242,15 +323,30 @@ fn read_archive(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, UpdateErr
 }
 
 fn command_rollback(arguments: &[String]) -> Result<(), UpdateError> {
-    let root = match arguments {
-        [root] => PathBuf::from(root),
-        _ => usage(),
+    let mut development = false;
+    let mut root = None;
+    for argument in arguments {
+        match argument.as_str() {
+            "--development-unsigned" if !development => development = true,
+            value if value.starts_with("--") => usage(),
+            value if root.is_none() => root = Some(value),
+            _ => usage(),
+        }
+    }
+    let root = InstallRoot::new(root.unwrap_or_else(|| usage()));
+    let outcome = if development {
+        root.rollback_to_previous_with_policy(&VerificationPolicy::development_unsigned())?
+    } else {
+        root.rollback_to_previous()?
     };
-    let root = InstallRoot::new(root);
-    let outcome = root.rollback_to_previous()?;
     println!("current version is now {}", outcome.installed);
     if let Some(previous) = outcome.previous {
         println!("version {previous} is kept on disk");
+    }
+    if development {
+        println!(
+            "warning: development rollback; manifest signature verification was skipped for the retained version"
+        );
     }
     Ok(())
 }
@@ -278,6 +374,36 @@ fn command_recover(arguments: &[String]) -> Result<(), UpdateError> {
         "interrupted staging folders: {:?}",
         report.interrupted_staging
     );
+    match &report.pointer_partial {
+        Some(partial) => {
+            println!("retained pointer partial: {}", partial.path.display());
+            match partial.kind {
+                stet_v2_update::staging::PointerPartialKind::OrdinaryFile => {
+                    println!(
+                        "  entry: ordinary file ({} bytes)",
+                        partial.bytes.unwrap_or(0)
+                    );
+                }
+                stet_v2_update::staging::PointerPartialKind::LinkOrReparsePoint => {
+                    println!("  entry: link or reparse point (target not followed)");
+                }
+                stet_v2_update::staging::PointerPartialKind::Directory => {
+                    println!("  entry: directory");
+                }
+                stet_v2_update::staging::PointerPartialKind::Other => {
+                    println!("  entry: other file-system entry");
+                }
+            }
+            println!("  The installed-version pointer was not changed, and nothing was deleted.");
+            println!(
+                "  Check that no updater is running, inspect this entry, then move it aside before retrying (keep it for diagnosis)."
+            );
+            println!(
+                "  Do not delete it while an update may still be running; recover never moves it for you."
+            );
+        }
+        None => println!("retained pointer partial: none"),
+    }
     println!("{}", report.note);
     Ok(())
 }

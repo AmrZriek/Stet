@@ -25,9 +25,29 @@ test("a fresh profile explains why nothing is recorded", () => {
   const model = historyModel(inspect());
   assert.equal(model.enabled, false);
   assert.equal(model.entries.length, 0);
-  assert.match(model.emptyReason, /off/i);
+  assert.match(model.emptyTitle, /off/i);
+  assert.match(model.emptyReason, /nothing is stored/i);
   assert.match(model.consentText, /original and corrected text/i);
   assert.equal(model.canClear, false);
+  // Recording off still reports the retained count and cap, never a blank/off summary.
+  assert.match(model.summary, /0 of 200 stored/);
+  assert.doesNotMatch(model.detailEmpty, /recording is off/i);
+});
+
+test("recording off keeps retained count/cap and states the off rule once", () => {
+  const retained = historyModel(inspect({ history: { enabled: false, count: 2, cap: 200, entries, detail: null } }));
+  assert.equal(retained.enabled, false);
+  assert.match(retained.summary, /2 of 200 stored/);
+  assert.equal(retained.entries.length, 2, "recording off must not hide retained entries");
+  assert.match(retained.detailEmpty, /choose a stored correction/i);
+  assert.equal(retained.canClear, true);
+
+  const noRows = historyModel(inspect({ history: { enabled: false, count: 2, cap: 200, entries: [], detail: null } }));
+  assert.match(noRows.summary, /2 of 200 stored/);
+  assert.match(noRows.emptyTitle, /off/i);
+  assert.match(noRows.emptyReason, /2 of 200/);
+  assert.match(noRows.emptyReason, /retained/i);
+  assert.doesNotMatch(noRows.detailEmpty, /recording is off/i);
 });
 
 test("enabling states the disable-retains rule and count/cap", () => {

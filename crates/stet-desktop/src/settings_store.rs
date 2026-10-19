@@ -14,8 +14,6 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// Rendered but never settable (contract §14 G5), plus the importer's read-only selection
 /// provenance. These stay in the document and are never mapped away.
 pub const READONLY_PATHS: &[&str] = &[
-    "models.shared_hardware.gpu_layers",
-    "models.shared_hardware.flash_attn",
     "models.shared_hardware.threads",
     "models.shared_hardware.batch_size",
     "models.shared_hardware.ubatch_size",
@@ -45,14 +43,17 @@ pub fn default_document() -> Value {
     json!({
         "schema": SCHEMA_VERSION,
         "general": {"show_welcome": true, "startup_requested": false},
-        "backend": {"executable": {"path": null, "unavailable": true}},
+        "backend": {
+            "executable": {"path": null, "unavailable": true},
+            "device": "auto"
+        },
         "models": {
             "correction": {"path": null, "unavailable": true},
             "chat": {"path": null, "unavailable": true},
             "shared_hardware": {
                 "context_size": 8192,
                 "gpu_layers": null,
-                "flash_attn": false
+                "flash_attn": "auto"
             },
             "recents": []
         },
@@ -290,7 +291,15 @@ impl SettingsDocument {
         let defaults = default_document();
         let expected = leaf(&defaults, path)
             .ok_or_else(|| format!("{path} is not part of the shipped settings schema."))?;
-        if !compatible(expected, &value) {
+        let accepted_shape = match path {
+            "backend.device" => matches!(value.as_str(), Some("auto" | "cpu" | "cuda")),
+            "models.shared_hardware.flash_attn" => value.is_boolean() || value == "auto",
+            "models.shared_hardware.gpu_layers" => {
+                value.is_null() || value.as_u64().and_then(|n| u32::try_from(n).ok()).is_some()
+            }
+            _ => compatible(expected, &value),
+        };
+        if !accepted_shape {
             return Err(format!(
                 "{path} keeps its {} shape; the requested value was refused.",
                 kind(expected)
@@ -306,7 +315,11 @@ impl SettingsDocument {
                 "{section} cannot be reset in this pass; only general and shortcuts are resettable."
             ));
         }
+        let startup = self.body["general"]["startup_requested"].clone();
         self.body[section] = default_document()[section].clone();
+        if section == "general" {
+            self.body["general"]["startup_requested"] = startup;
+        }
         self.save()
     }
 
@@ -340,6 +353,18 @@ impl SettingsDocument {
             .as_str()
             .filter(|path| !path.is_empty())
             .map(str::to_owned)
+    }
+
+    /// The V2 shared device choice. Imported `backend.preference` is provenance and is never
+    /// read here. Only a missing leaf gets the default Auto: a present non-text shape is
+    /// preserved and refused instead of silently launching Auto.
+    pub fn backend_device(&self) -> Result<&str, String> {
+        self.body["backend"]["device"]
+            .as_str()
+            .ok_or_else(|| {
+                "The stored backend device is not a text value. It was preserved; choose Auto, CPU or CUDA."
+                    .into()
+            })
     }
 
     pub fn correction_path(&self) -> Option<String> {
@@ -626,6 +651,18 @@ fn validate_shapes(body: &Value) -> Result<(), String> {
         }
     }
     fn walk(value: &Value, expected: &Value, path: &str) -> Result<(), String> {
+        // A future/imported device shape is preserved for the UI to refuse; it is never
+        // coerced to Auto and never launches anything.
+        if path == "backend.device" {
+            return Ok(());
+        }
+        if path == "models.shared_hardware.flash_attn" && !value.is_object() {
+            return if value.is_boolean() || value == "auto" {
+                Ok(())
+            } else {
+                Err(format!("{path} is not Auto, On or Off"))
+            };
+        }
         if matches!(
             path,
             "models.shared_hardware.gpu_layers" | "models.shared_hardware.flash_attn"
@@ -839,6 +876,7 @@ fn settable_paths() -> Vec<String> {
         walk(value, key, &mut paths);
     }
     // Dedicated actions own these; settings_set refuses them (contract §14 G16).
+    paths.push("backend.device".into());
     paths.push("models.shared_hardware.context_size".into());
     paths.push("models.shared_hardware.gpu_layers".into());
     paths.push("models.shared_hardware.flash_attn".into());
@@ -949,6 +987,43 @@ mod tests {
         let reopened = SettingsDocument::open(&root);
         assert_eq!(reopened.body(), document.body());
         assert!(reopened.view().get("migration").is_none());
+    }
+
+    #[test]
+    fn backend_device_is_a_validated_v2_leaf_separate_from_import_provenance() {
+        let root = fixture("backend-device");
+        std::fs::write(
+            root.join(DOCUMENT),
+            serde_json::to_vec(&json!({
+                "schema":1,
+                "backend":{
+                    "device":"cuda",
+                    "preference":{"requested":"metal","active_on_this_platform":false,"detail":"inert"}
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut document = SettingsDocument::open(&root);
+        assert_eq!(document.backend_device().unwrap(), "cuda");
+        assert_eq!(
+            document.body()["backend"]["preference"]["requested"],
+            "metal",
+            "imported provenance is kept separate"
+        );
+        assert!(
+            document.set("backend.device", json!("vulkan")).is_err(),
+            "unknown V2 device values are refused at the write boundary"
+        );
+        document.set("backend.device", json!("cpu")).unwrap();
+        assert_eq!(
+            SettingsDocument::open(&root).backend_device().unwrap(),
+            "cpu"
+        );
+        assert_eq!(
+            document.body()["backend"]["preference"]["requested"],
+            "metal"
+        );
     }
 
     #[test]

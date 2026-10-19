@@ -6,9 +6,9 @@ import { actionRequest } from "./views/actions.mjs";
 import { reviewModel, reviewSegments, protectableTerm } from "./views/review.mjs";
 import { historyModel } from "./views/history.mjs";
 import {
-  availabilityModel, shortcutRows, shortcutFooter, strengthRows, templateRows, protectedTerms,
+  availabilityModel, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
-  additionalInstructions, samplingRows, hardwareRows, modelPaths, modelControlState, MODEL_CONTROL_ACTIONS, readonlyRows,
+  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, MODEL_CONTROL_ACTIONS, readonlyRows,
   isSettable, generalModel, chatSettingsModel, importModel, updateModel,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
@@ -42,6 +42,10 @@ function ensureChecked(input, checked) {
 
 function ensureValue(input, value) {
   if (input && document.activeElement !== input && input.value !== value) input.value = value;
+}
+
+function ensureTitle(node, text) {
+  if (node) node.title = text || "";
 }
 
 function el(tag, className, text) {
@@ -363,6 +367,24 @@ function renderReview(state) {
       });
     }
     setHidden("diff-key", false);
+  } else if (model.documentKind === "streaming" && Array.isArray(state.streamSegments)) {
+    renderedRevision = null;
+    if (signature("stream-preview", [state.job, state.revision, state.stream, state.streamSegments])) {
+      const fragment = document.createDocumentFragment();
+      for (const segment of state.streamSegments) {
+        if (segment.changed === true) {
+          const span = el("span", "stream-change");
+          span.append(el("del", null, String(segment.original || "")), el("ins", null, String(segment.text || "")));
+          fragment.append(span);
+        } else if (segment.pending === true) {
+          fragment.append(el("span", "pending-source", String(segment.text || "")));
+        } else {
+          fragment.append(document.createTextNode(String(segment.text || "")));
+        }
+      }
+      documentNode.replaceChildren(fragment);
+    }
+    setHidden("diff-key", false);
   } else {
     renderedRevision = null;
     if (documentNode.textContent !== model.documentText) documentNode.textContent = model.documentText;
@@ -460,7 +482,7 @@ function renderHistory(state) {
     }
   }
 
-  const detailSignature = JSON.stringify([model.detail, model.pendingDetail, model.detailNote]);
+  const detailSignature = JSON.stringify([model.detail, model.pendingDetail, model.detailNote, model.detailEmpty, model.entries.length, model.count]);
   if (signature("history-detail", detailSignature)) {
     const holder = byId("history-detail");
     holder.replaceChildren();
@@ -499,8 +521,8 @@ function renderHistory(state) {
       holder.append(el("p", "meta", model.detailNote));
     } else {
       holder.append(el("div", "empty"));
-      holder.lastChild.append(el("h3", null, "Choose an entry"));
-      holder.lastChild.append(el("p", null, model.emptyReason || "The full stored text opens when you choose a record."));
+      holder.lastChild.append(el("h3", null, model.entries.length || model.count > 0 ? "Choose an entry" : "No entry open"));
+      holder.lastChild.append(el("p", null, model.detailEmpty));
     }
   }
 }
@@ -509,21 +531,30 @@ function renderHistory(state) {
 // built-in badge and the selected state stay on the first line.
 function descriptionRow(row) {
   const detail = el("div", "row-detail");
+  // The refusal reason comes first so it stays visible at the shipped window
+  // size; the full host text stays in the tooltip and Review's unavailable line.
+  if (!row.available) {
+    const full = row.reason || "the host reports this entry cannot run";
+    const unavailable = el("span", "row-unavailable", "Unavailable: " + (row.reasonShort || full));
+    unavailable.title = full;
+    unavailable.setAttribute("aria-label", "Unavailable: " + full);
+    detail.append(unavailable);
+  }
   const text = row.taskName && row.taskName !== "Unknown task"
     ? row.taskName + " \u00b7 " + (row.instructions || "(no instructions published)")
     : (row.instructions || "(no instructions published)");
   const clamped = text.length > 90;
-  const description = el("span", "row-desc" + (clamped ? " clamped" : ""), text);
-  detail.append(description);
-  if (!row.available) {
-    detail.append(el("span", "row-unavailable", "Unavailable: " + (row.reason || "the host reports this strength cannot run")));
-  }
+  detail.append(el("span", "row-desc" + (clamped ? " clamped" : ""), text));
   return { detail: detail, clamped: clamped };
 }
 
-function buildSampling(containerId, scope) {
+function buildSampling(containerId, scope, noteId) {
   const container = byId(containerId);
-  if (!container || container.dataset.built === "1" || !data) return;
+  if (!container || !data) return;
+  const note = samplingNote(data, scope);
+  setText(noteId, note);
+  setHidden(noteId, note === "");
+  if (container.dataset.built === "1") return;
   container.dataset.built = "1";
   for (const row of samplingRows(data, scope)) {
     const label = el("label", "param");
@@ -534,8 +565,11 @@ function buildSampling(containerId, scope) {
     input.dataset.samplingScope = scope;
     input.dataset.samplingKey = row.key;
     label.append(input);
+    // Kept in the DOM so a later completed run can reveal the measured value;
+    // hidden while the group note already says no run has measured anything.
     const effective = el("small", null, row.effectiveText);
     effective.dataset.effective = "1";
+    effective.hidden = note !== "";
     label.append(effective);
     container.append(label);
   }
@@ -545,6 +579,18 @@ function buildHardware() {
   const container = byId("hardware-fields");
   if (!container || container.dataset.built === "1" || !data) return;
   container.dataset.built = "1";
+  const deviceLabel = el("label", "param");
+  deviceLabel.append(el("small", null, "Backend device"));
+  const device = el("select", "field");
+  device.dataset.backendDevice = "1";
+  for (const value of ["auto", "cpu", "cuda"]) {
+    device.append(new Option(value === "auto" ? "Auto" : value.toUpperCase(), value));
+  }
+  deviceLabel.append(device);
+  const deviceNote = el("small", null, "");
+  deviceNote.dataset.backendDeviceNote = "1";
+  deviceLabel.append(deviceNote);
+  container.append(deviceLabel);
   for (const row of hardwareRows(data)) {
     const label = el("label", "param");
     label.append(el("small", null, row.label));
@@ -559,6 +605,7 @@ function buildHardware() {
       input = el("input", "field");
       input.type = "number";
       input.step = "1";
+      if (row.key === "gpu_layers") input.placeholder = "Auto";
     }
     input.dataset.hardwareKey = row.key;
     label.append(input);
@@ -625,10 +672,11 @@ function renderSettings(state) {
   }
   const startup = byId("general-startup");
   if (startup) {
-    ensureChecked(startup, general.startupRequested);
-    startup.disabled = !isSettable(state, "general.startup_requested");
-    startup.title = startup.disabled ? "The host has not published general.startup_requested as settable." : "";
+    ensureChecked(startup, general.startupChecked);
+    startup.disabled = !general.startupSettable;
+    startup.title = general.startupReason;
   }
+  setText("general-startup-status", general.startupReason);
   setText("general-history-summary", general.historySummary);
 
   const rows = shortcutRows(state);
@@ -639,7 +687,8 @@ function renderSettings(state) {
       const line = el("div", "shortcut-row");
       line.append(el("strong", null, row.binding || "(unset)"));
       line.append(el("span", null, row.modeLabel));
-      line.append(el("span", null, row.taskName));
+      const kind = row.taskKind === "strength" ? " \u00b7 custom strength" : (row.taskKind === "template" ? " \u00b7 custom template" : "");
+      line.append(el("span", null, row.taskName + kind));
       const actions = el("div", "btn-row");
       const edit = el("button", "btn compact", "Edit");
       edit.type = "button";
@@ -652,6 +701,7 @@ function renderSettings(state) {
       actions.append(edit, reset);
       line.append(actions);
       if (row.conflict) line.append(el("p", "conflict", "Conflict: " + row.conflict + " (not applied)"));
+      if (row.taskReason) line.append(el("p", "conflict", "Unavailable: " + row.taskReason));
       container.append(line);
     }
   }
@@ -754,8 +804,8 @@ function renderSettings(state) {
 
   ensureValue(byId("additional-instructions"), additionalInstructions(state));
 
-  buildSampling("sampling-writing", "writing");
-  buildSampling("sampling-chat", "chat");
+  buildSampling("sampling-writing", "writing", "sampling-writing-note");
+  buildSampling("sampling-chat", "chat", "sampling-chat-note");
   for (const input of document.querySelectorAll("[data-sampling-key]")) {
     const scope = input.dataset.samplingScope === "chat" ? "chat" : "writing";
     const row = samplingRows(state, scope).find(function (entry) { return entry.key === input.dataset.samplingKey; });
@@ -764,12 +814,17 @@ function renderSettings(state) {
     input.disabled = !isSettable(state, scope + ".sampling." + row.key) && !isSettable(state, scope + ".sampling");
     input.title = input.disabled ? "The host has not published this sampling leaf as settable." : (row.measured ? "Requested vs last measured." : "Not measured yet.");
     const effective = input.parentElement ? input.parentElement.querySelector("[data-effective]") : null;
-    if (effective) effective.textContent = row.effectiveText;
+    if (effective) {
+      effective.textContent = row.effectiveText;
+      effective.hidden = samplingNote(state, scope) !== "";
+    }
   }
 
   const paths = modelPaths(state);
   ensureValue(byId("model-server"), paths.server);
   ensureValue(byId("model-path"), paths.model);
+  ensureTitle(byId("model-server"), paths.server);
+  ensureTitle(byId("model-path"), paths.model);
   setText("model-server-state", paths.server ? (paths.serverUnavailable ? "The stored server path does not exist." : "Server path stored.") : "No server selected.");
   setText("model-path-state", paths.model ? (paths.modelUnavailable ? "The stored model file does not exist." : "Model file stored.") : "No model selected.");
   const availability = availabilityModel(state);
@@ -791,18 +846,35 @@ function renderSettings(state) {
     for (const recent of paths.recents) {
       const label = recent.path + (recent.unavailable ? " (missing)" : "");
       const option = new Option(label, recent.path);
+      option.title = recent.path;
       select.append(option);
     }
     select.disabled = paths.recents.length === 0;
   }
   setText("backend-preference", paths.preference.text);
   buildHardware();
+  const hardwareLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Ready", "Loading", "Stopping"].includes(state.availability);
+  const deviceLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Loading", "Stopping"].includes(state.availability);
+  const device = backendDeviceModel(state);
+  const deviceSelect = document.querySelector("[data-backend-device]");
+  if (deviceSelect) {
+    if (device.requested === null) deviceSelect.selectedIndex = -1;
+    else deviceSelect.value = device.requested;
+    deviceSelect.disabled = deviceLocked;
+    deviceSelect.title = deviceLocked
+      ? "Wait for the current operation to finish before changing the backend device."
+      : "Shared by correction and chat. A loaded backend reloads with the new device; the saved request is kept even when CUDA is unavailable.";
+    const deviceNote = document.querySelector("[data-backend-device-note]");
+    if (deviceNote) deviceNote.textContent = device.note + " " + device.launchedText + " " + device.observedText;
+  }
   for (const input of document.querySelectorAll("[data-hardware-key]")) {
     const row = hardwareRows(state).find(function (entry) { return entry.key === input.dataset.hardwareKey; });
     if (!row) continue;
     ensureValue(input, hardwareDisplayValue(row.key, row.value));
-    input.disabled = !isSettable(state, "models.shared_hardware." + row.key);
-    input.title = input.disabled ? "The host has not published this hardware leaf as settable." : (row.note || "Requested value only.");
+    const locked = hardwareLocked;
+    input.disabled = locked || !isSettable(state, "models.shared_hardware." + row.key);
+    input.title = locked ? "Discard the current proof and unload the model before changing launch preferences."
+      : input.disabled ? "The host has not published this hardware leaf as settable." : (row.note || "Requested value only.");
   }
 
   const chatSettings = chatSettingsModel(state);
@@ -812,6 +884,7 @@ function renderSettings(state) {
     modeSelect.disabled = !chatSettings.available;
   }
   ensureValue(byId("chat-settings-model"), chatSettings.modelPath || "");
+  ensureTitle(byId("chat-settings-model"), chatSettings.modelPath || "");
   setText("chat-settings-model-state", chatSettings.modelText);
   setText("chat-settings-state", chatSettings.available ? "Chat is available. " + chatSettings.modeLabel : (chatSettings.disabledReason || "Chat is unavailable."));
 
@@ -1011,7 +1084,10 @@ function renderChat(state) {
   }
   if (input) {
     input.disabled = !model.available;
-    input.placeholder = model.available ? "Ask about the selected text" : (model.disabledReason || "Chat is unavailable");
+    // The empty transcript already states the reason; repeating it in the
+    // disabled composer's placeholder adds a second competing sentence.
+    input.placeholder = model.available ? "Ask about the selected text" : "";
+    input.title = model.available ? "" : (model.disabledReason || "Chat is unavailable");
   }
   const cancel = byId("chat-cancel");
   if (cancel) cancel.hidden = !model.canCancel;
@@ -1020,6 +1096,7 @@ function renderChat(state) {
 
   if (signature("chat-turns", [model.turns, model.stream, model.error, model.empty, model.emptyTitle, model.emptyBody, state.chat ? state.chat.available : null])) {
     const surface = byId("chat-surface");
+    surface.classList.toggle("compact-empty", model.empty);
     surface.replaceChildren();
     if (model.empty) {
       const empty = el("div", "chat-empty");
@@ -1191,7 +1268,23 @@ const CLICK_ACTIONS = {
     byId("shortcut-mode").value = row.mode;
     const taskSelect = byId("shortcut-task");
     taskSelect.replaceChildren();
-    for (const task of (data.surfaces && data.surfaces.tasks) || []) taskSelect.append(new Option(task.name || task.id, task.id));
+    let current = false;
+    for (const choice of shortcutChoices(data)) {
+      const suffix = choice.kind === "strength" ? " (custom strength)" : (choice.kind === "template" ? " (custom template)" : "");
+      const option = new Option(choice.name + suffix + (choice.available ? "" : " - unavailable"), choice.id);
+      option.disabled = !choice.available;
+      if (choice.reason) option.title = choice.reason;
+      if (choice.id === row.taskId) current = true;
+      taskSelect.append(option);
+    }
+    if (!current) {
+      // A deleted or ambiguous stored selection stays visible instead of silently
+      // becoming the first option.
+      const option = new Option(row.taskName + " - unavailable", row.taskId);
+      option.disabled = true;
+      if (row.taskReason) option.title = row.taskReason;
+      taskSelect.append(option);
+    }
     taskSelect.value = row.taskId;
     byId("shortcut-editor").hidden = false;
     byId("shortcut-key").focus();
@@ -1481,10 +1574,15 @@ document.addEventListener("change", async function (event) {
     send("sampling_set", { scope: target.dataset.samplingScope, key: target.dataset.samplingKey, value: value });
     return;
   }
+  if (target.matches("[data-backend-device]")) {
+    if (target.value) send("hardware_set", { key: "device", value: target.value });
+    return;
+  }
   if (target.matches("[data-hardware-key]")) {
     const raw = target.value;
-    const value = target.dataset.hardwareKey === "flash_attn" ? flashAttentionPayload(raw) : Number(raw);
-    if (target.dataset.hardwareKey !== "flash_attn" && !Number.isFinite(value)) { notice("Hardware values must be numbers.", "error"); return; }
+    const value = target.dataset.hardwareKey === "flash_attn" ? flashAttentionPayload(raw)
+      : target.dataset.hardwareKey === "gpu_layers" && raw.trim() === "" ? null : Number(raw);
+    if (value !== null && target.dataset.hardwareKey !== "flash_attn" && !Number.isFinite(value)) { notice("Hardware values must be numbers.", "error"); return; }
     send("hardware_set", { key: target.dataset.hardwareKey, value: value });
     return;
   }

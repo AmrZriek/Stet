@@ -57,8 +57,7 @@ impl PayloadManifest {
                 rule: "update manifest is not an ordinary file",
             });
         }
-        let file = std::fs::File::open(path)
-            .map_err(|error| UpdateError::from_io("read the update manifest", path, error))?;
+        let file = crate::fsutil::open_ordinary_read(path, "read the update manifest")?;
         let size = file
             .metadata()
             .map_err(|error| UpdateError::from_io("inspect the update manifest", path, error))?

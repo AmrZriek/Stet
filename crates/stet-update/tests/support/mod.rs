@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use stet_v2_update::archive::crc32;
 use stet_v2_update::manifest::{MANIFEST_FILE_NAME, PayloadManifest};
@@ -20,8 +21,12 @@ static SCRATCH_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// A fresh, unique scratch folder under cargo's target temp folder.
 pub fn scratch(label: &str) -> PathBuf {
     let counter = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stet-v2-update-tests");
-    let path = root.join(format!("{label}-{}-{counter}", std::process::id()));
+    let path = root.join(format!("{label}-{}-{counter}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&path).expect("scratch folder is created");
     path
 }

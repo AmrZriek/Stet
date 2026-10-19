@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Nondefault development-evaluation capability: exact archived candidate bodies.
+# Never enabled by a shipping product build.
+evaluation = []
+
 [dependencies]
 stet-v2-wire = { path = "../stet-wire" }
 regex.workspace = true

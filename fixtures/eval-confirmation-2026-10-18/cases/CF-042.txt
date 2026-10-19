@@ -1,0 +1,8 @@
+---
+title: Archive move
+owner: Omar
+tags: [archive, move]
+---
+# Archive move
+
+The boxes move on 7 Decmber. See [[Projects/Archive|archive plan]] and keep the owner line unchanged.

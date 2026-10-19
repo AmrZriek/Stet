@@ -1,0 +1,1032 @@
+{
+  "archive_date": "2026-10-19",
+  "archive_id": "prompt-candidates-2026-10-19",
+  "arms": [
+    {
+      "arm_id": "BASE-V1-SPELLING",
+      "body": {
+        "bytes": 566,
+        "chars": 566,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V1-SPELLING.txt",
+        "sha256": "a2b3a219be8a211508a9827df0c388a1cda1bc3b989d1eb442071c380c149905"
+      },
+      "comparison_role": "baseline",
+      "extraction": {
+        "args": [
+          0
+        ],
+        "kind": "ast_mode",
+        "source_span": {
+          "end_line": 362,
+          "start_line": 354
+        }
+      },
+      "note": "V1 current body; no EVAL pin.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "spelling"
+      ],
+      "source_id": "v1-constants",
+      "task": "spelling"
+    },
+    {
+      "arm_id": "BASE-V2-SPELLING",
+      "body": {
+        "bytes": 566,
+        "chars": 566,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V2-SPELLING.txt",
+        "sha256": "a2b3a219be8a211508a9827df0c388a1cda1bc3b989d1eb442071c380c149905"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### 3.1 Spelling Only — **KEEP verbatim**"
+        ],
+        "kind": "md_fence",
+        "source_span": {
+          "end_line": 194,
+          "start_line": 188
+        }
+      },
+      "note": "KEEP-verbatim proposal; separate provenance from V1.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "spelling"
+      ],
+      "source_id": "v2-template-proposal",
+      "task": "spelling"
+    },
+    {
+      "arm_id": "SOL-S1",
+      "body": {
+        "bytes": 287,
+        "chars": 287,
+        "line_endings": "none",
+        "path": "bodies/SOL-S1.txt",
+        "sha256": "9be58f7874a044753180fc3fb167814911cfc24accc1c6b450fe5c3afda16d10"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "**SOL-S1 — Spelling Only**"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 27,
+          "start_line": 27
+        }
+      },
+      "note": "Sol hypothesis.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "spelling"
+      ],
+      "source_id": "prompt-review",
+      "task": "spelling"
+    },
+    {
+      "arm_id": "BASE-V1-FULL",
+      "body": {
+        "bytes": 476,
+        "chars": 476,
+        "line_endings": "CRLF",
+        "path": "bodies/BASE-V1-FULL.txt",
+        "sha256": "345dff30fdf1f22f31b1045e1eb7111e8a9f03bf44ffd2a7e6d9de46468d90a9"
+      },
+      "comparison_role": "baseline",
+      "extraction": {
+        "args": [],
+        "kind": "raw",
+        "source_span": {
+          "end_line": 7,
+          "start_line": 1
+        }
+      },
+      "note": "Frozen CRLF copy matching the EVAL pin.",
+      "pin": {
+        "expected_sha256": "345dff30fdf1f22f31b1045e1eb7111e8a9f03bf44ffd2a7e6d9de46468d90a9",
+        "status": "match"
+      },
+      "routes": [
+        "full"
+      ],
+      "source_id": "v2-base-v1-full",
+      "task": "full"
+    },
+    {
+      "arm_id": "BASE-V2-FULL",
+      "body": {
+        "bytes": 424,
+        "chars": 424,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V2-FULL.txt",
+        "sha256": "fd29151516dc0fb8a8fd20986fcf422d4913193cadde5e031267055529a23bc2"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### 3.2 Full Correction — **REVISE**"
+        ],
+        "kind": "md_fence",
+        "source_span": {
+          "end_line": 211,
+          "start_line": 207
+        }
+      },
+      "note": "V2 proposal hypothesis.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "full"
+      ],
+      "source_id": "v2-template-proposal",
+      "task": "full"
+    },
+    {
+      "arm_id": "DRAFT-F1",
+      "body": {
+        "bytes": 334,
+        "chars": 334,
+        "line_endings": "none",
+        "path": "bodies/DRAFT-F1.txt",
+        "sha256": "e13fc58cc9832d62600e1364a12b67a3181c569797c052ecaf4c0b3ae64deb22"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### Full Correction — candidate F1"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 23,
+          "start_line": 23
+        }
+      },
+      "note": "Draft candidate; not SOL-F1.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "full"
+      ],
+      "source_id": "prompt-draft",
+      "task": "full"
+    },
+    {
+      "arm_id": "SOL-F1",
+      "body": {
+        "bytes": 309,
+        "chars": 309,
+        "line_endings": "none",
+        "path": "bodies/SOL-F1.txt",
+        "sha256": "1596dd9cbb57871246a83ec96211e8e6d08a2783377af7143c653ab2a7b6b73a"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "**SOL-F1 — Full Correction**"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 31,
+          "start_line": 31
+        }
+      },
+      "note": "Sol hypothesis.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "full"
+      ],
+      "source_id": "prompt-review",
+      "task": "full"
+    },
+    {
+      "arm_id": "BASE-V1-REWRITE",
+      "body": {
+        "bytes": 819,
+        "chars": 819,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V1-REWRITE.txt",
+        "sha256": "163402d0eb9cae5f319ceaea1ae59158b232f39e274fb8d490df98745e194e59"
+      },
+      "comparison_role": "baseline",
+      "extraction": {
+        "args": [],
+        "kind": "raw",
+        "source_span": {
+          "end_line": 7,
+          "start_line": 1
+        }
+      },
+      "note": "Frozen copy matching the EVAL pin.",
+      "pin": {
+        "expected_sha256": "163402d0eb9cae5f319ceaea1ae59158b232f39e274fb8d490df98745e194e59",
+        "status": "match"
+      },
+      "routes": [
+        "rewrite"
+      ],
+      "source_id": "v2-base-v1-rewrite",
+      "task": "rewrite"
+    },
+    {
+      "arm_id": "BASE-V2-REWRITE",
+      "body": {
+        "bytes": 400,
+        "chars": 400,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V2-REWRITE.txt",
+        "sha256": "d68c30f97752db1a4649ab1a0da910e118a6b4125cf341ba9f438eb2949c3eeb"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### 3.3 Rewrite & Polish — **SIMPLIFY**"
+        ],
+        "kind": "md_fence",
+        "source_span": {
+          "end_line": 224,
+          "start_line": 220
+        }
+      },
+      "note": "V2 proposal hypothesis.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "rewrite"
+      ],
+      "source_id": "v2-template-proposal",
+      "task": "rewrite"
+    },
+    {
+      "arm_id": "DRAFT-R1",
+      "body": {
+        "bytes": 424,
+        "chars": 424,
+        "line_endings": "none",
+        "path": "bodies/DRAFT-R1.txt",
+        "sha256": "8818290a83a2fdb4aad6746c6c1ede4e58cf0fb37f15171ccb65081f8e000bc0"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### Rewrite & Polish — candidates R1 and R2",
+          0
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 31,
+          "start_line": 31
+        }
+      },
+      "note": "Draft restrained candidate.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "rewrite"
+      ],
+      "source_id": "prompt-draft",
+      "task": "rewrite"
+    },
+    {
+      "arm_id": "DRAFT-R2",
+      "body": {
+        "bytes": 379,
+        "chars": 379,
+        "line_endings": "none",
+        "path": "bodies/DRAFT-R2.txt",
+        "sha256": "559efd87105690bf4c7a3e29931bb1e64cf30aca5f6194e08f36fdbc4d6e9dc8"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### Rewrite & Polish — candidates R1 and R2",
+          1
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 35,
+          "start_line": 35
+        }
+      },
+      "note": "Draft editorial candidate.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "rewrite"
+      ],
+      "source_id": "prompt-draft",
+      "task": "rewrite"
+    },
+    {
+      "arm_id": "SOL-R1",
+      "body": {
+        "bytes": 344,
+        "chars": 344,
+        "line_endings": "none",
+        "path": "bodies/SOL-R1.txt",
+        "sha256": "3d263a822a55d8cae4ed475ae1d4bd8acf5ebaa252029f9f571dc658d5edee63"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "**SOL-R1 — Rewrite & Polish**"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 35,
+          "start_line": 35
+        }
+      },
+      "note": "Sol hypothesis; not DRAFT-R1.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "rewrite"
+      ],
+      "source_id": "prompt-review",
+      "task": "rewrite"
+    },
+    {
+      "arm_id": "BASE-V1-DICTATION",
+      "body": {
+        "bytes": 448,
+        "chars": 448,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V1-DICTATION.txt",
+        "sha256": "9cceedac0e95f47200aa77e51c97b1891ca42b67158280b4f769b831571b4848"
+      },
+      "comparison_role": "baseline",
+      "extraction": {
+        "args": [],
+        "kind": "raw",
+        "source_span": {
+          "end_line": 5,
+          "start_line": 1
+        }
+      },
+      "note": "Frozen copy matching the EVAL pin.",
+      "pin": {
+        "expected_sha256": "9cceedac0e95f47200aa77e51c97b1891ca42b67158280b4f769b831571b4848",
+        "status": "match"
+      },
+      "routes": [
+        "dictation"
+      ],
+      "source_id": "v2-base-v1-dictation",
+      "task": "dictation"
+    },
+    {
+      "arm_id": "BASE-V2-DICTATION",
+      "body": {
+        "bytes": 389,
+        "chars": 389,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V2-DICTATION.txt",
+        "sha256": "ac291ce3a981203b70cf3988c798546ab2d1dd2b80b3e5cbdba140001e5cb9dd"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### 3.4 Clean Up Dictation — **REVISE** (template)"
+        ],
+        "kind": "md_fence",
+        "source_span": {
+          "end_line": 241,
+          "start_line": 237
+        }
+      },
+      "note": "V2 proposal hypothesis.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "dictation"
+      ],
+      "source_id": "v2-template-proposal",
+      "task": "dictation"
+    },
+    {
+      "arm_id": "DRAFT-D1",
+      "body": {
+        "bytes": 416,
+        "chars": 416,
+        "line_endings": "none",
+        "path": "bodies/DRAFT-D1.txt",
+        "sha256": "65f391b91199ec41ff1fec721845de6606ba62c815dc440bdf8e054af894c660"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### Dictation Cleanup — candidate D1"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 47,
+          "start_line": 47
+        }
+      },
+      "note": "Draft candidate; not SOL-D1.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "dictation"
+      ],
+      "source_id": "prompt-draft",
+      "task": "dictation"
+    },
+    {
+      "arm_id": "SOL-D1",
+      "body": {
+        "bytes": 402,
+        "chars": 402,
+        "line_endings": "none",
+        "path": "bodies/SOL-D1.txt",
+        "sha256": "95cde797b6ca166e14fad3ddf8b7b519a970482c3670fd91d097fe87e1069b2c"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "**SOL-D1 — Dictation Cleanup**"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 39,
+          "start_line": 39
+        }
+      },
+      "note": "Sol hypothesis.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "dictation"
+      ],
+      "source_id": "prompt-review",
+      "task": "dictation"
+    },
+    {
+      "arm_id": "BASE-V1-PRO-TONE",
+      "body": {
+        "bytes": 455,
+        "chars": 455,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V1-PRO-TONE.txt",
+        "sha256": "7489e328c5c945ec175c988dfff4d84c52f30d821bb8d124a9acdbc4977d67a7"
+      },
+      "comparison_role": "baseline",
+      "extraction": {
+        "args": [
+          "Professional Tone"
+        ],
+        "kind": "ast_template",
+        "source_span": {
+          "end_line": 187,
+          "start_line": 180
+        }
+      },
+      "note": "V1 current template; no EVAL pin.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "professional"
+      ],
+      "source_id": "v1-constants",
+      "task": "professional"
+    },
+    {
+      "arm_id": "BASE-V2-PRO-EMAIL",
+      "body": {
+        "bytes": 382,
+        "chars": 382,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V2-PRO-EMAIL.txt",
+        "sha256": "0d7374682c4faae3efc934e5325b5e18236b866c8ec0411afe94b81822df9c1d"
+      },
+      "comparison_role": "optional_comparator",
+      "extraction": {
+        "args": [
+          "### 3.5 Professional Email — **ADD** (new)"
+        ],
+        "kind": "md_fence",
+        "source_span": {
+          "end_line": 257,
+          "start_line": 253
+        }
+      },
+      "note": "Email-shaped optional comparator; not a Tone baseline.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "professional"
+      ],
+      "source_id": "v2-template-proposal",
+      "task": "professional"
+    },
+    {
+      "arm_id": "DRAFT-P1",
+      "body": {
+        "bytes": 402,
+        "chars": 402,
+        "line_endings": "none",
+        "path": "bodies/DRAFT-P1.txt",
+        "sha256": "3698ed1d227985185bdd6f6cd79670f4292a9e940b1c9c50d27202ad203af462"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### Professional Tone — candidate P1"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 41,
+          "start_line": 41
+        }
+      },
+      "note": "Draft candidate; not SOL-P1.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "professional"
+      ],
+      "source_id": "prompt-draft",
+      "task": "professional"
+    },
+    {
+      "arm_id": "SOL-P1",
+      "body": {
+        "bytes": 354,
+        "chars": 354,
+        "line_endings": "none",
+        "path": "bodies/SOL-P1.txt",
+        "sha256": "76911c0844e36bba35dee7a651ab4d85ea0dac67d4b89cfc7f6ee8ff9942a95c"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "**SOL-P1 — Professional Tone**"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 43,
+          "start_line": 43
+        }
+      },
+      "note": "Sol hypothesis.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "professional"
+      ],
+      "source_id": "prompt-review",
+      "task": "professional"
+    },
+    {
+      "arm_id": "BASE-V1-NOTES",
+      "body": {
+        "bytes": 461,
+        "chars": 461,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V1-NOTES.txt",
+        "sha256": "ed28d4874a982d78857f3053cfaeb6667a2648c93c8f2e78e53883ede8a6bda8"
+      },
+      "comparison_role": "baseline",
+      "extraction": {
+        "args": [
+          "Notes Assistant"
+        ],
+        "kind": "ast_template",
+        "source_span": {
+          "end_line": 215,
+          "start_line": 207
+        }
+      },
+      "note": "V1 current template; prose route only.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "notes_prose"
+      ],
+      "source_id": "v1-constants",
+      "task": "notes"
+    },
+    {
+      "arm_id": "BASE-V2-NOTES",
+      "body": {
+        "bytes": 451,
+        "chars": 451,
+        "line_endings": "LF",
+        "path": "bodies/BASE-V2-NOTES.txt",
+        "sha256": "870c58c635511d54c9a1ae43d9c1abdcbd6b85e6008553eb1a8d4b5e54ed7ac6"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### 3.7 Notes — **REVISE** (template)"
+        ],
+        "kind": "md_fence",
+        "source_span": {
+          "end_line": 293,
+          "start_line": 289
+        }
+      },
+      "note": "V2 proposal; prose route only.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "notes_prose"
+      ],
+      "source_id": "v2-template-proposal",
+      "task": "notes"
+    },
+    {
+      "arm_id": "DRAFT-N1",
+      "body": {
+        "bytes": 436,
+        "chars": 436,
+        "line_endings": "none",
+        "path": "bodies/DRAFT-N1.txt",
+        "sha256": "22651b6c253baa0707d67d1abd713df53dfe32ae4d2492f52fbdf38083588a54"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "### Notes — candidate N1 and a separate format contract"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 53,
+          "start_line": 53
+        }
+      },
+      "note": "Task body only; existing-notes route needs the separate structural contract.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "notes_existing",
+        "notes_prose"
+      ],
+      "source_id": "prompt-draft",
+      "task": "notes"
+    },
+    {
+      "arm_id": "SOL-N1A",
+      "body": {
+        "bytes": 263,
+        "chars": 263,
+        "line_endings": "none",
+        "path": "bodies/SOL-N1A.txt",
+        "sha256": "01945e6a6d9d0b2a71c46fc9a36acadbd02dd9ce0d88fa94cb707b9b5b21962d"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "**SOL-N1A — Notes from prose**"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 47,
+          "start_line": 47
+        }
+      },
+      "note": "Sol hypothesis.",
+      "pin": {
+        "status": "not_pinned"
+      },
+      "routes": [
+        "notes_prose"
+      ],
+      "source_id": "prompt-review",
+      "task": "notes"
+    },
+    {
+      "arm_id": "SOL-N1B",
+      "body": {
+        "bytes": 349,
+        "chars": 349,
+        "line_endings": "none",
+        "path": "bodies/SOL-N1B.txt",
+        "sha256": "505311db5a7fff0462c3fd968c45961845aba42c34e01ff3243c2434d8a1b123"
+      },
+      "comparison_role": "candidate",
+      "extraction": {
+        "args": [
+          "**SOL-N1B — Edit existing notes**"
+        ],
+        "kind": "md_quote",
+        "source_span": {
+          "end_line": 51,
+          "start_line": 51
+        }
+      },
+      "note": "Task body only; existing-notes protection contract not archived.",
+      "pin": {
+        "expected_sha256": "505311db5a7fff0462c3fd968c45961845aba42c34e01ff3243c2434d8a1b123",
+        "status": "match"
+      },
+      "routes": [
+        "notes_existing"
+      ],
+      "source_id": "prompt-review",
+      "task": "notes"
+    }
+  ],
+  "comparisons": [
+    {
+      "arm_id": "BASE-V1-FULL",
+      "body_sha256": "c97d7927fa04d5d251dc28f483f3ff659f2a16022fe8a941e803cdb03dd40d14",
+      "bytes": 470,
+      "extraction": {
+        "args": [
+          1
+        ],
+        "kind": "ast_mode",
+        "source_span": {
+          "end_line": 377,
+          "start_line": 370
+        }
+      },
+      "line_endings": "LF",
+      "relation": "same_text_different_line_endings",
+      "source_id": "v1-constants",
+      "text_equal": true
+    },
+    {
+      "arm_id": "BASE-V1-REWRITE",
+      "body_sha256": "163402d0eb9cae5f319ceaea1ae59158b232f39e274fb8d490df98745e194e59",
+      "bytes": 819,
+      "extraction": {
+        "args": [
+          2
+        ],
+        "kind": "ast_mode",
+        "source_span": {
+          "end_line": 396,
+          "start_line": 385
+        }
+      },
+      "line_endings": "LF",
+      "relation": "byte_identical",
+      "source_id": "v1-constants",
+      "text_equal": true
+    },
+    {
+      "arm_id": "BASE-V1-DICTATION",
+      "body_sha256": "9cceedac0e95f47200aa77e51c97b1891ca42b67158280b4f769b831571b4848",
+      "bytes": 448,
+      "extraction": {
+        "args": [
+          "Clean Up Dictation"
+        ],
+        "kind": "ast_template",
+        "source_span": {
+          "end_line": 174,
+          "start_line": 166
+        }
+      },
+      "line_endings": "LF",
+      "relation": "byte_identical",
+      "source_id": "v1-constants",
+      "text_equal": true
+    }
+  ],
+  "content_collisions": [
+    {
+      "arm_ids": [
+        "BASE-V1-SPELLING",
+        "BASE-V2-SPELLING"
+      ],
+      "sha256": "a2b3a219be8a211508a9827df0c388a1cda1bc3b989d1eb442071c380c149905"
+    }
+  ],
+  "coverage": {
+    "dictation": {
+      "arm_ids": [
+        "BASE-V1-DICTATION",
+        "BASE-V2-DICTATION",
+        "DRAFT-D1",
+        "SOL-D1"
+      ],
+      "routes": [
+        "dictation"
+      ]
+    },
+    "full": {
+      "arm_ids": [
+        "BASE-V1-FULL",
+        "BASE-V2-FULL",
+        "DRAFT-F1",
+        "SOL-F1"
+      ],
+      "routes": [
+        "full"
+      ]
+    },
+    "notes": {
+      "arm_ids": [
+        "BASE-V1-NOTES",
+        "BASE-V2-NOTES",
+        "DRAFT-N1",
+        "SOL-N1A",
+        "SOL-N1B"
+      ],
+      "routes": [
+        "notes_existing",
+        "notes_prose"
+      ]
+    },
+    "professional": {
+      "arm_ids": [
+        "BASE-V1-PRO-TONE",
+        "BASE-V2-PRO-EMAIL",
+        "DRAFT-P1",
+        "SOL-P1"
+      ],
+      "routes": [
+        "professional"
+      ]
+    },
+    "rewrite": {
+      "arm_ids": [
+        "BASE-V1-REWRITE",
+        "BASE-V2-REWRITE",
+        "DRAFT-R1",
+        "DRAFT-R2",
+        "SOL-R1"
+      ],
+      "routes": [
+        "rewrite"
+      ]
+    },
+    "spelling": {
+      "arm_ids": [
+        "BASE-V1-SPELLING",
+        "BASE-V2-SPELLING",
+        "SOL-S1"
+      ],
+      "routes": [
+        "spelling"
+      ]
+    }
+  },
+  "excluded_arms": [
+    {
+      "arm_id": "BASE-V2-PRO-TONE",
+      "reason": "No V2 Tone baseline exists; PRO-EMAIL is a distinct optional comparator.",
+      "routes": [
+        "professional"
+      ],
+      "task": "professional"
+    },
+    {
+      "arm_id": "BASE-V1-NOTES",
+      "reason": "V1 behavior on existing notes is unknown; keep it on prose only.",
+      "routes": [
+        "notes_existing"
+      ],
+      "task": "notes"
+    },
+    {
+      "arm_id": "BASE-V2-NOTES",
+      "reason": "V2 Notes is a proposal, not an existing-notes baseline.",
+      "routes": [
+        "notes_existing"
+      ],
+      "task": "notes"
+    }
+  ],
+  "extraction_rules": {
+    "ast_mode": "ast.parse the V1 snapshot; ast.literal_eval DEFAULT_CONFIG['correction_modes'] only; select the index and 'prompt'; never import the V1 package.",
+    "ast_template": "ast.parse the V1 snapshot; ast.literal_eval DEFAULT_TEMPLATES only; select the unique name and 'prompt'; never import the V1 package.",
+    "md_fence": "Find the exact heading, then the requested fenced block; strip fence lines and one trailing line ending; preserve all other bytes.",
+    "md_quote": "Find the exact heading, then the requested '>' block; strip one prefix and one optional space per line; join with source endings and drop one trailing ending.",
+    "raw": "Read the complete snapshot file; no trimming or newline rewriting."
+  },
+  "freeze_status": {
+    "does_not_repin": [
+      "fixtures/eval-2026-10-17",
+      "fixtures/eval-confirmation-2026-10-18",
+      "fixtures/eval-spelling-2026-10-18"
+    ],
+    "status": "development_unfrozen"
+  },
+  "purpose": "Exact task-body archive for prompt screening; development asset, no quality claim.",
+  "route_contracts": {
+    "notes_existing": "Requires the separate existing-note structural/protection contract; that contract is not archived. Prompt text alone is insufficient.",
+    "notes_prose": "Prose-to-notes body only; wrapper/pipeline not archived.",
+    "professional": "PRO-EMAIL is an optional email-shaped comparator, not a Tone baseline."
+  },
+  "schema_version": 2,
+  "scope": {
+    "chat_template_included": false,
+    "evaluation_corpus_included": false,
+    "full_v1_product_route_included": false,
+    "message_serialization_included": false,
+    "model_included": false,
+    "task_bodies_only": true,
+    "wrapper_included": false
+  },
+  "sources": [
+    {
+      "bytes": 14673,
+      "line_endings": "LF",
+      "original_path": "D:/Projects/Software/Stet v2/docs/archive/2026-09-30-consolidation/reference/rewrite/PROMPT-EVAL-DRAFT-2026-09-24.md",
+      "role": "Archived 2026-09-24 prompt evaluation draft",
+      "scope": "workspace_archive",
+      "sha256": "05f33db5472ba1cf17825b144a43a8e3d7fc3880e5895b9cad12d0840521a22a",
+      "snapshot_path": "sources/prompt-draft.bin",
+      "source_id": "prompt-draft"
+    },
+    {
+      "bytes": 10522,
+      "line_endings": "LF",
+      "original_path": "D:/Projects/Software/Stet v2/docs/contracts/PROMPT-ENGINEERING-REVIEW.md",
+      "role": "Authority review with Sol candidate bodies",
+      "scope": "workspace",
+      "sha256": "55e3221618a123e7e91e525440da15034b710b892156fbee493bbd3b73d4af3c",
+      "snapshot_path": "sources/prompt-review.bin",
+      "source_id": "prompt-review"
+    },
+    {
+      "bytes": 19961,
+      "line_endings": "CRLF",
+      "original_path": "D:/Projects/Software/Stet/stet/constants.py",
+      "revision_note": "Working-tree hash is authoritative; refs/heads/main was read, not Git status/log, so commit equality is not established.",
+      "role": "V1 current read-only constants",
+      "scope": "external_read_only_v1",
+      "sha256": "2ee7f72ecc11891394ac266b3c1608b090717278d769290cb4a9fa8c96523315",
+      "snapshot_path": "sources/v1-constants.bin",
+      "source_id": "v1-constants",
+      "v1_repository_ref": "c220ed6d86051ba0a1908dea7120a7e895f9696a"
+    },
+    {
+      "bytes": 448,
+      "line_endings": "LF",
+      "original_path": "D:/Projects/Software/Stet v2/crates/stet-core/prompts/base-v1-dictation.txt",
+      "role": "Frozen V2 baseline copy of BASE-V1-DICTATION",
+      "scope": "workspace",
+      "sha256": "9cceedac0e95f47200aa77e51c97b1891ca42b67158280b4f769b831571b4848",
+      "snapshot_path": "sources/v2-base-v1-dictation.bin",
+      "source_id": "v2-base-v1-dictation"
+    },
+    {
+      "bytes": 476,
+      "line_endings": "CRLF",
+      "original_path": "D:/Projects/Software/Stet v2/crates/stet-core/prompts/base-v1-full.txt",
+      "role": "Frozen V2 baseline copy of BASE-V1-FULL",
+      "scope": "workspace",
+      "sha256": "345dff30fdf1f22f31b1045e1eb7111e8a9f03bf44ffd2a7e6d9de46468d90a9",
+      "snapshot_path": "sources/v2-base-v1-full.bin",
+      "source_id": "v2-base-v1-full"
+    },
+    {
+      "bytes": 819,
+      "line_endings": "LF",
+      "original_path": "D:/Projects/Software/Stet v2/crates/stet-core/prompts/base-v1-rewrite.txt",
+      "role": "Frozen V2 baseline copy of BASE-V1-REWRITE",
+      "scope": "workspace",
+      "sha256": "163402d0eb9cae5f319ceaea1ae59158b232f39e274fb8d490df98745e194e59",
+      "snapshot_path": "sources/v2-base-v1-rewrite.bin",
+      "source_id": "v2-base-v1-rewrite"
+    },
+    {
+      "bytes": 53283,
+      "line_endings": "LF",
+      "original_path": "D:/Projects/Software/Stet v2/docs/archive/2026-09-30-consolidation/reference/rewrite/specs/07-templates.md",
+      "role": "Archived 2026-09 template/V2 proposal",
+      "scope": "workspace_archive",
+      "sha256": "bb59c3f2a707ccf41613de554d42a1b144b32a0d24ce3b8b7be4dee525336a67",
+      "snapshot_path": "sources/v2-template-proposal.bin",
+      "source_id": "v2-template-proposal"
+    }
+  ],
+  "summary": {
+    "content_collision_groups": 1,
+    "excluded_slots": 3,
+    "included_arms": 25,
+    "sources": 7
+  }
+}

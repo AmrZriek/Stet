@@ -90,9 +90,7 @@ fn unload_enabled(view: &Value) -> bool {
 }
 
 fn startup_checked(view: &Value) -> bool {
-    view["settings"]["general"]["startup_requested"]
-        .as_bool()
-        .unwrap_or(false)
+    view["startup"]["effective"].as_bool().unwrap_or(false)
 }
 
 /// One strength or template row of the Correct Text submenu.
@@ -140,6 +138,7 @@ struct TrayModel {
     load_enabled: bool,
     unload_enabled: bool,
     startup_checked: bool,
+    startup_enabled: bool,
 }
 
 impl TrayModel {
@@ -222,6 +221,10 @@ fn model_from_view(view: &Value) -> TrayModel {
         load_enabled: load_enabled(view),
         unload_enabled: unload_enabled(view),
         startup_checked: startup_checked(view),
+        startup_enabled: matches!(
+            view["startup"]["status"].as_str(),
+            Some("enabled" | "disabled")
+        ),
     }
 }
 
@@ -289,6 +292,7 @@ impl Handles {
         let _ = self.load.set_enabled(model.load_enabled);
         let _ = self.unload.set_enabled(model.unload_enabled);
         let _ = self.startup.set_checked(model.startup_checked);
+        let _ = self.startup.set_enabled(model.startup_enabled);
     }
 }
 
@@ -406,7 +410,7 @@ fn menu_for(app: &AppHandle, model: &TrayModel) -> tauri::Result<(Menu<Wry>, Han
         app,
         id::STARTUP,
         "Run at Startup",
-        true,
+        model.startup_enabled,
         model.startup_checked,
         None::<&str>,
     )?;
@@ -682,11 +686,13 @@ mod tests {
     }
 
     #[test]
-    fn startup_check_reflects_the_persisted_preference_only() {
-        assert!(model_from_view(&full_view()).startup_checked);
+    fn startup_check_reflects_measured_registration_only() {
+        assert!(!model_from_view(&full_view()).startup_checked);
         let mut view = full_view();
+        view["startup"] = json!({"effective":true});
+        assert!(model_from_view(&view).startup_checked);
         view["settings"]["general"]["startup_requested"] = json!(false);
-        assert!(!model_from_view(&view).startup_checked);
+        assert!(model_from_view(&view).startup_checked);
         let mut view = full_view();
         view["settings"] = json!({"general": {}});
         assert!(!model_from_view(&view).startup_checked);
@@ -694,6 +700,19 @@ mod tests {
         view["settings"]["general"]["startup_requested"] = json!("yes");
         assert!(!model_from_view(&view).startup_checked);
         assert!(!model_from_view(&json!({})).startup_checked);
+    }
+
+    #[test]
+    fn startup_toggle_is_available_only_after_a_usable_registration_check() {
+        let mut view = full_view();
+        for status in ["enabled", "disabled"] {
+            view["startup"] = json!({"status":status});
+            assert!(model_from_view(&view).startup_enabled);
+        }
+        for status in ["unreadable", "conflict", "unavailable", "unchecked"] {
+            view["startup"] = json!({"status":status});
+            assert!(!model_from_view(&view).startup_enabled);
+        }
     }
 
     #[test]

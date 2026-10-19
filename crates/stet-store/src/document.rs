@@ -350,7 +350,7 @@ pub(crate) fn decode(
     Ok((version as u32, body))
 }
 
-/// Reject names that could escape the store root.
+/// Reject traversal and Windows path aliases before any store mutation.
 pub(crate) fn validate_relative_name(name: &str) -> Result<(), StoreError> {
     let path = Path::new(name);
     let invalid = |detail: &str| {
@@ -362,11 +362,15 @@ pub(crate) fn validate_relative_name(name: &str) -> Result<(), StoreError> {
     if name.is_empty() {
         return invalid("document name is empty");
     }
-    if name.contains('\u{0}') {
-        return invalid("document name contains a NUL");
-    }
     if path.is_absolute() {
         return invalid("document name must be relative to the store root");
+    }
+    // Components normalizes interior '.' and repeated separators. Check the
+    // original spelling so an alias cannot target another document or stream.
+    for part in name.split(['/', '\\']) {
+        if let Err(detail) = validate_windows_component(part) {
+            return invalid(detail);
+        }
     }
     for component in path.components() {
         match component {
@@ -377,6 +381,51 @@ pub(crate) fn validate_relative_name(name: &str) -> Result<(), StoreError> {
                 );
             }
         }
+    }
+    Ok(())
+}
+
+/// Shared by document names and artifact directory/file components.
+pub(crate) fn validate_windows_component(name: &str) -> Result<(), &'static str> {
+    if name.is_empty() || matches!(name, "." | "..") {
+        return Err("path component is empty or a relative alias");
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Err("path component ends with a period or space, which Windows normalizes");
+    }
+    if name.chars().any(|character| {
+        character < ' '
+            || matches!(
+                character,
+                '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'
+            )
+    }) {
+        return Err("path component contains an alternate-data-stream or reserved character");
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let numbered_device = |prefix: &str| {
+        stem.strip_prefix(prefix).is_some_and(|number| {
+            matches!(
+                number,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    };
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) || numbered_device("COM")
+        || numbered_device("LPT")
+    {
+        return Err("path component is a Windows reserved device name");
+    }
+    if name.encode_utf16().count() > 255 {
+        return Err("path component exceeds the Windows 255-unit limit");
     }
     Ok(())
 }

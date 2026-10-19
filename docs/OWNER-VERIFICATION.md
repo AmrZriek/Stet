@@ -12,6 +12,11 @@ at this machine can perform: an observation of the real window, a real external 
 hardware, or a judgement call. Automated evidence is cited where it exists so you can see what is already
 proven and only needs your eyes on the product.
 
+2026-10-19 reconciliation: the Notes checks now reflect the owner's 2026-10-18 structured-generation
+decision, and the silent checks name the chosen direct on-screen overlay rather than a Windows
+notification. The update environment facts record the compiled unsigned setup. Historical 2026-10-17/18
+evidence is retained and dated; nothing in this revision is newly accepted.
+
 Authority: `docs/contracts/DECISION-BRIEF.md` decisions 12–23, `docs/IMPLEMENTATION-PLAN.md` §6/§7/§9
 exits, `docs/contracts/MIGRATION-MAP.md`, and the frozen execution seam
 `crates/stet-desktop/UI-CONTRACT.md` (§3 state, §4 actions, §8 surface inventory, §13 manual checks).
@@ -92,8 +97,9 @@ Diagnostics, Welcome), the tray, the V1 import entry point, update staging, and 
 and Phase 4 hardware gates.
 
 Not covered here, and still open: Package 8's blind human pairs and critical-case adjudication
-(§17), and Package 9's clean-machine install and real code signing (§13). Both are separate blocking halves
-with their own prerequisites; this document says what they need, it does not claim they are ready.
+(§17), and Package 9's installed-update engineering (network check/acquisition, switch/restart, races),
+clean-machine install and real code signing (§13). These are separate blocking halves with their own
+prerequisites; this document says what they need, it does not claim they are ready.
 
 ---
 
@@ -257,7 +263,7 @@ Only you can observe: that the second result is a correction of your *original* 
 Steps:
 1. Force a load (Settings · Models → Unload, then immediately capture and press F10).
 2. While a correction is generating, press F10 again.
-3. Watch the target document and the status surface.
+3. Watch the target document and the direct on-screen status surface (not a Windows notification).
 
 Pass: nothing is replaced while loading or generating; there is no queued stale replacement; after
 generation settles the reported delivery is honest (copied / attempted / uncertain / verified — never a
@@ -488,15 +494,18 @@ Automated evidence: `crates/stet-desktop/src/shortcuts.rs:299` (`reset_restores_
 Steps:
 1. Read the silent-row explanation on Settings · Shortcuts; set the silent binding's task to a custom strength.
 2. In an external editor select a sentence with typos and press the silent hotkey. Watch the document and the
-   notice the app shows.
+   direct V1-style bottom-center on-screen status overlay (not a Windows notification).
 3. Repeat on text where the correction cannot be verified, and once while a correction is still generating.
 
 Pass: the page says outright that silent mode is not semantic screening and explains what it does; the custom
-task is what runs. On a **verified** result the corrected text is copied once, the app shows a notice, and
-**nothing is replaced in the document**. On a **refused or uncertain** delivery nothing is copied — or if
+task is what runs. On a **verified** result the corrected text is copied once, the direct overlay shows a
+completion state, and **nothing is replaced in the document**. On a **refused or uncertain** delivery nothing
+is copied — or if
 something was already placed on the clipboard the app says the delivery was uncertain and why — and a refusal or
 an unchanged result is never reported as a successful silent correction. Nothing is replaced in any case, and a
-hotkey pressed during generation replaces nothing (cross-check OV-REV-04).
+hotkey pressed during generation replaces nothing (cross-check OV-REV-04). The overlay must remain
+non-activating; whether it actually paints and stays non-activating is your observation, and this check does
+not claim that paint/focus behaviour passed. No Windows toast is expected.
 Automated evidence: silent mode is implemented and tested on the same capture/gates path —
 `crates/stet-desktop/src/main.rs:2704`, `:2746`, `:2802`, `:2843`, `:2860`, `:2918` (verified-only copy once, nothing
 replaced, refusal reasons, no replacement retry); it has no replacement authority. The product rule is brief 19 and
@@ -525,8 +534,8 @@ consequences are owner-visible and are checked below rather than assumed:
 
 - Spelling Only carries its own V2 body, **SOL-S1** (taken by script from
   `docs/contracts/PROMPT-ENGINEERING-REVIEW.md` §SOL-S1) — not V1's dictation body. See OV-RUL-07.
-- `notes_prose` is published `available:false` with the exact-reconstruction reason, so the Notes
-  template's prose route cannot run in this pass. See OV-SET-WRI-02 and the acceptance decision OV-RUL-08.
+- `notes_prose` runs the owner-approved structured generation route (`WRAP-V2-NOTES-1`) while protected
+  source text remains exact; model quality is not assumed. See OV-SET-WRI-02 and OV-RUL-08.
 
 ### OV-SET-WRI-01 — Three built-in strengths, read-only except the name, plus custom strengths
 Steps: read the strengths list; try to edit a built-in's instruction; rename one; create a custom strength
@@ -544,25 +553,28 @@ resolve and every body is non-empty and byte-stable (per-body hashes go in the L
 lands); the spelling body is the SOL-S1 excerpt. Importer preservation of custom rows is already proven in the
 [importer report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md).
 
-### OV-SET-WRI-02 — Templates: Dictation Cleanup, Notes, Professional Tone, plus custom — and the Notes routes
+### OV-SET-WRI-02 — Templates: Dictation Cleanup, Notes, Professional Tone, plus custom — and both Notes routes
 Steps:
 1. Read the template list; confirm Dictation Cleanup, Notes and Professional Tone are present plus any
    imported custom templates (including My Style if your V1 profile had one).
-2. Select Notes and run it on a Markdown note with headings, a bullet list, a link and frontmatter, using the
-   "Edit existing notes" route.
-3. Then try to select "Notes from prose" and read what the interface says.
+2. Select “Edit existing notes” on a Markdown note with headings, a bullet list, a link and frontmatter;
+   run it and inspect the result.
+3. Select “Notes from prose” on unstructured prose that contains a URL, a code span or fence, an XML
+   tag/attribute and a protected term; run it and inspect the result.
+4. Add a custom template with ordinary in-place instructions and run it on the same selection.
 
-Pass: the template selector shows the built-in templates and your custom rows; "Edit existing notes" keeps the
-headings, links, bullets and frontmatter intact while editing the prose (structure preserved, not
-reorganised); **"Notes from prose" is present but disabled with a stated reason** — it does not run, it does
-not fall back to another behaviour, and nothing claims a note was generated from prose. Whether that disabled
-state is acceptable for this release is the decision recorded in OV-RUL-08.
-Automated evidence: the `notes_prose` route exists in the core crate and the host publishes it
-`available:false` with that reason (UI-CONTRACT §14 G12(b)); protection of frontmatter/links/code is covered
-in the [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) §Package 5. The measured `"MarkerMismatch"` that motivates the disabled route (original retained, nothing committed) is
-pinned by `crates/stet-desktop/src/models.rs:291` (`notes_prose_is_refused_by_policy_with_its_frozen_reason`) and the
-core test `crates/stet-core/tests/tasks.rs:303`.
-Only you can observe: whether your real notes kept their structure.
+Pass: the template selector shows the built-in templates and your custom rows. “Edit existing notes”
+keeps headings, links, bullets and frontmatter intact while editing the prose; it does not reorganise the
+note. “Notes from prose” is enabled and produces headings/bullets while the URL, code, XML/markup and
+protected term remain exact, once and in order; it does not fall back to correction-only output. Ordinary
+correction and custom templates keep the in-place layout contract. Model/task quality is not established
+by this check.
+Automated evidence: the owner decision is `docs/DECISIONS.md:140-146`; the host publishes `notes_prose`
+available with `WRAP-V2-NOTES-1` (`crates/stet-desktop/src/models.rs:490-493`,
+`crates/stet-core/src/correction.rs:40`). The historical 2026-10-17 disabled-route test and its
+`MarkerMismatch` evidence are superseded; the earlier Ling case that returned unchanged prose remains a
+failed bounded observation, not a pass. Swift's bounded nine-case smoke produced structured Notes.
+Only you can judge: whether your real notes and prose kept the required facts and structure.
 
 ### OV-SET-WRI-03 — Protected terms add/remove, and a term really survives
 Steps:
@@ -958,23 +970,27 @@ the release path is documented with the exact commands and the clean-machine tab
 
 - **Unsigned.** No Authenticode signature exists and the build script performs no signing; every hash it
   prints is integrity evidence. Do not read a SHA-256 as a signature.
-- **Inno Setup is not installed on this machine**, so no installer can be built here; the script says so and
-  exits 2 rather than faking a setup file. `stet-v2.iss` has therefore been lint-checked but never
-  compiler-checked; the first real ISCC run is itself a gate.
+- **Inno Setup 6.7.3 is installed current-user with owner approval (2026-10-19).** The official installer
+  was verified Authenticode Valid (Pyrsys B.V.). `build-installer.ps1 -SkipBuild` with an explicit ISCC
+  compiled the current `stet-v2.iss` (including uninstall startup reconciliation) exit 0 with no warnings.
+  The resulting unsigned setup is 5,374,166 bytes, SHA-256
+  `f1123696af18fcf8ef95413cdc3f8f367c6b58c2e71184892918933252af35e3`, Authenticode `NotSigned`.
+  This packages integration build 02 before the latest signature/artifact work.
 - **The deployment data paths are fixed, and that finding is closed.** The data root is now chosen at
   runtime (`settings_store::data_root()`: `%LOCALAPPDATA%\Stet\V2` in production, the workspace
   `.runtime` in development) and there is a test named
   `the_data_root_is_chosen_at_runtime_not_from_the_build_checkout`; `tauri.conf.json` no longer points the
   WebView data directory at a development folder. Measured on 2026-10-17: `build-installer.ps1 -VerifyOnly`
   prints `[ok] payload binaries embed no build-machine or development data path`.
-- **OV-UPD-03 and OV-UPD-04 are blocked on exactly three facts, and none of them is a code defect:**
-  (a) **no installer was built**, because Inno Setup is absent on this machine — the same `-VerifyOnly`
-  run passes every other check and stops on `[blocked] ISCC.exe was not found; no installer can be built`,
-  exit code 2, with "Verify-only mode: nothing was built, nothing was written, no file was deleted" and
-  "nothing was faked" in its own words; (b) **no clean-machine run exists** on Windows 10/11 x64; (c) **nothing
-  is signed**, so there is no publisher signature to inspect. The data-path finding that used to appear here is
-  resolved (previous bullet). When an installer exists and is signed, the owner steps in this section apply
-  unchanged.
+- **The setup exists but product installation has not been executed.** No product setup was run, no
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\StetV2` value was written, and no physical
+  uninstall/clean-machine/signing proof exists. OV-UPD-03/04 therefore remain open; the compiled setup is
+  build evidence, not install acceptance. Historical 2026-10-17 fact, superseded: Inno Setup was absent and
+  `-VerifyOnly` stopped on `[blocked] ISCC.exe was not found`.
+- **Broad installed-update engineering remains open and is not exclusively owner work:** network
+  check/acquisition, in-app or CLI switch/restart integration, and installed-update races still need
+  implementation/qualification. No production signing key is configured. Manifest Ed25519 verification
+  and rollback are implemented with synthetic tests and remain under root review.
 
 ### OV-UPD-01 — Check and stage without a network, and see the honest status
 Steps: in Settings · About & Diagnostics press Check for updates, then Stage a local archive built by the
@@ -1003,7 +1019,7 @@ network call. There is no hidden fetch, in the app or in the CLI.
 Automated evidence: the rule is explicit in `UI-CONTRACT.md` §4 (`update_check`: no network) and
 `tools/packaging/README.md` states the folder performs no download step; the observation is yours.
 
-### OV-UPD-03 — Clean-machine install (Windows 10 or 11 x64) — **blocked: no installer exists yet**
+### OV-UPD-03 — Clean-machine install (Windows 10 or 11 x64) — **blocked: setup compiled, not executed**
 Steps: on a clean Windows 10/11 x64 machine or VM with no Stet, no Rust toolchain and no V1 installed, run the
 built installer as a normal user accepting the default location; then launch from the Start menu, make one
 correction, quit, and uninstall.
@@ -1014,9 +1030,10 @@ Pass: install completes with **no elevation prompt**;
 manifest; a Start-menu entry exists; the first launch writes data under `%LOCALAPPDATA%\Stet\V2` and **not** a
 path on the build machine; the installer neither creates nor changes `%LOCALAPPDATA%\Stet\V2`; uninstalling
 removes the installed files and leaves the profile and models untouched with no dangling `current` pointer.
-Automated evidence: none for the install itself. The build-side precondition is measured: `-VerifyOnly`
-passes every guard and stops only for the absent Inno Setup, and the data-path guard now passes. The release
-lane's README §"Owner step 2" carries the full clean-machine table (rows 1–3 and 7 apply here).
+Automated evidence: none for the install itself. The build-side precondition is measured: the current
+script compiled to the unsigned setup named in §13 with explicit ISCC, including uninstall startup
+reconciliation; no product setup has been executed, so this is not install proof. The release lane's
+README §"Owner step 2" carries the full clean-machine table (rows 1–3 and 7 apply here).
 Only you can observe: behaviour on a machine that has never run it, including the SmartScreen prompt.
 
 ### OV-UPD-04 — Update keeps the old version; interruption and recovery delete nothing — **blocked with OV-UPD-03**
@@ -1064,10 +1081,9 @@ Automated evidence: adversarial extraction and bounded-extraction tests are in t
 Steps: from the workspace root run `pwsh -File tools/packaging/build-installer.ps1 -VerifyOnly` and read the
 exit code and the `[ok]`/blocking lines.
 
-Pass: exit 0 means every check passed and a setup file would only be missing because Inno Setup is absent;
-exit 2 means checks ran but an open finding (currently the deployment-path finding above) stopped the build and
-**nothing was faked**. Record which of the two you saw and the finding text. Do not publish an intermediate
-build.
+Pass: exit 0 means every check passed; with ISCC present, build mode can produce the unsigned setup. Exit 2
+means checks ran but an open finding stopped the build and **nothing was faked**. A compiled setup is not
+install acceptance. Record the code and finding text. Do not publish an intermediate build.
 Automated evidence: the guard tests (version-directory overwrite refusal, profile-write refusal, verify-only
 writes nothing) are in `tools/packaging/README.md` and run by
 `pwsh -File tools/packaging/test-packaging-guards.ps1`.
@@ -1110,15 +1126,16 @@ Pass: each runs the same pipeline, shows the same review surface, and the report
 item; nothing is silently downgraded or queued.
 Automated evidence: item→action and selection mapping are unit-tested; the native click and capture are yours.
 
-### OV-TRAY-03 — Templates, including custom and unavailable
-Steps: with a selection, use Correct Text → Dictation Cleanup, Edit Existing Notes and Professional Tone; read
-Notes from Prose (it must be disabled and do nothing). Add a custom template in Settings · Writing, reopen the
-tray, and use it.
+### OV-TRAY-03 — Templates, including custom and the two Notes routes
+Steps: with a selection, use Correct Text → Dictation Cleanup, Edit Existing Notes, Notes from Prose and
+Professional Tone. Add a custom template in Settings · Writing, reopen the tray, and use it.
 
-Pass: available templates capture through the same path as Review; Notes from Prose is disabled with no
-effect; a custom template appears after the settings change without a restart and runs its own instructions.
-Automated evidence: host tests cover `available:false`, custom labels and the rebuild signature; adding and
-clicking the template is yours.
+Pass: each available item captures through the same path as Review; Notes from Prose runs structured
+generation with protected URL/code/markup/term text exact, while Edit Existing Notes preserves the note's
+headings/links/frontmatter and edits prose only; a custom template appears after the settings change without
+a restart and runs its own instructions. Unavailable custom rows stay visibly unavailable.
+Automated evidence: host availability and the tray rebuild are unit-tested; the native click and model/task
+quality are owner observations, not claimed here.
 
 ### OV-TRAY-04 — Copy last correction copies the same bytes as in-app Copy
 Steps: replace a correction; tray → Copy last correction; paste into Notepad; compare. Then discard the proof
@@ -1331,8 +1348,9 @@ Steps: read the limitations list in About (OV-ABT-03) and the release evidence.
 
 Pass: you accept the release with those limitations written down, or you list the ones that block it. The
 currently known limitations are: an unsigned build, deferred screen-reader support, a development WebView data
-path, the read-only advanced settings keys (OV-RUL-03), upsert-only templates (OV-RUL-02) and the disabled
-Notes-from-prose route (OV-RUL-08) — accepting them is your call, not an engineering assumption.
+path, the read-only advanced settings keys (OV-RUL-03), upsert-only templates (OV-RUL-02) and
+Notes-from-prose model/task quality not yet qualified (OV-RUL-08) — accepting them is your call, not an
+engineering assumption.
 
 ---
 
@@ -1358,8 +1376,8 @@ Notes-from-prose route (OV-RUL-08) — accepting them is your call, not an engin
 
 The seam rulings in `crates/stet-desktop/UI-CONTRACT.md` §14 resolved ambiguities between the host and
 frontend lanes. Those that changed what the product is allowed to do are collected below; each creates a check
-only you can make, and two of them are acceptance decisions rather than pass/fail tests (OV-RUL-02 and
-OV-RUL-08). The ruling is named in each item.
+only you can make. OV-RUL-02 remains an acceptance decision; OV-RUL-08 records the owner's 2026-10-18
+structured-Notes decision and is now a behaviour check. The ruling is named in each item.
 
 ### OV-RUL-01 — History text exists in the window only while detail is open (G2)
 Steps: open and close a history detail with a correction on screen behind it; switch views away from History
@@ -1458,25 +1476,23 @@ SOL-S1 spelling body — and the pinned hashes live in `crates/stet-core/tests/t
 UI-CONTRACT §14 G12(a).
 Only you can judge: whether "typos fixed, fillers untouched" is the behaviour you want from Spelling Only.
 
-### OV-RUL-08 — Notes-from-prose is unavailable this pass: an explicit acceptance decision (G12b)
-Steps: on Settings · Writing and in the Review template selector, try to choose "Notes from prose"; read the
-disabled reason; then decide, and write your answer against this item.
+### OV-RUL-08 — Notes-from-prose structured generation (G12b) — decision recorded 2026-10-18
+Steps: on Settings · Writing and in the Review template selector, choose “Notes from prose”; run it on
+prose containing a URL, code/markup and a protected term; inspect the generated headings/bullets and the
+exact protected bytes.
 
-Pass: the route is shown **disabled with a stated reason** — producing headings and bullets
-requires inserting line breaks, and this pass's exact-reconstruction contract admits in-place edits only, so the
-host publishes the route unavailable instead of weakening the gate or inventing a second admission mode.
-Nothing falls back to another behaviour, and no note is rearranged or silently regenerated.
-The decision (this item cannot pass as a test — it is an acceptance decision):
-  - **(a) accept a correction-only Notes path for this release**: the Notes template edits existing notes; the
-    prose-to-notes route stays disabled, documented and honest; or
-  - **(b) approve a later pass that adds a generation admission mode** for tasks whose output is intentionally
-    new structure. That is a contract change with its own gates, not a bug fix, and it must not be slipped in
-    under "make Notes work".
-Automated evidence: the route exists in the core crate and the host publishes it `available:false` with the
-reason (UI-CONTRACT §14 G12(b)); the measured `"MarkerMismatch"` with the original retained is this pass's engine
-evidence, recorded in the [p6 report §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction)
-and pinned by `crates/stet-core/tests/tasks.rs:303`.
-Only you can decide: (a) or (b), recorded as a decision — never as a passed test.
+Pass: the route is enabled; headings/bullets are generated while protected atoms remain exact, once and in
+order, and XML syntax is retained. Ordinary correction, existing-notes editing and custom templates keep
+their layout contract and do not silently generate structure. Nothing claims model or human quality.
+Historical note (superseded, retained for provenance): the 2026-10-17 ruling kept `notes_prose` disabled
+because exact reconstruction admitted in-place edits only; the measured `MarkerMismatch` refusal retained the
+original and committed nothing. The owner's 2026-10-18 decision approved structured generation with
+`WRAP-V2-NOTES-1`; that decision supersedes the disabled state. Swift's bounded nine-case smoke produced
+structured Notes; Ling returned unchanged prose on its Notes case. Neither result establishes model/task
+quality, a default, or human preference.
+Automated evidence: `crates/stet-desktop/src/models.rs:490-493`, `crates/stet-core/src/correction.rs:40`,
+and the review's integration summary (`docs/evidence/rewrite-review-2026-10-18.md:345-350`).
+Only you can judge: semantic fidelity and whether the generated structure is useful.
 
 ### 20.1 Coverage trace — the independent coverage audit's 21 items
 
@@ -1556,7 +1572,7 @@ over; the table records what each fragment changed:
 | frontend (shell, views) | **yes** — `web/views/*.mjs`, the shell, the dev mirror and `web/tests/*.test.mjs`; the node suite's final figure is **128 tests / 0 failures**. The tab-strip removal, the close/back controls, the inline Welcome diff, the model-control states and the action-key map landed after the first handover (see OV-BOOT-07) | rendering-dependent items still cite the verify screenshots rather than a behavioural proof; the close/back behaviour is covered by the frontend and verify lanes |
 | core-tasks (task routes/bodies) | **yes** — gated and committed at `163298c` (seven task ids; the `spelling` body is SOL-S1) | §4.1 of the dated report and OV-RUL-07/OV-SET-WRI-01 cite the commit; the pinned body hashes are in `crates/stet-core/tests/tasks.rs` |
 | verify (screenshots) | **yes** — sets re-captured on the final artifact: 21 view images plus the native tray set, both recorded under `.runtime\verify\` (local working files) | every "verify screenshot" reference points at that set; it is rendered-state evidence only, and no item treats it as behavioural proof |
-| release (installer/update) | **partly** — [tools/packaging/README.md](../tools/packaging/README.md) and its scripts landed, and §13 cites the real layout, commands, clean-machine table and signing position | OV-UPD-03/04 stay blocked on three facts only: no installer was built (Inno Setup absent), no clean-machine run exists, and nothing is signed. The earlier data-path finding is resolved — the guard prints `[ok] payload binaries embed no build-machine or development data path` |
+| release (installer/update) | **partly** — [tools/packaging/README.md](../tools/packaging/README.md) and its scripts landed, and §13 cites the real layout, commands, clean-machine table and signing position | OV-UPD-03/04 remain open: the unsigned setup compiled, but no product install/clean-machine run exists, no startup value was written, and nothing is signed; broad installed-update engineering remains open. The earlier data-path finding is resolved — the guard prints `[ok] payload binaries embed no build-machine or development data path` |
 | eval-lead (independent coverage audit) | **yes** — its 21 owner lines are merged and traced in §20.1 | §20.1 shows every audit line mapped to an item; five items were added because the audit asked for something no existing item covered |
 | Lead | this revision | the build identity is on the STATUS build line and now names the final artifact; this document deliberately carries no hash of its own |
 

@@ -108,12 +108,25 @@ export function historyModel(state, selection) {
   }
 
   var totalRaw = rawEntries.length;
+  var hasStoredRecords = count > 0 || totalRaw > 0;
   var emptyReason = "";
   if (rows.length === 0) {
-    if (!enabled && totalRaw === 0) emptyReason = "History recording is off. Nothing is stored until you enable it.";
-    else if (query.trim() !== "") emptyReason = "No entries match \u201c" + query.trim() + "\u201d.";
-    else emptyReason = "No corrections recorded yet.";
+    if (query.trim() !== "") {
+      emptyReason = "No entries match \u201c" + query.trim() + "\u201d.";
+    } else if (!enabled && !hasStoredRecords) {
+      emptyReason = "Nothing is stored until you enable it.";
+    } else if (!enabled) {
+      emptyReason = formatCount(count) + " of " + formatCount(cap)
+        + " stored records are retained; nothing new is recorded until you enable it.";
+    } else {
+      emptyReason = "No corrections recorded yet.";
+    }
   }
+  // The detail pane never repeats the list's off-state sentence; it only explains
+  // what selecting a record does. Recording off says nothing about records retained.
+  var detailEmpty = hasStoredRecords
+    ? "Choose a stored correction to read the full original and corrected text."
+    : "The full original and corrected text appears here when a record is open.";
 
   return {
     enabled: enabled,
@@ -128,6 +141,7 @@ export function historyModel(state, selection) {
     pendingDetail: selectedId !== null && detail === null,
     detailNote: "The full original and corrected text is served only while a detail is open.",
     emptyReason: emptyReason,
+    detailEmpty: detailEmpty,
     emptyTitle: enabled ? "Nothing recorded yet" : "History is off",
     canClear: count > 0 || totalRaw > 0,
     clearNote: "Clearing removes the stored records and the in-memory undo; the history file is kept.",

@@ -21,13 +21,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::atomic::ensure_directory;
+use crate::atomic::{WritePolicy, ensure_directory, open_log_file, read_limited, rotate_log_file};
 use crate::document::validate_relative_name;
 use crate::error::{IoOperation, StoreError, read_io, write_io};
 
@@ -325,11 +325,11 @@ impl BoundedLog {
             ensure_directory(parent)?;
         }
         let active = self.active_path();
-        let mut length = match fs::metadata(&active) {
-            Ok(metadata) => metadata.len(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(error) => return Err(read_io(IoOperation::Inspect, &active, error)),
-        };
+        let mut file = open_log_file(&active, true)?;
+        let mut length = file
+            .metadata()
+            .map_err(|error| read_io(IoOperation::Inspect, &active, error))?
+            .len();
         if length.saturating_add(attempted) > MAX_FILE_BYTES {
             let Some(slot) = (1..MAX_FILES).find(|index| !self.rotated_path(*index).exists())
             else {
@@ -341,15 +341,10 @@ impl BoundedLog {
                 });
             };
             let rotated = self.rotated_path(slot);
-            fs::rename(&active, &rotated)
-                .map_err(|error| write_io(IoOperation::Replace, &rotated, error))?;
+            rotate_log_file(&file, &rotated)?;
+            file = open_log_file(&active, true)?;
             length = 0;
         }
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&active)
-            .map_err(|error| write_io(IoOperation::CreateStaging, &active, error))?;
         let before = length;
         let mut written = 0usize;
         while written < line.len() {
@@ -380,14 +375,19 @@ impl BoundedLog {
     /// Read every retained line, active file first.
     pub fn read_lines(&self) -> Result<Vec<StoredLine>, StoreError> {
         let mut lines = Vec::new();
-        for (file, path) in self.existing_files() {
-            let metadata =
-                fs::metadata(&path).map_err(|error| read_io(IoOperation::Inspect, &path, error))?;
-            if metadata.len() > MAX_FILE_BYTES {
-                continue;
-            }
-            let bytes =
-                fs::read(&path).map_err(|error| read_io(IoOperation::Read, &path, error))?;
+        let policy = WritePolicy::new().with_max_document_bytes(MAX_FILE_BYTES);
+        for file in 0..MAX_FILES {
+            let path = if file == 0 {
+                self.active_path()
+            } else {
+                self.rotated_path(file)
+            };
+            // Inspect and bound the same no-follow handle used for reading.
+            let bytes = match read_limited(&path, &policy) {
+                Ok(bytes) => bytes,
+                Err(StoreError::Missing { .. } | StoreError::QuotaExceeded { .. }) => continue,
+                Err(error) => return Err(error),
+            };
             let text = String::from_utf8_lossy(&bytes);
             for (index, line) in text.lines().enumerate() {
                 if line.trim().is_empty() {
@@ -406,10 +406,7 @@ impl BoundedLog {
     /// Empty the retained records in place. The files are kept, never deleted.
     pub fn truncate_all(&self) -> Result<(), StoreError> {
         for (_, path) in self.existing_files() {
-            let file = OpenOptions::new()
-                .write(true)
-                .open(&path)
-                .map_err(|error| write_io(IoOperation::CreateStaging, &path, error))?;
+            let file = open_log_file(&path, false)?;
             file.set_len(0)
                 .map_err(|error| write_io(IoOperation::WriteStaging, &path, error))?;
         }

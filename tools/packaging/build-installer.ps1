@@ -18,8 +18,12 @@
            write into a developer folder.
       1. Builds the release artifacts with cargo (host, UIA helper, clipboard helper,
          updater CLI).
-      2. Stages them as versions/<version> payload, writes the update manifest and the
-         updater archive through new-update-archive.ps1.
+      2. Stages them as versions/<version> payload, adds
+         payload/licenses/{dependency-inventory.json,THIRD-PARTY-NOTICES.txt,GPL-3.0.txt},
+         writes the update manifest and the updater archive through
+         new-update-archive.ps1. A notice scanner exit 1/2, missing Python/script/root
+         LICENSE, schema/blocker hash mismatch or lock-digest mismatch refuses before the
+         archive or setup exists.
       3. Invokes Inno Setup's ISCC.exe when it exists. When it does not, it says exactly
          what is missing and what the owner has to install - it never fabricates a setup.
 
@@ -56,6 +60,10 @@
     Permit a development-only setup even though the payload still contains the build
     machine's paths. Such a setup is NOT a release candidate and must not be published.
 
+.PARAMETER PythonPath
+    Optional Python executable used only for the offline dependency notice inventory.
+    Defaults to python on PATH. There is no skip-notices switch.
+
 .EXAMPLE
     pwsh -File tools/packaging/build-installer.ps1 -VerifyOnly
 
@@ -76,6 +84,7 @@ param(
     [string]$IsccPath = "",
     [string]$IssPath = "",
     [string]$ProfileRoot = "",
+    [string]$PythonPath = "",
     [switch]$VerifyOnly,
     [switch]$SkipBuild,
     [switch]$AllowDevelopmentBuild
@@ -91,6 +100,10 @@ if (-not $InstallRoot) { $InstallRoot = Join-Path $env:LOCALAPPDATA "Programs\St
 if (-not $IssPath) { $IssPath = Join-Path $PackagingDir "stet-v2.iss" }
 $ReadmePath = Join-Path $PackagingDir "README.md"
 $ArchiveScript = Join-Path $PackagingDir "new-update-archive.ps1"
+$NoticeScriptPath = Join-Path $PackagingDir "write-dependency-notices.py"
+$RootLicensePath = Join-Path $RepoRoot "LICENSE"
+$LockPath = Join-Path $RepoRoot "Cargo.lock"
+$ExpectedGplSha256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
 $TauriConfigPath = Join-Path $RepoRoot "crates\stet-desktop\tauri.conf.json"
 $SettingsSourcePath = Join-Path $RepoRoot "crates\stet-desktop\src\settings.rs"
 $RootManifestPath = Join-Path $RepoRoot "Cargo.toml"
@@ -181,7 +194,8 @@ function Test-IssContract([string]$path) {
         @("uninstall pointer cleanup", 'CurUninstallStepChanged'),
         @("runtime existing-version guard", 'function PrepareToInstall'),
         @("atomic pointer publication", 'MoveFileEx(TemporaryPath, PointerPath, 9)'),
-        @("pointer-based shortcut launcher", 'Parameters: "launch ""{app}"""')
+        @("pointer-based shortcut launcher", 'Parameters: "launch ""{app}"""'),
+        @("recursive payload inclusion", 'recursesubdirs createallsubdirs')
     )
     foreach ($pair in $required) {
         if ($text.IndexOf($pair[1], [System.StringComparison]::Ordinal) -lt 0) {
@@ -268,9 +282,31 @@ function Find-Iscc([string]$explicitPath) {
     return [pscustomobject]@{ Path = ""; Searched = $searched }
 }
 
+function Find-Python([string]$explicitPath) {
+    if ($explicitPath) {
+        if (Test-Path -LiteralPath $explicitPath -PathType Leaf) { return [string]$explicitPath }
+        return ""
+    }
+    $command = Get-Command python -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($command) { return [string]$command.Source }
+    return ""
+}
+
+function Invoke-NoticeCheck([string]$python, [string]$script, [string]$workspace) {
+    $arguments = @($script, "--workspace-root", $workspace, "--check")
+    $output = & $python @arguments 2>&1 | Out-String
+    $exitCode = $LASTEXITCODE
+    $report = $null
+    if (($exitCode -eq 0) -or ($exitCode -eq 2)) {
+        try { $report = $output | ConvertFrom-Json } catch { $report = $null }
+    }
+    return [pscustomobject]@{ ExitCode = $exitCode; Output = $output; Report = $report }
+}
+
 # Relative paths are resolved from the repository root so the output is predictable
 # regardless of the caller's working directory.
-foreach ($named in @("OutputRoot", "InstallRoot", "IssPath", "IsccPath")) {
+foreach ($named in @("OutputRoot", "InstallRoot", "IssPath", "IsccPath", "PythonPath")) {
     $value = Get-Variable -Name $named -ValueOnly
     if ($value -and -not [System.IO.Path]::IsPathRooted($value)) {
         Set-Variable -Name $named -Value (Join-Path $RepoRoot $value)
@@ -341,6 +377,76 @@ foreach ($token in @("unsigned", "ISCC", "clean machine")) {
 }
 if ($findings.Count -eq 0) { [void]$checks.Add("README.md states the unsigned status and the owner steps") }
 
+$noticeCheck = $null
+$noticeBlocked = $false
+$pythonExe = Find-Python $PythonPath
+if (-not $pythonExe) {
+    Add-Finding "Python executable not found; dependency notices cannot be generated or verified. Install Python or pass -PythonPath."
+    $noticeBlocked = $true
+}
+elseif (-not (Test-Path -LiteralPath $NoticeScriptPath -PathType Leaf)) {
+    Add-Finding ("dependency notice script is missing: " + $NoticeScriptPath)
+    $noticeBlocked = $true
+}
+else {
+    $noticeCheck = Invoke-NoticeCheck $pythonExe $NoticeScriptPath $RepoRoot
+    if ($noticeCheck.ExitCode -ne 0) {
+        $noticeBlocked = $true
+        Add-Finding ("dependency notice check failed with exit " + $noticeCheck.ExitCode)
+        if ($noticeCheck.Report -and $noticeCheck.Report.blockers) {
+            foreach ($blocker in @($noticeCheck.Report.blockers)) {
+                Add-Finding ("notice blocker [" + [string]$blocker.kind + "] " + [string]$blocker.package + ": " + [string]$blocker.detail)
+            }
+        }
+        else {
+            $detail = (@($noticeCheck.Output -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join " ")
+            if ($detail) { Add-Finding ("dependency notice check output: " + $detail) }
+        }
+    }
+    elseif (-not $noticeCheck.Report) {
+        $noticeBlocked = $true
+        Add-Finding "dependency notice check returned success without a readable report"
+    }
+    elseif (@($noticeCheck.Report.blockers).Count -ne 0) {
+        $noticeBlocked = $true
+        Add-Finding "dependency notice check returned success while reporting blockers"
+    }
+    else {
+        [void]$checks.Add("dependency notices verified read-only: " + [string]$noticeCheck.Report.packages + " package(s), " + [string]$noticeCheck.Report.supplemented_packages + " supplemental, inventory sha256=" + [string]$noticeCheck.Report.inventory_sha256 + ", notices sha256=" + [string]$noticeCheck.Report.notices_sha256)
+    }
+}
+
+if (Test-Path -LiteralPath $RootLicensePath -PathType Leaf) {
+    $licenseItem = Get-Item -LiteralPath $RootLicensePath -Force
+    if (($licenseItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        Add-Finding "root LICENSE is a link or reparse point"
+        $noticeBlocked = $true
+    }
+    else {
+        $licenseText = Get-Content -LiteralPath $RootLicensePath -Raw
+        if (($licenseText.IndexOf("GNU GENERAL PUBLIC LICENSE", [System.StringComparison]::Ordinal) -lt 0) -or
+            ($licenseText.IndexOf("Version 3, 29 June 2007", [System.StringComparison]::Ordinal) -lt 0)) {
+            Add-Finding "root LICENSE is not the expected GPL-3.0 text"
+            $noticeBlocked = $true
+        }
+        else {
+            $licenseBytes = $licenseItem.Length
+            $licenseHash = (Get-FileHash -LiteralPath $RootLicensePath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($licenseHash -ne $ExpectedGplSha256) {
+                Add-Finding "root LICENSE does not match the verified official GPL-3.0 bytes"
+                $noticeBlocked = $true
+            }
+            else {
+                [void]$checks.Add("first-party GPL-3.0 LICENSE present: " + $licenseBytes + " bytes, sha256=" + $licenseHash)
+            }
+        }
+    }
+}
+else {
+    Add-Finding "root LICENSE is missing; the first-party GPL-3.0 text cannot be bundled"
+    $noticeBlocked = $true
+}
+
 $profileFingerprintBefore = Get-ProfileFingerprint
 [void]$checks.Add("profile fingerprint recorded: " + $profileFingerprintBefore)
 
@@ -397,6 +503,10 @@ if ($VerifyOnly) {
     exit 2
 }
 
+if ($noticeBlocked) {
+    throw "dependency notice qualification failed; refusing to build an archive or installer without complete notices"
+}
+
 # --- build ----------------------------------------------------------------
 Write-Section "release artifacts"
 if (-not $SkipBuild) {
@@ -441,11 +551,108 @@ foreach ($name in $RequiredArtifacts) {
 }
 Write-Host ("payload: " + $payloadDir)
 
+Write-Section "dependency notices"
+$noticesDir = Join-Path $payloadDir "licenses"
+$noticeArguments = @($NoticeScriptPath, "--workspace-root", $RepoRoot, "--output", $noticesDir)
+& $pythonExe @noticeArguments
+if ($LASTEXITCODE -ne 0) { throw ("dependency notice generation failed with exit code " + $LASTEXITCODE) }
+$inventoryPath = Join-Path $noticesDir "dependency-inventory.json"
+$thirdPartyPath = Join-Path $noticesDir "THIRD-PARTY-NOTICES.txt"
+$gplPath = Join-Path $noticesDir "GPL-3.0.txt"
+foreach ($path in @($inventoryPath, $thirdPartyPath)) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw ("dependency notice output is missing: " + $path) }
+}
+Copy-Item -LiteralPath $RootLicensePath -Destination $gplPath
+if (-not (Test-Path -LiteralPath $gplPath -PathType Leaf)) { throw ("failed to bundle the first-party GPL-3.0 text: " + $gplPath) }
+
+$inventoryData = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
+if ($inventoryData.schema -ne "stet-v2-dependency-inventory-1") {
+    throw ("dependency inventory schema is not the expected version: " + [string]$inventoryData.schema)
+}
+if (@($inventoryData.blockers).Count -ne 0) {
+    throw ("dependency inventory still contains " + @($inventoryData.blockers).Count + " blocker(s)")
+}
+$currentLockHash = (Get-FileHash -LiteralPath $LockPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ([string]$inventoryData.cargo_lock_sha256 -ne $currentLockHash) {
+    throw "dependency inventory Cargo.lock digest does not match the current Cargo.lock"
+}
+$inventoryHash = (Get-FileHash -LiteralPath $inventoryPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$thirdPartyHash = (Get-FileHash -LiteralPath $thirdPartyPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$gplHash = (Get-FileHash -LiteralPath $gplPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$rootLicenseHash = (Get-FileHash -LiteralPath $RootLicensePath -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($inventoryHash -ne [string]$noticeCheck.Report.inventory_sha256) {
+    throw "dependency inventory changed between the read-only check and the bundled output"
+}
+if ($thirdPartyHash -ne [string]$noticeCheck.Report.notices_sha256) {
+    throw "third-party notices changed between the read-only check and the bundled output"
+}
+if ($gplHash -ne $rootLicenseHash) {
+    throw "bundled GPL-3.0 text does not match the root LICENSE"
+}
+if ((Get-Item -LiteralPath $thirdPartyPath).Length -le 0) { throw "third-party notices are empty" }
+[void]$checks.Add("dependency notices bundled under payload/licenses: inventory sha256=" + $inventoryHash + ", notices sha256=" + $thirdPartyHash + ", GPL-3.0 sha256=" + $gplHash)
+Write-Host ("licenses: " + $noticesDir)
+Write-Host "dependency notices bundled under payload/licenses"
+Write-Host ("dependency inventory sha256: " + $inventoryHash)
+Write-Host ("third-party notices sha256: " + $thirdPartyHash)
+Write-Host ("first-party GPL-3.0 sha256: " + $gplHash)
+
 Write-Section "update archive"
 $archivePath = Join-Path $stageRoot ("stet-v2-" + $Version + ".zip")
 & pwsh -NoProfile -File $ArchiveScript -PayloadDir $payloadDir -Version $Version -OutputArchive $archivePath
 if ($LASTEXITCODE -ne 0) { throw ("update archive step failed with exit code " + $LASTEXITCODE) }
 if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw ("update archive was not created: " + $archivePath) }
+
+$manifestPath = Join-Path $payloadDir "stet-update-manifest.txt"
+if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw ("update manifest was not created: " + $manifestPath) }
+$manifestLines = Get-Content -LiteralPath $manifestPath
+$licenseManifestEntries = @(
+    @("licenses/dependency-inventory.json", $inventoryPath, $inventoryHash),
+    @("licenses/THIRD-PARTY-NOTICES.txt", $thirdPartyPath, $thirdPartyHash),
+    @("licenses/GPL-3.0.txt", $gplPath, $gplHash)
+)
+foreach ($entry in $licenseManifestEntries) {
+    $relative = [string]$entry[0]
+    $path = [string]$entry[1]
+    $expectedHash = [string]$entry[2]
+    $expectedSize = (Get-Item -LiteralPath $path).Length
+    $line = $manifestLines | Where-Object { $_ -match ('^file [0-9a-f]{64} [0-9]+ ' + [regex]::Escape($relative) + '$') } | Select-Object -First 1
+    if (-not $line) { throw ("update manifest does not list " + $relative) }
+    $parts = $line -split ' ', 4
+    if (($parts[1] -ne $expectedHash) -or ([int64]$parts[2] -ne $expectedSize)) {
+        throw ("update manifest hash or size does not match " + $relative)
+    }
+}
+[void]$checks.Add("update manifest lists notices with matching hashes and sizes")
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+try {
+    foreach ($entry in $licenseManifestEntries) {
+        $relative = [string]$entry[0]
+        $path = [string]$entry[1]
+        $expectedHash = [string]$entry[2]
+        $expectedSize = (Get-Item -LiteralPath $path).Length
+        $zipEntry = $archive.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq $relative } | Select-Object -First 1
+        if (-not $zipEntry) { throw ("update archive does not contain " + $relative) }
+        if ($zipEntry.Length -ne $expectedSize) { throw ("update archive size does not match " + $relative) }
+        $stream = $zipEntry.Open()
+        try {
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try { $hashBytes = $sha.ComputeHash($stream) }
+            finally { $sha.Dispose() }
+        }
+        finally {
+            $stream.Dispose()
+        }
+        $actualHash = ($hashBytes | ForEach-Object { $_.ToString("x2") }) -join ""
+        if ($actualHash -ne $expectedHash) { throw ("update archive hash does not match " + $relative) }
+    }
+}
+finally {
+    $archive.Dispose()
+}
+[void]$checks.Add("update archive entries match dependency inventory, third-party notices and GPL-3.0 hashes")
 
 $profileFingerprintAfter = Get-ProfileFingerprint
 if ($profileFingerprintAfter -ne $profileFingerprintBefore) {

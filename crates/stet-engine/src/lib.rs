@@ -7,11 +7,16 @@
 //! transport, job state or backend-state change, so the previous proof and the state table
 //! are preserved.
 mod chunk;
+mod hardware;
 mod metadata;
 #[cfg(windows)]
 mod process;
 pub mod stream;
+mod telemetry;
 
+pub use hardware::{BackendDevice, LaunchRequest, ResolvedLaunch};
+#[cfg(windows)]
+pub use hardware::{Capability, probe_backend};
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use std::net::TcpListener;
@@ -105,14 +110,29 @@ fn sampling_report(sampling: Sampling) -> Value {
 }
 
 /// The correction report's `requested` block: the applied sampler values plus the scheduling
-/// reservation this request used.
-fn requested_report(sampling: Sampling, output_tokens: usize) -> Value {
+/// reservation this request used. Launch hardware is explicitly labelled as requested; the
+/// backend's own applied state is not inferred from these flags.
+fn requested_report(sampling: Sampling, output_tokens: usize, hardware: LaunchHardware) -> Value {
     let mut requested = sampling_report(sampling);
     requested["output_tokens"] = json!(output_tokens);
     requested["margin_tokens"] = json!(SAFETY_TOKENS);
     requested["reasoning"] = json!("off");
     requested["reasoning_budget"] = json!(0);
+    requested["launch_hardware"] = launch_hardware_report(hardware);
     requested
+}
+
+/// Requested launch hardware for diagnostics. This block never says "effective": only the
+/// backend could report an applied layer count or flash-attention state, and this engine
+/// does not read one from launch flags.
+fn launch_hardware_report(hardware: LaunchHardware) -> Value {
+    json!({
+        "status": "requested",
+        "gpu_layers": hardware
+            .gpu_layers
+            .map_or_else(|| json!("auto"), |layers| json!(layers)),
+        "flash_attention": hardware.flash_attention.as_flag(),
+    })
 }
 
 /// Loopback client: no proxy, no redirect following, one request budget.
@@ -127,6 +147,57 @@ fn backend_client(request_budget: Duration) -> Result<Client, EngineError> {
         .map_err(|_| EngineError::Http)
 }
 
+/// The single production argument list for the owned child. Auto omits `--device`, preserving
+/// the previous launch. CPU and CUDA use the explicit device resolved from capability proof.
+/// Logs stay enabled because the owned drain is installed before the child resumes.
+fn launch_args(
+    config: &BackendConfig,
+    port: u16,
+    resolved: &ResolvedLaunch,
+) -> Result<Vec<String>, EngineError> {
+    let mut args = vec![
+        "--model".into(),
+        config.model.to_string_lossy().into_owned(),
+        "--host".into(),
+        "127.0.0.1".into(),
+        "--port".into(),
+        port.to_string(),
+        "--ctx-size".into(),
+        config.context.to_string(),
+        "--parallel".into(),
+        "1".into(),
+        "--fit".into(),
+        "on".into(),
+    ];
+    if let Some(device) = resolved.device.as_deref() {
+        args.push("--device".into());
+        args.push(device.into());
+    }
+    args.extend([
+        "--gpu-layers".into(),
+        resolved
+            .gpu_layers
+            .map_or_else(|| "auto".into(), |layers| layers.to_string()),
+        "--flash-attn".into(),
+        resolved.flash_attention.as_flag().into(),
+        "--jinja".into(),
+        "--reasoning".into(),
+        "off".into(),
+        "--reasoning-budget".into(),
+        "0".into(),
+        "--no-webui".into(),
+        // b10944 hides startup hardware facts at its default verbosity. Keep a
+        // stable plain format for the bounded filter; never enable file logging.
+        "--log-verbosity".into(),
+        "4".into(),
+        "--no-log-prefix".into(),
+        "--no-log-timestamps".into(),
+        "--log-colors".into(),
+        "off".into(),
+    ]);
+    Ok(args)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineError {
     Configuration,
@@ -134,6 +205,10 @@ pub enum EngineError {
     Exited(u32),
     LoadingDeadline,
     Http,
+    BackendStatus {
+        endpoint: &'static str,
+        status: u16,
+    },
     ResponseTooLarge,
     Protocol,
     UnsupportedTemplate,
@@ -144,6 +219,12 @@ pub enum EngineError {
     Admission(CorrectionError),
     ModelMetadata,
     TemplateMismatch,
+    /// The executable did not advertise the launch controls this host emits.
+    UnsupportedHardware,
+    /// The executable advertised CUDA but returned no exact usable device ID.
+    DeviceUnavailable,
+    /// CUDA was requested with an explicit zero GPU-layer count.
+    HardwareConflict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,6 +244,34 @@ pub struct BackendConfig {
     pub context: usize,
     pub loading_budget: Duration,
     pub request_budget: Duration,
+}
+
+/// Requested launch hardware for the owned backend. `gpu_layers: None` is the backend's
+/// own `auto` offload policy, never a guessed VRAM fit. These values are what the host
+/// asked the backend to use; the engine makes no claim that the backend applied them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LaunchHardware {
+    pub gpu_layers: Option<u32>,
+    pub flash_attention: FlashAttention,
+}
+
+/// Flash-attention request. `Auto` lets the backend decide; `On` and `Off` are explicit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FlashAttention {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl FlashAttention {
+    fn as_flag(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
 }
 
 /// Setup-time availability without spawning the owned process. Missing names an absent
@@ -224,7 +333,14 @@ async fn cancel_or<T>(
 /// was never read, so no output could have been displayed. Admission, capacity, cancellation,
 /// protocol/cap, spawn, exit and loading-deadline outcomes are never retried here.
 fn is_transient(error: &EngineError) -> bool {
-    matches!(error, EngineError::Http)
+    matches!(
+        error,
+        EngineError::Http
+            | EngineError::BackendStatus {
+                status: 500..=599,
+                ..
+            }
+    )
 }
 
 /// The chat route accepts only plain role/content turns; nothing else is interpreted.
@@ -249,6 +365,7 @@ pub struct OwnedBackend {
     url: String,
     secret: String,
     config: BackendConfig,
+    hardware: LaunchHardware,
     pub properties: Value,
     /// Explicit opt-in diagnostic access; never emitted to routine logs.
     pub last_run: Option<Value>,
@@ -256,9 +373,15 @@ pub struct OwnedBackend {
     retries: usize,
 }
 
-async fn bounded_json(mut response: Response) -> Result<Value, EngineError> {
+async fn bounded_json(
+    mut response: Response,
+    endpoint: &'static str,
+) -> Result<Value, EngineError> {
     if !response.status().is_success() {
-        return Err(EngineError::Http);
+        return Err(EngineError::BackendStatus {
+            endpoint,
+            status: response.status().as_u16(),
+        });
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| EngineError::Http)? {
@@ -282,18 +405,48 @@ impl OwnedBackend {
         config: BackendConfig,
         cancel: CancellationToken,
     ) -> Result<Self, EngineError> {
+        Self::start_cancelable_request(config, LaunchRequest::default(), cancel).await
+    }
+    /// Compatibility entry point for callers that only carry layer/flash requests. It is the
+    /// Auto device policy; it does not guess a GPU or probe a custom executable.
+    pub async fn start_cancelable_hardware(
+        config: BackendConfig,
+        hardware: LaunchHardware,
+        cancel: CancellationToken,
+    ) -> Result<Self, EngineError> {
+        Self::start_cancelable_request(
+            config,
+            LaunchRequest {
+                hardware,
+                device: BackendDevice::Auto,
+            },
+            cancel,
+        )
+        .await
+    }
+    /// Preferred entry point: one shared device choice plus retained per-model layers/flash.
+    pub async fn start_cancelable_request(
+        config: BackendConfig,
+        request: LaunchRequest,
+        cancel: CancellationToken,
+    ) -> Result<Self, EngineError> {
         if Instant::now().checked_add(config.loading_budget).is_none() {
             return Err(EngineError::Configuration);
         }
         let budget = config.loading_budget;
+        let deadline = Instant::now() + budget;
         cancel_or(&cancel, async {
-            tokio::time::timeout(budget, Self::start_inner(config))
+            tokio::time::timeout(budget, Self::start_inner(config, request, deadline))
                 .await
                 .map_err(|_| EngineError::LoadingDeadline)?
         })
         .await
     }
-    async fn start_inner(config: BackendConfig) -> Result<Self, EngineError> {
+    async fn start_inner(
+        config: BackendConfig,
+        request: LaunchRequest,
+        deadline: Instant,
+    ) -> Result<Self, EngineError> {
         if availability(&config) != BackendState::Unloaded
             || config.context <= 256 + SAFETY_TOKENS
             || config.loading_budget.is_zero()
@@ -301,6 +454,18 @@ impl OwnedBackend {
         {
             return Err(EngineError::Configuration);
         }
+        if request.device == BackendDevice::Cuda && request.hardware.gpu_layers == Some(0) {
+            return Err(EngineError::HardwareConflict);
+        }
+        // Every owned launch proves the executable advertises the flags this host emits.
+        // Auto keeps the previous arguments, but it does not bypass the compatibility check.
+        let capability = hardware::probe_backend_async(
+            &config.executable,
+            request.device == BackendDevice::Cuda,
+            deadline,
+        )
+        .await?;
+        let resolved = hardware::resolve(request, capability)?;
         let model = config.model.clone();
         let offline = tokio::task::spawn_blocking(move || metadata::read(&model))
             .await
@@ -312,28 +477,13 @@ impl OwnedBackend {
         let port = socket.local_addr().map_err(|_| EngineError::Spawn)?.port();
         // Another process winning this bind causes startup/identity refusal, never attachment.
         drop(socket);
-        let args = vec![
-            "--model".into(),
-            config.model.to_string_lossy().into_owned(),
-            "--host".into(),
-            "127.0.0.1".into(),
-            "--port".into(),
-            port.to_string(),
-            "--ctx-size".into(),
-            config.context.to_string(),
-            "--parallel".into(),
-            "1".into(),
-            "--fit".into(),
-            "on".into(),
-            "--jinja".into(),
-            "--reasoning".into(),
-            "off".into(),
-            "--reasoning-budget".into(),
-            "0".into(),
-            "--no-webui".into(),
-            "--log-disable".into(),
-        ];
-        let process = process::OwnedProcess::spawn(&config.executable, &args, &secret)?;
+        let args = launch_args(&config, port, &resolved)?;
+        let process = process::OwnedProcess::spawn_with_launch(
+            &config.executable,
+            &args,
+            &secret,
+            resolved.report(),
+        )?;
         let client = backend_client(config.request_budget)?;
         let mut backend = Self {
             process: Some(process),
@@ -344,11 +494,11 @@ impl OwnedBackend {
             url: format!("http://127.0.0.1:{port}"),
             secret,
             config,
+            hardware: request.hardware,
             properties: Value::Null,
             last_run: None,
             retries: 0,
         };
-        let deadline = Instant::now() + backend.config.loading_budget;
         loop {
             if let Some(code) = backend
                 .process
@@ -432,11 +582,16 @@ impl OwnedBackend {
         if unauthenticated.status().as_u16() != 401 {
             return Err(EngineError::Protocol);
         }
+        if let Some(process) = backend.process.as_ref() {
+            // Startup hardware evidence is retained only through readiness. The drain keeps
+            // running for the child's lifetime but discards every later line.
+            process.stop_retaining_hardware();
+        }
         backend.state = BackendState::Ready;
         Ok(backend)
     }
 
-    async fn get(&self, endpoint: &str) -> Result<Value, EngineError> {
+    async fn get(&self, endpoint: &'static str) -> Result<Value, EngineError> {
         bounded_json(
             self.client
                 .get(format!("{}{endpoint}", self.url))
@@ -444,11 +599,12 @@ impl OwnedBackend {
                 .send()
                 .await
                 .map_err(|_| EngineError::Http)?,
+            endpoint,
         )
         .await
     }
 
-    async fn post(&self, endpoint: &str, body: &Value) -> Result<Value, EngineError> {
+    async fn post(&self, endpoint: &'static str, body: &Value) -> Result<Value, EngineError> {
         bounded_json(
             self.client
                 .post(format!("{}{endpoint}", self.url))
@@ -457,6 +613,7 @@ impl OwnedBackend {
                 .send()
                 .await
                 .map_err(|_| EngineError::Http)?,
+            endpoint,
         )
         .await
     }
@@ -547,16 +704,33 @@ impl OwnedBackend {
         if !content_type.starts_with("text/event-stream") {
             return Err(EngineError::Protocol);
         }
-        self.decode_stream(response, display).await
+        self.decode_stream_with(
+            response,
+            display,
+            stream::Decoder::for_correction(MAX_RESPONSE as usize),
+        )
+        .await
     }
     /// One SSE response through the shared decoder. Only a supported complete finish is
     /// returned; partial frames, unknown fields and dropped connections stay typed errors.
     async fn decode_stream(
         &self,
-        mut response: Response,
+        response: Response,
         display: &mut impl FnMut(&str) -> bool,
     ) -> Result<stream::Output, EngineError> {
-        let mut decoder = stream::Decoder::new(MAX_RESPONSE as usize);
+        self.decode_stream_with(
+            response,
+            display,
+            stream::Decoder::new(MAX_RESPONSE as usize),
+        )
+        .await
+    }
+    async fn decode_stream_with(
+        &self,
+        mut response: Response,
+        display: &mut impl FnMut(&str) -> bool,
+        mut decoder: stream::Decoder,
+    ) -> Result<stream::Output, EngineError> {
         loop {
             let chunk = response
                 .chunk()
@@ -684,7 +858,8 @@ impl OwnedBackend {
             self.last_run = Some(json!({"chat":true, "messages":messages,
                 "rendered_prompt":prompt, "input_tokens":input_tokens,
                 "slot_capacity":capacity,
-                "requested":{"output_tokens":output_tokens,"margin_tokens":SAFETY_TOKENS},
+                "requested":{"output_tokens":output_tokens,"margin_tokens":SAFETY_TOKENS,
+                    "launch_hardware":launch_hardware_report(self.hardware)},
                 "admission":"context_overflow","raw_output":null,"finish_reason":null}));
             return Err(EngineError::ContextOverflow);
         }
@@ -714,6 +889,7 @@ impl OwnedBackend {
         let mut requested = sampling_report(sampling);
         requested["output_tokens"] = json!(output_tokens);
         requested["margin_tokens"] = json!(SAFETY_TOKENS);
+        requested["launch_hardware"] = launch_hardware_report(self.hardware);
         let report = json!({"chat":true, "messages":messages, "rendered_prompt":prompt,
             "raw_output":output.text, "finish_reason":output.finish,
             "input_tokens":input_tokens, "slot_capacity":capacity, "usage":output.usage,
@@ -749,7 +925,8 @@ impl OwnedBackend {
             "input_tokens": whole.input_tokens,
             "selected_content_tokens": whole.selected_content_tokens,
             "slot_capacity": capacity, "template_sha256": self.template_sha256.clone(),
-            "requested": {"output_tokens": whole.output_tokens, "margin_tokens": SAFETY_TOKENS},
+            "requested": {"output_tokens": whole.output_tokens, "margin_tokens": SAFETY_TOKENS,
+                "launch_hardware": launch_hardware_report(self.hardware)},
             "admission": "context_overflow", "chunking": chunking,
             "raw_output": null, "finish_reason": null
         })
@@ -789,6 +966,43 @@ impl OwnedBackend {
     pub fn config(&self) -> &BackendConfig {
         &self.config
     }
+    /// The exact requested flags resolved for this owned launch. Still not an observation.
+    pub fn launch_report(&self) -> Value {
+        self.process
+            .as_ref()
+            .and_then(process::OwnedProcess::launch_report)
+            .unwrap_or_else(|| {
+                json!({
+                    "status": "unknown",
+                    "source": Value::Null,
+                    "device": Value::Null,
+                    "gpu_layers": Value::Null,
+                    "flash_attention": Value::Null,
+                })
+            })
+    }
+    /// Only facts the backend itself reported at startup; unknown is preserved as null.
+    pub fn hardware_observation(&self) -> Value {
+        self.process
+            .as_ref()
+            .map(|process| process.hardware_observation().report())
+            .unwrap_or_else(|| {
+                json!({
+                    "status": "unknown",
+                    "source": Value::Null,
+                    "layers_on_gpu": Value::Null,
+                    "total_layers": Value::Null,
+                    "device": Value::Null,
+                    "flash_attention": Value::Null,
+                    "flash_note": Value::Null,
+                })
+            })
+    }
+    pub fn stop_retaining_hardware(&self) {
+        if let Some(process) = self.process.as_ref() {
+            process.stop_retaining_hardware();
+        }
+    }
     /// Begin shutdown. New work is refused while the owned child is reaped, and no
     /// previous run's diagnostic report survives the epoch.
     pub fn begin_stop(&mut self) {
@@ -827,6 +1041,23 @@ impl OwnedBackend {
         cancel: CancellationToken,
         display: impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
+        self.correct_cancelable_sampled_with_reset(job, identity, sampling, cancel, display, |_| {
+            true
+        })
+        .await
+    }
+    /// Presentation callers reset their displayed text to the supplied completed-chunk
+    /// prefix when a length-limited attempt is regenerated. Delta-only callers above
+    /// receive diagnostic attempts; only the admitted result is a corrected document.
+    pub async fn correct_cancelable_sampled_with_reset(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        sampling: Sampling,
+        cancel: CancellationToken,
+        display: impl FnMut(&str) -> bool,
+        reset: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
         // A caller-supplied value is validated before any state change: an invalid sampler
         // cannot invalidate an existing proof, reach the wire or move the state table.
         sampling.validate().map_err(EngineError::Sampling)?;
@@ -838,9 +1069,10 @@ impl OwnedBackend {
             return Err(EngineError::Configuration);
         }
         let mut display = display;
+        let mut reset = reset;
         let result = cancel_or(
             &cancel,
-            self.correct_attempt(job, identity, sampling, &mut display),
+            self.correct_attempt(job, identity, sampling, &mut display, &mut reset),
         )
         .await;
         if let Err(error) = &result {
@@ -868,17 +1100,27 @@ impl OwnedBackend {
         identity: Identity,
         sampling: Sampling,
         display: &mut impl FnMut(&str) -> bool,
+        reset: &mut impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
-        let mut streamed = false;
+        let streamed = std::cell::Cell::new(false);
         let result = self
-            .correct_inner(job, identity, sampling, |chunk| {
-                streamed = true;
-                display(chunk)
-            })
+            .correct_inner(
+                job,
+                identity,
+                sampling,
+                |chunk| {
+                    streamed.set(true);
+                    display(chunk)
+                },
+                &mut |prefix| {
+                    streamed.set(true);
+                    reset(prefix)
+                },
+            )
             .await;
         if let Err(error) = &result
             && is_transient(error)
-            && !streamed
+            && !streamed.get()
             && self.retries == 0
             && self.child_running()
         {
@@ -886,7 +1128,9 @@ impl OwnedBackend {
             self.last_run = None;
             // A fresh client drops any pooled connection from the failed attempt.
             self.client = backend_client(self.config.request_budget)?;
-            return self.correct_inner(job, identity, sampling, display).await;
+            return self
+                .correct_inner(job, identity, sampling, display, reset)
+                .await;
         }
         result
     }
@@ -897,12 +1141,59 @@ impl OwnedBackend {
             None => false,
         }
     }
+    /// A length finish may regenerate one unit once per job. Re-query capacity,
+    /// preserve the rejected attempt in RAM, and never splice it into the proof.
+    async fn complete_measured(
+        &mut self,
+        admission: (&Measured, usize),
+        sampling: Sampling,
+        retried: &mut bool,
+        prefix: &str,
+        display: &mut impl FnMut(&str) -> bool,
+        reset: &mut impl FnMut(&str) -> bool,
+    ) -> Result<(stream::Output, usize, Value), EngineError> {
+        let (measured, mut capacity) = admission;
+        let mut budget = measured.output_tokens;
+        let mut attempts = Vec::new();
+        loop {
+            let output = self
+                .stream_completion(&measured.turns, budget, sampling, display)
+                .await?;
+            attempts.push(json!({"output_tokens": budget, "slot_capacity": capacity, "raw_output": output.text,
+                "finish_reason": output.finish, "usage": output.usage}));
+            if output.finish == "stop" {
+                return Ok((output, budget, json!(attempts)));
+            }
+            self.last_run = Some(json!({"messages": measured.turns,
+                "rendered_prompt": measured.prompt, "completion_attempts": attempts,
+                "raw_output": output.text, "finish_reason": output.finish,
+                "admission_error": "IncompleteOutput", "requested": requested_report(sampling, budget, self.hardware)}));
+            if *retried {
+                return Err(EngineError::Admission(CorrectionError::IncompleteOutput));
+            }
+            capacity = self.slot_capacity().await?;
+            let available = capacity
+                .checked_sub(measured.input_tokens)
+                .and_then(|n| n.checked_sub(SAFETY_TOKENS))
+                .unwrap_or(0);
+            let larger = budget.saturating_mul(2).min(available);
+            if larger <= budget {
+                return Err(EngineError::Admission(CorrectionError::IncompleteOutput));
+            }
+            *retried = true;
+            if !reset(prefix) {
+                return Err(EngineError::Cancelled);
+            }
+            budget = larger;
+        }
+    }
     async fn correct_inner(
         &mut self,
         job: &mut CorrectionJob,
         identity: Identity,
         sampling: Sampling,
         mut display: impl FnMut(&str) -> bool,
+        reset: &mut impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
         let messages = job
             .begin_generation(identity)
@@ -923,23 +1214,25 @@ impl OwnedBackend {
             // Context-overflow-only sequential chunking. A request that already fits is
             // never split; only measured overflow plans chunks.
             return self
-                .correct_chunked(job, sampling, &messages, whole, capacity, display)
+                .correct_chunked(job, sampling, &messages, (whole, capacity), display, reset)
                 .await;
         }
-        let Measured {
-            prompt,
-            turns,
-            input_tokens,
-            selected_content_tokens,
-            output_tokens,
-        } = whole;
-        let output = self
-            .stream_completion(&turns, output_tokens, sampling, &mut display)
+        let mut retried = false;
+        let (output, output_tokens, attempts) = self
+            .complete_measured(
+                (&whole, capacity),
+                sampling,
+                &mut retried,
+                "",
+                &mut display,
+                reset,
+            )
             .await?;
-        let report = json!({"messages": turns, "rendered_prompt":prompt, "raw_output":output.text, "finish_reason":output.finish,
-            "input_tokens":input_tokens, "selected_content_tokens":selected_content_tokens, "slot_capacity":capacity, "usage":output.usage,
+        let report = json!({"messages": whole.turns, "rendered_prompt":whole.prompt, "raw_output":output.text, "finish_reason":output.finish,
+            "input_tokens":whole.input_tokens, "selected_content_tokens":whole.selected_content_tokens,
+            "slot_capacity":attempts.as_array().and_then(|entries| entries.last()).map(|last| &last["slot_capacity"]), "usage":output.usage,
             "template_sha256":self.template_sha256,
-            "requested": requested_report(sampling, output_tokens)});
+            "requested": requested_report(sampling, output_tokens, self.hardware), "completion_attempts": attempts});
         self.admit(job, identity, &report, &output.text, &output.finish)?;
         Ok(report)
     }
@@ -952,10 +1245,11 @@ impl OwnedBackend {
         job: &mut CorrectionJob,
         sampling: Sampling,
         messages: &Messages,
-        whole: Measured,
-        capacity: usize,
+        admission: (Measured, usize),
         mut display: impl FnMut(&str) -> bool,
+        reset: &mut impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
+        let (whole, capacity) = admission;
         // The identity was checked by `job.begin_generation` in the calling path, so the job
         // itself carries it; re-reading it here avoids a redundant parameter.
         let identity = job.identity();
@@ -977,6 +1271,7 @@ impl OwnedBackend {
         let mut assembled = String::new();
         let mut input_tokens = 0_usize;
         let mut chunk_reports = Vec::new();
+        let mut retried = false;
         for planned in &chunks {
             let content = &masked[planned.content.clone()];
             let user = chunk::wrap(begin, end, content);
@@ -994,17 +1289,25 @@ impl OwnedBackend {
                 self.last_run = Some(self.overflow_report(&whole, capacity, "chunk_too_large"));
                 return Err(EngineError::ContextOverflow);
             }
-            let output = self
-                .stream_completion(
-                    &measured.turns,
-                    measured.output_tokens,
+            let (output, output_tokens, attempts) = self
+                .complete_measured(
+                    (&measured, capacity),
                     sampling,
+                    &mut retried,
+                    &assembled,
                     &mut display,
+                    reset,
                 )
                 .await?;
+            chunk_report["requested_output_tokens"] = json!(output_tokens);
+            chunk_report["completion_attempts"] = attempts;
             // Restore the known separator only after checking that trimming the model's
             // tail would not hide newly added line breaks.
-            let content = chunk::restore_trailing(&output.text, &planned.trailing)?;
+            let content = if job.structured_notes() {
+                output.text.trim_end()
+            } else {
+                chunk::restore_trailing(&output.text, &planned.trailing)?
+            };
             if !planned.trailing.is_empty() && !display(&planned.trailing) {
                 return Err(EngineError::Cancelled);
             }
@@ -1020,7 +1323,7 @@ impl OwnedBackend {
             "selected_content_tokens": whole.selected_content_tokens, "slot_capacity": capacity,
             "usage": Value::Null,
             "template_sha256": self.template_sha256.clone(),
-            "requested": requested_report(sampling, whole.output_tokens),
+            "requested": requested_report(sampling, whole.output_tokens, self.hardware),
             "chunks": chunks.len(), "chunk_reports": chunk_reports});
         self.admit(job, identity, &report, &assembled, "stop")?;
         Ok(report)
@@ -1152,7 +1455,7 @@ mod cancellation_tests {
                     cancel.cancel();
                 });
             }
-            bounded_json(response).await
+            bounded_json(response, "/fixture").await
         })
         .await;
         assert_eq!(result, Err(EngineError::Cancelled));
@@ -1288,6 +1591,8 @@ mod backend_tests;
 #[cfg(all(test, windows))]
 mod context_tests;
 #[cfg(all(test, windows))]
+mod hardware_tests;
+#[cfg(all(test, windows))]
 mod correction_tests {
     use super::*;
     use std::io::{Read, Write};
@@ -1409,6 +1714,7 @@ mod correction_tests {
                     loading_budget: Duration::from_secs(5),
                     request_budget: Duration::from_secs(5),
                 },
+                hardware: LaunchHardware::default(),
                 properties: Value::Null,
                 last_run: None,
                 retries: 0,
@@ -1484,6 +1790,12 @@ mod correction_tests {
             .find(|line| line.starts_with("Content-Type:"))
             .unwrap();
         *limited = response(200, content_type.trim_start_matches("Content-Type: "), body);
+        // Capacity shrank to exactly the existing reservation: no larger retry fits.
+        responses.push(response(
+            200,
+            "application/json",
+            &json!([{"n_ctx":321}]).to_string(),
+        ));
         responses.extend(replies(&next, 8192, 200, "the package"));
         let (mut backend, server) = backend(responses);
         let identity = rejected.identity();
@@ -1565,9 +1877,8 @@ mod correction_tests {
             if status == 500 {
                 // The first fresh attempt fails; the single bounded retry is then the
                 // verdict that reaches the caller, so exactly two completion requests occur.
-                responses = replies(&rejected, 8192, 200, output);
-                responses[4] = response(500, "text/event-stream", "");
-                responses.push(response(500, "text/event-stream", ""));
+                responses = replies(&rejected, 8192, 500, output);
+                responses.extend(replies(&rejected, 8192, 500, output));
             }
             let (mut backend, server) = backend(responses);
             let identity = rejected.identity();

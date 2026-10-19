@@ -5,6 +5,10 @@ target/
 # Local fixture dependencies (package-2 Electron target downloads Electron here)
 node_modules/
 
+# Isolated development/evaluation Python tooling caches
+__pycache__/
+*.pyc
+
 # Development profiles, history, logs and model/backend staging
 # Keep these local; documentation and fixture data remain visible.
 /.runtime/

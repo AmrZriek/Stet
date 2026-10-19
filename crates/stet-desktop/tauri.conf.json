@@ -23,7 +23,8 @@
         {
           "identifier": "correction",
           "windows": [
-            "main"
+            "main",
+            "osd"
           ],
           "permissions": [
             "core:event:default"

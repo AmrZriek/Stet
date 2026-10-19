@@ -1,0 +1,5 @@
+Correct this text without rewriting its style.
+
+Fix every spelling, grammar, capitalization, punctuation, and word-choice error. Make the smallest edits that produce correct, natural text. Give every sentence the ending punctuation it needs.
+
+Keep the writer's meaning, tone, formality, sentence order, repetition, and phrasing. Add no ideas and remove no ideas. If the text is already correct, return it exactly as written.

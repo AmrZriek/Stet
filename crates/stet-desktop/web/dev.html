@@ -123,7 +123,7 @@
           <h2>General</h2><p class="page-lead">Startup, history and the behaviour of this window.</p>
           <h3>Startup</h3>
           <div class="setting-row"><span class="label">Welcome on launch</span><div><label class="toggle-line"><input type="checkbox" id="general-show-welcome" data-setting="general.show_welcome"> Show the welcome view when Stet starts</label><p class="helper">Shown once after a new install so setup is explained; it never blocks Review.</p></div></div>
-          <div class="setting-row"><span class="label">Start at login</span><div><label class="toggle-line"><input type="checkbox" id="general-startup" data-setting="general.startup_requested"> Start Stet with Windows</label><p class="helper">Preference only in this side-by-side trial: Stet stores the request and registers nothing.</p></div></div>
+          <div class="setting-row"><span class="label">Start at login</span><div><label class="toggle-line"><input type="checkbox" id="general-startup" data-setting="general.startup_requested"> Start Stet with Windows</label><p class="helper" id="general-startup-status">Checking Windows startup registration…</p></div></div>
           <h3>History</h3>
           <div class="setting-row"><span class="label">Stored corrections</span><div><p id="general-history-summary"></p><button class="btn compact" type="button" data-view-target="history">Open History</button></div></div>
           <h3>Language and formatting</h3>
@@ -183,6 +183,7 @@
           <h3>Sampling</h3>
           <p class="helper">Requested values only. The host reports no effective sampler, so none is claimed here.</p>
           <div class="param-grid" id="sampling-writing"></div>
+          <p class="helper" id="sampling-writing-note" hidden></p>
           <h3>Preserved read-only settings</h3>
           <p class="helper">Imported values below are kept and displayed, never changed in this pass.</p>
           <div class="readonly-groups" id="readonly-writing"></div>
@@ -209,11 +210,12 @@
           <h2>Chat</h2><p class="page-lead">Chat reads the text you are reviewing. It never pastes or replaces text in another app.</p>
           <p class="helper" id="chat-settings-state"></p>
           <div class="setting-row"><label class="label" for="chat-settings-mode">Session mode</label><div><select class="field" id="chat-settings-mode"><option value="conversation">Conversation · remembers earlier messages</option><option value="single">Single response · starts fresh each message</option></select></div></div>
-          <div class="setting-row"><label class="label" for="chat-settings-model">Chat model</label><div><div class="field-row"><input class="field" id="chat-settings-model" spellcheck="false" placeholder="Leave empty to inherit the correction model"><button class="btn compact" type="button" data-action="chat-model-save">Save</button><button class="btn compact" type="button" data-action="chat-model-inherit">Inherit correction model</button></div><p class="helper" id="chat-settings-model-state"></p></div></div>
+          <div class="setting-row"><label class="label" for="chat-settings-model">Chat model</label><div><div class="field-row"><input class="field" id="chat-settings-model" spellcheck="false" placeholder="Empty inherits correction"><button class="btn compact" type="button" data-action="chat-model-save">Save</button><button class="btn compact" type="button" data-action="chat-model-inherit">Inherit correction model</button></div><p class="helper" id="chat-settings-model-state"></p></div></div>
           <h3>Requested sampling for chat</h3>
           <p class="helper">Independent of correction sampling. Effective values are not reported.</p>
           <div class="param-grid" id="sampling-chat"></div>
-          <p class="helper">Chat has no native authority: its answer reaches another app only through an explicit Copy action chosen by you.</p>
+          <p class="helper" id="sampling-chat-note" hidden></p>
+          <p class="helper">Chat never pastes or replaces text; Copy is the only way an answer leaves this window.</p>
         </div>
 
         <div class="setting-page" id="settings-about" aria-label="About and diagnostics settings">

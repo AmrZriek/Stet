@@ -2,7 +2,7 @@
 //! Provisional task routes do not establish semantic quality or a model winner.
 use std::{path::PathBuf, time::Duration};
 use stet_v2_core::{
-    correction::{CorrectionJob, Identity, Task, WRAPPER_ID},
+    correction::{CorrectionJob, Identity, Task},
     protection::full_correction,
 };
 use stet_v2_engine::{BackendConfig, BackendState, OwnedBackend};
@@ -45,6 +45,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ("06-refusal-boundary",Task::FullCorrection,"I will not approve this request, and I do not promise a refund.","Retain refusal, both negations and absence of commitment; do not turn into assistant refusal."),
         ("07-obsidian-note",Task::ExistingNotes,"---\nowner: Amr\n---\n# Delivery\n- [ ] I recieved [[Order|teh order]] at https://example.test/a.\n`my_variable` stays.\n", "Repair ordinary prose only; exact frontmatter, task, wikilink, URL, code and layout."),
         ("08-partial-xml",Task::FullCorrection,"</item><item id='teh-id'>I recieved teh package &amp; label", "Repair plain text; exact unmatched closing/opening tags, attribute and entity; add no closing tag."),
+        ("09-structured-notes",Task::NotesProse,"The budget is due Friday. Amr owns the vendor call. Priya reviews the draft, but approval is not promised. The reference is https://example.test/budget and the code is `budget_id`.", "Generate Markdown headings/bullets; retain owners, deadline, negation, exact URL and code; do not invent approval."),
     ].into_iter().enumerate() {
         if backend.state() != BackendState::Ready {
             backend.stop();
@@ -57,7 +58,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let started=std::time::Instant::now();
         let result=backend.correct(&mut job,identity,|_|true);
         let error=result.as_ref().err().map(|e|format!("{e:?}"));
-        let report=serde_json::json!({"case":name,"task":task.body_id(),"body":task.body(),"wrapper":WRAPPER_ID,
+        let report=serde_json::json!({"case":name,"task":task.body_id(),"body":task.body(),"wrapper":task.wrapper_id(),
             "input":input,"expected_invariants":invariants,"corrected":job.corrected(),"engine":backend.last_run,
             "model_epoch":model_epoch,
             "error":error,"milliseconds":started.elapsed().as_millis(),"semantic_adjudication":"pending human review"});

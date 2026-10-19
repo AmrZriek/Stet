@@ -17,6 +17,7 @@ pub struct Decoder {
     data: String,
     output: Output,
     done: bool,
+    retain_length: bool,
 }
 impl Decoder {
     pub fn new(limit: usize) -> Self {
@@ -31,6 +32,15 @@ impl Decoder {
                 usage: Value::Null,
             },
             done: false,
+            retain_length: false,
+        }
+    }
+    // Only the correction scheduler may inspect a length finish for a bounded
+    // regeneration. The ordinary decoder still refuses it immediately.
+    pub(crate) fn for_correction(limit: usize) -> Self {
+        Self {
+            retain_length: true,
+            ..Self::new(limit)
         }
     }
     pub fn push(
@@ -84,7 +94,9 @@ impl Decoder {
         }
         let event = std::mem::take(&mut self.data);
         if event == "[DONE]" {
-            return if self.output.finish == "stop" && !self.output.text.is_empty() {
+            return if (self.output.finish == "stop" && !self.output.text.is_empty())
+                || (self.retain_length && self.output.finish == "length")
+            {
                 Ok(Some(std::mem::replace(
                     &mut self.output,
                     Output {
@@ -162,6 +174,7 @@ impl Decoder {
             // evidence that the owned backend itself is unhealthy.
             match finish.as_str().ok_or(EngineError::Protocol)? {
                 "stop" => self.output.finish = "stop".to_owned(),
+                "length" if self.retain_length => self.output.finish = "length".to_owned(),
                 // A token-limit or content-filtered completion is a valid server response
                 // about this document, but the result is incomplete by definition.
                 "length" | "content_filter" => {

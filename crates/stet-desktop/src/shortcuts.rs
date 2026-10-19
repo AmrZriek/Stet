@@ -1,6 +1,6 @@
 //! Shortcut bindings: the frozen three ids, binding syntax, mode/task validation, conflicts.
 use crate::models;
-use crate::settings_store;
+use crate::settings_store::{self, SettingsDocument};
 use serde_json::{Value, json};
 
 pub const MOD_ALT: u32 = 0x0001;
@@ -165,6 +165,7 @@ pub fn apply(
     binding: &str,
     mode: &str,
     task_id: &str,
+    settings: &SettingsDocument,
 ) -> Result<Vec<Value>, String> {
     if !IDS.contains(&id) {
         return Err(format!("{id} is not a shortcut in this build."));
@@ -172,8 +173,14 @@ pub fn apply(
     if !MODES.contains(&mode) {
         return Err(format!("{mode} is not a shortcut mode."));
     }
-    if !models::is_task_id(task_id) {
-        return Err(format!("{task_id} is not a task id."));
+    // Built-in task ids keep their stored meaning; a custom strength/template id is
+    // accepted from the exact profile row. A disabled, empty or otherwise unsupported row
+    // stays assignable and is refused with its reason when the shortcut is invoked.
+    let target = models::shortcut_target(settings, task_id);
+    if !matches!(target.kind, "task" | "strength" | "template") {
+        return Err(target.reason.unwrap_or_else(|| {
+            format!("{task_id} is not a task, strength or template in this profile.")
+        }));
     }
     let canonical = normalise(binding)?;
     if let Some(message) = conflict(entries, id, &canonical) {
@@ -222,6 +229,7 @@ pub fn inspect(
     entries: &[Value],
     statuses: &[BindingStatus],
     pending: Option<(&str, String)>,
+    settings: &SettingsDocument,
 ) -> Value {
     Value::Array(
         from_entries(entries)
@@ -240,8 +248,11 @@ pub fn inspect(
                         "This binding is not registered; use the in-app control.".to_owned()
                     })
                 });
+                let target = models::shortcut_target(settings, &binding.task_id);
                 json!({"id": binding.id, "binding": binding.binding, "mode": binding.mode,
-                    "taskId": binding.task_id, "conflict": conflict})
+                    "taskId": binding.task_id, "taskName": target.name,
+                    "taskKind": target.kind, "taskAvailable": target.available,
+                    "taskReason": target.reason, "conflict": conflict})
             })
             .collect(),
     )
@@ -250,6 +261,16 @@ pub fn inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn settings(name: &str) -> SettingsDocument {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("stet-shortcuts-{name}-{stamp}"));
+        std::fs::create_dir_all(&root).unwrap();
+        SettingsDocument::open(root)
+    }
 
     #[test]
     fn default_bindings_parse_and_normalise() {
@@ -275,22 +296,28 @@ mod tests {
         for binding in ["", "F25", "Hyper+F9", "Ctrl+", "F9+X", "A+B"] {
             assert!(parse(binding).is_err(), "{binding} must be refused");
         }
+        let settings = settings("validation");
         let entries = default_entries();
-        assert!(apply(&entries, "review", "F11", "panel", "full").is_ok());
-        assert!(apply(&entries, "review", "F11", "maybe", "full").is_err());
-        assert!(apply(&entries, "review", "F11", "panel", "nope").is_err());
-        assert!(apply(&entries, "unknown", "F11", "panel", "full").is_err());
+        assert!(apply(&entries, "review", "F11", "panel", "full", &settings).is_ok());
+        assert!(apply(&entries, "review", "F11", "maybe", "full", &settings).is_err());
+        assert!(
+            apply(&entries, "review", "F11", "panel", "nope", &settings)
+                .unwrap_err()
+                .contains("not a task, strength or template")
+        );
+        assert!(apply(&entries, "unknown", "F11", "panel", "full", &settings).is_err());
     }
 
     #[test]
     fn a_duplicate_binding_is_reported_and_not_applied() {
+        let settings = settings("duplicate");
         let entries = default_entries();
-        let error = apply(&entries, "review", "Shift+F9", "panel", "full").unwrap_err();
+        let error = apply(&entries, "review", "Shift+F9", "panel", "full", &settings).unwrap_err();
         assert!(
             error.contains("rewrite"),
             "conflict names the owner: {error}"
         );
-        let view = inspect(&entries, &[], Some(("review", error)));
+        let view = inspect(&entries, &[], Some(("review", error)), &settings);
         assert_eq!(
             view[0]["binding"], "F9",
             "the refused change is not applied"
@@ -300,13 +327,22 @@ mod tests {
                 .as_str()
                 .is_some_and(|message| message.contains("rewrite"))
         );
-        let applied = apply(&entries, "review", "F11", "panel", "full").unwrap();
+        let applied = apply(&entries, "review", "F11", "panel", "full", &settings).unwrap();
         assert_eq!(from_entries(&applied)[0].binding, "F11");
     }
 
     #[test]
     fn reset_restores_the_built_in_tuple() {
-        let entries = apply(&default_entries(), "review", "F11", "silent", "rewrite").unwrap();
+        let settings = settings("reset");
+        let entries = apply(
+            &default_entries(),
+            "review",
+            "F11",
+            "silent",
+            "rewrite",
+            &settings,
+        )
+        .unwrap();
         let restored = reset(&entries, "review").unwrap();
         let binding = &from_entries(&restored)[0];
         assert_eq!(binding.binding, "F9");
@@ -317,11 +353,118 @@ mod tests {
 
     #[test]
     fn reset_refuses_a_default_key_now_owned_by_another_binding() {
-        let entries = apply(&default_entries(), "review", "F11", "panel", "full").unwrap();
-        let entries = apply(&entries, "silent", "F9", "silent", "spelling").unwrap();
+        let settings = settings("reset-conflict");
+        let entries = apply(
+            &default_entries(),
+            "review",
+            "F11",
+            "panel",
+            "full",
+            &settings,
+        )
+        .unwrap();
+        let entries = apply(&entries, "silent", "F9", "silent", "spelling", &settings).unwrap();
         let before = entries.clone();
         assert!(reset(&entries, "review").unwrap_err().contains("silent"));
         assert_eq!(entries, before);
+    }
+
+    #[test]
+    fn custom_strength_and_template_ids_are_resolved_by_their_stored_rows() {
+        let mut settings = settings("custom-targets");
+        settings
+            .set_tasks(vec![json!({"id":"typos", "name":"Typos Only",
+                "prompt":"Fix only obvious typos.", "builtin_class":"custom", "task":"full"})])
+            .unwrap();
+        settings
+            .set_templates(vec![json!({"id":"memo", "name":"Memo",
+                "prompt":"Turn this into a short memo.", "builtin_class":"custom"})])
+            .unwrap();
+        let entries = default_entries();
+        let with_strength = apply(&entries, "silent", "F10", "silent", "typos", &settings).unwrap();
+        let view = inspect(&with_strength, &[], None, &settings);
+        let row = view
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "silent")
+            .unwrap();
+        assert_eq!(row["taskId"], "typos");
+        assert_eq!(row["taskName"], "Typos Only");
+        assert_eq!(row["taskKind"], "strength");
+        assert_eq!(row["taskAvailable"], true);
+        assert_eq!(row["taskReason"], Value::Null);
+
+        let with_template = apply(
+            &with_strength,
+            "rewrite",
+            "Shift+F9",
+            "panel",
+            "memo",
+            &settings,
+        )
+        .unwrap();
+        let view = inspect(&with_template, &[], None, &settings);
+        let row = view
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "rewrite")
+            .unwrap();
+        assert_eq!(row["taskId"], "memo");
+        assert_eq!(row["taskName"], "Memo");
+        assert_eq!(row["taskKind"], "template");
+        assert_eq!(row["taskAvailable"], true);
+        // The built-in ids keep their original task meaning and display names.
+        let view = inspect(&default_entries(), &[], None, &settings);
+        assert_eq!(view[0]["taskId"], "full");
+        assert_eq!(view[0]["taskKind"], "task");
+        assert_eq!(view[0]["taskName"], "Full Correction");
+    }
+
+    #[test]
+    fn missing_ambiguous_and_unavailable_custom_targets_report_a_reason() {
+        let mut settings = settings("custom-refusals");
+        settings
+            .set_tasks(vec![
+                json!({"id":"disabled", "name":"Disabled", "prompt":"A body.",
+                    "builtin_class":"custom", "enabled":false}),
+                json!({"id":"hollow", "name":"Hollow", "prompt":"   ",
+                    "builtin_class":"custom"}),
+                json!({"id":"shared", "name":"Shared strength", "prompt":"A body.",
+                    "builtin_class":"custom"}),
+            ])
+            .unwrap();
+        settings
+            .set_templates(vec![json!({"id":"shared", "name":"Shared template",
+                "prompt":"A body.", "builtin_class":"custom"})])
+            .unwrap();
+        let entries = default_entries();
+        let missing = apply(&entries, "review", "F11", "panel", "gone", &settings).unwrap_err();
+        assert!(
+            missing.contains("not a task, strength or template"),
+            "{missing}"
+        );
+        let ambiguous = apply(&entries, "review", "F11", "panel", "shared", &settings).unwrap_err();
+        assert!(ambiguous.contains("both a custom strength"), "{ambiguous}");
+        // A stored but disabled/empty row stays assignable; inspection publishes why the
+        // invocation will be refused before any capture happens.
+        let disabled = apply(&entries, "review", "F11", "panel", "disabled", &settings).unwrap();
+        let view = inspect(&disabled, &[], None, &settings);
+        assert_eq!(view[0]["taskAvailable"], false);
+        assert!(
+            view[0]["taskReason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("disabled"))
+        );
+        let hollow = apply(&entries, "silent", "F10", "silent", "hollow", &settings).unwrap();
+        let view = inspect(&hollow, &[], None, &settings);
+        assert_eq!(view[1]["taskAvailable"], false);
+        assert!(
+            view[1]["taskReason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("no instructions"))
+        );
     }
 
     #[test]
@@ -338,13 +481,22 @@ mod tests {
 
     #[test]
     fn registration_status_applies_only_to_the_actual_key() {
-        let entries = apply(&default_entries(), "review", "F11", "panel", "full").unwrap();
+        let settings = settings("registration");
+        let entries = apply(
+            &default_entries(),
+            "review",
+            "F11",
+            "panel",
+            "full",
+            &settings,
+        )
+        .unwrap();
         let statuses = vec![BindingStatus {
             id: "review".into(),
             binding: "F9".into(),
             conflict: None,
         }];
-        let stale = inspect(&entries, &statuses, None);
+        let stale = inspect(&entries, &statuses, None, &settings);
         assert!(
             stale[0]["conflict"]
                 .as_str()
@@ -356,7 +508,7 @@ mod tests {
             binding: "F11".into(),
             conflict: None,
         }];
-        let matching = inspect(&entries, &statuses, None);
+        let matching = inspect(&entries, &statuses, None, &settings);
         assert!(matching[0]["conflict"].is_null());
         assert!(
             matching[1]["conflict"]

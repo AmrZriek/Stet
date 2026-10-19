@@ -191,6 +191,21 @@ pub enum UpdateError {
     },
     /// This policy requires a signed payload and the payload is not signed.
     SignatureRequired(SignatureStatus),
+    /// A present manifest signature is malformed or does not verify.
+    SignatureInvalid {
+        /// The rule that refused it.
+        rule: &'static str,
+    },
+    /// A trusted public key supplied to the updater is malformed.
+    TrustedKeyInvalid {
+        /// The rule that refused it.
+        rule: &'static str,
+    },
+    /// The release policy has no usable pinned trust anchor, so nothing may install.
+    TrustAnchorUnavailable {
+        /// Why the trust anchor is unusable.
+        reason: &'static str,
+    },
     /// There is no current-version pointer, so there is nothing to update or roll back.
     NoCurrentVersion,
     /// No older installed version exists to return to.
@@ -206,6 +221,16 @@ pub enum UpdateError {
         path: PathBuf,
         /// The rule that refused it.
         rule: &'static str,
+    },
+    /// The exclusive pointer staging entry (`current.new`) already exists, so no
+    /// pointer was published. The entry is retained exactly as found and must be
+    /// inspected or moved aside by the owner; this updater never overwrites or
+    /// deletes it.
+    PointerPartialExists {
+        /// The occupied staging path.
+        path: PathBuf,
+        /// The operating-system refusal that reported the occupied name.
+        source: io::Error,
     },
     /// A switch was attempted on a staging directory that has not been verified.
     NotVerified,
@@ -261,6 +286,7 @@ impl UpdateError {
             Self::DiskFull { .. } => ErrorCategory::DiskSpace,
             Self::PathUnavailable { .. } => ErrorCategory::Path,
             Self::PointerCorrupt { .. }
+            | Self::PointerPartialExists { .. }
             | Self::CurrentVersionMissing { .. }
             | Self::NoCurrentVersion
             | Self::NoPreviousVersion
@@ -284,7 +310,10 @@ impl UpdateError {
             | Self::DigestMismatch { .. }
             | Self::FileSizeMismatch { .. }
             | Self::ReparsePointInPayload { .. }
-            | Self::SignatureRequired(_) => ErrorCategory::Verification,
+            | Self::SignatureRequired(_)
+            | Self::SignatureInvalid { .. }
+            | Self::TrustedKeyInvalid { .. }
+            | Self::TrustAnchorUnavailable { .. } => ErrorCategory::Verification,
         }
     }
 
@@ -375,8 +404,17 @@ impl UpdateError {
                 "The update's {path} is a link or reparse point; update payloads may not redirect outside their folder."
             ),
             Self::SignatureRequired(status) => format!(
-                "This update is not signed ({}). Signing is a later packaging step, so a release install refuses it.",
+                "This update is not signed in a way this build can trust: a verified manifest signature is required ({}).",
                 status.describe()
+            ),
+            Self::SignatureInvalid { rule } => {
+                format!("The update's manifest signature is invalid: {rule}.")
+            }
+            Self::TrustedKeyInvalid { rule } => {
+                format!("The trusted update signing key is invalid: {rule}.")
+            }
+            Self::TrustAnchorUnavailable { reason } => format!(
+                "This update is not signed in a way this build can trust: {reason}. A release install refuses it until a trusted update public key is pinned."
             ),
             Self::NoCurrentVersion => {
                 "No Stet version is installed here, so there is nothing to update or roll back."
@@ -390,6 +428,10 @@ impl UpdateError {
             ),
             Self::PointerCorrupt { path, .. } => format!(
                 "The installed-version record at {} is unreadable, so Stet will not guess which version to run.",
+                path.display()
+            ),
+            Self::PointerPartialExists { path, .. } => format!(
+                "A staged version pointer entry already exists at {}. Stet did not overwrite it, and the installed-version pointer was not changed. Check that no updater is running, inspect that entry, then move it aside (keep it for diagnosis) before retrying.",
                 path.display()
             ),
             Self::NotVerified => {
@@ -411,7 +453,8 @@ impl std::error::Error for UpdateError {
         match self {
             Self::PermissionDenied { source, .. }
             | Self::DiskFull { source, .. }
-            | Self::PathUnavailable { source, .. } => Some(source),
+            | Self::PathUnavailable { source, .. }
+            | Self::PointerPartialExists { source, .. } => Some(source),
             Self::Archive(error) => Some(error),
             Self::Inflate(error) => Some(error),
             _ => None,

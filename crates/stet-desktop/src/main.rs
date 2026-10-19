@@ -2,6 +2,7 @@
 // The state document is one nested object literal; raise the macro expansion limit.
 #![recursion_limit = "512"]
 
+mod osd;
 mod tray;
 
 use serde_json::{Value, json};
@@ -19,11 +20,13 @@ use stet_v2_core::{
     protection::{ProtectionError, full_correction},
 };
 use stet_v2_desktop::{
-    history_ui, hotkeys, models, review, settings_store, shortcuts,
+    hardware, history_ui, hotkeys, models,
+    profile_lease::ProfileLease,
+    review, settings_store, shortcuts, startup,
     state::{Deferred, Host},
 };
 use stet_v2_engine::{
-    BackendConfig, BackendState, EngineError, OwnedBackend, Sampling, SamplingError,
+    BackendConfig, BackendState, EngineError, LaunchRequest, OwnedBackend, Sampling, SamplingError,
 };
 use stet_v2_native::{Cancellation, CapturedTarget, NativeSession};
 use stet_v2_store::history::DeliveryState;
@@ -32,6 +35,43 @@ use tauri_utils::config::WindowConfig;
 use tokio_util::sync::CancellationToken;
 
 const MAIN_WINDOW: &str = "main";
+
+fn startup_command() -> Result<startup::LaunchCommand, String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    startup::resolve_command(&executable)
+}
+
+fn startup_status(host: &Host) -> Value {
+    use startup::Registry;
+    let command = startup_command();
+    startup::status(
+        host.settings.boolean("general.startup_requested"),
+        command.as_ref().map_err(String::as_str),
+        startup::SystemRegistry.read(),
+    )
+}
+
+fn apply_startup(host: &mut Host, enabled: bool) -> Result<(), String> {
+    host.set_startup(&startup::SystemRegistry, &startup_command()?, enabled)
+}
+
+fn dispatch_surface_action(
+    host: &mut Host,
+    view: &mut Value,
+    name: &str,
+    args: &Value,
+    startup: impl FnOnce(&mut Host, bool) -> Result<(), String>,
+) -> Result<Option<Deferred>, String> {
+    if name == "settings_set" && args["path"] == "general.startup_requested" {
+        let enabled = args["value"]
+            .as_bool()
+            .ok_or("Startup must be true or false.")?;
+        startup(host, enabled)?;
+        Ok(None)
+    } else {
+        host.action(view, name, args)
+    }
+}
 const CHAT_SYSTEM: &str = "You are Stet's local chat assistant. Answer the user's question in the same language. This is conversation only: you cannot edit the user's document, and nothing you write is pasted or copied automatically.";
 
 fn fit_to_work_area(desired: (f64, f64), min: (f64, f64), work: (f64, f64)) -> (f64, f64) {
@@ -154,6 +194,10 @@ fn engine_reason(error: &EngineError) -> String {
         EngineError::Spawn => "The selected local server could not be started. Check its executable and required files.".into(),
         EngineError::Exited(code) => format!("The owned server exited with code {code}. Reload the model before trying again."),
         EngineError::Http => "The owned local server request failed or timed out. Reload the model before trying again.".into(),
+        EngineError::BackendStatus { endpoint, status } => format!("The local server rejected {endpoint} (HTTP {status}). Its backend build may not support this request."),
+        EngineError::UnsupportedHardware => "The selected server does not advertise the launch controls Stet needs. Choose the pinned server build or a compatible executable.".into(),
+        EngineError::DeviceUnavailable => "CUDA was requested, but the selected server reported no usable CUDA device. The request was kept; choose Auto or CPU, or use a server with a working CUDA device.".into(),
+        EngineError::HardwareConflict => "CUDA cannot be combined with 0 GPU layers. Choose Auto or CPU, or raise the GPU-layer request.".into(),
         EngineError::Cancelled => "The operation was cancelled; no new correction was accepted.".into(),
     }
 }
@@ -254,6 +298,25 @@ fn silent_copy_failed_notice(reason: &str) -> String {
 
 fn silent_nothing_notice(reason: &str) -> String {
     format!("Silent mode copied nothing: {reason}. Nothing was replaced or pasted.")
+}
+
+fn silent_osd_summary(notice: &str) -> &str {
+    if notice.starts_with("Silent mode copied nothing") {
+        "Nothing copied. Open Stet for details."
+    } else if notice.starts_with("Silent mode copied ") {
+        "Corrected text copied."
+    } else if notice.starts_with("Silent mode could not copy") {
+        "Could not copy corrected text. Open Stet for details."
+    } else {
+        notice
+    }
+}
+
+fn show_silent_status(app: &tauri::AppHandle, notice: &str, kind: osd::OsdKind) {
+    if osd::show(app, silent_osd_summary(notice), kind).is_err() {
+        show_status_without_focus(app);
+        let _ = app.emit("stet://notice", json!({"text": notice}));
+    }
 }
 
 /// Capture guidance in the native refusal names the review key. A silent invocation names its
@@ -546,9 +609,31 @@ fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
     let reason = reason.or(error);
     if let Ok(mut state) = shared.lock() {
         let Shared { view, host, .. } = &mut *state;
-        if let Some(host) = host.as_ref() {
+        if let Some(host) = host.as_mut() {
+            match backend {
+                Some(backend) => {
+                    host.note_hardware(backend.launch_report(), backend.hardware_observation());
+                }
+                None => {
+                    host.hardware_launched = None;
+                    host.hardware_observed = None;
+                }
+            }
             host.sync(view, &availability, reason.as_deref());
         }
+    }
+}
+
+fn note_hardware_error(shared: &Arc<Mutex<Shared>>, error: &EngineError) {
+    if matches!(
+        error,
+        EngineError::UnsupportedHardware
+            | EngineError::DeviceUnavailable
+            | EngineError::HardwareConflict
+    ) && let Ok(mut state) = shared.lock()
+        && let Some(host) = state.host.as_mut()
+    {
+        host.note_hardware_error(engine_reason(error));
     }
 }
 
@@ -577,14 +662,35 @@ fn take_pending(shared: &Arc<Mutex<Shared>>) -> (Option<String>, Option<String>)
 
 #[tauri::command]
 fn inspect(app: tauri::AppHandle, state: State<Controller>) -> Result<Value, String> {
+    use startup::Registry;
+    let command = startup_command();
+    let registration = startup::SystemRegistry.read();
     let mut shared = state
         .shared
         .lock()
         .map_err(|_| "Application state unavailable")?;
     expire_undo(&mut shared.view, now_ms());
+    if let Some(host) = shared.host.as_mut() {
+        host.startup = startup::status(
+            host.settings.boolean("general.startup_requested"),
+            command.as_ref().map_err(String::as_str),
+            registration,
+        );
+        let startup = host.startup.clone();
+        shared.view["startup"] = startup;
+    }
     shared.view["clipboardRecovery"] = stet_v2_native::clipboard_recovery_available().into();
-    let snapshot = shared.view.clone();
+    let mut snapshot = shared.view.clone();
     drop(shared);
+    if snapshot["busy"] == true
+        && snapshot["corrected"].is_null()
+        && snapshot["job"].as_u64().is_some_and(|id| id != 0)
+    {
+        snapshot["streamSegments"] = review::streaming_snapshot(
+            snapshot["original"].as_str().unwrap_or(""),
+            snapshot["stream"].as_str().unwrap_or(""),
+        );
+    }
     // The tray is a projection of this same state document (contract §7): refresh it only after
     // the shared lock is released so the menu code never runs under the application mutex.
     tray::sync(&app, &snapshot);
@@ -646,7 +752,7 @@ fn action(
                 })
                 .map(|_| None)
             } else {
-                host.action(view, &name, &args)
+                dispatch_surface_action(host, view, &name, &args, apply_startup)
             };
             // A late importer error can follow committed config/history writes.
             // Reconcile the reloaded persisted table even on that error path.
@@ -1127,7 +1233,7 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
                 shared
                     .host
                     .as_ref()
-                    .and_then(|host| host.settings.boolean("general.startup_requested"))
+                    .and_then(|host| startup_status(host)["effective"].as_bool())
                     .unwrap_or(false)
             };
             surface(
@@ -1189,14 +1295,14 @@ fn surface_result(
             .map_err(|_| "Application state unavailable")?;
         let Shared { view, host, .. } = &mut *shared;
         let host = host.as_mut().ok_or("Host surfaces are unavailable")?;
-        host.action(view, name, &args)?;
+        let result = dispatch_surface_action(host, view, name, &args, apply_startup);
         let availability = view["availability"]
             .as_str()
             .unwrap_or("Unloaded")
             .to_owned();
         let reason = view["availabilityReason"].as_str().map(str::to_owned);
         host.sync(view, &availability, reason.as_deref());
-        Ok(())
+        result.map(|_| ())
     })();
     let (navigate, notice) = take_pending(&controller.shared);
     if let Some(view) = navigate {
@@ -1283,6 +1389,14 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         let silent_label = request.args["binding"]
             .as_str()
             .unwrap_or("the silent shortcut");
+        if silent {
+            let message = if request.name == "load_on_capture" {
+                "Loading model…"
+            } else {
+                "Correcting…"
+            };
+            show_silent_status(&app, message, osd::OsdKind::Loading);
+        }
         let mut pass = |operation: &str| -> Result<(), String> {
             match operation {
                 "clipboard_restore" => {
@@ -1367,11 +1481,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         view["status"] =
                             "Loading the selected local model… Cancel is available.".into();
                     });
-                    if operation == "load_on_capture" {
+                    if operation == "load_on_capture" && !silent {
                         show_status_without_focus(&app);
                     }
                     let loaded = runtime
-                        .block_on(OwnedBackend::start_cancelable(
+                        .block_on(OwnedBackend::start_cancelable_request(
                             BackendConfig {
                                 executable: server,
                                 model,
@@ -1379,9 +1493,13 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 loading_budget: Duration::from_secs(120),
                                 request_budget: Duration::from_secs(120),
                             },
+                            settings_hardware(&shared, false)?,
                             cancel.clone(),
                         ))
-                        .map_err(|error| format!("Model load failed: {}", engine_reason(&error)))?;
+                        .map_err(|error| {
+                            note_hardware_error(&shared, &error);
+                            format!("Model load failed: {}", engine_reason(&error))
+                        })?;
                     backend = Some(loaded);
                     set(&shared, |view| {
                         view["modelState"] = "Ready".into();
@@ -1429,7 +1547,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     });
                     backend = Some(
                         runtime
-                            .block_on(OwnedBackend::start_cancelable(
+                            .block_on(OwnedBackend::start_cancelable_request(
                                 BackendConfig {
                                     executable: server,
                                     model,
@@ -1437,9 +1555,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                     loading_budget: Duration::from_secs(120),
                                     request_budget: Duration::from_secs(120),
                                 },
+                                settings_hardware(&shared, false)?,
                                 cancel.clone(),
                             ))
                             .map_err(|error| {
+                                note_hardware_error(&shared, &error);
                                 format!("Model restart failed: {}", engine_reason(&error))
                             })?,
                     );
@@ -1846,10 +1966,14 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 let _ = window.hide();
             }
         } else if let Some(notice) = &silent_notice {
-            // Visible without stealing focus from the editor: the existing non-activating
-            // window show plus the existing transient notice event (mirrored into status).
-            show_status_without_focus(&app);
-            let _ = app.emit("stet://notice", json!({"text": notice}));
+            let kind = if cancel.is_cancelled() {
+                osd::OsdKind::Info
+            } else if success && job.is_none() {
+                osd::OsdKind::Success
+            } else {
+                osd::OsdKind::Warning
+            };
+            show_silent_status(&app, notice, kind);
         } else if status_without_focus(&operation, success) {
             show_status_without_focus(&app);
         } else {
@@ -1862,6 +1986,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     if let Some((_, mut backend)) = chat_backend {
         backend.stop();
     }
+    let _ = osd::hide(&app);
 }
 
 fn settings_context(shared: &Arc<Mutex<Shared>>) -> Result<usize, String> {
@@ -1874,15 +1999,27 @@ fn settings_context(shared: &Arc<Mutex<Shared>>) -> Result<usize, String> {
         .context_size()
 }
 
+fn settings_hardware(
+    shared: &Arc<Mutex<Shared>>,
+    separate_chat: bool,
+) -> Result<LaunchRequest, String> {
+    let state = shared.lock().map_err(|_| "Application state unavailable")?;
+    hardware::requested(
+        &state.host.as_ref().ok_or("Settings unavailable")?.settings,
+        separate_chat,
+    )
+}
+
 fn start_chat_backend(
     runtime: &tokio::runtime::Runtime,
     server: &Path,
     model: &Path,
     context: usize,
+    request: LaunchRequest,
     cancel: CancellationToken,
 ) -> Result<OwnedBackend, String> {
     runtime
-        .block_on(OwnedBackend::start_cancelable(
+        .block_on(OwnedBackend::start_cancelable_request(
             BackendConfig {
                 executable: server.to_owned(),
                 model: model.to_owned(),
@@ -1890,6 +2027,7 @@ fn start_chat_backend(
                 loading_budget: Duration::from_secs(120),
                 request_budget: Duration::from_secs(180),
             },
+            request,
             cancel,
         ))
         .map_err(|error| format!("Chat model load failed: {}", engine_reason(&error)))
@@ -1900,6 +2038,7 @@ struct ChatBackendKey {
     server: PathBuf,
     model: PathBuf,
     context: usize,
+    request: LaunchRequest,
 }
 
 fn chat_turn(
@@ -1939,12 +2078,20 @@ fn chat_turn(
     let separate = chat_path
         .as_deref()
         .is_some_and(|path| Some(path) != correction_path.as_deref());
+    let request = match settings_hardware(shared, separate) {
+        Ok(request) => request,
+        Err(error) => {
+            finish_chat(shared, Err(error));
+            return;
+        }
+    };
     let result = if separate {
         let path = chat_path.clone().unwrap_or_default();
         let key = ChatBackendKey {
             server: server.clone().into(),
             model: path.clone().into(),
             context,
+            request,
         };
         if chat_backend.as_ref().is_some_and(|(loaded, backend)| {
             loaded != &key || backend.state() != BackendState::Ready
@@ -1958,6 +2105,7 @@ fn chat_turn(
                 Path::new(&server),
                 Path::new(&path),
                 key.context,
+                key.request,
                 cancel.clone(),
             ) {
                 Ok(loaded) => *chat_backend = Some((key, loaded)),
@@ -1985,6 +2133,7 @@ fn chat_turn(
                 Path::new(&server),
                 Path::new(&model),
                 context,
+                request,
                 cancel.clone(),
             ) {
                 Ok(loaded) => {
@@ -2165,6 +2314,8 @@ fn correct(
     cancel: CancellationToken,
 ) -> Result<(), String> {
     let identity = job.identity();
+    let preview = job.stream_preview();
+    let raw_stream = std::cell::RefCell::new(String::new());
     set(shared, |view| {
         view["stream"] = "".into();
         view["corrected"] = Value::Null;
@@ -2172,7 +2323,7 @@ fn correct(
         view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
         view["status"] = "Correcting… Streaming text cannot be copied or replaced.".into();
     });
-    let result = runtime.block_on(backend.correct_cancelable_sampled(
+    let result = runtime.block_on(backend.correct_cancelable_sampled_with_reset(
         job,
         identity,
         sampling,
@@ -2181,10 +2332,18 @@ fn correct(
             if cancel.is_cancelled() {
                 return false;
             }
+            raw_stream.borrow_mut().push_str(chunk);
+            let text = preview.render(&raw_stream.borrow());
+            set(shared, |view| view["stream"] = text.into());
+            true
+        },
+        |prefix| {
+            if cancel.is_cancelled() { return false; }
+            *raw_stream.borrow_mut() = prefix.to_owned();
+            let text = preview.render(prefix);
             set(shared, |view| {
-                let mut text = view["stream"].as_str().unwrap_or("").to_owned();
-                text.push_str(chunk);
                 view["stream"] = text.into();
+                view["status"] = "Output limit reached. Regenerating with a larger budget; review actions remain unavailable.".into();
             });
             true
         },
@@ -2295,7 +2454,25 @@ fn main() {
         );
     }
     let root = settings_store::data_root();
-    let host = Host::open(root, startup_view.clone());
+    // Tauri's run exits the process directly. Keep ownership on this thread until
+    // then, including cancellation/teardown; no worker may outlive this lease.
+    let _profile_lease = match ProfileLease::acquire(&root) {
+        Ok(lease) => lease,
+        Err(error) => {
+            eprintln!("{error}");
+            rfd::MessageDialog::new()
+                .set_title("Stet could not open this profile")
+                .set_description(error.to_string())
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+            std::process::exit(1);
+        }
+    };
+    let mut host = Host::open(root, startup_view.clone());
+    host.startup = startup_status(&host);
+    let start_in_tray = std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == startup::START_IN_TRAY_ARG);
     let startup = host.view.clone();
     let mut view = initial_view(&startup);
     if let Some(warning) = host.warning.clone() {
@@ -2328,6 +2505,14 @@ fn main() {
         sender: sender.clone(),
     };
     let verify_run = verify;
+    let mut context = tauri::generate_context!();
+    if start_in_tray {
+        for window in &mut context.config_mut().app.windows {
+            if window.label == MAIN_WINDOW {
+                window.visible = false;
+            }
+        }
+    }
     let app = tauri::Builder::default()
         .manage(controller)
         .invoke_handler(tauri::generate_handler![
@@ -2366,6 +2551,12 @@ fn main() {
                 }
                 Err(error) => Some(error.to_string()),
             };
+            if start_in_tray
+                && tray_error.is_some()
+                && let Some(window) = app.get_webview_window(MAIN_WINDOW)
+            {
+                let _ = window.show();
+            }
             if let Ok(mut state) = shared.lock() {
                 let Shared { view, host, .. } = &mut *state;
                 if let Some(host) = host.as_mut() {
@@ -2489,10 +2680,11 @@ fn main() {
                                     };
                                     set(&shared, |view| view["status"] = error.clone().into());
                                     if silent {
-                                        // A refused silent press still shows its honest reason.
-                                        let _ = hotkey_handle
-                                            .emit("stet://notice", json!({"text": error}));
-                                        show_status_without_focus(&hotkey_handle);
+                                        show_silent_status(
+                                            &hotkey_handle,
+                                            &error,
+                                            osd::OsdKind::Warning,
+                                        );
                                     }
                                 }
                             }
@@ -2505,7 +2697,7 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("build Stet V2 desktop");
     app.run(move |_app, event| {
         if matches!(
@@ -2527,6 +2719,59 @@ fn main() {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod startup_dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn settings_and_tray_dispatch_startup_through_the_verified_path() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let mut host = Host::open(
+            std::env::temp_dir().join(format!("stet-startup-dispatch-{stamp}")),
+            None,
+        );
+        let mut view = json!({});
+        for enabled in [true, false] {
+            let calls = std::cell::Cell::new(0);
+            dispatch_surface_action(
+                &mut host,
+                &mut view,
+                "settings_set",
+                &json!({"path":"general.startup_requested","value":enabled}),
+                |_, value| {
+                    assert_eq!(value, enabled);
+                    calls.set(calls.get() + 1);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(calls.get(), 1);
+        }
+        assert!(
+            dispatch_surface_action(
+                &mut host,
+                &mut view,
+                "settings_set",
+                &json!({"path":"general.startup_requested","value":"true"}),
+                |_, _| panic!("invalid value reached registry")
+            )
+            .is_err()
+        );
+        dispatch_surface_action(
+            &mut host,
+            &mut view,
+            "settings_set",
+            &json!({"path":"general.show_welcome","value":false}),
+            |_, _| panic!("ordinary setting reached registry"),
+        )
+        .unwrap();
+        assert_eq!(host.settings.boolean("general.show_welcome"), Some(false));
+    }
 }
 
 #[cfg(test)]
@@ -2584,6 +2829,7 @@ mod window_tests {
 #[cfg(test)]
 mod operation_tests {
     use super::*;
+    use stet_v2_engine::BackendDevice;
 
     fn fixture(view: Value) -> (Controller, mpsc::Receiver<Request>) {
         let (sender, receiver) = mpsc::channel();
@@ -2601,6 +2847,22 @@ mod operation_tests {
             },
             receiver,
         )
+    }
+
+    #[test]
+    fn chat_backend_key_changes_with_the_shared_device() {
+        let key = |device| ChatBackendKey {
+            server: PathBuf::from("llama-server.exe"),
+            model: PathBuf::from("chat.gguf"),
+            context: 8192,
+            request: LaunchRequest {
+                hardware: Default::default(),
+                device,
+            },
+        };
+        assert_eq!(key(BackendDevice::Auto), key(BackendDevice::Auto));
+        assert_ne!(key(BackendDevice::Auto), key(BackendDevice::Cpu));
+        assert_ne!(key(BackendDevice::Cpu), key(BackendDevice::Cuda));
     }
 
     #[test]
@@ -2954,6 +3216,23 @@ mod silent_tests {
         assert_eq!(panel.name, "retry_capture");
         assert_eq!(panel.args["mode"].as_str(), Some("panel"));
         assert_eq!(panel.args["trigger"].as_u64(), Some(0x78));
+    }
+
+    #[test]
+    fn a_bound_custom_target_id_is_dispatched_verbatim() {
+        let custom = shortcuts::Binding {
+            id: "silent".into(),
+            binding: "F10".into(),
+            mode: "silent".into(),
+            task_id: "typos".into(),
+        };
+        let request = match hotkey_action(0, false, Value::Null, true, Some(&custom), "silent") {
+            HotkeyAction::Capture(request) => request,
+            HotkeyAction::Cancel { .. } => panic!("an idle press is a capture"),
+        };
+        assert_eq!(request.name, "capture");
+        assert_eq!(request.args["taskId"].as_str(), Some("typos"));
+        assert_eq!(request.args["mode"].as_str(), Some("silent"));
     }
 
     #[test]

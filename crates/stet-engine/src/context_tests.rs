@@ -43,6 +43,12 @@ fn token_count(tokens: &Tokens, content: &str) -> usize {
 
 type Correct = fn(&str) -> String;
 
+#[derive(Clone, Copy)]
+enum Limit {
+    After(usize),
+    Once(usize),
+}
+
 fn identity(text: &str) -> String {
     text.to_owned()
 }
@@ -74,7 +80,7 @@ impl Server {
         tokens: Tokens,
         correct: Correct,
         slots: Option<Value>,
-        fail_after: Option<usize>,
+        fail_after: Option<Limit>,
     ) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
@@ -192,7 +198,7 @@ fn serve(
     tokens: &Tokens,
     correct: Correct,
     slots: Option<&Value>,
-    fail_after: Option<usize>,
+    fail_after: Option<Limit>,
     completions: &AtomicUsize,
 ) {
     let (path, body) = read_request(socket);
@@ -228,7 +234,10 @@ fn serve(
                 .and_then(|(_, rest)| rest.rsplit_once('\n'))
                 .map(|(masked, _)| masked)
                 .unwrap();
-            let (content, finish) = if fail_after.is_some_and(|limit| served >= limit) {
+            let (content, finish) = if fail_after.is_some_and(|limit| match limit {
+                Limit::After(limit) => served >= limit,
+                Limit::Once(limit) => served == limit,
+            }) {
                 (String::new(), "length")
             } else {
                 (correct(masked), "stop")
@@ -272,6 +281,7 @@ fn backend(address: SocketAddr) -> OwnedBackend {
             loading_budget: Duration::from_secs(5),
             request_budget: Duration::from_secs(5),
         },
+        hardware: LaunchHardware::default(),
         properties: Value::Null,
         last_run: None,
         retries: 0,
@@ -548,7 +558,7 @@ async fn astral_selection_above_the_byte_count_but_under_the_scalar_limit_chunks
 async fn incomplete_chunk_output_never_commits_a_partial_document() {
     let original = "I recieved teh package yesterday.\n".repeat(500);
     let mut job = job(1, &original);
-    let server = Server::start(2000, Tokens::Quarter, fixed, None, Some(1));
+    let server = Server::start(2000, Tokens::Quarter, fixed, None, Some(Limit::After(1)));
     let mut backend = backend(server.address());
     let identity = job.identity();
     assert_eq!(
@@ -564,9 +574,57 @@ async fn incomplete_chunk_output_never_commits_a_partial_document() {
         Err(CorrectionError::NotComplete)
     );
     assert_eq!(backend.state(), BackendState::Ready);
-    assert_eq!(backend.last_run, None);
+    assert_eq!(
+        backend.last_run.as_ref().unwrap()["admission_error"],
+        "IncompleteOutput"
+    );
+    assert_eq!(
+        backend.last_run.as_ref().unwrap()["completion_attempts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     let (_, completions) = server.stop();
-    // The first chunk completed; the second was refused before any document existed.
-    assert_eq!(completions, 2);
+    // The first chunk completed; the second exhausted the one larger-budget attempt.
+    assert_eq!(completions, 3);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn chunk_retry_resets_to_completed_prefix_and_admits_only_the_whole_document() {
+    let original = "I recieved teh package yesterday.\n".repeat(500);
+    let mut job = job(1, &original);
+    let server = Server::start(2000, Tokens::Quarter, identity, None, Some(Limit::Once(1)));
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    let prefixes = std::cell::RefCell::new(Vec::new());
+    let report = backend
+        .correct_cancelable_sampled_with_reset(
+            &mut job,
+            identity,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+            |prefix| {
+                prefixes.borrow_mut().push(prefix.to_owned());
+                true
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(job.corrected(), Some(original.as_str()));
+    assert_eq!(prefixes.borrow().len(), 1);
+    assert!(!prefixes.borrow()[0].is_empty());
+    assert!(original.starts_with(prefixes.borrow()[0].as_str()));
+    assert_eq!(
+        report["chunk_reports"][1]["completion_attempts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let (_, completions) = server.stop();
+    assert_eq!(completions as u64, report["chunks"].as_u64().unwrap() + 1);
     backend.stop();
 }

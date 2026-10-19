@@ -1,6 +1,6 @@
 # Stet V2 status
 
-Updated 2026-10-18. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
+Updated 2026-10-20. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
 **2026-10-18 comprehensive review supersedes the earlier “only owner verification”
 checkpoint below.** The 17-commit Package 4–9 batch contained native clipboard,
@@ -13,7 +13,94 @@ Earlier captured hashes and screenshot grades identify earlier artifacts and do
 not certify this repaired source. Follow the review's final verification receipt
 and [TODO](TODO.md) before asking for physical acceptance.
 
-**Current follow-up review build:** `target/release/stet-v2-desktop.exe`, 14,852,608 bytes,
+**Remaining implementation is in progress.** Current source adds output-budget retry,
+streamed review, custom shortcut choices, structured Notes and evaluation preparation;
+OSD/startup/hardware are integrated; independent review and model qualification are active.
+The [dated checkpoint](evidence/rewrite-review-2026-10-18.md#remaining-implementation-pass--2026-10-18-in-progress)
+records completed checks, real engine outcomes and the remaining scope. No new host
+release candidate has been accepted. The owner chose structural Notes generation
+and V1-style on-screen feedback; see [DECISIONS](DECISIONS.md).
+
+**Current development integration build 08 (2026-10-20, not physically accepted):**
+`target/release/stet-v2-desktop.exe`, 15,490,048 bytes, SHA-256
+`cdafb16f74615460eac1df5071d81fabe8053fb227293e0c0a62f00f61c05012`.
+Full Rust checks pass 901 tests / 17 intentionally ignored; strict workspace
+Clippy, formatting and the release workspace build pass. The 171 frontend tests
+also pass. The current installer has not been regenerated for this source.
+
+**Previous packaged integration build 05 (not physically accepted):** historical desktop binary,
+15,435,264 bytes, SHA-256 `AB5DB80A99696F48B2F3C93604CF5A5BA6191502880454201856D802F6CDD9C7`.
+816 workspace Rust tests passed / 8 intentionally ignored at integration build 05.
+Strict workspace Clippy, release build, 167 frontend tests,
+formatting and a separate live pinned HTTPS acquisition smoke pass. Earlier unchanged-path
+evidence includes 26 evaluation-tool tests, 60-case corpus verification and six offline
+evidence guards. Native OSD/login/focus, model quality and release gates
+remain open. This source is still under independent review; any subsequent repair needs
+a new affected-path check and build identity. This binary includes the artifact sink,
+strict manifest-signature verification, release-policy rollback and pointer partial
+preservation. No production trust key is configured; normal install/rollback fail closed.
+It also includes profile-store held-handle writes, root-only path admission,
+backup/quarantine and diagnostic file repairs, bounded no-follow reads, held-handle
+pointer publication, retained-pointer recovery reporting and the HTTPS acquisition
+foundation. Acquisition cancellation and producer-failure tests include retained senders.
+Payload verification-to-publication, concurrent transaction authority, installed
+updating and acquisition UI/catalog integration remain unfinished engineering.
+The current offline dependency notice scan covers 324 packages with zero missing-text
+blockers; 29 notice tests and nine packaging guards pass, including actual notice
+bundling. The build-05 unsigned setup compiled and its eight ZIP entries match
+the staged files byte for byte; the updater verifies all seven declared payload
+files. These are engineering checks, not
+physical, legal compatibility or distribution acceptance.
+
+**Subsequent review checkpoint (2026-10-19):** full workspace run 08 failed two
+desktop failure-injection cases with Windows sharing error 32; directory admission
+interfered with unrelated sibling renames. The repaired root-only guard passes
+full run 09 with the original desktop fixtures restored. Its independent probe
+rerun passed all 73 observations. The store now refuses oversized documents whose schema cannot
+be established, preserving current and backup bytes. Diagnostic reads use bounded
+no-follow handles, including rotated slots; all 13 diagnostic contract tests pass.
+These changes are represented by build 05; no physical acceptance is transferred.
+Later updater source now publishes the held directory into a held destination,
+verifies retained file identities through pointer commit, and serializes the
+pointer decision with an exclusive prepared transaction. Independent focused
+checks pass 271 store/update tests and strict Clippy. These changes are not
+represented by build 05 and still need a new full integration build. Concurrent
+profile transactions now have a physical-directory writer lease acquired before
+desktop profile reads and retained until process termination. Independent exclusion,
+publication and abandoned-owner tests pass; this coordinates participating desktop
+instances, not arbitrary external writers. Hardware controls and candidate execution
+pass the current automated integration checks; the exact prompt archive independently passes 51 tooling
+tests. Development comparisons and confirmation remain open.
+The nondefault core evaluation feature independently passes 53 default-build
+tests and 56 evaluation-build tests, with strict Clippy clean in both. It keeps
+each task's wrapper and admission policy while composing exact archived body
+bytes. The evaluator now shares one execution loop, records the selected executable
+and immediate companion DLL hashes, and retains structured startup-failure evidence.
+Comparative inference remains open.
+
+**Current source verification (2026-10-20):** 901 workspace Rust tests pass,
+17 fixture/native tests remain intentionally ignored, and all 171 frontend tests
+pass. Strict workspace Clippy passes. Candidate evaluator tests also pass with
+the nondefault evaluation feature (21 tests). The trusted backend/model catalog
+passes seven public API tests; download/onboarding integration remains open.
+These source checks do not transfer physical acceptance or build-05 artifact identity.
+The real upstream CPU backend ZIP now extracts with all 51 files byte-identical
+to the archive after repairing stored-block DEFLATE input advancement. Release
+engine smokes with Ling pass CPU, CUDA and Auto through Ready and an admitted
+spelling correction. Backend reports distinguish CPU 0/25 layers / Flash off
+from CUDA and Auto 12/25 layers / Flash on. This is local engineering evidence,
+not model quality, native UI acceptance or a packaged/signable release claim.
+Build-05 setup (packaging run 06): 5,572,952 bytes, SHA-256
+`4F7898A63CA4659083F8F3F9AA37C771218E815ABC44D2A2D407DE86F7F2A72D`,
+Authenticode `NotSigned`. No product installer was executed.
+Inno Setup was installed with owner approval on 2026-10-19; the current installer
+script compiled successfully using both build 02 and build 03. The earlier build-03
+unsigned setup was 5,417,550 bytes, SHA-256
+`9d7d5f5b26dcde7a04430729aa08f7e40799ffaa908e01cad3c1afbf397d44ac`.
+Product install,
+uninstall, clean-machine and signing qualification remain open.
+
+**Previous follow-up review build:** `target/release/stet-v2-desktop.exe`, 14,852,608 bytes,
 SHA-256 `077B683EFC10645103C78A4483662DDB354F74441106F18F975DE784C9BA2144`.
 Root gates pass: **646 Rust tests passed / 7 intentionally ignored**, 8 evaluator
 tests, 147 frontend tests, strict Clippy/check/fmt/release build, six packaging

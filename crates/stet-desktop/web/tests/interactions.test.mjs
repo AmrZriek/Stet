@@ -9,6 +9,7 @@ import * as settings from "../views/settings.mjs";
 import * as chat from "../views/chat.mjs";
 import * as review from "../views/review.mjs";
 import * as history from "../views/history.mjs";
+import * as navigation from "../views/navigation.mjs";
 import { inspect } from "./fixtures.mjs";
 
 function harness(invoke = async () => {}) {
@@ -16,10 +17,19 @@ function harness(invoke = async () => {}) {
   function node(id) {
     if (!nodes.has(id)) {
       const handlers = new Map();
+      const classes = new Set();
       const entry = {
         id, value: "", textContent: "", hidden: true, open: false,
         returnValue: "", dataset: {}, children: [], disabled: false,
-        classList: { toggle() {} },
+        classList: {
+          toggle(name, force) {
+            const on = force === undefined ? !classes.has(name) : Boolean(force);
+            if (on) classes.add(name); else classes.delete(name);
+            return on;
+          },
+          contains(name) { return classes.has(name); },
+        },
+        get lastChild() { return this.children[this.children.length - 1] || null; },
         addEventListener(name, handler) { handlers.set(name, handler); },
         async fire(name, event = {}) { return handlers.get(name)?.(event); },
         focus() {}, select() {}, setAttribute() {}, removeAttribute() {},
@@ -42,14 +52,17 @@ function harness(invoke = async () => {}) {
   const calls = [];
   const documentHandlers = new Map();
   const context = vm.createContext({
-    ...actions, ...settings, ...chat, ...review, ...history,
+    ...actions, ...settings, ...chat, ...review, ...history, ...navigation,
     console, setInterval() {}, setTimeout() {}, clearTimeout() {},
     Option: function (name, value) { return { text: name, value }; },
     document: {
       getElementById: node, activeElement: null,
       createElement() { return node("generated-" + nodes.size); },
+      createDocumentFragment() { return node("fragment-" + nodes.size); },
+      createTextNode(text) { return { nodeType: 3, textContent: text }; },
       addEventListener(name, handler) { documentHandlers.set(name, handler); },
       querySelectorAll() { return []; },
+      querySelector() { return null; },
     },
     __TAURI__: { core: { async invoke(name, payload) {
       if (name === "inspect") return new Promise(() => {});
@@ -60,13 +73,33 @@ function harness(invoke = async () => {}) {
   const source = readFileSync(new URL("../app.js", import.meta.url), "utf8")
     .replace(/^import\s+[\s\S]*?from\s+"[^"]+";\r?\n/gm, "");
   vm.runInContext(source + `\n globalThis.testApi = {
-    setState(value) { data = value; }, sendChat, askConfirm, openEditor, renderAboutMount, copy,
+    setState(value) { data = value; }, sendChat, askConfirm, openEditor, renderAboutMount, renderReview,
+    renderChat, renderSettings, renderHistory, descriptionRow, copy,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
     selectHistory(id) { historySelection.id = id; }
   };`, context);
   context.testApi.setState(inspect());
   return { api: context.testApi, node, calls, documentHandlers };
 }
+
+test("streamed changes render read-only red/green text and leave completion actions disabled", () => {
+  const { api, node } = harness();
+  const state = inspect({job: 2, busy: true, corrected: null, stream: "the package ",
+    streamSegments: [
+      {changed: true, original: "teh", text: "the"}, {text: " package "},
+      {pending: true, text: "arrived."},
+    ],
+  });
+  api.setState(state);
+  api.renderReview(state);
+  const fragment = node("review").children[0];
+  assert.equal(fragment.children[0].className, "stream-change");
+  assert.equal(fragment.children[0].children[0].textContent, "teh");
+  assert.equal(fragment.children[0].children[1].textContent, "the");
+  assert.equal(fragment.children[0].dataset.id, undefined);
+  assert.equal(fragment.children[2].className, "pending-source");
+  for (const id of ["replace", "copy-all", "keep-all"]) assert.equal(node(id).disabled, true, id);
+});
 
 test("Escape cannot reuse a previous confirmation result", async () => {
   const { api, node } = harness();
@@ -160,6 +193,38 @@ test("a rejected shortcut edit keeps its draft open", async () => {
   assert.equal(node("shortcut-key").value, "F9");
 });
 
+test("the shortcut editor offers custom strengths/templates and dispatches the chosen id", async () => {
+  const { api, node, calls } = harness();
+  api.click["shortcut-edit"]({ dataset: { id: "silent" } });
+  const options = node("shortcut-task").children;
+  const byValue = (value) => options.find((option) => option.value === value);
+  assert.ok(byValue("full"), "built-in task ids remain available");
+  assert.equal(byValue("tighten").text, "Tighten (custom strength)");
+  assert.equal(byValue("memo").text, "Memo (custom template)");
+  node("shortcut-task").value = "tighten";
+  await api.click["shortcut-save"]();
+  assert.equal(calls[0].name, "action");
+  assert.equal(calls[0].payload.name, "shortcut_set");
+  assert.equal(calls[0].payload.args.taskId, "tighten");
+  assert.equal(node("shortcut-editor").hidden, true);
+});
+
+test("a deleted stored shortcut target stays visible and unavailable in the editor", () => {
+  const { api, node } = harness();
+  api.setState(inspect({ shortcuts: [
+    { id: "review", binding: "F9", mode: "panel", taskId: "gone",
+      taskName: "gone", taskKind: "missing", taskAvailable: false,
+      taskReason: "The correction gone is not a task, strength or template in this profile.", conflict: null },
+  ] }));
+  api.click["shortcut-edit"]({ dataset: { id: "review" } });
+  const options = node("shortcut-task").children;
+  const fallback = options.find((option) => option.value === "gone");
+  assert.ok(fallback, "the stored id is not silently replaced");
+  assert.equal(fallback.disabled, true);
+  assert.match(fallback.text, /unavailable/);
+  assert.equal(node("shortcut-task").value, "gone");
+});
+
 test("History Copy uses the open record even without an active review", async () => {
   const { api, calls, documentHandlers } = harness();
   api.setState(inspect({ job: 0, history: { detail: { id: "saved", original: "teh", corrected: "the" } } }));
@@ -210,6 +275,105 @@ test("a rejected protected-term save preserves its draft", async () => {
   assert.equal(node("term-input").value, "  My term  ");
 });
 
+test("History off still renders the retained count/cap and states the off rule once", () => {
+  const { api, node } = harness();
+  const state = inspect({ history: { enabled: false, count: 0, cap: 200, entries: [], detail: null } });
+  api.setState(state);
+  api.renderHistory(state);
+  assert.equal(node("history-total").textContent, "0 of 200 stored");
+  const listEmpty = node("history-list").children[0];
+  const detailEmpty = node("history-detail").children[0];
+  assert.match(listEmpty.children[0].textContent, /off/i);
+  assert.match(listEmpty.children[1].textContent, /nothing is stored/i);
+  assert.doesNotMatch(detailEmpty.children[1].textContent, /off/i);
+  assert.match(detailEmpty.children[1].textContent, /when a record is open/i);
+});
+
+test("empty Chat is compact and does not repeat its reason in the composer", () => {
+  const { api, node } = harness();
+  const unavailable = inspect({ chat: {
+    available: false, disabledReason: "Load the local model before asking Stet.",
+    messages: [], busy: false, modelState: "Unloaded",
+  } });
+  api.setState(unavailable);
+  api.renderChat(unavailable);
+  assert.equal(node("chat-input").placeholder, "");
+  assert.equal(node("chat-input").title, "Load the local model before asking Stet.");
+  assert.equal(node("chat-surface").classList.contains("compact-empty"), true);
+  const empty = node("chat-surface").children[0];
+  assert.equal(empty.children[1].textContent, "Load the local model before asking Stet.");
+  const withTurn = { ...unavailable, chat: { ...unavailable.chat, messages: [{ role: "user", text: "Explain this." }] } };
+  api.setState(withTurn);
+  api.renderChat(withTurn);
+  assert.equal(node("chat-surface").classList.contains("compact-empty"), false);
+});
+
+test("Settings Chat states unmeasured sampling once and keeps measured values per field", () => {
+  const { api, node } = harness();
+  const unmeasured = inspect();
+  api.setState(unmeasured);
+  api.renderSettings(unmeasured);
+  assert.equal(node("sampling-chat-note").hidden, false);
+  assert.match(node("sampling-chat-note").textContent, /Not yet measured/i);
+  assert.equal(node("sampling-chat").children.length, 4);
+  for (const label of node("sampling-chat").children) {
+    const effective = label.children.find((child) => child.dataset && child.dataset.effective === "1");
+    assert.equal(effective.hidden, true);
+  }
+  const measuredHarness = harness();
+  const measured = inspect({ sampling: { chat: {
+    requested: { temperature: 0.8, top_k: 40, top_p: 0.95, min_p: 0.05 },
+    effective: { temperature: 0.2, top_k: 40, top_p: 0.95, min_p: 0.05 },
+  } } });
+  measuredHarness.api.setState(measured);
+  measuredHarness.api.renderSettings(measured);
+  assert.equal(measuredHarness.node("sampling-chat-note").hidden, true);
+  const effective = measuredHarness.node("sampling-chat").children[0].children
+    .find((child) => child.dataset && child.dataset.effective === "1");
+  assert.equal(effective.hidden, false);
+  assert.match(effective.textContent, /Last measured: 0\.2/);
+});
+
+test("stored model paths expose their full value as a tooltip", () => {
+  const { api, node } = harness();
+  const state = inspect({
+    settings: {
+      backend: { executable: { path: "C:/llama/llama-server.exe", unavailable: false } },
+      models: {
+        correction: { path: "C:/models/correction-model.gguf", unavailable: false },
+        chat: { path: "C:/models/chat-model.gguf", unavailable: false },
+      },
+    },
+    chat: { modelPath: "C:/models/chat-model.gguf" },
+  });
+  api.setState(state);
+  api.renderSettings(state);
+  assert.equal(node("model-server").title, "C:/llama/llama-server.exe");
+  assert.equal(node("model-path").title, "C:/models/correction-model.gguf");
+  assert.equal(node("chat-settings-model").title, "C:/models/chat-model.gguf");
+});
+
+test("GPU layers shows Auto when empty; refusal reasons lead with their concise text", () => {
+  const { api, node } = harness();
+  const state = inspect({ settings: { models: { shared_hardware: { gpu_layers: null } } } });
+  api.setState(state);
+  api.renderSettings(state);
+  const gpu = node("hardware-fields").children
+    .map((label) => label.children[1])
+    .find((input) => input.dataset.hardwareKey === "gpu_layers");
+  assert.equal(gpu.placeholder, "Auto");
+
+  const reason = "Exact reconstruction admits in-place edits only: structural note generation is refused by the frozen contract (measured MarkerMismatch) and this pass adds no second admission mode.";
+  const row = settings.strengthRows(inspect({ surfaces: { strengths: [{
+    id: "notes", name: "Notes from Prose", builtin: true, taskId: "notes_prose",
+    instructions: "Convert prose into notes.", available: false, reason,
+  }] } }))[0];
+  const described = api.descriptionRow(row);
+  assert.equal(described.detail.children[0].className, "row-unavailable");
+  assert.match(described.detail.children[0].textContent, /^Unavailable: Exact reconstruction admits in-place edits only\.$/);
+  assert.equal(described.detail.children[0].title, reason);
+});
+
 test("pending editor saves do not duplicate writes or close a newer editor", async () => {
   for (const kind of ["shortcut", "strength", "template"]) {
     let resolve;
@@ -232,4 +396,23 @@ test("pending editor saves do not duplicate writes or close a newer editor", asy
     await pending;
     assert.equal(node(kind + "-editor").hidden, false, kind);
   }
+});
+
+test("clearing GPU layers requests Auto rather than silently selecting CPU-only", async () => {
+  const { calls, documentHandlers } = harness();
+  await documentHandlers.get("change")({target: {
+    value: "", dataset: {hardwareKey: "gpu_layers"},
+    matches(selector) { return selector === "[data-hardware-key]"; },
+  }});
+  assert.equal(calls[0].payload.name, "hardware_set");
+  assert.equal(calls[0].payload.args.value, null);
+});
+
+test("the Models device select sends the shared backend device request", async () => {
+  const { calls, documentHandlers } = harness();
+  await documentHandlers.get("change")({target: {
+    value: "cpu", dataset: {backendDevice: "1"},
+    matches(selector) { return selector === "[data-backend-device]"; },
+  }});
+  assert.deepEqual(calls[0].payload.args, { key: "device", value: "cpu" });
 });

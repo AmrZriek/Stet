@@ -27,8 +27,10 @@ mod document;
 mod error;
 mod store;
 
+pub mod artifacts;
 pub mod diagnostics;
 pub mod history;
+pub mod publication;
 
 pub use atomic::{DEFAULT_MAX_DOCUMENT_BYTES, WritePolicy};
 pub use document::{
@@ -36,4 +38,5 @@ pub use document::{
     StoreWarning, VERSION_FIELD, WarningKind,
 };
 pub use error::{IoOperation, StoreError};
-pub use store::Store;
+pub use publication::{HeldDirectory, PublicationError};
+pub use store::{PreparedRawWrite, Store};

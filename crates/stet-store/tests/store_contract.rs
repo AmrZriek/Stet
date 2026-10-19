@@ -30,6 +30,73 @@ fn read_bytes(path: &Path) -> Vec<u8> {
 }
 
 #[test]
+fn raw_reads_enforce_the_byte_limit() {
+    let root = temp_root("raw-read-quota");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("record.bin"), [0u8; 33]).unwrap();
+    let store = Store::with_policy(&root, WritePolicy::new().with_max_document_bytes(32));
+    assert!(matches!(
+        store.load_raw("record.bin"),
+        Err(StoreError::QuotaExceeded {
+            limit: 32,
+            attempted: 33,
+            ..
+        })
+    ));
+    assert_eq!(fs::metadata(root.join("record.bin")).unwrap().len(), 33);
+}
+
+#[cfg(windows)]
+#[test]
+fn raw_and_versioned_reads_refuse_a_link_without_quarantining_its_target() {
+    let root = temp_root("linked-document");
+    fs::create_dir_all(&root).unwrap();
+    let outside = temp_root("linked-document-target");
+    fs::create_dir_all(&outside).unwrap();
+    let target = outside.join("private.json");
+    let original = b"not a settings document; keep these bytes unchanged";
+    fs::write(&target, original).unwrap();
+    std::os::windows::fs::symlink_file(&target, root.join("settings.json")).unwrap();
+    let store = Store::new(&root);
+    assert!(matches!(
+        store.load_raw("settings.json"),
+        Err(StoreError::InvalidPath { .. })
+    ));
+    assert!(matches!(
+        store.load(&spec("settings.json", 1)),
+        Err(StoreError::InvalidPath { .. })
+    ));
+    assert_eq!(fs::read(target).unwrap(), original);
+    assert_eq!(
+        fs::read_dir(&root).unwrap().count(),
+        1,
+        "no backup or quarantine was written"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn an_active_writer_prevents_a_document_read() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let root = temp_root("read-busy-writer");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("record.bin");
+    fs::write(&path, b"mutable record").unwrap();
+    let writer = fs::OpenOptions::new()
+        .write(true)
+        .share_mode(7)
+        .open(&path)
+        .unwrap();
+    let store = Store::new(&root);
+    assert!(matches!(
+        store.load_raw("record.bin"),
+        Err(StoreError::Io { code: Some(32), .. })
+    ));
+    drop(writer);
+    assert_eq!(store.load_raw("record.bin").unwrap(), b"mutable record");
+}
+
+#[test]
 fn save_then_load_round_trips_and_stamps_the_schema() {
     let root = temp_root("roundtrip");
     let store = Store::new(&root);
@@ -51,6 +118,251 @@ fn save_then_load_round_trips_and_stamps_the_schema() {
     assert!(loaded.warning.is_none());
     assert!(loaded.quarantine.is_none());
     assert!(!root.join("settings.next.json").exists());
+}
+
+#[test]
+fn windows_alias_names_are_refused_before_creating_the_store() {
+    let root = temp_root("raw-windows-alias");
+    let store = Store::new(&root);
+    let too_long = format!("{}.json", "a".repeat(251));
+    let invalid_names = [
+        "settings.json:private",
+        "NUL.json",
+        "con .json",
+        "LPT¹.txt",
+        "COM²",
+        "migration/aux/report.json",
+        "settings.json.",
+        "settings.json ",
+        "migration/./report.json",
+        "migration\\.\\report.json",
+        "migration//report.json",
+        "migration\\\\report.json",
+        "trailing/",
+        "record?.json",
+        "record\u{0}.json",
+        &too_long,
+    ];
+    for name in invalid_names {
+        assert!(
+            matches!(
+                store.save_raw(name, b"not written"),
+                Err(StoreError::InvalidPath { .. })
+            ),
+            "save {name:?}"
+        );
+        assert!(
+            matches!(store.load_raw(name), Err(StoreError::InvalidPath { .. })),
+            "load {name:?}"
+        );
+        assert!(
+            DocumentSpec::new(name, Schema::current_only(1).unwrap()).is_err(),
+            "spec {name:?}"
+        );
+    }
+    assert!(
+        !root.exists(),
+        "invalid names must cause no directory or file mutation"
+    );
+    store
+        .save_raw(
+            "migration/import-1/source-config.json",
+            b"valid nested record",
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .load_raw("migration/import-1/source-config.json")
+            .unwrap(),
+        b"valid nested record"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_linked_staging_file_never_changes_the_other_target() {
+    for hard_link in [false, true] {
+        let root = temp_root(if hard_link {
+            "hardlinked-stage"
+        } else {
+            "symlinked-stage"
+        });
+        fs::create_dir_all(&root).unwrap();
+        let outside = temp_root("stage-link-target");
+        fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("private.bin");
+        fs::write(&target, b"keep private bytes unchanged").unwrap();
+        let staging = root.join("record.next.bin");
+        if hard_link {
+            fs::hard_link(&target, &staging).unwrap();
+        } else {
+            std::os::windows::fs::symlink_file(&target, &staging).unwrap();
+        }
+        let current = root.join("record.bin");
+        fs::write(&current, b"old document").unwrap();
+        let error = Store::new(&root)
+            .save_raw("record.bin", b"replacement")
+            .unwrap_err();
+        assert!(matches!(error, StoreError::InvalidPath { .. }), "{error:?}");
+        assert_eq!(fs::read(&target).unwrap(), b"keep private bytes unchanged");
+        assert_eq!(fs::read(&current).unwrap(), b"old document");
+        assert_eq!(fs::read(&staging).unwrap(), b"keep private bytes unchanged");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn raw_save_replaces_a_destination_link_entry_without_changing_its_other_target() {
+    for hard_link in [false, true] {
+        let root = temp_root("linked-raw-destination");
+        fs::create_dir_all(&root).unwrap();
+        let outside = temp_root("destination-link-target");
+        fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("private.bin");
+        fs::write(&target, b"outside record").unwrap();
+        let current = root.join("record.bin");
+        if hard_link {
+            fs::hard_link(&target, &current).unwrap();
+        } else {
+            std::os::windows::fs::symlink_file(&target, &current).unwrap();
+        }
+        let store = Store::new(&root);
+        store.save_raw("record.bin", b"new document").unwrap();
+        assert_eq!(store.load_raw("record.bin").unwrap(), b"new document");
+        assert_eq!(fs::read(&target).unwrap(), b"outside record");
+        assert!(
+            !fs::symlink_metadata(&current)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn saving_replaces_the_backup_link_entry_and_preserves_its_outside_target() {
+    for hard_link in [false, true] {
+        let root = temp_root("linked-backup-destination");
+        let store = Store::new(&root);
+        let document = spec("settings.json", 1);
+        store.save(&document, &body("first")).unwrap();
+        let original = fs::read(root.join("settings.json")).unwrap();
+        let outside = temp_root("backup-link-target");
+        fs::create_dir_all(&outside).unwrap();
+        let target = outside.join("private.bin");
+        fs::write(&target, b"outside record").unwrap();
+        let backup = root.join("settings.previous.json");
+        if hard_link {
+            fs::hard_link(&target, &backup).unwrap();
+        } else {
+            std::os::windows::fs::symlink_file(&target, &backup).unwrap();
+        }
+        store.save(&document, &body("second")).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"outside record");
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert_eq!(store.load(&document).unwrap().body["value"], "second");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn journal_and_quarantine_copy_refuse_a_linked_source() {
+    let root = temp_root("linked-journal-source");
+    fs::create_dir_all(&root).unwrap();
+    let outside = temp_root("linked-journal-target");
+    fs::create_dir_all(&outside).unwrap();
+    let target = outside.join("private.bin");
+    fs::write(&target, b"outside record").unwrap();
+    let document = spec("journal.jsonl", 1);
+    std::os::windows::fs::symlink_file(&target, root.join("journal.jsonl")).unwrap();
+    let store = Store::new(&root);
+    assert!(matches!(
+        store.write_journal(&document, b"new journal"),
+        Err(StoreError::InvalidPath { .. })
+    ));
+    assert!(matches!(
+        store.preserve_unreadable(&document),
+        Err(StoreError::InvalidPath { .. })
+    ));
+    assert_eq!(fs::read(&target).unwrap(), b"outside record");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+}
+
+#[test]
+fn oversized_saves_leave_current_backup_and_quarantine_unchanged() {
+    for journal in [false, true] {
+        let root = temp_root("oversize-save-no-mutation");
+        fs::create_dir_all(&root).unwrap();
+        let current = root.join("settings.json");
+        let backup = root.join("settings.previous.json");
+        fs::write(&current, b"corrupt current evidence").unwrap();
+        fs::write(&backup, b"prior backup evidence").unwrap();
+        let store = Store::with_policy(&root, WritePolicy::new().with_max_document_bytes(32));
+        let document = spec("settings.json", 1);
+        let error = if journal {
+            store.write_journal(&document, &[b'x'; 33]).unwrap_err()
+        } else {
+            store.save(&document, &body(&"x".repeat(40))).unwrap_err()
+        };
+        assert!(matches!(error, StoreError::QuotaExceeded { .. }));
+        assert_eq!(fs::read(&current).unwrap(), b"corrupt current evidence");
+        assert_eq!(fs::read(&backup).unwrap(), b"prior backup evidence");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    }
+    let missing = temp_root("oversize-raw-no-directory");
+    let store = Store::with_policy(&missing, WritePolicy::new().with_max_document_bytes(32));
+    assert!(matches!(
+        store.save_raw("nested/record.bin", &[b'x'; 33]),
+        Err(StoreError::QuotaExceeded { .. })
+    ));
+    assert!(!missing.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn redirected_profile_and_nested_directories_are_refused_before_outside_mutation() {
+    let root = temp_root("redirected-store-ancestor");
+    fs::create_dir_all(&root).unwrap();
+    let outside = temp_root("redirected-store-outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("record.bin"), b"outside record").unwrap();
+    let redirected = root.join("redirected");
+    std::os::windows::fs::symlink_dir(&outside, &redirected).unwrap();
+    let store = Store::new(&root);
+    assert!(matches!(
+        store.load_raw("redirected/record.bin"),
+        Err(StoreError::InvalidPath { .. })
+    ));
+    assert!(matches!(
+        store.save_raw("redirected/missing/record.bin", b"do not write"),
+        Err(StoreError::InvalidPath { .. })
+    ));
+    let store = Store::new(&redirected);
+    assert!(matches!(
+        store.load_raw("record.bin"),
+        Err(StoreError::InvalidPath { .. })
+    ));
+    assert!(matches!(
+        store.save_raw("record.bin", b"do not write"),
+        Err(StoreError::InvalidPath { .. })
+    ));
+    assert_eq!(
+        fs::read(outside.join("record.bin")).unwrap(),
+        b"outside record"
+    );
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        1,
+        "no missing directory was created through the link"
+    );
+    Store::new(&root)
+        .save_raw("ordinary/nested/record.bin", b"inside record")
+        .unwrap();
+    assert_eq!(
+        fs::read(root.join("ordinary/nested/record.bin")).unwrap(),
+        b"inside record"
+    );
 }
 
 #[test]
@@ -190,7 +502,7 @@ fn an_interrupted_staging_file_is_never_current() {
 }
 
 #[test]
-fn oversized_current_is_quarantined_not_parsed() {
+fn oversized_current_is_refused_without_parsing_or_mutating_it() {
     let root = temp_root("oversized");
     let store = Store::with_policy(&root, WritePolicy::new().with_max_document_bytes(64));
     let document = spec("config.v2.json", 1);
@@ -199,19 +511,47 @@ fn oversized_current_is_quarantined_not_parsed() {
     fs::write(root.join("config.v2.json"), &oversized).unwrap();
 
     let error = store.load(&document).unwrap_err();
-    let StoreError::Corrupt {
-        detail,
-        quarantined,
-        ..
-    } = error
-    else {
-        panic!("expected a typed corrupt outcome");
-    };
-    assert!(detail.contains("above the 64-byte limit"));
+    assert!(matches!(error, StoreError::QuotaExceeded { limit: 64, .. }));
     assert_eq!(
-        read_bytes(&quarantined.expect("retained")),
-        oversized.as_bytes().to_vec()
+        read_bytes(&root.join("config.v2.json")),
+        oversized.as_bytes()
     );
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+}
+
+#[test]
+fn an_oversized_unknown_or_future_schema_can_never_authorize_a_save() {
+    for future_first in [true, false] {
+        let root = temp_root("oversize-future-preservation");
+        fs::create_dir_all(&root).unwrap();
+        let padding = "x".repeat(128);
+        let original = if future_first {
+            format!(r#"{{"schema":99,"padding":"{padding}"}}"#)
+        } else {
+            format!(r#"{{"padding":"{padding}","schema":99}}"#)
+        };
+        let current = root.join("settings.json");
+        let backup = root.join("settings.previous.json");
+        fs::write(&current, original.as_bytes()).unwrap();
+        fs::write(&backup, br#"{"schema":1}"#).unwrap();
+        let store = Store::with_policy(&root, WritePolicy::new().with_max_document_bytes(64));
+        let document = spec("settings.json", 1);
+        assert!(matches!(
+            store.load(&document),
+            Err(StoreError::QuotaExceeded { .. })
+        ));
+        assert!(matches!(
+            store.save(&document, &json!({})),
+            Err(StoreError::QuotaExceeded { .. })
+        ));
+        assert_eq!(fs::read(&current).unwrap(), original.as_bytes());
+        assert_eq!(fs::read(&backup).unwrap(), br#"{"schema":1}"#);
+        assert_eq!(
+            fs::read_dir(&root).unwrap().count(),
+            2,
+            "no quarantine or staging mutation"
+        );
+    }
 }
 
 #[test]

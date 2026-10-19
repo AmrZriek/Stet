@@ -6,7 +6,7 @@ import {
   availabilityModel, hardwareRows, modelPaths, samplingRows, shortcutRows, strengthRows,
   templateRows, protectedTerms, additionalInstructions, importModel, updateModel,
   diagnosticsModel, generalModel, chatSettingsModel, aboutModel, readonlyRows,
-  isSettable, currentStrengthId, currentTemplateId,
+  isSettable, currentStrengthId, currentTemplateId, backendDeviceModel,
 } from "../views/settings.mjs";
 import { chatModel } from "../views/chat.mjs";
 import { welcomeModel } from "../views/welcome.mjs";
@@ -24,6 +24,7 @@ const calls = {
   historyModel: (state) => historyModel(state, {}),
   availabilityModel: (state) => availabilityModel(state),
   hardwareRows: (state) => hardwareRows(state),
+  backendDeviceModel: (state) => backendDeviceModel(state),
   modelPaths: (state) => modelPaths(state),
   samplingRows: (state) => samplingRows(state, "chat"),
   shortcutRows: (state) => shortcutRows(state),

@@ -9,7 +9,7 @@ use crate::update_ui::UpdateState;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use stet_v2_core::correction::{Options, Task};
-use stet_v2_engine::Sampling;
+use stet_v2_engine::{BackendDevice, Sampling};
 use stet_v2_store::diagnostics::ContentDiagnostics;
 use tokio_util::sync::CancellationToken;
 
@@ -105,12 +105,46 @@ pub struct Host {
     pub pending_notice: Option<String>,
     pub chat_cancel: CancellationToken,
     pub tray_available: bool,
+    pub startup: Value,
     /// Last measured effective sampling per scope (null until a run is measured).
     pub writing_effective: Option<Value>,
     pub chat_effective: Option<Value>,
+    /// Exact launch flags for the owned backend and what it reported at startup. These are
+    /// deliberately separate from the requested settings leaf.
+    pub hardware_launched: Option<Value>,
+    pub hardware_observed: Option<Value>,
+    pub hardware_error: Option<String>,
 }
 
 impl Host {
+    pub fn set_startup(
+        &mut self,
+        registry: &dyn crate::startup::Registry,
+        command: &crate::startup::LaunchCommand,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let result = crate::startup::apply_and_save(registry, command, enabled, || {
+            self.settings
+                .set("general.startup_requested", json!(enabled))
+        });
+        self.startup = crate::startup::status(
+            self.settings.boolean("general.startup_requested"),
+            Ok(command),
+            registry.read(),
+        );
+        if result.is_ok() {
+            self.pending_notice = Some(
+                if enabled {
+                    "Stet is registered to start in the tray with Windows."
+                } else {
+                    "Stet will no longer start with Windows."
+                }
+                .into(),
+            );
+        }
+        result
+    }
+
     /// Apply OS registrations before persisting a shortcut edit. A save failure
     /// restores the previous registrations and publishes any rollback failure.
     pub fn shortcut_update(
@@ -130,6 +164,7 @@ impl Host {
                 args["binding"].as_str().ok_or("Missing binding")?,
                 args["mode"].as_str().unwrap_or("panel"),
                 args["taskId"].as_str().ok_or("Missing task")?,
+                &self.settings,
             ),
             "shortcut_reset" => shortcuts::reset(&previous, id),
             "settings_reset" if args["section"] == "shortcuts" => Ok(shortcuts::default_entries()),
@@ -232,8 +267,12 @@ impl Host {
             pending_notice: None,
             chat_cancel: CancellationToken::new(),
             tray_available: false,
+            startup: json!({"effective":null,"status":"unchecked","reason":"Windows startup has not been checked."}),
             writing_effective: None,
             chat_effective: None,
+            hardware_launched: None,
+            hardware_observed: None,
+            hardware_error: None,
         }
     }
 
@@ -243,20 +282,46 @@ impl Host {
         let additional = self.settings.additional_instructions();
         let terms = self.settings.protected_terms();
         if let Some(id) = task_override {
-            if !models::is_task_id(id) {
-                return Err(format!("{id} is not a task id."));
+            // A binding's taskId is resolved once, here, from the persisted profile. A
+            // custom body is copied into the run selection so a later edit cannot change
+            // the request this invocation captured.
+            let target = models::shortcut_target(&self.settings, id);
+            if let Some(task) = target.task {
+                if let Some(reason) = target.reason {
+                    return Err(reason);
+                }
+                return Ok(RunSelection {
+                    task,
+                    task_id: id.to_owned(),
+                    strength_id: models::strength_task(id).unwrap_or("full").to_owned(),
+                    template_id: None,
+                    instructions: None,
+                    additional,
+                    terms,
+                });
             }
-            if let Some(reason) = models::task_policy_reason(id) {
-                return Err(reason.to_owned());
+            if !target.available {
+                return Err(target.reason.unwrap_or_else(|| {
+                    format!("The correction {id} is not available in this profile.")
+                }));
             }
-            let task = models::task_route(id)
-                .ok_or_else(|| format!("The {id} task is not available in this build."))?;
+            let instructions = target.instructions.ok_or_else(|| {
+                format!("The correction {id} has no instructions in this profile.")
+            })?;
+            // A custom strength stands in for the strength selection; a custom template
+            // keeps the persisted strength identity and records the template override,
+            // matching the normal capture path's captured metadata.
+            let (strength_id, template_id) = if target.kind == "template" {
+                (self.settings.default_strength(), Some(target.id))
+            } else {
+                (target.id, None)
+            };
             return Ok(RunSelection {
-                task,
-                task_id: id.to_owned(),
-                strength_id: models::strength_task(id).unwrap_or("full").to_owned(),
-                template_id: None,
-                instructions: None,
+                task: Task::FullCorrection,
+                task_id: "custom".into(),
+                strength_id,
+                template_id,
+                instructions: Some(instructions),
                 additional,
                 terms,
             });
@@ -373,6 +438,7 @@ impl Host {
             self.shortcut_conflict
                 .as_ref()
                 .map(|(id, message)| (id.as_str(), message.clone())),
+            &self.settings,
         );
         view["history"] = self.history.view();
         view["server"] = self
@@ -409,6 +475,8 @@ impl Host {
         view["import"] = self.import.view();
         view["update"] = self.update.view();
         view["tray"] = json!({"available": self.tray_available});
+        view["startup"] = self.startup.clone();
+        view["startup"]["requested"] = json!(self.settings.boolean("general.startup_requested"));
         view["hostWarning"] = self
             .warning
             .as_deref()
@@ -430,6 +498,30 @@ impl Host {
                 "note": "Effective is null until a chat turn has been measured."
             }
         });
+        // Requested settings, resolved launch flags, and backend-reported startup facts stay
+        // separate. No field here is synthesized from another.
+        view["hardware"] = json!({
+            "requested": {
+                "device": self.settings.body()["backend"]["device"].clone(),
+                "gpu_layers": self.settings.body()["models"]["shared_hardware"]["gpu_layers"].clone(),
+                "flash_attention": self.settings.body()["models"]["shared_hardware"]["flash_attn"].clone(),
+            },
+            "launched": self.hardware_launched.clone(),
+            "observed": self.hardware_observed.clone(),
+            "error": self.hardware_error.clone(),
+        });
+    }
+
+    pub fn note_hardware(&mut self, launched: Value, observed: Value) {
+        self.hardware_launched = Some(launched);
+        self.hardware_observed = Some(observed);
+        self.hardware_error = None;
+    }
+
+    pub fn note_hardware_error(&mut self, reason: String) {
+        self.hardware_launched = None;
+        self.hardware_observed = None;
+        self.hardware_error = Some(reason);
     }
 
     /// Record what the engine actually applied for one scope.
@@ -497,7 +589,18 @@ impl Host {
         {
             return Err("A chat reply is running. Cancel it or wait for it to finish.".into());
         }
-        if matches!(
+        let device_change = name == "hardware_set" && args["key"] == "device";
+        if device_change {
+            if view["busy"] == true || self.chat.busy || view["job"].as_u64().unwrap_or(0) != 0 {
+                return Err(
+                    "Wait for the current operation to finish before changing the backend device."
+                        .into(),
+                );
+            }
+            if matches!(view["availability"].as_str(), Some("Loading" | "Stopping")) {
+                return Err("Wait for the model to finish loading or stopping.".into());
+            }
+        } else if matches!(
             name,
             "paths_set" | "recents_use" | "hardware_set" | "import_run"
         ) && (view["busy"] == true
@@ -510,6 +613,15 @@ impl Host {
         match name {
             "settings_set" => {
                 let path = args["path"].as_str().ok_or("Missing settings path")?;
+                if path == "general.startup_requested" {
+                    return Err(
+                        "Use the explicit Windows startup toggle so registration can be verified."
+                            .into(),
+                    );
+                }
+                if path.starts_with("models.shared_hardware.") || path == "backend.device" {
+                    return Err("Use the Models hardware controls; unload the model before changing its launch settings.".into());
+                }
                 if path.starts_with("models.") {
                     return Err("Use the dedicated model setting action.".into());
                 }
@@ -526,8 +638,11 @@ impl Host {
                     self.shortcut_conflict = None;
                     self.refresh_shortcut_status();
                 }
-                self.pending_notice =
-                    Some(format!("{section} settings were reset to their defaults."));
+                self.pending_notice = Some(if section == "general" {
+                    "General settings were reset. Windows startup keeps its existing preference; use its switch to change registration.".into()
+                } else {
+                    format!("{section} settings were reset to their defaults.")
+                });
                 Ok(None)
             }
             "shortcut_set" => {
@@ -536,7 +651,7 @@ impl Host {
                 let mode = args["mode"].as_str().unwrap_or("panel");
                 let task_id = args["taskId"].as_str().ok_or("Missing task")?;
                 let entries = self.settings.bindings();
-                match shortcuts::apply(&entries, id, binding, mode, task_id) {
+                match shortcuts::apply(&entries, id, binding, mode, task_id, &self.settings) {
                     Ok(updated) => {
                         self.settings.set_bindings(updated)?;
                         self.shortcut_conflict = None;
@@ -844,14 +959,37 @@ impl Host {
             }
             "hardware_set" => {
                 let key = args["key"].as_str().ok_or("Missing hardware key")?;
-                if matches!(key, "gpu_layers" | "flash_attn") {
-                    return Err("This backend launcher does not apply that hardware preference yet; the stored value is preserved.".into());
-                }
                 let value = args.get("value").cloned().ok_or("Missing hardware value")?;
+                if key == "device" {
+                    let device = value
+                        .as_str()
+                        .ok_or("The backend device must be Auto, CPU or CUDA.")?;
+                    if BackendDevice::from_setting(device).is_none() {
+                        return Err("The backend device must be Auto, CPU or CUDA.".into());
+                    }
+                    if self.settings.backend_device().ok() == Some(device) {
+                        return Ok(None);
+                    }
+                    self.settings.set("backend.device", value)?;
+                    self.pending_notice = Some(
+                        "Backend device saved. A loaded backend is stopped and reloaded with the new shared device; the saved request stays visible even if CUDA is unavailable."
+                            .into(),
+                    );
+                    return if view["availability"] == "Ready" {
+                        Ok(Some(Deferred::Restart))
+                    } else {
+                        // Stop any separate chat backend before it can keep running with the old device.
+                        Ok(Some(Deferred::Unload))
+                    };
+                }
                 let path = match key {
                     "gpu_layers" => {
-                        if !value.is_null() && value.as_i64().is_none_or(|layers| layers < 0) {
-                            return Err("gpu_layers must be none or a non-negative integer.".into());
+                        if !value.is_null()
+                            && value.as_u64().and_then(|n| u32::try_from(n).ok()).is_none()
+                        {
+                            return Err(
+                                "gpu_layers must be Auto or a non-negative 32-bit integer.".into(),
+                            );
                         }
                         "models.shared_hardware.gpu_layers"
                     }
@@ -865,8 +1003,8 @@ impl Host {
                         "models.shared_hardware.context_size"
                     }
                     "flash_attn" => {
-                        if value.as_bool().is_none() {
-                            return Err("flash_attn must be a boolean.".into());
+                        if !value.is_boolean() && value != "auto" {
+                            return Err("flash_attn must be Auto, On or Off.".into());
                         }
                         "models.shared_hardware.flash_attn"
                     }
@@ -874,7 +1012,7 @@ impl Host {
                 };
                 self.settings.set(path, value)?;
                 self.pending_notice = Some(
-                    "Hardware preference saved as requested; the effective value is reported after the model is loaded."
+                    "Launch preference saved for the next model load. Requested GPU settings are not measured GPU usage."
                         .into(),
                 );
                 Ok(None)
@@ -1111,6 +1249,78 @@ mod tests {
                 .contains("new capture")
         );
         assert_eq!(host.chat.messages.len(), 1);
+    }
+
+    #[test]
+    fn backend_device_is_dedicated_validated_and_schedules_a_real_backend_change() {
+        let mut host = temporary_host("backend-device");
+        let mut idle = json!({"busy":false,"job":0,"availability":"Unloaded"});
+        assert_eq!(
+            host.action(
+                &mut idle,
+                "settings_set",
+                &json!({"path":"backend.device","value":"cpu"})
+            ),
+            Err("Use the Models hardware controls; unload the model before changing its launch settings.".into())
+        );
+        assert_eq!(
+            host.action(
+                &mut idle,
+                "hardware_set",
+                &json!({"key":"device","value":"vulkan"})
+            ),
+            Err("The backend device must be Auto, CPU or CUDA.".into())
+        );
+        assert_eq!(host.settings.backend_device().unwrap(), "auto");
+        assert_eq!(
+            host.action(
+                &mut idle,
+                "hardware_set",
+                &json!({"key":"device","value":"cpu"})
+            )
+            .unwrap(),
+            Some(Deferred::Unload),
+            "an idle correction backend still stops any separate chat backend"
+        );
+        assert_eq!(host.settings.backend_device().unwrap(), "cpu");
+        let mut view = json!({});
+        host.sync(&mut view, "Unloaded", None);
+        assert_eq!(view["hardware"]["requested"]["device"], "cpu");
+        assert!(view["hardware"]["launched"].is_null());
+        assert!(view["hardware"]["observed"].is_null());
+        assert_eq!(
+            host.action(
+                &mut idle,
+                "hardware_set",
+                &json!({"key":"device","value":"cpu"})
+            )
+            .unwrap(),
+            None
+        );
+
+        let mut ready = json!({"busy":false,"job":0,"availability":"Ready"});
+        assert_eq!(
+            host.action(
+                &mut ready,
+                "hardware_set",
+                &json!({"key":"device","value":"cuda"})
+            )
+            .unwrap(),
+            Some(Deferred::Restart),
+            "a loaded backend is restarted so it cannot keep running with the old device"
+        );
+        assert_eq!(host.settings.backend_device().unwrap(), "cuda");
+
+        let mut busy = json!({"busy":true,"job":0,"availability":"Ready"});
+        assert!(
+            host.action(
+                &mut busy,
+                "hardware_set",
+                &json!({"key":"device","value":"auto"})
+            )
+            .is_err()
+        );
+        assert_eq!(host.settings.backend_device().unwrap(), "cuda");
     }
 
     #[test]

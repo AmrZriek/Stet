@@ -55,6 +55,24 @@ The separate `spikes/p3-shell` adopts Tauri 2.11.5/custom-protocol with tauri-bu
 
 [Checks, exact artifacts, sources and remaining gaps](evidence/p3-foundation-2026-10-03.md). The four real Full Correction cases are useful integration evidence, not the prescribed eight-task smoke, a model winner or product acceptance.
 
+## Update manifest verification adoption — 2026-10-19
+
+`stet-v2-update` adds exact `ed25519-dalek` 2.2.0 with defaults disabled and only
+`std`. It uses the upstream `VerifyingKey::verify_strict` implementation; Stet owns
+the domain-separated canonical manifest input, bounded sidecar format and trusted-key
+policy. `Cargo.lock` pins its resolved graph. No private signing key, payload-discovered
+trust key or custom signature algorithm is introduced. Source: [versioned API](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict).
+The upstream crate declares BSD-3-Clause; its original license files remain in the
+Cargo registry. A complete distribution notice bundle is still release work.
+
+`stet-v2-store` reuses the existing `sha2` 0.10.9 dependency for streaming artifact
+integrity. Root rejected the worker's custom digest implementation. The artifact sink's
+Windows path/handle race protection is under independent review; neither it nor the
+signature library alone completes HTTPS acquisition, installed updating or release
+qualification. Root reviewed release-policy rollback and compile-time-key coverage;
+764 workspace tests and strict Clippy pass. Verification/publication races and complete
+distribution notices remain engineering work.
+
 ## Objective
 
 Reduce the code Stet must own and understand. Prefer a suitable library, then a narrow adaptation of a reviewed upstream implementation, then new code where Stet's requirements require it. Do not optimize for one language, zero dependencies, or original code. Optimize for observable behavior, understandable boundaries, maintainability and release cost.

@@ -1,0 +1,12 @@
+# Feed check
+
+The import step stops when the attribue is absent from a record.
+
+```xml
+<feed xmlns:cat="urn:catalog">
+  <!-- preserve catalog note -->
+  <record id="r-19" cat:state="draft"><status>queud &amp; checked</status><data><![CDATA[batch & raw]]></data></record>
+</feed>
+```
+
+Keep the fence unchanged.

@@ -9,10 +9,13 @@
 //! ```
 //!
 //! The host starts from [`InstallRoot::current_version`], so a staging folder or a
-//! verified-but-unswitched folder is invisible to it. The switch renames the staged
-//! folder into `versions/<version>` and only then moves the pointer; if the pointer
-//! cannot be written the rename is undone. Nothing in this module deletes a version
-//! folder: a rollback and a failed update both leave the previous folder in place.
+//! verified-but-unswitched folder is invisible to it. The switch publishes the staged
+//! folder with a checked no-replace directory rename and only then moves the pointer;
+//! verified handles stay open until that publication completes. If the pointer cannot
+//! be written, the published candidate folder and the exclusive pointer entry are
+//! retained for recovery and the current version is not changed. Nothing in this
+//! module deletes a version folder: a rollback and a failed update both leave the
+//! previous folder in place.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,7 +26,9 @@ use crate::extract::{ExtractionPolicy, extract_archive};
 use crate::fsutil::link_metadata;
 use crate::manifest::{MANIFEST_FILE_NAME, PayloadManifest};
 use crate::pointer;
-use crate::verify::{SignatureStatus, VerificationPolicy, VerificationReport, verify_payload};
+use crate::verify::{
+    VerificationPolicy, VerificationReport, open_and_verify_payload, verify_payload,
+};
 use crate::version::{Version, require_upgrade};
 
 /// Folder that holds one directory per installed version.
@@ -56,6 +61,38 @@ pub struct StagedUpdate {
     version: Version,
     staging_path: PathBuf,
     report: Option<VerificationReport>,
+    // The exact policy that granted the report. It is preserved across the final
+    // pre-switch verification so a verified payload is never downgraded to a
+    // weaker policy reconstructed from report fields.
+    policy: Option<VerificationPolicy>,
+}
+
+/// What a retained pointer staging entry looks like.
+///
+/// The report is built from no-follow metadata only: the entry is never opened,
+/// read, moved, truncated or deleted, and a link target is never followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointerPartial {
+    /// Exact path of the retained entry (`<install root>/current.new`).
+    pub path: PathBuf,
+    /// The directory entry as found, without following links.
+    pub kind: PointerPartialKind,
+    /// Byte length for an ordinary file; `None` for links and other entries.
+    pub bytes: Option<u64>,
+}
+
+/// The directory-entry kind of a retained [`PointerPartial`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerPartialKind {
+    /// An ordinary file left by an interrupted pointer publication.
+    OrdinaryFile,
+    /// A symbolic link, junction or other reparse point. Its target was not
+    /// inspected or followed.
+    LinkOrReparsePoint,
+    /// A directory occupying the staging name.
+    Directory,
+    /// Any other filesystem entry kind.
+    Other,
 }
 
 /// What a recovered install root looks like after an interruption.
@@ -69,6 +106,9 @@ pub struct RecoveryReport {
     pub unreferenced_versions: Vec<Version>,
     /// Staging folders left by an interrupted update. Kept, not deleted.
     pub interrupted_staging: Vec<String>,
+    /// A retained exclusive `current.new` entry, reported without being opened
+    /// or changed. `None` means the name is absent.
+    pub pointer_partial: Option<PointerPartial>,
     /// Why nothing was removed.
     pub note: &'static str,
 }
@@ -232,6 +272,7 @@ impl InstallRoot {
                         version: candidate.clone(),
                         staging_path: path,
                         report: None,
+                        policy: None,
                     });
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -255,6 +296,11 @@ impl InstallRoot {
     }
 
     /// Move a verified staged update into `versions/<version>` and repoint.
+    ///
+    /// The early path verification is advisory. The authoritative bytes are the
+    /// handles opened after the directory has been published, retained through
+    /// pointer commit. Any failure after the move leaves the candidate
+    /// unreferenced for `recover`; it is never pathname-moved back.
     pub fn switch(&self, mut staged: StagedUpdate) -> Result<SwitchOutcome, UpdateError> {
         if staged.root != self.root {
             return Err(UpdateError::EntryRefused {
@@ -263,12 +309,10 @@ impl InstallRoot {
             });
         }
         let verified = staged.report.take().ok_or(UpdateError::NotVerified)?;
-        // The payload directory is exposed for extraction and can change after
-        // verification. Recheck its bytes, manifest identity and upgrade policy
-        // immediately before publishing, including any intervening installation.
-        let policy = VerificationPolicy {
-            require_signature: !verified.unsigned_accepted_for_development,
-        };
+        let policy = staged.policy.take().ok_or(UpdateError::NotVerified)?;
+        // Advisory early verification and digest identity. The decision lock is
+        // taken after this gate but before reading the authoritative current
+        // version or publishing the directory.
         let fresh = staged.verify(&policy)?;
         if fresh.payload_digest != verified.payload_digest {
             return Err(UpdateError::ManifestInvalid {
@@ -276,39 +320,93 @@ impl InstallRoot {
                 rule: "payload manifest changed after verification",
             });
         }
+        let transaction = pointer::begin_pointer_entry(&self.root)?;
         let previous = self.current_version()?;
-        let target = self.version_dir(&staged.version);
-        match link_metadata(&target, "inspect the version folder") {
-            Ok(_) => {
-                return Err(UpdateError::VersionAlreadyInstalled {
-                    version: staged.version.as_str().to_string(),
-                });
-            }
-            Err(UpdateError::PathUnavailable { .. }) => {}
-            Err(error) => return Err(error),
+        if let Some(current) = &previous {
+            require_upgrade(current, &staged.version)?;
         }
-
-        fs::rename(&staged.staging_path, &target).map_err(|error| {
-            UpdateError::from_io("move the verified update into place", &target, error)
+        let destination = stet_v2_store::publication::admit_destination_directory(
+            &self.versions_dir(),
+        )
+        .map_err(|error| {
+            crate::fsutil::publication_error(error, "admit the installed-versions directory")
         })?;
-        match pointer::write_pointer(&self.root, &staged.version) {
-            Ok(()) => Ok(SwitchOutcome {
-                installed: staged.version.clone(),
-                previous,
-            }),
-            Err(error) => {
-                // Put the verified folder back under staging so the install root
-                // looks exactly as it did before the switch was attempted.
-                let _ = fs::rename(&target, &staged.staging_path);
-                Err(error)
-            }
+        let source = stet_v2_store::publication::admit_source_directory(&staged.staging_path)
+            .map_err(|error| {
+                crate::fsutil::publication_error(error, "admit the staged version directory")
+            })?;
+        let published = source
+            .publish_into(&destination, staged.version.as_str())
+            .map_err(|error| match error {
+                stet_v2_store::PublicationError::DestinationExists { .. } => {
+                    UpdateError::VersionAlreadyInstalled {
+                        version: staged.version.as_str().to_string(),
+                    }
+                }
+                other => {
+                    crate::fsutil::publication_error(other, "publish the staged version directory")
+                }
+            })?;
+        // Authoritative verification through retained handles. The source
+        // capability pins the published name; these handles pin declared bytes.
+        let held = open_and_verify_payload(
+            &published,
+            &staged.version,
+            Some(&verified.payload_digest),
+            &policy,
+        )?;
+        if held.report.payload_digest != verified.payload_digest {
+            return Err(UpdateError::ManifestInvalid {
+                line: 1,
+                rule: "held payload manifest digest changed after verification",
+            });
         }
+        transaction.commit(&staged.version)?;
+        drop(held);
+        drop(published);
+        drop(destination);
+        Ok(SwitchOutcome {
+            installed: staged.version.clone(),
+            previous,
+        })
     }
 
     /// Return the pointer to the newest installed version older than the current one.
     ///
-    /// The version being left is kept on disk and stays runnable.
+    /// The version being left is kept on disk and stays runnable. The retained
+    /// previous payload is re-read and verified under [`VerificationPolicy::release`]
+    /// immediately before the pointer moves; a missing pin, missing signature,
+    /// invalid signature or changed bytes refuses the rollback and leaves the
+    /// current pointer untouched.
     pub fn rollback_to_previous(&self) -> Result<SwitchOutcome, UpdateError> {
+        self.rollback_to_previous_with_policy(&VerificationPolicy::release())
+    }
+
+    /// Return to the previous version under an explicit verification policy.
+    ///
+    /// Development fixtures that were installed unsigned can pass
+    /// [`VerificationPolicy::development_unsigned`]. Every other guard (version
+    /// identity, manifest/version match, declared file sizes and digests, reparse
+    /// points and ancestor layout checks) is the same as
+    /// [`Self::rollback_to_previous`].
+    pub fn rollback_to_previous_with_policy(
+        &self,
+        policy: &VerificationPolicy,
+    ) -> Result<SwitchOutcome, UpdateError> {
+        // A known unavailable rollback must not leave a retained transaction
+        // that blocks future updates. Recheck the decision after acquiring it.
+        let advisory_current = self
+            .current_version()?
+            .ok_or(UpdateError::NoCurrentVersion)?;
+        if !self
+            .installed_versions()?
+            .iter()
+            .any(|version| version < &advisory_current)
+        {
+            return Err(UpdateError::NoPreviousVersion);
+        }
+        // Decision lock before reading the authoritative current version.
+        let transaction = pointer::begin_pointer_entry(&self.root)?;
         let current = self
             .current_version()?
             .ok_or(UpdateError::NoCurrentVersion)?;
@@ -319,29 +417,16 @@ impl InstallRoot {
             .max()
             .ok_or(UpdateError::NoPreviousVersion)?;
         let payload = self.version_dir(&previous);
-        let manifest_path = payload.join(MANIFEST_FILE_NAME);
-        let metadata = link_metadata(&manifest_path, "inspect the rollback manifest")?;
-        if crate::fsutil::is_reparse_point(&metadata) || !metadata.is_file() {
-            return Err(UpdateError::ReparsePointInPayload {
-                path: MANIFEST_FILE_NAME.to_owned(),
-            });
-        }
-        let manifest = PayloadManifest::read(&manifest_path)?;
-        if manifest.version() != &previous {
-            return Err(UpdateError::ManifestInvalid {
-                line: 2,
-                rule: "rollback manifest version does not match its directory",
-            });
-        }
-        // Retained payloads can change after installation. Current installation
-        // support accepts only explicit unsigned development payloads; signature
-        // support remains a separate release gate, unchanged by rollback.
-        verify_payload(
-            &payload,
-            &manifest,
-            &VerificationPolicy::development_unsigned(),
-        )?;
-        pointer::write_pointer(&self.root, &previous)?;
+        let version_guard =
+            stet_v2_store::publication::admit_read_directory(&payload).map_err(|error| {
+                crate::fsutil::publication_error(error, "admit the retained version directory")
+            })?;
+        // The default release policy cannot be reconstructed or downgraded here;
+        // the caller's exact policy verifies the held manifest and bytes.
+        let held = open_and_verify_payload(&version_guard, &previous, None, policy)?;
+        transaction.commit(&previous)?;
+        drop(held);
+        drop(version_guard);
         Ok(SwitchOutcome {
             installed: previous,
             previous: Some(current),
@@ -349,9 +434,15 @@ impl InstallRoot {
     }
 
     /// Report what an interrupted update left behind, without deleting anything.
+    ///
+    /// A retained `current.new` entry is reported from no-follow metadata. It is
+    /// never opened, moved or changed: the owner decides whether to inspect or
+    /// move it aside after confirming no updater is running. A missing entry is
+    /// reported as `None`; any other inspection failure is returned as an error.
     pub fn recover(&self) -> Result<RecoveryReport, UpdateError> {
         let current = self.current_version()?;
         let installed = self.installed_versions()?;
+        let pointer_partial = self.pointer_partial()?;
         let current_directory_present = match &current {
             Some(version) => self.version_dir(version).is_dir(),
             None => false,
@@ -372,8 +463,37 @@ impl InstallRoot {
             current_directory_present,
             unreferenced_versions,
             interrupted_staging,
-            note: "Recovery reports leftovers and keeps every folder: a version folder is never deleted by an update or a rollback.",
+            pointer_partial,
+            note: "Recovery reports leftovers and keeps every folder and retained current.new entry: a version folder is never deleted by an update or a rollback.",
         })
+    }
+
+    /// Inspect the exclusive pointer staging name without following or changing it.
+    fn pointer_partial(&self) -> Result<Option<PointerPartial>, UpdateError> {
+        let path = pointer::pointer_temp_path(&self.root);
+        let metadata = match link_metadata(&path, "inspect the retained pointer partial") {
+            Ok(metadata) => metadata,
+            Err(UpdateError::PathUnavailable { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let kind = if crate::fsutil::is_reparse_point(&metadata) {
+            PointerPartialKind::LinkOrReparsePoint
+        } else if metadata.is_file() {
+            PointerPartialKind::OrdinaryFile
+        } else if metadata.is_dir() {
+            PointerPartialKind::Directory
+        } else {
+            PointerPartialKind::Other
+        };
+        let bytes = match kind {
+            PointerPartialKind::OrdinaryFile => Some(metadata.len()),
+            _ => None,
+        };
+        Ok(Some(PointerPartial { path, kind, bytes }))
     }
 
     /// Full pipeline: stage the archive, extract it, verify it, switch to it.
@@ -419,6 +539,7 @@ impl StagedUpdate {
         // Every verification attempt revokes the old grant, including a stricter
         // policy refusal or an unreadable or changed manifest.
         self.report = None;
+        self.policy = None;
         let root = InstallRoot::new(self.root.clone());
         root.validate_layout()?;
         let manifest_path = self.staging_path.join(MANIFEST_FILE_NAME);
@@ -444,6 +565,7 @@ impl StagedUpdate {
         }
         let report = verify_payload(&self.staging_path, &manifest, policy)?;
         self.report = Some(report);
+        self.policy = Some(*policy);
         Ok(self.report.as_ref().expect("report was just stored"))
     }
 }
@@ -463,9 +585,3 @@ impl SwitchOutcome {
         self.previous.is_some()
     }
 }
-
-/// The only signature state this crate can report for a switched payload.
-///
-/// It is always [`SignatureStatus::Unsigned`]: a real signature stays an owner step,
-/// and this constant exists so a caller does not invent one.
-pub const REPORTED_SIGNATURE_STATUS: SignatureStatus = SignatureStatus::Unsigned;

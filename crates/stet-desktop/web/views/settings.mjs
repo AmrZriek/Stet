@@ -12,6 +12,7 @@ const HARDWARE_FIELDS = [
   { key: "flash_attn", label: "Flash attention" },
 ];
 const READONLY_REASON = "Read-only in this pass; the stored value is preserved and is not changeable here.";
+const DEVICE_VALUES = ["auto", "cpu", "cuda"];
 
 function object(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -39,6 +40,10 @@ function unwrap(value) {
     if ("resolved" in value) return { value: value.resolved, source: "resolved" };
   }
   return { value: value, source: "requested" };
+}
+
+function sentence(text) {
+  return /[.!?]$/.test(text) ? text : text + ".";
 }
 
 function idOf(value) {
@@ -100,28 +105,109 @@ export function shortcutRows(state) {
   return array(state?.shortcuts).filter(function (row) { return row && typeof row === "object"; }).map(function (row) {
     var mode = String(row.mode || "panel");
     var taskId = String(row.taskId || "");
+    var taskName = typeof row.taskName === "string" && row.taskName !== "" ? row.taskName : (tasks.get(taskId) || (taskId || "Unknown task"));
     return {
       id: String(row.id || ""),
       binding: String(row.binding || ""),
       mode: mode,
       modeLabel: mode === "silent" ? "Copy corrected text silently" : "Open review",
       taskId: taskId,
-      taskName: tasks.get(taskId) || (taskId || "Unknown task"),
+      taskName: taskName,
+      taskKind: typeof row.taskKind === "string" ? row.taskKind : "",
+      // The host publishes availability; an absent flag keeps older payloads usable.
+      taskAvailable: row.taskAvailable !== false,
+      taskReason: typeof row.taskReason === "string" && row.taskReason !== "" ? row.taskReason : null,
       conflict: typeof row.conflict === "string" && row.conflict !== "" ? row.conflict : null,
     };
   });
 }
 
+// The Correction select lists built-in task ids plus custom strengths/templates. A
+// built-in strength/template id is already a task id and appears once; an id shared by
+// both custom lists is refused rather than silently choosing one.
+export function shortcutChoices(state) {
+  var choices = [];
+  var seen = new Set();
+  function add(id, name, kind, available, reason) {
+    var value = String(id || "");
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    choices.push({
+      id: value,
+      name: String(name || value),
+      kind: kind,
+      available: available !== false,
+      reason: typeof reason === "string" && reason !== "" ? reason : null,
+    });
+  }
+  array(state?.surfaces?.tasks).forEach(function (row) {
+    if (!row || !row.id) return;
+    // Built-in task options stay selectable exactly as before; the capture/save gate
+    // publishes a policy reason instead of silently removing an existing id.
+    add(row.id, row.name, "task", true, null);
+  });
+  var strengths = array(state?.surfaces?.strengths).filter(function (row) {
+    return row && row.builtin !== true && row.id;
+  });
+  var templates = array(state?.surfaces?.templates).filter(function (row) {
+    return row && row.builtin !== true && row.id;
+  });
+  strengths.forEach(function (row) {
+    var id = String(row.id);
+    if (seen.has(id)) return;
+    var shared = templates.some(function (template) { return String(template.id) === id; });
+    if (shared) {
+      add(id, row.name, "ambiguous", false,
+        "This id names both a custom strength and a custom template. Rename one in Settings \u00b7 Writing before using it in a shortcut.");
+      return;
+    }
+    add(id, row.name, "strength", row.available === true,
+      typeof row.reason === "string" && row.reason !== "" ? row.reason : (row.available === true ? null : "the host did not report availability"));
+  });
+  templates.forEach(function (row) {
+    add(row.id, row.name, "template", row.available === true,
+      typeof row.reason === "string" && row.reason !== "" ? row.reason : (row.available === true ? null : "the host did not report availability"));
+  });
+  return choices;
+}
+
 // Footer summary: the actual keys when every binding is usable, otherwise the
-// honest count so an unbound or conflicted shortcut is never hidden.
+// honest count so an unbound, conflicted or unrunnable shortcut is never hidden.
 export function shortcutFooter(state) {
   var rows = shortcutRows(state);
   if (rows.length === 0) return "";
-  var usable = rows.filter(function (row) { return row.binding !== "" && row.conflict === null; });
+  var usable = rows.filter(function (row) {
+    return row.binding !== "" && row.conflict === null && row.taskAvailable !== false;
+  });
   if (usable.length === rows.length) {
     return usable.map(function (row) { return row.binding + " " + (row.id || row.taskId); }).join(" \u00b7 ");
   }
   return usable.length + " of " + rows.length + " shortcuts configured";
+}
+
+// A long host reason is shown as its first complete clause so the row stays
+// readable at the shipped window size; the full text remains the row's tooltip
+// and is never shortened in the Review unavailable-surface line.
+export function conciseReason(reason, limit) {
+  var text = typeof reason === "string" ? reason.trim() : "";
+  if (text === "") return "";
+  var max = typeof limit === "number" && limit >= 30 ? limit : 110;
+  var end = text.search(/[.!?;:](?:\s|$)/);
+  var first = end >= 24 ? text.slice(0, end + 1) : text;
+  if (/[:;]$/.test(first)) first = first.slice(0, -1) + ".";
+  if (first.length > max) {
+    var clipped = first.slice(0, max - 1);
+    var space = clipped.lastIndexOf(" ");
+    if (space >= 24) clipped = clipped.slice(0, space);
+    first = clipped.replace(/[.,;:!?]$/, "") + "\u2026";
+  }
+  return first;
+}
+
+function reasonOf(row, fallback) {
+  return typeof row.reason === "string" && row.reason !== ""
+    ? row.reason
+    : fallback;
 }
 
 export function strengthRows(state) {
@@ -130,6 +216,9 @@ export function strengthRows(state) {
   return array(state?.surfaces?.strengths).filter(function (row) { return row && typeof row === "object"; }).map(function (row) {
     var id = String(row.id || "");
     var taskId = String(row.taskId || "");
+    var reason = reasonOf(row, row.available === false
+      ? "the host reports this strength cannot run"
+      : "the host did not report availability");
     return {
       id: id,
       name: String(row.name || id || "Unnamed strength"),
@@ -141,9 +230,8 @@ export function strengthRows(state) {
       // UI-CONTRACT section 3: the host publishes availability. A missing flag is
       // not permission to run it (G6: placeholder + disabled).
       available: row.available === true,
-      reason: typeof row.reason === "string" && row.reason !== ""
-        ? row.reason
-        : (row.available === false ? "the host reports this strength cannot run" : "the host did not report availability"),
+      reason: reason,
+      reasonShort: conciseReason(reason),
       // The host publishes the selection; the settings leaf is the G6 fallback.
       selected: typeof row.selected === "boolean" ? row.selected : (selected !== null && id === selected),
     };
@@ -156,6 +244,9 @@ export function templateRows(state) {
   return array(state?.surfaces?.templates).filter(function (row) { return row && typeof row === "object"; }).map(function (row) {
     var id = String(row.id || "");
     var taskId = String(row.taskId || "");
+    var reason = reasonOf(row, row.available === false
+      ? "the host reports this template cannot run"
+      : "the host did not report availability");
     return {
       id: id,
       name: String(row.name || id || "Unnamed template"),
@@ -165,9 +256,8 @@ export function templateRows(state) {
       taskName: taskId ? (tasks.get(taskId) || taskId) : "",
       instructions: typeof row.instructions === "string" ? row.instructions : "",
       available: row.available === true,
-      reason: typeof row.reason === "string" && row.reason !== ""
-        ? row.reason
-        : (row.available === false ? "the host reports this template cannot run" : "the host did not report availability"),
+      reason: reason,
+      reasonShort: conciseReason(reason),
       selected: typeof row.selected === "boolean" ? row.selected : (selected !== null && id === selected),
     };
   });
@@ -245,23 +335,105 @@ export function samplingRows(state, scope) {
       measured: effectiveValue !== null,
       effectiveText: effectiveValue !== null
         ? "Last measured: " + String(effectiveValue)
-        : "Not yet measured" + (note ? " \u2014 " + note : "") + ".",
+        : sentence("Not yet measured" + (note ? " \u2014 " + note : "")),
     };
   });
 }
 
+// One group-level sentence replaces four identical per-field "Not yet measured"
+// helpers. Per-field measured values still render beside their input.
+export function samplingNote(state, scope) {
+  var rows = samplingRows(state, scope);
+  if (rows.length === 0 || rows.some(function (row) { return row.measured; })) return "";
+  var target = scope === "chat" ? "chat" : "writing";
+  var published = object(state?.sampling && state.sampling[target]);
+  var note = typeof published.note === "string" && published.note !== "" ? published.note : "";
+  return sentence("Not yet measured" + (note ? " \u2014 " + note : ""));
+}
+
+// Device is shared by correction and chat; GPU layers/flash stay per-model leaves. The three
+// states are deliberately distinct: saved request, resolved launch flags, and backend report.
+export function backendDeviceModel(state) {
+  var raw = get(state?.settings, "backend.device");
+  if (raw === undefined) raw = "auto";
+  var requested = typeof raw === "string" && DEVICE_VALUES.includes(raw) ? raw : null;
+  var hardware = object(state?.hardware);
+  var launched = object(hardware.launched);
+  var observed = object(hardware.observed);
+  var error = typeof hardware.error === "string" && hardware.error !== "" ? hardware.error : null;
+  var notes = {
+    auto: "Auto lets the server choose. Requested layers and Flash Attention are sent; no GPU use is claimed.",
+    cpu: "CPU launches the server with no offload (0 GPU layers) and Flash Attention off. Your stored GPU-layer and Flash Attention requests stay saved.",
+    cuda: "CUDA uses a device the server actually reports. If none is available, loading stops with an explanation and the request stays saved.",
+  };
+  var requestedText = requested === null
+    ? "Unsupported stored value: " + String(raw)
+    : requested.toUpperCase();
+  var note = requested === null
+    ? "This build does not understand the stored device value, so it is preserved and no device is launched from it."
+    : notes[requested];
+  var launchedText = launched.status === "launched"
+    ? "Server launch: " + (typeof launched.device === "string" ? launched.device : "Auto")
+      + ", GPU layers " + (launched.gpu_layers === null || launched.gpu_layers === undefined ? "Auto" : String(launched.gpu_layers))
+      + ", Flash Attention " + (typeof launched.flash_attention === "string" ? launched.flash_attention : "unknown") + "."
+    : "Server launch: not reported.";
+  var observedText;
+  if (observed.status === "observed") {
+    var facts = [];
+    if (observed.layers_on_gpu !== null && observed.layers_on_gpu !== undefined) {
+      facts.push(String(observed.layers_on_gpu) + (observed.total_layers !== null && observed.total_layers !== undefined ? "/" + String(observed.total_layers) : "") + " layers on GPU");
+    }
+    if (typeof observed.device === "string") facts.push("device " + observed.device);
+    else if (observed.mixed === true && Array.isArray(observed.devices) && observed.devices.length > 0) {
+      facts.push("mixed devices " + observed.devices.join(", "));
+    }
+    if (typeof observed.flash_attention === "string") facts.push("Flash Attention " + observed.flash_attention);
+    if (typeof observed.flash_note === "string" && observed.flash_note !== "") facts.push(observed.flash_note);
+    observedText = "Backend reported: " + (facts.length ? facts.join("; ") : "startup hardware facts") + ".";
+  } else {
+    observedText = "Backend report: unknown. No GPU execution or Flash Attention use is claimed.";
+  }
+  return {
+    requested: requested,
+    rawRequested: typeof raw === "string" ? raw : null,
+    requestedText: requestedText,
+    launched: launched,
+    observed: observed,
+    launchedText: launchedText,
+    observedText: observedText,
+    error: error,
+    note: error ? sentence(note + " " + error) : sentence(note),
+  };
+}
+
 export function hardwareRows(state) {
   var hardware = object(get(state?.settings, "models.shared_hardware"));
+  var device = backendDeviceModel(state);
   return HARDWARE_FIELDS.map(function (field) {
     var unwrapped = unwrap(hardware[field.key]);
+    var value = unwrapped.value === undefined ? null : unwrapped.value;
+    var note = field.key === "context_size" ? "Requested context; the server reports its measured capacity."
+      : "Sent on the next model load. Actual GPU execution has not been measured.";
+    if (unwrapped.source === "v1_value") {
+      if (field.key === "gpu_layers" && (value === 99 || value === 999)) {
+        note = "Imported " + value + " is preserved; V2 requests Auto on the next load.";
+        value = null;
+      } else if (field.key === "flash_attn" && value === true) {
+        note = "Imported true is preserved; V1 requested Auto, so V2 requests Auto on the next load.";
+        value = "auto";
+      } else {
+        note = "Imported value preserved. " + note;
+      }
+    }
+    if (device.requested === "cpu" && (field.key === "gpu_layers" || field.key === "flash_attn")) {
+      note = "Stored request; the CPU launch applies " + (field.key === "gpu_layers" ? "0 GPU layers" : "Flash Attention Off") + ". The saved value stays here for a later device change.";
+    }
     return {
       key: field.key,
       label: field.label,
-      value: unwrapped.value === undefined ? null : unwrapped.value,
+      value: value,
       source: unwrapped.source,
-      note: field.key !== "context_size"
-        ? "Preserved preference; this backend launcher does not apply it yet."
-        : (unwrapped.source === "v1_value" ? "Imported V1 value; V2 has not applied a new policy." : ""),
+      note: note,
     };
   });
 }
@@ -355,17 +527,20 @@ export function readonlyRows(state) {
 
 export function generalModel(state) {
   var history = object(state?.history);
+  var startup = object(state?.startup);
   var count = Number.isFinite(Number(history.count)) ? Number(history.count) : 0;
   var cap = Number.isFinite(Number(history.cap)) ? Number(history.cap) : 0;
   return {
     showWelcome: get(state?.settings, "general.show_welcome") === true,
     startupRequested: get(state?.settings, "general.startup_requested") === true,
+    startupChecked: startup.effective === true,
+    startupReason: typeof startup.reason === "string" ? startup.reason : "Windows startup has not been checked.",
     historyEnabled: history.enabled === true,
     historySummary: history.enabled === true
       ? formatCount(count) + " of " + formatCount(cap) + " corrections stored locally"
       : "Recording is off; " + formatCount(count) + " of " + formatCount(cap) + " records retained locally.",
     welcomeSettable: isSettable(state, "general.show_welcome"),
-    startupSettable: isSettable(state, "general.startup_requested"),
+    startupSettable: isSettable(state, "general.startup_requested") && ["enabled", "disabled"].includes(startup.status),
   };
 }
 
