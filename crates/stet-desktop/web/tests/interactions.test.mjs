@@ -179,6 +179,19 @@ test("successful chat submission clears the submitted draft", async () => {
   assert.equal(node("chat-input").value, "");
 });
 
+test("review template and correction controls rerun the current proof without changing defaults", () => {
+  const { api, calls } = harness();
+  api.setState(inspect({ job: 3, revision: 4, corrected: "Hello there.", eligible: true }));
+  api.click["apply-template"]({ dataset: { id: "memo" } });
+  api.click["apply-strength"]({ dataset: { id: "spelling" } });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].payload.name, "rerun");
+  assert.equal(calls[0].payload.args.templateId, "memo");
+  assert.equal(calls[1].payload.name, "rerun");
+  assert.equal(calls[1].payload.args.strengthId, "spelling");
+  assert.ok(!calls.some((call) => call.payload.name === "template_select" || call.payload.name === "strength_select"));
+});
+
 test("a rejected strength selection never claims it was saved", async () => {
   const { api, node } = harness(async () => { throw new Error("disk is read-only"); });
   await api.click["strength-select"]({ dataset: { id: "full" } });

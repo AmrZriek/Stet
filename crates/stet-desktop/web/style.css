@@ -63,7 +63,7 @@ body[data-boot="ready"] .boot-state{display:none}
 .status-line{display:flex;gap:14px;align-items:center;color:var(--sub);font-size:11px;flex:none;padding:0 2px}
 #native-state{color:var(--warning)}
 .error-line{color:var(--red);font-size:11px;margin:0;flex:none}
-.action-reason{color:var(--warning);font-size:11px;margin:0;flex:none}
+.action-reason{color:var(--warning);font-size:11px;margin:0;padding:0 11px;flex:none}
 .unavailable-line{color:var(--warning);font-size:10px;margin:0;padding:0 11px;flex:none}
 .readonly-absent{margin-top:8px;border-top:1px solid var(--rule-soft);padding-top:6px;color:var(--muted);font-size:11px}
 .readonly-absent summary{cursor:pointer;color:var(--sub)}
@@ -292,7 +292,7 @@ dialog textarea{min-height:96px;resize:vertical}
   .review-meta{padding:2px 9px 0;font-size:10px;min-height:14px}
   .diff-key{display:none}
   #capture-help{font-size:10px;margin:2px 0 3px;padding:0 9px}
-  .action-reason{font-size:10px}
+  .action-reason{font-size:10px;padding:0 9px}
   .unavailable-line{font-size:10px;padding:0 9px}
   .review-actions{padding:5px 9px;gap:5px}
   .review-tools{padding:0 9px 5px;gap:5px}

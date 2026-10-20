@@ -1,7 +1,7 @@
 //! Requested launch-hardware flags and diagnostics. These call the production argument
 //! builder and report helper directly; no model or service is started.
 use super::*;
-use crate::hardware::{Capability, resolve};
+use crate::hardware::{BackendLauncher, Capability, resolve};
 use std::path::PathBuf;
 
 fn config() -> BackendConfig {
@@ -29,9 +29,20 @@ fn resolved(hardware: LaunchHardware, device: BackendDevice) -> ResolvedLaunch {
         Capability {
             cuda_device: Some("CUDA0".into()),
             supports_launch_flags: true,
+            launcher: BackendLauncher::Direct,
         },
     )
     .unwrap()
+}
+
+#[test]
+fn unified_launcher_prefixes_serve() {
+    let mut launch = resolved(LaunchHardware::default(), BackendDevice::Auto);
+    launch.launcher = BackendLauncher::UnifiedServe;
+    let args = launch_args(&config(), 34567, &launch).unwrap();
+    assert_eq!(args[0], "serve");
+    assert_eq!(flag(&args, "--model"), "model.gguf");
+    assert_eq!(flag(&args, "--port"), "34567");
 }
 
 #[test]

@@ -164,7 +164,7 @@ pub enum FormatClass {
     /// appears beside a DIB the clipboard system synthesised, so it is recorded
     /// and skipped instead of being treated as an unknown format.
     SynthesisedBitmap,
-    /// Anything else: refuse mutation.
+    /// Anything else: record as seen-and-skipped; never duplicate a handle.
     Unsupported,
 }
 
@@ -619,8 +619,9 @@ pub struct Snapshot {
     pub blobs: Vec<FormatBlob>,
     pub empty: bool,
     /// Formats the clipboard system synthesised beside a captured
-    /// representation (`CF_BITMAP` beside a DIB), recorded so the evidence says
-    /// they were seen and skipped rather than lost.
+    /// representation (`CF_BITMAP` beside a DIB), plus private/registered
+    /// formats that cannot be duplicated. Recorded so the evidence says they
+    /// were seen and skipped rather than silently lost.
     pub synthesised: Vec<(u32, String)>,
 }
 
@@ -1172,11 +1173,11 @@ fn format_display_name(format: u32) -> String {
 }
 
 /// Snapshot the clipboard through the killable `clip-materialize` helper
-/// (§7). Refuses with `unsupported_clipboard_format` when any present
-/// representation cannot be duplicated (including a delayed format that
-/// cannot render), with `snapshot_too_large` over the 32 MiB cap, and with
-/// `materialization_timeout` when the helper outlives its budget. The helper
-/// never writes; this process's STA thread never runs a provider call.
+/// (§7). Supported representations are duplicated; private/registered formats
+/// that cannot be duplicated are recorded as seen-and-skipped. Refuses with
+/// `snapshot_too_large` over the 32 MiB cap and with `materialization_timeout`
+/// when the helper outlives its budget. The helper never writes; this
+/// process's STA thread never runs a provider call.
 pub fn live_snapshot() -> Result<Snapshot, ClipError> {
     let exe = std::env::current_exe().map_err(|err| {
         ClipError::Win32(format!("locating the materialize helper failed: {err}"))
@@ -1278,7 +1279,15 @@ fn assemble_snapshot(
                 continue;
             }
             FormatClass::SynthesisedBitmap | FormatClass::Unsupported => {
-                return Err(ClipError::UnsupportedFormat { format, name });
+                // The clipboard frequently carries private or app-registered
+                // formats (for example a shell DataObject) that are handles,
+                // not duplicable bytes. Refusing the whole publication made
+                // Copy corrected and Replace unusable whenever such a format
+                // was present. Record the format as seen-and-skipped and keep
+                // the supported representations; the publication replaces the
+                // clipboard anyway.
+                synthesised.push((format, name));
+                continue;
             }
         }
         match read(format, total_bytes) {
@@ -2101,13 +2110,14 @@ pub struct PasteSession {
 }
 
 impl PasteSession {
-    /// Snapshot the clipboard strictly, then publish `text` as a delayed-render
-    /// promise with the §7 privacy and publication markers.
+    /// Snapshot the clipboard best-effort, then publish `text` as a
+    /// delayed-render promise with the §7 privacy and publication markers.
     ///
-    /// Every present representation is duplicated before anything is mutated,
-    /// so a refusal (`unsupported_clipboard_format`, `snapshot_too_large`) is
-    /// a refusal to paste with the clipboard exactly as it was. Returns once
-    /// the publication is on the clipboard and the owner is pumping.
+    /// Supported representations are duplicated before anything is mutated so
+    /// they can be restored. Private/registered formats that cannot be
+    /// duplicated are recorded as seen-and-skipped instead of blocking Copy
+    /// corrected or Replace. Returns once the publication is on the clipboard
+    /// and the owner is pumping.
     pub fn begin(text: &str) -> Result<Self, ClipError> {
         preflight_text(text)?;
         let paste_text = clipboard_text(text);
@@ -3523,13 +3533,13 @@ mod tests {
     }
 
     #[test]
-    fn private_and_synthetic_formats_refuse_instead_of_being_preserved() {
+    fn private_and_synthetic_formats_are_recorded_and_skipped() {
         let text = Some(b"text\0".to_vec());
         // CF_PRIVATEFIRST..=CF_PRIVATELAST are application-owned handles: they
-        // cannot be duplicated, so the whole snapshot refuses honestly rather
-        // than preserving what it cannot restore.
+        // cannot be duplicated, so they are recorded as seen-and-skipped while
+        // the supported text representation is preserved.
         for private in [512u32, 767] {
-            let err = assemble(
+            let (blobs, synthesised) = assemble(
                 &[F_UNICODETEXT, private],
                 &[(private, "Private")],
                 &[
@@ -3537,42 +3547,28 @@ mod tests {
                     (private, Some(vec![1, 2, 3])),
                 ],
             )
-            .unwrap_err();
-            assert_eq!(
-                err,
-                ClipError::UnsupportedFormat {
-                    format: private,
-                    name: "Private".to_string(),
-                }
-            );
-            assert_eq!(err.code(), "unsupported_clipboard_format");
+            .expect("a private format must not block supported text");
+            assert_eq!(blobs.len(), 1);
+            assert_eq!(blobs[0].format, F_UNICODETEXT);
+            assert_eq!(synthesised, vec![(private, "Private".to_string())]);
         }
         // An unregistered synthetic format nobody recognises is the same case.
         let unknown = 0xC123u32;
-        let err = assemble(
+        let (blobs, synthesised) = assemble(
             &[unknown],
             &[(unknown, "SyntheticThing")],
             &[(unknown, Some(vec![0]))],
         )
-        .unwrap_err();
-        assert_eq!(
-            err,
-            ClipError::UnsupportedFormat {
-                format: unknown,
-                name: "SyntheticThing".to_string(),
-            }
-        );
+        .expect("an unknown format must not block publication");
+        assert!(blobs.is_empty());
+        assert_eq!(synthesised, vec![(unknown, "SyntheticThing".to_string())]);
         // A synthesised CF_BITMAP with no DIB to attribute it to cannot be
-        // duplicated: refusing is the honest answer, not a quiet omission.
+        // duplicated; it is recorded and skipped rather than blocking.
         let bitmap = CF_BITMAP.0 as u32;
-        let err = assemble(&[bitmap], &[(bitmap, "Bitmap")], &[]).unwrap_err();
-        assert_eq!(
-            err,
-            ClipError::UnsupportedFormat {
-                format: bitmap,
-                name: "Bitmap".to_string(),
-            }
-        );
+        let (blobs, synthesised) =
+            assemble(&[bitmap], &[(bitmap, "Bitmap")], &[]).expect("bitmap is skipped");
+        assert!(blobs.is_empty());
+        assert_eq!(synthesised, vec![(bitmap, "Bitmap".to_string())]);
         // With the DIB present, the bitmap is recorded as seen-and-skipped and
         // only the validated DIB is preserved.
         let dib_bytes = dib(0, 48);

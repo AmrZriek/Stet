@@ -30,7 +30,7 @@ use stet_v2_engine::{
 };
 use stet_v2_native::{Cancellation, CapturedTarget, NativeSession};
 use stet_v2_store::history::DeliveryState;
-use tauri::{Emitter, LogicalSize, Manager, State};
+use tauri::{Emitter, LogicalSize, Manager, State, WindowEvent};
 use tauri_utils::config::WindowConfig;
 use tokio_util::sync::CancellationToken;
 
@@ -1787,7 +1787,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     let selection = {
                         let state = shared.lock().map_err(|_| "Application state unavailable")?;
                         let host = state.host.as_ref().ok_or("Settings unavailable")?;
-                        host.run_selection(None)?
+                        host.run_selection_with(
+                            request.args.get("taskId").and_then(Value::as_str),
+                            request.args.get("templateId").and_then(Value::as_str),
+                            request.args.get("strengthId").and_then(Value::as_str),
+                        )?
                     };
                     let original = job
                         .as_ref()
@@ -2662,6 +2666,17 @@ fn main() {
             );
             if let Some((window, config)) = main {
                 fit_window(&window, config);
+            }
+            // Closing the window is "keep running in the tray", not "destroy the only window".
+            // Without this, a tray Open finds no `main` webview and silently does nothing.
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let window_for_event = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = window_for_event.hide();
+                    }
+                });
             }
             // Build the tray from the same already-synced state document the first paint uses;
             // the first inspect only refreshes it in place. A tray that cannot be created is a

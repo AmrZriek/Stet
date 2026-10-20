@@ -74,6 +74,15 @@ impl LaunchRequest {
     }
 }
 
+/// How this executable accepts server flags: directly (`llama-server.exe`) or through
+/// the unified `llama.exe serve` command.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackendLauncher {
+    #[default]
+    Direct,
+    UnifiedServe,
+}
+
 /// Actual capability evidence from the selected executable.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capability {
@@ -81,6 +90,8 @@ pub struct Capability {
     pub cuda_device: Option<String>,
     /// The executable's help advertises every launch flag this host emits.
     pub supports_launch_flags: bool,
+    /// Where those launch flags live; `serve` must be prefixed for the unified CLI.
+    pub launcher: BackendLauncher,
 }
 
 /// The concrete flags selected after capability proof. This is still a launch request, not
@@ -91,6 +102,7 @@ pub struct ResolvedLaunch {
     pub device: Option<String>,
     pub gpu_layers: Option<u32>,
     pub flash_attention: FlashAttention,
+    pub launcher: BackendLauncher,
 }
 
 impl ResolvedLaunch {
@@ -118,18 +130,21 @@ pub fn resolve(
     if request.device != BackendDevice::Auto && !capability.supports_launch_flags {
         return Err(EngineError::UnsupportedHardware);
     }
+    let launcher = capability.launcher;
     match request.device {
         BackendDevice::Auto => Ok(ResolvedLaunch {
             request,
             device: None,
             gpu_layers: request.hardware.gpu_layers,
             flash_attention: request.hardware.flash_attention,
+            launcher,
         }),
         BackendDevice::Cpu => Ok(ResolvedLaunch {
             request,
             device: Some("none".into()),
             gpu_layers: Some(0),
             flash_attention: FlashAttention::Off,
+            launcher,
         }),
         BackendDevice::Cuda => {
             let device = capability
@@ -140,28 +155,50 @@ pub fn resolve(
                 device: Some(device),
                 gpu_layers: request.hardware.gpu_layers,
                 flash_attention: request.hardware.flash_attention,
+                launcher,
             })
         }
     }
+}
+
+/// Probe one finite help command and return its combined output.
+#[cfg(windows)]
+fn probe_help_once(executable: &Path, args: &[String]) -> Result<String, EngineError> {
+    let help = OwnedProcess::spawn_probe(executable, args)?.run_probe(PROBE_BUDGET)?;
+    if help.timed_out || help.truncated || help.exit_code != Some(0) {
+        return Err(EngineError::UnsupportedHardware);
+    }
+    Ok(format!("{}\n{}", help.stdout_lossy(), help.stderr_lossy()))
+}
+
+/// Locate the server flag surface. `llama-server.exe` exposes it at `--help`; the unified
+/// `llama.exe` exposes the same flags at `serve --help`. No executable name is trusted.
+#[cfg(windows)]
+fn probe_launch_surface(executable: &Path) -> Result<(String, BackendLauncher), EngineError> {
+    let direct = probe_help_once(executable, &["--help".to_owned()])?;
+    if REQUIRED_FLAGS.iter().all(|flag| direct.contains(flag)) {
+        return Ok((direct, BackendLauncher::Direct));
+    }
+    if direct.contains("serve") {
+        let served = probe_help_once(executable, &["serve".to_owned(), "--help".to_owned()])?;
+        if REQUIRED_FLAGS.iter().all(|flag| served.contains(flag)) {
+            return Ok((served, BackendLauncher::UnifiedServe));
+        }
+    }
+    Err(EngineError::UnsupportedHardware)
 }
 
 /// Probe the selected executable for the controls this host emits and its actual device list.
 /// The probe is finite and the child is owned by the same kill-on-close process boundary.
 #[cfg(windows)]
 pub fn probe_backend(executable: &Path, probe_devices: bool) -> Result<Capability, EngineError> {
-    let help =
-        OwnedProcess::spawn_probe(executable, &["--help".to_owned()])?.run_probe(PROBE_BUDGET)?;
-    if help.timed_out || help.truncated || help.exit_code != Some(0) {
-        return Err(EngineError::UnsupportedHardware);
-    }
-    let help_text = format!("{}\n{}", help.stdout_lossy(), help.stderr_lossy());
-    let supports_launch_flags = REQUIRED_FLAGS.iter().all(|flag| help_text.contains(flag));
-    if !supports_launch_flags {
-        return Err(EngineError::UnsupportedHardware);
-    }
+    let (_help_text, launcher) = probe_launch_surface(executable)?;
     let cuda_device = if probe_devices {
-        let list = OwnedProcess::spawn_probe(executable, &["--list-devices".to_owned()])?
-            .run_probe(PROBE_BUDGET)?;
+        let mut args = vec!["--list-devices".to_owned()];
+        if launcher == BackendLauncher::UnifiedServe {
+            args.insert(0, "serve".to_owned());
+        }
+        let list = OwnedProcess::spawn_probe(executable, &args)?.run_probe(PROBE_BUDGET)?;
         // A failed device list is a CPU-only capability, not a CPU launch failure. CUDA
         // resolution still refuses it because no exact device ID is available.
         if list.timed_out || list.truncated || list.exit_code != Some(0) {
@@ -174,7 +211,8 @@ pub fn probe_backend(executable: &Path, probe_devices: bool) -> Result<Capabilit
     };
     Ok(Capability {
         cuda_device,
-        supports_launch_flags,
+        supports_launch_flags: true,
+        launcher,
     })
 }
 
@@ -196,6 +234,45 @@ pub(crate) async fn run_probe_async(
     }
 }
 
+#[cfg(windows)]
+async fn probe_help_async(
+    executable: &Path,
+    args: &[String],
+    deadline: Instant,
+) -> Result<String, EngineError> {
+    let help = run_probe_async(OwnedProcess::spawn_probe(executable, args)?, deadline).await?;
+    if Instant::now() >= deadline || help.timed_out {
+        return Err(EngineError::LoadingDeadline);
+    }
+    if help.truncated || help.exit_code != Some(0) {
+        return Err(EngineError::UnsupportedHardware);
+    }
+    Ok(format!("{}\n{}", help.stdout_lossy(), help.stderr_lossy()))
+}
+
+#[cfg(windows)]
+async fn probe_launch_surface_async(
+    executable: &Path,
+    deadline: Instant,
+) -> Result<(String, BackendLauncher), EngineError> {
+    let direct = probe_help_async(executable, &["--help".to_owned()], deadline).await?;
+    if REQUIRED_FLAGS.iter().all(|flag| direct.contains(flag)) {
+        return Ok((direct, BackendLauncher::Direct));
+    }
+    if direct.contains("serve") {
+        let served = probe_help_async(
+            executable,
+            &["serve".to_owned(), "--help".to_owned()],
+            deadline,
+        )
+        .await?;
+        if REQUIRED_FLAGS.iter().all(|flag| served.contains(flag)) {
+            return Ok((served, BackendLauncher::UnifiedServe));
+        }
+    }
+    Err(EngineError::UnsupportedHardware)
+}
+
 /// Async shipping probe. Both commands share one caller-supplied loading deadline; no
 /// blocking sleep and no second timeout. Dropping this future drops the owned child/job and
 /// joins the drains through `OwnedProcess::drop`.
@@ -205,31 +282,16 @@ pub(crate) async fn probe_backend_async(
     probe_devices: bool,
     deadline: Instant,
 ) -> Result<Capability, EngineError> {
-    let help = run_probe_async(
-        OwnedProcess::spawn_probe(executable, &["--help".to_owned()])?,
-        deadline,
-    )
-    .await?;
-    if Instant::now() >= deadline || help.timed_out {
-        return Err(EngineError::LoadingDeadline);
-    }
-    if help.truncated || help.exit_code != Some(0) {
-        return Err(EngineError::UnsupportedHardware);
-    }
-    let help_text = format!("{}\n{}", help.stdout_lossy(), help.stderr_lossy());
-    let supports_launch_flags = REQUIRED_FLAGS.iter().all(|flag| help_text.contains(flag));
-    if !supports_launch_flags {
-        return Err(EngineError::UnsupportedHardware);
-    }
+    let (_help_text, launcher) = probe_launch_surface_async(executable, deadline).await?;
     let cuda_device = if probe_devices {
         if Instant::now() >= deadline {
             return Err(EngineError::LoadingDeadline);
         }
-        let list = run_probe_async(
-            OwnedProcess::spawn_probe(executable, &["--list-devices".to_owned()])?,
-            deadline,
-        )
-        .await?;
+        let mut args = vec!["--list-devices".to_owned()];
+        if launcher == BackendLauncher::UnifiedServe {
+            args.insert(0, "serve".to_owned());
+        }
+        let list = run_probe_async(OwnedProcess::spawn_probe(executable, &args)?, deadline).await?;
         if Instant::now() >= deadline || list.timed_out {
             return Err(EngineError::LoadingDeadline);
         }
@@ -243,7 +305,8 @@ pub(crate) async fn probe_backend_async(
     };
     Ok(Capability {
         cuda_device,
-        supports_launch_flags,
+        supports_launch_flags: true,
+        launcher,
     })
 }
 
@@ -303,6 +366,7 @@ mod tests {
         Capability {
             cuda_device: cuda.map(str::to_owned),
             supports_launch_flags: true,
+            launcher: BackendLauncher::Direct,
         }
     }
 

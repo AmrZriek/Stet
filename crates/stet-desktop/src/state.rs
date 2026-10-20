@@ -282,6 +282,18 @@ impl Host {
     /// The task/template/strength a capture or rerun will run. A hotkey binding's task id
     /// overrides the persisted selection for that one invocation (contract §14 G4/G11).
     pub fn run_selection(&self, task_override: Option<&str>) -> Result<RunSelection, String> {
+        self.run_selection_with(task_override, None, None)
+    }
+
+    /// Resolve a capture or rerun with transient overrides. Review chips and the correction
+    /// control use this so applying a template/strength to the current proof never rewrites
+    /// the persisted default; Settings owns defaults.
+    pub fn run_selection_with(
+        &self,
+        task_override: Option<&str>,
+        template_override: Option<&str>,
+        strength_override: Option<&str>,
+    ) -> Result<RunSelection, String> {
         let additional = self.settings.additional_instructions();
         let terms = self.settings.protected_terms();
         if let Some(id) = task_override {
@@ -329,9 +341,11 @@ impl Host {
                 terms,
             });
         }
-        let template = self.settings.default_template();
-        let strength = self.settings.default_strength();
-        let (task_id, task, instructions) = if let Some(template_id) = template.as_deref() {
+        let default_template = self.settings.default_template();
+        let default_strength = self.settings.default_strength();
+        let template = template_override.or(default_template.as_deref());
+        let strength = strength_override.unwrap_or(default_strength.as_str());
+        let (task_id, task, instructions) = if let Some(template_id) = template {
             match models::template_task(template_id) {
                 Some(task_id) => {
                     if let Some(reason) = models::task_policy_reason(task_id) {
@@ -374,7 +388,7 @@ impl Host {
                     ("custom".to_owned(), Task::FullCorrection, Some(text))
                 }
             }
-        } else if let Some(strength_task) = models::strength_task(&strength) {
+        } else if let Some(strength_task) = models::strength_task(strength) {
             if let Some(reason) = models::task_policy_reason(strength_task) {
                 return Err(reason.to_owned());
             }
@@ -389,7 +403,7 @@ impl Host {
                 .tasks()
                 .into_iter()
                 .find(|entry| {
-                    entry["id"].as_str() == Some(strength.as_str())
+                    entry["id"].as_str() == Some(strength)
                         && entry["builtin_class"].as_str() != Some("builtin")
                 })
                 .ok_or_else(|| {
@@ -416,8 +430,8 @@ impl Host {
         Ok(RunSelection {
             task,
             task_id,
-            strength_id: strength,
-            template_id: template,
+            strength_id: strength.to_owned(),
+            template_id: template.map(str::to_owned),
             instructions,
             additional,
             terms,

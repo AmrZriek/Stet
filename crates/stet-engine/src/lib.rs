@@ -14,7 +14,7 @@ mod process;
 pub mod stream;
 mod telemetry;
 
-pub use hardware::{BackendDevice, LaunchRequest, ResolvedLaunch};
+pub use hardware::{BackendDevice, BackendLauncher, LaunchRequest, ResolvedLaunch};
 #[cfg(windows)]
 pub use hardware::{Capability, probe_backend};
 use reqwest::{Client, Response};
@@ -155,7 +155,11 @@ fn launch_args(
     port: u16,
     resolved: &ResolvedLaunch,
 ) -> Result<Vec<String>, EngineError> {
-    let mut args = vec![
+    let mut args = Vec::new();
+    if resolved.launcher == BackendLauncher::UnifiedServe {
+        args.push("serve".into());
+    }
+    args.extend([
         "--model".into(),
         config.model.to_string_lossy().into_owned(),
         "--host".into(),
@@ -168,7 +172,7 @@ fn launch_args(
         "1".into(),
         "--fit".into(),
         "on".into(),
-    ];
+    ]);
     if let Some(device) = resolved.device.as_deref() {
         args.push("--device".into());
         args.push(device.into());

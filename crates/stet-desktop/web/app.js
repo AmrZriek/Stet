@@ -429,7 +429,7 @@ function renderReviewControls(state) {
       for (const row of templates) {
         const chip = el("button", "template-chip" + (row.selected ? " selected" : ""), row.name);
         chip.type = "button";
-        chip.dataset.action = "template-select";
+        chip.dataset.action = "apply-template";
         chip.dataset.id = row.id;
         chip.disabled = !row.available;
         chip.title = row.available ? "" : "Unavailable: " + (row.reason || "the host reports this template cannot run");
@@ -1299,6 +1299,18 @@ function editSegment(id) {
   openEditor(segment);
 }
 
+function applyToCurrentProof(args) {
+  if (!data || data.job === 0 || data.corrected === null) {
+    notice("Capture text first. Set the default in Settings.", "error");
+    return;
+  }
+  if (data.busy) {
+    notice("The current correction is still running.", "error");
+    return;
+  }
+  send("rerun", args);
+}
+
 const CLICK_ACTIONS = {
   "open-help": function () { openHelp(); },
   "ask": function () { showView("chat", null, { dispatch: true }); },
@@ -1391,6 +1403,8 @@ const CLICK_ACTIONS = {
   },
   "shortcut-cancel": function () { byId("shortcut-editor").hidden = true; shortcutEditing = null; },
   "shortcut-reset": function (control) { send("shortcut_reset", { id: control.dataset.id }); },
+  "apply-template": function (control) { applyToCurrentProof({ templateId: control.dataset.id }); },
+  "apply-strength": function (control) { applyToCurrentProof({ strengthId: control.dataset.id }); },
   "strength-select": async function (control) {
     if (await send("strength_select", { id: control.dataset.id })) {
       notice("Strength saved. The next capture uses it; an existing proof must be rerun from the original.");
@@ -1681,9 +1695,7 @@ document.addEventListener("change", async function (event) {
   }
   if (target.matches("#strength-select")) {
     if (target.value) {
-      if (await send("strength_select", { id: target.value })) {
-        notice("Strength saved. The next capture uses it; an existing proof must be rerun from the original.");
-      }
+      applyToCurrentProof({ strengthId: target.value });
     }
     return;
   }
