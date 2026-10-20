@@ -478,6 +478,51 @@ class BlindToolsTests(unittest.TestCase):
                     self.assertFalse(public_dir.exists())
                     self.assertFalse(sealed_dir.exists())
 
+    def test_analysis_excludes_pairs_with_a_not_executed_side(self) -> None:
+        bundle = json.loads(self.bundle.read_text(encoding="utf-8"))
+        target = self.cases[0]["id"]
+        for row in bundle["results"]:
+            if row["case_id"] == target:
+                row["status"] = "not_executed"
+                row["output"] = ""
+        bundle_path = self.root / "bundle-not-executed.json"
+        write_json(bundle_path, bundle)
+        public = self.root / "not-executed-public"
+        sealed = self.root / "not-executed-sealed"
+        blind_pairs.create_blind_pairs(
+            CORPUS,
+            bundle_path,
+            ["baseline", "finalist"],
+            seed=42,
+            public_dir=public,
+            sealed_dir=sealed,
+        )
+        ratings = self.root / "not-executed-ratings.jsonl"
+        make_ratings(public / "pairs.jsonl", sealed / "mapping.json", ratings)
+        report = analyze_pairs.analyze(
+            public / "pairs.jsonl",
+            ratings,
+            sealed / "mapping.json",
+            public / "blind-manifest.json",
+            sealed / "sealed-manifest.json",
+            bootstrap_resamples=100,
+            seed=7,
+        )
+        self.assertEqual(report["execution"]["not_executed_pairs"], 1)
+        self.assertEqual(report["execution"]["comparable_pairs"], 59)
+        comparison = next(
+            row
+            for row in report["comparisons"]
+            if row["candidate_left"] == "baseline" and row["candidate_right"] == "finalist"
+        )
+        self.assertEqual(comparison["overall"]["cases"], 59)
+        self.assertEqual(report["dimensions"]["baseline"]["task_repair"]["pass"], 59)
+        self.assertEqual(report["critical_failures"]["baseline"]["outputs"], 59)
+        self.assertEqual(report["critical_failures"]["baseline"]["critical_outputs"], 1)
+        self.assertEqual(report["critical_failures"]["finalist"]["critical_outputs"], 0)
+        counted = sum(report["ratings"]["preference_counts"].values())
+        self.assertEqual(counted, 59)
+
     def test_analysis_reports_counts_and_never_declares_a_winner(self) -> None:
         ratings = self.root / "completed-ratings.jsonl"
         make_ratings(self.public / "pairs.jsonl", self.sealed / "mapping.json", ratings)

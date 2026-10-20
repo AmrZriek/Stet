@@ -64,12 +64,28 @@ Candidate identities in the sealed mapping: baseline plus the frozen finalists
 SOL-N1B/DRAFT-N1, SOL-P1/DRAFT-P1, SOL-S1/BASE-V2-SPELLING per route). The public
 package contains no mapping.
 
+## Rating worksheet
+
+`H3/blind-route-02/index.html` links one self-contained worksheet per public
+package (`public/worksheet.html`) and a `RATING-GUIDE.md`. The worksheet shows the
+source, invariants, required facts, critical features, structural atoms and A/B
+outputs, records the six dimensions, unnecessary edits, critical flags, evidence,
+preference and notes, saves progress in local storage, and exports the canonical
+`ratings.jsonl` shape. Pairs with either side `not_executed` are fixed to
+tie/N/A and need no rating.
+
+Coverage: 515 comparable pairs and 3,265 auto-filled pairs across 21 packages.
+No human ratings exist yet. `analyze_pairs.py` now excludes any pair with a
+`not_executed` side from preferences, dimensions and critical denominators and
+reports the counts in an `execution` block; a unit test covers the exclusion and a
+smoke run on `ling/full` reported 30 comparable / 150 excluded.
+
 ## What remains
 
 - Owner rubric ratings in each `ratings.jsonl` (correctness, minimality, meaning,
-  tone, scope, structure, protected text, no-invention; plus critical flags).
-- Freeze ratings, release the sealed mapping, and run `analyze_pairs.py`; do not
-  average critical failures into preference.
+  tone, scope, structure, protected text, no-invention; plus critical flags) using
+  the worksheet. Freeze ratings, release the sealed mapping, and run
+  `analyze_pairs.py`; do not average critical failures into preference.
 - Human adjudication of critical cases (injection, marker loss, delimiter echo,
   no-op/placeholder admissions, unnecessary edits) and any default choice.
 - The Qwen4B CF-048 early stop must be diagnosed or those 12 cases explicitly

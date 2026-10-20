@@ -9,9 +9,11 @@ counts, and reports:
 
 * wins, ties and losses per candidate pair, overall and by route;
 * paired win-minus-loss estimates with a case-resampled 95% bootstrap interval;
-* the eight rubric dimensions as pass/fail/not-applicable counts;
+* the six rubric dimensions as pass/fail/not-applicable counts;
 * critical failures as separate gates, never averaged into a preference score;
-* unnecessary-edit counts and denominators.
+* unnecessary-edit counts and denominators;
+* pairs with either side ``not_executed`` excluded from preferences,
+  dimensions and critical denominators (an infrastructure stop is not a verdict).
 
 It never invents a preference, never treats a repeat run as an independent case
 and never declares a prompt/model/default winner.  An interval that includes
@@ -327,6 +329,7 @@ def analyze(
         candidate: {"pairs_with_edits": 0, "total_spans": 0} for candidate in candidates
     }
     preference_counts = {"A": 0, "B": 0, "tie": 0}
+    not_executed_pairs = 0
 
     for pair_id, pair in pair_by_id.items():
         mapping_row = mapping_by_id[pair_id]
@@ -345,9 +348,14 @@ def analyze(
         preference = rating.get("preference")
         if preference not in VALID_PREFERENCE:
             raise ValueError(f"{pair_id}: preference is missing or invalid")
-        preference_counts[preference] += 1
         validate_output(rating, "a", pair_id)
         validate_output(rating, "b", pair_id)
+
+        if pair.get("a_status") == "not_executed" or pair.get("b_status") == "not_executed":
+            not_executed_pairs += 1
+            continue
+
+        preference_counts[preference] += 1
 
         left, right = sorted([candidate_a, candidate_b])
         if preference == "tie":
@@ -433,6 +441,16 @@ def analyze(
             "pairs": len(ratings),
             "complete": True,
             "preference_counts": preference_counts,
+        },
+        "execution": {
+            "pairs": len(pairs),
+            "comparable_pairs": len(pairs) - not_executed_pairs,
+            "not_executed_pairs": not_executed_pairs,
+            "rule": (
+                "A pair with either side not_executed is excluded from preferences, "
+                "dimensions and critical denominators; an infrastructure stop is not "
+                "a model verdict."
+            ),
         },
         "comparisons": comparison_reports,
         "dimensions": dimension_report,

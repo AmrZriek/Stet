@@ -36,8 +36,10 @@ Ledger: [evidence/deepseek-completion-2026-10-20.md](evidence/deepseek-completio
         seed 20261020). No human ratings. Qwen4B baseline stopped at CF-048 with an HTTP failure;
         12 cases are `not_executed`, not wins/losses. Evidence:
         [H3 confirmation](evidence/h3-confirmation-2026-10-20.md).
-  - [ ] Owner rubric ratings, sealed mapping release, `analyze_pairs.py`, critical adjudication,
-        and a CF-048 diagnosis or explicit exclusion. No default without human preference.
+  - [ ] Owner rubric ratings (worksheet ready: `H3/blind-route-02/index.html`, 515 comparable
+        pairs; `not_executed` auto-excluded), sealed mapping release, `analyze_pairs.py`,
+        critical adjudication, and a CF-048 diagnosis or explicit exclusion. No default without
+        human preference.
 - [ ] H4: native clipboard-capture fallback and native/OS qualification. **Engineering in
       progress:** production fallback caller, witness mode, one copy chord, guarded restore and
       revalidation implemented; 153 unit + 23 integration tests (4 gate9) and strict Clippy pass.
