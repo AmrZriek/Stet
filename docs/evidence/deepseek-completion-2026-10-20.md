@@ -41,11 +41,11 @@ does not transfer native/owner acceptance.
 | P6-chat-empty-state | TODO “Open owner-visible defects” | `web/views/chat.mjs`, settings chat | Failed (known, cosmetic/empty-state) | No bordered void; helper text not repeated/clipped | TODO 2026-10-18 | H5 UI fix |
 | P6-startup-osd | IMPLEMENTATION-PLAN Package 6; DECISIONS 2026-10-18 | `startup.rs`, `osd` web surface, desktop tray | Implemented, unverified (fake-registry/DOM evidence; no real registration or paint/focus receipt) | Actual startup entry and non-activating OSD on a live editor | TODO; p6 report | H5 with explicit owner scope |
 | P7-import | IMPLEMENTATION-PLAN Package 7; MIGRATION-MAP | `stet-import` → desktop import surface | Verified engineering (synthesized corpus, consent, staging) | Consented owner-profile import + unchanged-V1 rollback rehearsal | import audit; p4-p9 report | Owner gate after H7 |
-| P8-development-screen | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `eval-corpus-v2`, frozen 48-case corpus, spelling supplement, 25 candidate arms | Verified engineering (66 development runs; structural finalists frozen; semantic pending) | Comparative runs on active three models | [H3 development](h3-development-2026-10-20.md); `H3/development-01/` | Confirmation + human |
+| P8-development-screen | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `eval-corpus-v2`, frozen 48-case corpus, spelling supplement, 25 candidate arms | Verified engineering (63 development runs; structural finalists frozen; semantic pending) | Comparative runs on active three models | [H3 development](h3-development-2026-10-20.md); `H3/development-01/` | Confirmation + human |
 | P8-confirmation | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `tools/evaluation` author/verify/blind/analyze; confirmation corpus | Inference + blinding complete (no human ratings; Qwen4B 12 cases blocked by CF-048 HTTP stop) | Frozen finalists → held-out runs → blinded pairs → critical adjudication | [H3 confirmation](h3-confirmation-2026-10-20.md); `H3/confirmation-01/`, `H3/blind-route-02/` | Owner ratings + CF-048 diagnosis |
 | P9-installed-update | IMPLEMENTATION-PLAN Package 9; DECISION-BRIEF §§17,23 | `stet-update` stage/verify/switch; desktop update orchestration; `stet-v2-update relaunch` | Verified engineering (in-app stage/install/rollback/restart/recovery; no production key/feed; focused tests) | Signed payload + feed + installed-layout rehearsal; race/cancel scope | [H6 evidence](h6-update-2026-10-20.md); `H6/*` | Owner key/feed; H7 |
 | P9-signing | IMPLEMENTATION-PLAN Package 9 | `stet-update/src/verify.rs`, packaging | Implemented, unverified (no production key; release policy fails closed) | Ed25519 manifest verification + owner key/feed | 2026-10-18 review | Owner key |
-| P9-installer-release | IMPLEMENTATION-PLAN Package 9 | `tools/packaging`, `.iss` | Verified engineering (fresh unsigned candidate, notices, archive, payload digests; guards 9/9) | Clean Win10/11 install/update/rollback/uninstall; signing | [H7 evidence](h7-release-2026-10-20.md); `target/packaging-2026-10-20/` | Owner signing/clean machine |
+| P9-installer-release | IMPLEMENTATION-PLAN Package 9 | `tools/packaging`, `.iss` | Verified engineering (fresh unsigned candidate, notices, archive, payload digests; guards 9/9) | Clean Win10/11 install/update/rollback/uninstall; signing | [H7 evidence](h7-release-2026-10-20.md); `target/packaging-2026-10-20b/` | Owner signing/clean machine |
 | H1-stabilization | Handoff §10 H1 | inherited dirty tree | Verified engineering (gate-02); no ship claim | Current tests/Clippy/fmt/release/frontend; independent review | `H1/gate-02/`, `H1/fixes-01/`, `H1/review-01/` | H2 |
 | H3-hardening | Handoff §10 H3; EVALUATION-PLAN | `fixtures/prompt-candidates-*`, probe | Verified engineering (development): archived Full candidates failed; four single-line arms screened | One changed line per arm; greedy/sampled; repeats on the promising arm | [H3 hardening screen](h3-hardening-2026-10-20.md); `H3/*-01/`, `H3/*-rep*/` | Expand to full case set + wrapper arm |
 | H3-held-out | EVALUATION-PLAN | confirmation corpus/tooling | Skipped intentionally until finalists are frozen | No inference/human run before finalists; corpus remains unread | 2026-10-18 review | H3 |
@@ -175,7 +175,7 @@ layout, reads the installed version from the pointer, stages only under the
 release policy, requires all four payload executables, and owns
 install/rollback/recover/restart with a read-only recovery report. The updater
 CLI gained `relaunch --wait-pid`; the app spawns it and quits normally so the
-profile lease is released first. Focused checks: 4 update-state unit tests, 167
+profile lease is released first. Focused checks: 5 update-state unit tests, 167
 update-crate tests, 27 host tests, 10 CLI tests, 179 frontend tests, all terminal
 0; the mock dev preview shows Install enabled on a staged payload and Restart
 disabled until a switch (`H5/dev-preview-01.json`; mock only, not native).
@@ -207,8 +207,8 @@ neither pattern still refuse `unsupported`.
 ## H3 development comparison (freeze)
 
 63 archived-arm runs (48-case corpus + 8-case spelling corpus, three models);
-every retained run records `automation_outcome: completed`. Structural finalists
-frozen at most two per route: Full DRAFT-F1/SOL-F1;
+each `run.json` records `automation_outcome`, with `failed` used for expectation
+failures. Structural finalists frozen at most two per route: Full DRAFT-F1/SOL-F1;
 Rewrite DRAFT-R2/SOL-R1; Dictation DRAFT-D1/SOL-D1; Notes-from-prose
 SOL-N1A/DRAFT-N1; Existing-notes SOL-N1B plus baseline only (heavy refusals);
 Professional SOL-P1/DRAFT-P1; Spelling SOL-S1/BASE-V2-SPELLING. Full metrics,

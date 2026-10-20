@@ -521,6 +521,34 @@ mod tests {
     }
 
     #[test]
+    fn relaunch_refuses_a_non_regular_updater() {
+        let root = scratch("install-bad-updater");
+        let version = Version::parse("2.0.0").unwrap();
+        let install = InstallRoot::new(&root);
+        let mut staged = install.begin_staging(&version).unwrap();
+        for name in COMPANION_EXECUTABLES {
+            std::fs::write(staged.payload_dir().join(name), b"fixture").unwrap();
+        }
+        let manifest = PayloadManifest::generate(staged.payload_dir(), version.clone()).unwrap();
+        std::fs::write(
+            staged.payload_dir().join(MANIFEST_FILE_NAME),
+            manifest.render(),
+        )
+        .unwrap();
+        staged
+            .verify(&VerificationPolicy::development_unsigned())
+            .unwrap();
+        let mut update =
+            UpdateState::open_at(&root, "1.0.0", VerificationPolicy::development_unsigned());
+        update.staged = Some(staged);
+        update.install().unwrap();
+        let updater = install.version_dir(&version).join("stet-v2-update.exe");
+        std::fs::rename(&updater, updater.with_extension("preserved")).unwrap();
+        std::fs::create_dir(&updater).unwrap();
+        assert!(update.restart().is_err());
+    }
+
+    #[test]
     fn missing_companions_are_refused() {
         let manifest = PayloadManifest::parse(
             "stet-update-manifest 1\nversion 2.0.0\nfile e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 1 stet-v2-desktop.exe\n",

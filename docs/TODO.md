@@ -49,7 +49,7 @@ Ledger: [evidence/deepseek-completion-2026-10-20.md](evidence/deepseek-completio
       feed/key, acquisition, async cancel or clean-machine rehearsal yet.
       Evidence: [H6 update](evidence/h6-update-2026-10-20.md).
 - [x] H7: one fresh release candidate. **Engineering built:** setup and updater archive from the
-      933-test source, byte-for-byte payload digests, 324-package notices, guards 9/9, verify-only
+      934-test source, byte-for-byte payload digests, 324-package notices, guards 9/9, verify-only
       writes nothing. Unsigned and not installed. Evidence: [H7 release](evidence/h7-release-2026-10-20.md).
       Owner gates: Authenticode, clean Win10/11 install/update/rollback/uninstall, key/feed, publication.
 - [ ] H8: independent final audit of the ledger and release artifacts.
