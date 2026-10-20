@@ -31,6 +31,20 @@ fn write_archive(directory: &Path, name: &str, bytes: &[u8]) -> std::path::PathB
 }
 
 #[test]
+fn relaunch_refuses_missing_or_malformed_wait_pid() {
+    let root = support::scratch("cli-relaunch");
+    let root = root.to_str().expect("path");
+    for arguments in [
+        vec!["relaunch", root, "--wait-pid"],
+        vec!["relaunch", root, "--wait-pid", "not-a-pid"],
+        vec!["relaunch", "--wait-pid", "1"],
+    ] {
+        let (code, _, stderr) = run(&arguments);
+        assert_eq!(code, 2, "malformed relaunch must refuse: {stderr}");
+    }
+}
+
+#[test]
 fn launch_subcommand_starts_the_host_selected_by_the_pointer() {
     let root = support::scratch("cli-launch");
     let host = std::fs::read(BIN).expect("read harmless CLI fixture");

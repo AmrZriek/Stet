@@ -206,10 +206,13 @@
         busy: false
       },
       update: {
+        phase: scenario === "update" ? "staged" : "idle",
         currentVersion: "0.1.0",
+        installedVersion: "0.1.0",
         availableVersion: scenario === "update" ? "0.2.0" : null,
         stagedVersion: scenario === "update" ? "0.2.0" : null,
-        signatureStatus: "unsigned", error: null, busy: false
+        signatureStatus: "unsigned", error: null, busy: false,
+        restartRequired: false, pendingStaging: [], pointerPartial: null
       },
       tray: { available: true },
       chunks: { count: 1, reason: null }
@@ -368,8 +371,12 @@
       state.import.warnings = [];
       emitNotice("Mock import completed. A real import writes a fresh V2 profile.");
     },
-    update_check: function () { state.update.availableVersion = "0.2.0"; state.update.stagedVersion = null; },
-    update_stage: function (args) { state.update.stagedVersion = "0.2.0"; emitNotice("Mock archive staged: " + args.archive); },
+    update_check: function () { state.update.availableVersion = "0.2.0"; state.update.stagedVersion = null; state.update.phase = "idle"; },
+    update_stage: function (args) { state.update.stagedVersion = "0.2.0"; state.update.phase = "staged"; emitNotice("Mock archive staged: " + args.archive); },
+    update_install: function () { state.update.stagedVersion = null; state.update.phase = "restart-required"; state.update.restartRequired = true; emitNotice("Mock update published; restart required."); },
+    update_restart: function () { emitNotice("Mock restart requested."); },
+    update_rollback: function () { state.update.phase = "restart-required"; state.update.restartRequired = true; emitNotice("Mock rollback published; restart required."); },
+    update_recover: function () { emitNotice("Mock recovery report refreshed."); },
     welcome_dismiss: function () { state.settings.general.show_welcome = false; },
     open_help: function () { state.view = "about"; },
     choose_server: function () { state.settings.backend.executable.path = "C:/mock/llama-server.exe"; state.settings.backend.executable.unavailable = false; state.server = state.settings.backend.executable.path; state.pathsRevision += 1; },

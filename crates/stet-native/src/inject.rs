@@ -17,6 +17,9 @@ use crate::state::{Accounting, Resolution, account_injection, resolution_for_acc
 /// Virtual-key code for 'V' (ASCII 0x56).
 pub const VK_V: VIRTUAL_KEY = VIRTUAL_KEY(0x56);
 
+/// Virtual-key code for 'C' (ASCII 0x43), used only by the copy chord.
+pub const VK_C: VIRTUAL_KEY = VIRTUAL_KEY(0x43);
+
 /// Helper to build a single virtual-key `INPUT` record (key-down or key-up).
 fn key_event(vk: VIRTUAL_KEY, keyup: bool) -> INPUT {
     INPUT {
@@ -54,6 +57,29 @@ pub fn build_paste_chord_events() -> [INPUT; 4] {
 /// Expected event count for the Ctrl+V paste chord (exactly 4 events).
 pub fn expected_paste_event_count() -> usize {
     4
+}
+
+/// Pure construction of the single Ctrl+C copy chord the §6 fallback may send:
+/// Ctrl down, C down, C up, Ctrl up. There is no alternate chord and no retry.
+pub fn build_copy_chord_events() -> [INPUT; 4] {
+    [
+        key_event(VK_CONTROL, false),
+        key_event(VK_C, false),
+        key_event(VK_C, true),
+        key_event(VK_CONTROL, true),
+    ]
+}
+
+/// Expected event count for the Ctrl+C copy chord (exactly 4 events).
+pub fn expected_copy_event_count() -> usize {
+    4
+}
+
+/// Send the one permitted Ctrl+C chord as a single `SendInput` batch (live
+/// only). The caller judges the inserted count and never calls this again.
+pub fn live_send_copy_chord() -> usize {
+    let events = build_copy_chord_events();
+    unsafe { SendInput(&events, std::mem::size_of::<INPUT>() as i32) as usize }
 }
 
 /// Judge an insertion count. Thin wrapper over [`account_injection`] so the
@@ -108,6 +134,22 @@ mod tests {
 
             // Event 3: Ctrl up
             assert_eq!(events[3].r#type, INPUT_KEYBOARD);
+            assert_eq!(events[3].Anonymous.ki.wVk, VK_CONTROL);
+            assert_eq!(events[3].Anonymous.ki.dwFlags, KEYEVENTF_KEYUP);
+        }
+    }
+
+    #[test]
+    fn copy_chord_events_are_four_virtual_keys_in_order() {
+        let events = build_copy_chord_events();
+        assert_eq!(expected_copy_event_count(), 4);
+        unsafe {
+            assert_eq!(events[0].Anonymous.ki.wVk, VK_CONTROL);
+            assert_eq!(events[0].Anonymous.ki.dwFlags, KEYBD_EVENT_FLAGS(0));
+            assert_eq!(events[1].Anonymous.ki.wVk, VK_C);
+            assert_eq!(events[1].Anonymous.ki.dwFlags, KEYBD_EVENT_FLAGS(0));
+            assert_eq!(events[2].Anonymous.ki.wVk, VK_C);
+            assert_eq!(events[2].Anonymous.ki.dwFlags, KEYEVENTF_KEYUP);
             assert_eq!(events[3].Anonymous.ki.wVk, VK_CONTROL);
             assert_eq!(events[3].Anonymous.ki.dwFlags, KEYEVENTF_KEYUP);
         }

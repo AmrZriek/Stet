@@ -707,8 +707,44 @@ pub fn outcome_for_error_code(code: &str) -> Option<CaptureOutcome> {
     })
 }
 
-/// Build the `capture` request line (§9.1).
-pub fn capture_request(id: u64, hwnd: u64, pid: u32, deadline_ms: u64) -> String {
+/// The focused control's identity, including the runtime id §5 compares.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FocusedIdentity {
+    pub signature: crate::token::ControlSignature,
+    pub element_runtime_id: Vec<i32>,
+}
+
+/// Parse a `focused_signature` data object. A missing identity field refuses:
+/// an incomplete identity cannot prove which control holds focus.
+pub fn focused_identity(data: &Json) -> Option<FocusedIdentity> {
+    let signature = crate::token::ControlSignature::new(
+        data.get("control_type")?.as_str()?.to_string(),
+        data.get("class_name")?.as_str()?.to_string(),
+        data.get("automation_id")?.as_str()?.to_string(),
+    );
+    let element_runtime_id = match data.get("element_runtime_id") {
+        None | Some(Json::Null) => Vec::new(),
+        Some(Json::Array(items)) => items
+            .iter()
+            .map(|item| item.as_i64().and_then(|id| i32::try_from(id).ok()))
+            .collect::<Option<Vec<i32>>>()?,
+        Some(_) => return None,
+    };
+    Some(FocusedIdentity {
+        signature,
+        element_runtime_id,
+    })
+}
+
+/// Build the `capture` request line (§9.1). `witness` asks the child to try
+/// the ValuePattern/`EM_GETSEL` route before answering `unsupported`.
+pub fn capture_request_line(
+    id: u64,
+    hwnd: u64,
+    pid: u32,
+    deadline_ms: u64,
+    witness: bool,
+) -> String {
     Json::object(vec![
         ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
         ("op", Json::string("capture")),
@@ -718,6 +754,7 @@ pub fn capture_request(id: u64, hwnd: u64, pid: u32, deadline_ms: u64) -> String
             "deadline_ms",
             Json::Int(deadline_ms.min(i64::MAX as u64) as i64),
         ),
+        ("witness", Json::Bool(witness)),
     ])
     .to_string()
 }
@@ -1201,11 +1238,33 @@ impl SidecarClient {
         pid: u32,
         budget_ms: u64,
     ) -> Result<CaptureReply, SidecarError> {
+        self.capture_request(hwnd, pid, budget_ms, false)
+    }
+
+    /// One independent witness capture: the child must try its ValuePattern/
+    /// `EM_GETSEL` route before returning `unsupported`. Used only by the
+    /// clipboard fallback; the copied text is never authority.
+    pub fn witness(
+        &mut self,
+        hwnd: u64,
+        pid: u32,
+        budget_ms: u64,
+    ) -> Result<CaptureReply, SidecarError> {
+        self.capture_request(hwnd, pid, budget_ms, true)
+    }
+
+    fn capture_request(
+        &mut self,
+        hwnd: u64,
+        pid: u32,
+        budget_ms: u64,
+        witness: bool,
+    ) -> Result<CaptureReply, SidecarError> {
         self.prepare_request()?;
         let deadline = Deadline::after(Duration::from_millis(budget_ms));
         let id = self.ids.next()?;
         let receiver = self.lock_routes()?.register(id)?;
-        self.write_frame(&capture_request(id, hwnd, pid, budget_ms))?;
+        self.write_frame(&capture_request_line(id, hwnd, pid, budget_ms, witness))?;
         match self.await_frame(receiver, "capture", &deadline) {
             Ok(frame) => capture_reply(frame),
             Err(error) => Err(error),
@@ -1224,7 +1283,7 @@ impl SidecarClient {
         hwnd: u64,
         pid: u32,
         budget_ms: u64,
-    ) -> Option<crate::token::ControlSignature> {
+    ) -> Option<FocusedIdentity> {
         self.prepare_request().ok()?;
         let deadline = Deadline::after(Duration::from_millis(budget_ms));
         let id = self.ids.next().ok()?;
@@ -1237,12 +1296,7 @@ impl SidecarClient {
         if !frame.ok || frame.outcome.is_some() || frame.error.is_some() {
             return None;
         }
-        let data = frame.data?;
-        Some(crate::token::ControlSignature::new(
-            data.get("control_type")?.as_str()?.to_string(),
-            data.get("class_name")?.as_str()?.to_string(),
-            data.get("automation_id")?.as_str()?.to_string(),
-        ))
+        focused_identity(frame.data.as_ref()?)
     }
 
     /// `read_range` (§9.1) used for verification read-back.
@@ -1435,6 +1489,31 @@ mod tests {
         assert_eq!(frames[0], b"{\"id\":1}");
         assert_eq!(frames[1], b"{\"id\":2}", "trailing CR is stripped");
         assert_eq!(tail, b"{\"id\":3");
+    }
+
+    #[test]
+    fn witness_request_is_a_capture_with_the_flag() {
+        let plain = capture_request_line(1, 7, 42, 1000, false);
+        assert!(plain.contains("\"witness\":false"), "{plain}");
+        let witness = capture_request_line(1, 7, 42, 1000, true);
+        assert!(witness.contains("\"witness\":true"), "{witness}");
+        assert!(witness.contains("\"op\":\"capture\""), "{witness}");
+    }
+
+    #[test]
+    fn focused_identity_keeps_the_runtime_id_or_refuses() {
+        let identity = focused_identity(
+            &crate::json::parse(
+                r#"{"control_type":"Edit","class_name":"Edit","automation_id":"main","element_runtime_id":[1,2]}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(identity.element_runtime_id, vec![1, 2]);
+        assert_eq!(identity.signature.automation_id, "main");
+        assert!(
+            focused_identity(&crate::json::parse(r#"{"control_type":"Edit"}"#).unwrap()).is_none()
+        );
     }
 
     #[test]

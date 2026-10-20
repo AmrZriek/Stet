@@ -590,19 +590,29 @@ export function importModel(state) {
 export function updateModel(state) {
   var update = object(state?.update);
   var signature = typeof update.signatureStatus === "string" ? update.signatureStatus : "unknown";
+  var phase = typeof update.phase === "string" ? update.phase : "idle";
+  var staged = typeof update.stagedVersion === "string" ? update.stagedVersion : null;
   return {
+    phase: phase,
     currentVersion: typeof update.currentVersion === "string" ? update.currentVersion : "unknown",
+    installedVersion: typeof update.installedVersion === "string" ? update.installedVersion : null,
     availableVersion: typeof update.availableVersion === "string" ? update.availableVersion : null,
-    stagedVersion: typeof update.stagedVersion === "string" ? update.stagedVersion : null,
+    stagedVersion: staged,
     signatureStatus: signature,
     signatureText: signature === "unsigned"
-      ? "Unsigned build. Windows may warn on first launch; staged archives are verified by checksum, not a signature."
-      : "Signature status: " + signature,
+      ? "Unsigned build. Windows may warn on first launch; a staged archive is not release-verified."
+      : signature === "unknown"
+        ? "Signature status: no staged payload has been verified in this session."
+        : "Signature status: " + signature,
     error: typeof update.error === "string" ? update.error : null,
     busy: update.busy === true,
+    restartRequired: update.restartRequired === true || phase === "restart-required",
+    canInstall: staged !== null && phase === "staged" && update.busy !== true,
+    canRestart: update.restartRequired === true || phase === "restart-required",
     pendingStaging: array(update.pendingStaging).filter(function (item) { return typeof item === "string"; }),
-    stagedText: typeof update.stagedVersion === "string" && update.stagedVersion !== ""
-      ? "Staged update: " + update.stagedVersion + " (installing it stays an owner step this pass)"
+    pointerPartial: typeof update.pointerPartial === "string" ? update.pointerPartial : null,
+    stagedText: staged !== null && staged !== ""
+      ? "Staged update: " + staged + " \u00b7 verified; ready to install."
       : array(update.pendingStaging).length > 0
         ? "Unverified staging folders present: " + array(update.pendingStaging).join(", ") + " (not a staged update)."
         : "No staged update payload.",

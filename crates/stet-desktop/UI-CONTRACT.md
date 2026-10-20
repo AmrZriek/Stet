@@ -137,9 +137,12 @@ Frozen field details:
 - `inspect.hostWarning` is a string or null: a visible, non-blocking degradation notice from the host
   (e.g. a surface that could not refresh). The UI shows it in About & Diagnostics and nowhere else.
 - `inspect.update`: `stagedVersion` is set **only** by a verified `update_stage` in this session;
-  unverified/interrupted staging folders are reported separately as `pendingStaging: [version]` with
-  a note, never as a staged update. `availableVersion` stays null this pass (there is no remote
-  source), so the UI must not imply an update is available.
+  unverified/interrupted staging folders are reported separately as `pendingStaging: [version]` and
+  `interruptedStaging`, never as a staged update. `phase` is one of `unavailable|idle|staged|
+  restart-required|restarting|failed`; `installedVersion` is the pointer version (not the running
+  binary); `restartRequired` is true only after a verified switch or rollback. `trustAvailable` is
+  false when this build pins no release key. `availableVersion` stays null while no feed is
+  configured, so the UI must not imply an update is available.
 - `history.entries[].undoAuthority` is **always false**. History is read-only: the only undo is the
   Review proof's single-use token. The field exists so imported/legacy rows can be labelled, never
   to offer an undo from History. History may offer Copy (explicit user action) only.
@@ -199,8 +202,13 @@ New actions (names frozen; host returns `Result<(), String>`):
 | `import_pick` | `{path}` | validate a selected V1 profile directory; stores it in `import.sourcePath` |
 | `import_preview` | `{}` | dry-run report into `import`; writes nothing |
 | `import_run` | `{carryHistory:boolean}` | consented import into a fresh V2 destination; report into `import` |
-| `update_check` | `{}` | reports installed version and whether a staged payload exists; no network |
-| `update_stage` | `{archive}` | stage + verify a local update archive via `stet-v2-update`; switch is a later owner step |
+| `update_check` | `{}` | reports the pointer/running version and an explicit unavailable state; no network and no feed |
+| `update_stage` | `{archive}` | stage + verify a local update archive under the release policy; incomplete payloads, unsigned payloads without a pinned key, and non-newer versions are refused |
+| `update_install` | `{}` | publish a verified staged update only when no correction, proof, chat or download is active; pointer moves only after `switch` verifies again |
+| `update_rollback` | `{}` | publish the previous installed version under the release policy; no automatic rollback |
+| `update_restart` | `{}` | spawn `stet-v2-update relaunch <root> --wait-pid <pid>`, then quit normally so the profile lease is released |
+| `update_recover` | `{}` | refresh the read-only recovery report (interrupted staging, retained `current.new`); deletes nothing |
+| `update_cancel` | `{}` | refuses honestly while no cancellable update operation exists |
 | `welcome_dismiss` | `{}` | sets `general.show_welcome=false` |
 | `open_view` | `{view}` | host records the requested view and emits §6 event |
 

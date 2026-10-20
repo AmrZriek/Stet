@@ -85,6 +85,7 @@ impl Default for StandinScript {
 
 /// Scripted sidecar plus per-session OS facts. The test-only session refuses
 /// all injection; these tests exercise native orchestration, not real windows.
+#[allow(dead_code)]
 pub fn session_with(fixture: &Fixture, script: &StandinScript) -> NativeSession {
     let config = SidecarConfig {
         exe: standin_exe(),
@@ -93,6 +94,27 @@ pub fn session_with(fixture: &Fixture, script: &StandinScript) -> NativeSession 
     };
     set_standin_env(fixture, script);
     NativeSession::start_for_test(config, Arc::clone(&fixture.window)).expect("test session starts")
+}
+
+/// A simulated session whose UIA capture is `unsupported` and whose clipboard
+/// is the explicit script. The witness/read_range paths still answer normally.
+#[allow(dead_code)]
+pub fn session_with_clipboard(
+    fixture: &Fixture,
+    script: &StandinScript,
+    clipboard: &[&str],
+) -> NativeSession {
+    let config = SidecarConfig {
+        exe: standin_exe(),
+        args: Vec::new(),
+        first_response_budget_ms: 250,
+    };
+    set_standin_env(fixture, script);
+    unsafe {
+        std::env::set_var("STET_STANDIN_CAPTURE_UNSUPPORTED", "1");
+    }
+    NativeSession::start_for_test_with_clipboard(config, Arc::clone(&fixture.window), clipboard)
+        .expect("test session starts")
 }
 
 fn set_standin_env(fixture: &Fixture, script: &StandinScript) {

@@ -88,6 +88,7 @@ fn run(arguments: &[String]) -> Result<(), UpdateError> {
         "rollback" => command_rollback(rest),
         "recover" => command_recover(rest),
         "launch" => command_launch(rest),
+        "relaunch" => command_relaunch(rest),
         "help" | "--help" | "-h" => {
             usage();
         }
@@ -111,6 +112,8 @@ fn usage() -> ! {
          rollback <install-root> [--development-unsigned]  return to the previous version\n\
          recover <install-root>                            report leftovers including current.new, change nothing\n\
          launch <install-root> [--start-in-tray]             start the host selected by current\n\
+         relaunch <install-root> --wait-pid <pid> [--start-in-tray]\n\
+         \x20                                                    wait for the old host, then launch current\n\
          \n\
          This tool does not sign. These steps stay owner tasks:\n\
          {OWNER_BLOCKED_RELEASE_STEPS:#?}"
@@ -130,6 +133,80 @@ fn command_launch(arguments: &[String]) -> Result<(), UpdateError> {
         UpdateError::from_io("launch the selected Stet version", &executable, error)
     })?;
     Ok(())
+}
+
+fn command_relaunch(arguments: &[String]) -> Result<(), UpdateError> {
+    let mut root = None;
+    let mut wait_pid = None;
+    let mut start_in_tray = false;
+    let mut index = 0;
+    while index < arguments.len() {
+        match arguments[index].as_str() {
+            "--wait-pid" => {
+                let value = arguments.get(index + 1).unwrap_or_else(|| usage());
+                wait_pid = Some(value.parse::<u32>().unwrap_or_else(|_| usage()));
+                index += 2;
+            }
+            "--start-in-tray" => {
+                start_in_tray = true;
+                index += 1;
+            }
+            value if root.is_none() && !value.starts_with('-') => {
+                root = Some(value.to_owned());
+                index += 1;
+            }
+            _ => usage(),
+        }
+    }
+    let root = InstallRoot::new(root.unwrap_or_else(|| usage()));
+    let pid = wait_pid.unwrap_or_else(|| usage());
+    wait_for_process_exit(pid, std::time::Duration::from_secs(30));
+    let executable = root.launch_target()?;
+    let mut command = launch_command(&executable, start_in_tray);
+    command.spawn().map_err(|error| {
+        UpdateError::from_io("relaunch the selected Stet version", &executable, error)
+    })?;
+    Ok(())
+}
+
+/// Bounded wait for the old host before the new one starts. A process that is
+/// already gone or not inspectable does not block relaunch forever; the host's
+/// profile lease remains the final authority if the old process is still alive.
+fn wait_for_process_exit(pid: u32, budget: std::time::Duration) {
+    let deadline = std::time::Instant::now() + budget;
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+            fn WaitForSingleObject(handle: *mut std::ffi::c_void, milliseconds: u32) -> u32;
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        const SYNCHRONIZE: u32 = 0x0010_0000;
+        const WAIT_OBJECT_0: u32 = 0;
+        loop {
+            let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+            if handle.is_null() {
+                // The process is gone or the handle is inaccessible. Give the
+                // old process a short grace period rather than spinning.
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                return;
+            }
+            let remaining = deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_millis()
+                .min(u32::MAX as u128) as u32;
+            let wait = unsafe { WaitForSingleObject(handle, remaining) };
+            unsafe { CloseHandle(handle) };
+            if wait == WAIT_OBJECT_0 || std::time::Instant::now() >= deadline {
+                return;
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, deadline);
+    }
 }
 
 fn launch_command(executable: &std::path::Path, start_in_tray: bool) -> std::process::Command {

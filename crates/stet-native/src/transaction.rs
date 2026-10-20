@@ -63,6 +63,11 @@ impl CapturedTarget {
     pub fn job_id(&self) -> u64 {
         self.job
     }
+
+    /// How this target's text was obtained (UIA or the clipboard fallback).
+    pub fn capture_method(&self) -> CaptureMethod {
+        self.token.capture_method
+    }
 }
 
 /// Native delivery and clipboard settlement are independent outcomes.
@@ -161,12 +166,184 @@ fn mint_undo(
     })
 }
 
+const CAPTURE_COPY_BUDGET_MS: u64 = 1_000;
+const CAPTURE_COPY_POLL_MS: u64 = 25;
+
+/// The clipboard side of §6's single fallback. Production uses the live
+/// clipboard; a test-support script replaces every observation and action so
+/// no test touches the real clipboard.
+struct CaptureClipboard {
+    scripted: Option<ScriptedClipboard>,
+}
+
+struct ScriptedClipboard {
+    readiness: String,
+    pre: Arc<crate::clip::Snapshot>,
+    post: Option<Arc<crate::clip::Snapshot>>,
+    inserted: usize,
+    change_during_post: bool,
+    newer_before_restore: bool,
+    snapshots: usize,
+    copied: bool,
+}
+
+impl CaptureClipboard {
+    fn live() -> Self {
+        Self { scripted: None }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn scripted(lines: &[&str]) -> Self {
+        if lines.is_empty() {
+            return Self { scripted: None };
+        }
+        let mut script = ScriptedClipboard {
+            readiness: "snapshotted".to_string(),
+            pre: Arc::new(crate::clip::Snapshot::empty(1)),
+            post: None,
+            inserted: 4,
+            change_during_post: false,
+            newer_before_restore: false,
+            snapshots: 0,
+            copied: false,
+        };
+        for line in lines {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match key {
+                "readiness" => script.readiness = value.to_string(),
+                "pre" => script.pre = Arc::new(script_text_snapshot(1, value)),
+                "copy" => script.post = Some(Arc::new(script_text_snapshot(2, value))),
+                "inserted" => script.inserted = value.parse().unwrap_or(4),
+                "change_during_post" => script.change_during_post = value == "true",
+                "newer_before_restore" => script.newer_before_restore = value == "true",
+                _ => {}
+            }
+        }
+        Self {
+            scripted: Some(script),
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    fn is_scripted(&self) -> bool {
+        self.scripted.is_some()
+    }
+
+    fn snapshot(&mut self) -> Result<crate::clip::Snapshot, crate::clip::ClipError> {
+        let Some(script) = self.scripted.as_mut() else {
+            return crate::clip::live_snapshot();
+        };
+        match script.readiness.as_str() {
+            "unsupported" => {
+                return Err(crate::clip::ClipError::UnsupportedFormat {
+                    format: 0,
+                    name: "scripted".to_string(),
+                });
+            }
+            "too_large" => {
+                return Err(crate::clip::ClipError::SnapshotTooLarge { total: usize::MAX });
+            }
+            "unreadable" => {
+                return Err(crate::clip::ClipError::Win32(
+                    "scripted unreadable".to_string(),
+                ));
+            }
+            _ => {}
+        }
+        let index = script.snapshots;
+        script.snapshots += 1;
+        if index == 0 {
+            Ok((*script.pre).clone())
+        } else {
+            match &script.post {
+                Some(post) if !script.change_during_post => Ok((**post).clone()),
+                Some(post) => {
+                    let mut changed = (**post).clone();
+                    changed.seq = changed.seq.wrapping_add(1);
+                    Ok(changed)
+                }
+                None => Err(crate::clip::ClipError::Win32(
+                    "scripted copy snapshot missing".to_string(),
+                )),
+            }
+        }
+    }
+
+    fn sequence(&self) -> u32 {
+        match self.scripted.as_ref() {
+            None => crate::clip::sequence_now(),
+            Some(script) if !script.copied => script.pre.seq,
+            Some(script) => script
+                .post
+                .as_ref()
+                .map(|post| post.seq)
+                .unwrap_or(script.pre.seq),
+        }
+    }
+
+    fn send_copy(&mut self) -> usize {
+        match self.scripted.as_mut() {
+            None => crate::inject::live_send_copy_chord(),
+            Some(script) => {
+                script.copied = true;
+                script.inserted
+            }
+        }
+    }
+
+    fn restore(
+        &mut self,
+        _pre: &Arc<crate::clip::Snapshot>,
+        guard_seq: u32,
+    ) -> Result<crate::clip::RestoreDecision, crate::clip::ClipError> {
+        match self.scripted.as_ref() {
+            None => crate::clip::live_restore_capture_guarded(_pre, guard_seq),
+            Some(script) if script.newer_before_restore => {
+                Ok(crate::clip::RestoreDecision::SkipNewerCopy)
+            }
+            Some(_) => Ok(crate::clip::RestoreDecision::Restore),
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn script_text_snapshot(seq: u32, text: &str) -> crate::clip::Snapshot {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    units.push(0);
+    let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    crate::clip::Snapshot {
+        seq,
+        blobs: vec![crate::clip::FormatBlob {
+            format: crate::clip::F_UNICODETEXT,
+            name: "CF_UNICODETEXT".to_string(),
+            bytes,
+        }],
+        empty: text.is_empty(),
+        synthesised: Vec::new(),
+    }
+}
+
+fn witnessed_slice(document: &str, range: crate::token::SelectionRange) -> Option<String> {
+    let units: Vec<u16> = document.encode_utf16().collect();
+    let start = usize::try_from(range.start).ok()?;
+    let end = usize::try_from(range.end).ok()?;
+    if start > end || end > units.len() {
+        return None;
+    }
+    String::from_utf16(&units[start..end]).ok()
+}
+
 pub struct NativeSession {
     sidecar: SidecarClient,
     epochs: Arc<crate::focus::Epochs>,
     focus: crate::focus::FocusPoller,
     undo: Option<UndoGrant>,
     platform: crate::seam::Platform,
+    capture_clipboard: CaptureClipboard,
+    /// The capture-side clipboard verdict (`untouched` until a fallback runs).
+    capture_verdict: String,
 }
 impl NativeSession {
     pub fn start(sidecar: PathBuf) -> Result<Self, String> {
@@ -185,6 +362,8 @@ impl NativeSession {
             focus,
             undo: None,
             platform: crate::seam::Platform::default(),
+            capture_clipboard: CaptureClipboard::live(),
+            capture_verdict: "untouched".to_string(),
         })
     }
 
@@ -193,8 +372,22 @@ impl NativeSession {
         config: SidecarConfig,
         window: std::sync::Arc<std::sync::Mutex<crate::seam::TestWindow>>,
     ) -> Result<Self, String> {
+        Self::start_for_test_with_clipboard(config, window, &[])
+    }
+
+    /// A simulated session with an explicit capture-clipboard script. The
+    /// script is `key=value` lines (`readiness`, `pre`, `copy`, `inserted`,
+    /// `change_during_post`, `newer_before_restore`); without one the fallback
+    /// refuses instead of touching the real clipboard.
+    #[cfg(feature = "test-support")]
+    pub fn start_for_test_with_clipboard(
+        config: SidecarConfig,
+        window: std::sync::Arc<std::sync::Mutex<crate::seam::TestWindow>>,
+        script: &[&str],
+    ) -> Result<Self, String> {
         let mut session = Self::start_with_config(config)?;
         session.platform.fixture = Some(window);
+        session.capture_clipboard = CaptureClipboard::scripted(script);
         Ok(session)
     }
 
@@ -278,6 +471,18 @@ impl NativeSession {
             .sidecar
             .capture(hwnd.0 as usize as u64, pid, 1000)
             .map_err(|e| e.to_string())?;
+        if reply.outcome == CaptureOutcome::Unsupported {
+            return self.capture_via_clipboard(
+                job,
+                trigger,
+                hwnd,
+                pid,
+                start,
+                focus_epoch,
+                input_epoch,
+                &reply,
+            );
+        }
         require_selection(&reply, "capture")?;
         let data = reply.data.ok_or("refused(ambiguous)")?;
         if data.is_password {
@@ -325,7 +530,203 @@ impl NativeSession {
         Ok(capture)
     }
 
+    /// §6's single clipboard fallback, entered only on a UIA `unsupported`.
+    /// Every step is fail-closed: one snapshot, one Ctrl+C, one post-copy
+    /// snapshot, one independent witness; the copied text is never authority.
+    #[allow(clippy::too_many_arguments)]
+    fn capture_via_clipboard(
+        &mut self,
+        job: u64,
+        trigger: u32,
+        hwnd: HWND,
+        pid: u32,
+        start: u64,
+        focus_epoch: u64,
+        input_epoch: u64,
+        reply: &CaptureReply,
+    ) -> Result<CapturedTarget, String> {
+        let protected = reply
+            .diagnostic
+            .as_ref()
+            .and_then(|diagnostic| {
+                let focused = diagnostic.get("focused_element").unwrap_or(diagnostic);
+                focused
+                    .get("is_password")
+                    .and_then(crate::json::Json::as_bool)
+            })
+            .unwrap_or(false);
+        #[cfg(feature = "test-support")]
+        if self.platform.simulated() && !self.capture_clipboard.is_scripted() {
+            // A simulated session must never fall through to the live clipboard.
+            return Err("refused(unsupported)".into());
+        }
+        let snapshot = self.capture_clipboard.snapshot();
+        let (pre, readiness) = match snapshot {
+            Ok(snapshot) => (
+                Some(Arc::new(snapshot)),
+                crate::state::ClipboardSnapshotReadiness::Snapshotted,
+            ),
+            Err(error) => {
+                use crate::clip::ClipError;
+                let readiness = match error {
+                    ClipError::UnsupportedFormat { .. } => {
+                        crate::state::ClipboardSnapshotReadiness::UnsupportedFormat
+                    }
+                    ClipError::SnapshotTooLarge { .. } => {
+                        crate::state::ClipboardSnapshotReadiness::TooLarge
+                    }
+                    _ => crate::state::ClipboardSnapshotReadiness::Unreadable,
+                };
+                (None, readiness)
+            }
+        };
+        let facts = crate::state::ClipboardFallbackFacts {
+            outcome: CaptureOutcome::Unsupported,
+            protected_field: protected,
+            // `unsupported` is emitted only after the child's terminal and
+            // integrity preflight, which report those as their own outcomes.
+            target_integrity: crate::state::TargetIntegrity::SameOrLower,
+            terminal_window: false,
+            clipboard: readiness,
+        };
+        let method = match crate::state::decide_clipboard_fallback(facts) {
+            crate::state::ClipboardFallbackDecision::Permitted(method) => method,
+            crate::state::ClipboardFallbackDecision::Refused(reason) => {
+                return Err(format!("refused({})", reason.code()));
+            }
+            crate::state::ClipboardFallbackDecision::NotNeeded => {
+                return Err("refused(unsupported)".into());
+            }
+        };
+        let pre = pre.ok_or("refused(unsupported_clipboard_format)")?;
+        if self.platform.foreground() != hwnd || self.platform.process_start(pid) != Some(start) {
+            return Err("refused(target_lost)".into());
+        }
+        wait_release(trigger)?;
+        let inserted = self.capture_clipboard.send_copy();
+        if let Some(resolution) = crate::inject::resolution_for_insertion(
+            crate::inject::expected_copy_event_count(),
+            inserted,
+        ) {
+            // A partial chord can still have copied; settle only while the
+            // clipboard is untouched, never over a newer copy.
+            self.settle_capture_restore(&pre, pre.seq);
+            return Err(resolution.code());
+        }
+        let deadline = Instant::now() + Duration::from_millis(CAPTURE_COPY_BUDGET_MS);
+        let copy_seq = loop {
+            let now = self.capture_clipboard.sequence();
+            if now != pre.seq {
+                break now;
+            }
+            if Instant::now() >= deadline {
+                self.settle_capture_restore(&pre, pre.seq);
+                return Err("refused(timeout)".into());
+            }
+            std::thread::sleep(Duration::from_millis(CAPTURE_COPY_POLL_MS));
+        };
+        let post = match self.capture_clipboard.snapshot() {
+            Ok(post) => post,
+            Err(error) => {
+                self.settle_capture_restore(&pre, copy_seq);
+                return Err(format!("refused({})", error.code()));
+            }
+        };
+        let copied = match crate::clip::unicode_text(&post) {
+            Ok(Some(text)) if !text.is_empty() => text,
+            Ok(Some(_)) => {
+                self.settle_capture_restore(&pre, copy_seq);
+                return Err("refused(known_empty)".into());
+            }
+            _ => {
+                self.settle_capture_restore(&pre, copy_seq);
+                return Err("refused(unsupported_clipboard_format)".into());
+            }
+        };
+        let witness = self.sidecar.witness(hwnd.0 as usize as u64, pid, 1000);
+        self.settle_capture_restore(&pre, copy_seq);
+        // The snapshot's own sequence must be the one this copy produced;
+        // an external copy in between makes attribution ambiguous.
+        if post.seq != copy_seq {
+            return Err("refused(ambiguous)".into());
+        }
+        let witness = match witness {
+            Ok(witness) => witness,
+            Err(error) => return Err(format!("refused({})", error.code())),
+        };
+        if witness.outcome != CaptureOutcome::Selected {
+            return Err(format!("refused({})", witness.outcome.code()));
+        }
+        let data = witness.data.ok_or("refused(ambiguous)")?;
+        if data.is_password {
+            return Err("refused(protected)".into());
+        }
+        if data.pid != pid || data.hwnd != hwnd.0 as usize as u64 {
+            return Err("refused(target_mismatch)".into());
+        }
+        let range = data.single_range().ok_or("refused(multiple_ranges)")?;
+        let document = data
+            .document_text
+            .as_deref()
+            .filter(|_| data.document_complete)
+            .ok_or("refused(unsupported)")?;
+        let slice = witnessed_slice(document, range).ok_or("refused(ambiguous)")?;
+        if crate::verify::DocumentExpectation::new(document, range, &slice, &slice).is_none() {
+            return Err("refused(ambiguous)".into());
+        }
+        if !crate::clip::paste_text_matches(&slice, &copied) {
+            return Err("refused(ambiguous)".into());
+        }
+        if self.platform.foreground() != hwnd || self.platform.process_start(pid) != Some(start) {
+            return Err("refused(target_lost)".into());
+        }
+        if data.element_runtime_id.is_empty() {
+            return Err("refused(target_mismatch)".into());
+        }
+        let token = TargetToken::new(
+            pid,
+            start,
+            hwnd.0 as usize as u64,
+            data.element_runtime_id.clone(),
+            data.control_signature(),
+            range,
+            &slice,
+            document,
+            method,
+            focus_epoch,
+            input_epoch,
+            crate::clip::now_ms(),
+        );
+        let capture = CapturedTarget {
+            job,
+            token,
+            document: document.into(),
+            trigger,
+            consumed: false,
+        };
+        let observation = self.observe(&capture)?;
+        crate::token::verify_before_injection(&capture.token, &observation)
+            .map_err(|e| format!("refused({})", e.reason_code()))?;
+        self.undo = None;
+        Ok(capture)
+    }
+
+    fn settle_capture_restore(&mut self, pre: &Arc<crate::clip::Snapshot>, guard_seq: u32) {
+        self.capture_verdict = match self.capture_clipboard.restore(pre, guard_seq) {
+            Ok(decision) => clipboard_verdict(decision),
+            Err(_) => "failed(restore_failed); original retained in memory".to_string(),
+        };
+    }
+
+    /// The capture-side clipboard verdict of the last fallback attempt.
+    pub fn capture_clipboard_verdict(&self) -> &str {
+        &self.capture_verdict
+    }
+
     fn observe(&mut self, captured: &CapturedTarget) -> Result<LiveObservation, String> {
+        if captured.token.capture_method.is_fallback() {
+            return self.observe_fallback(captured);
+        }
         let t = &captured.token;
         let reply = self
             .sidecar
@@ -350,6 +751,51 @@ impl NativeSession {
         }
         self.refresh(t, captured.trigger, &mut o);
         Ok(o)
+    }
+
+    /// Revalidation for a clipboard-captured token: the independent
+    /// `read_range` and focused identity must still agree with the token. The
+    /// clipboard is not consulted again, and `verify_before_injection` remains
+    /// unchanged.
+    fn observe_fallback(&mut self, captured: &CapturedTarget) -> Result<LiveObservation, String> {
+        let t = &captured.token;
+        let read = self
+            .sidecar
+            .read_range(
+                t.hwnd,
+                t.pid,
+                t.selection_range,
+                1000,
+                Some(&t.original_sha256),
+            )
+            .map_err(|error| format!("refused({})", error.code()))?;
+        if !read.document_complete {
+            return Err("refused(ambiguous)".into());
+        }
+        let document = read.document_text.as_deref().ok_or("refused(ambiguous)")?;
+        if read.text.as_deref() != Some(t.original_text.as_str())
+            || read.element_runtime_id != t.element_runtime_id
+            || read.control_signature.as_ref() != Some(&t.control_signature)
+        {
+            return Err("refused(target_mismatch)".into());
+        }
+        let identity = self
+            .sidecar
+            .focused_signature(t.hwnd, t.pid, 1000)
+            .ok_or("refused(target_mismatch)")?;
+        if identity.element_runtime_id != t.element_runtime_id
+            || identity.signature != t.control_signature
+        {
+            return Err("refused(target_mismatch)".into());
+        }
+        let mut observation = LiveObservation::unknown();
+        observation.selection_range = Some(t.selection_range);
+        observation.live_document_sha256 = Some(crate::sha256::hex_digest_str(document));
+        observation.focused_control = Some(identity.signature);
+        observation.element_runtime_id = Some(identity.element_runtime_id);
+        observation.live_text = read.text;
+        self.refresh(t, captured.trigger, &mut observation);
+        Ok(observation)
     }
 
     /// Consumes authority even on refusal. No retry can replay an uncertain edit.
@@ -1070,5 +1516,67 @@ mod tests {
         cancel.cancel();
         assert!(!cancel.claim_attempt());
         assert!(cancel.is_cancelled());
+    }
+}
+
+#[cfg(test)]
+mod clipboard_fallback_tests {
+    use super::*;
+
+    #[test]
+    fn witnessed_slice_uses_utf16_offsets() {
+        let document = "A😀BC";
+        let range = crate::token::SelectionRange { start: 1, end: 3 };
+        assert_eq!(witnessed_slice(document, range).as_deref(), Some("😀"));
+        assert_eq!(
+            witnessed_slice(document, crate::token::SelectionRange { start: 3, end: 1 }),
+            None
+        );
+        assert_eq!(
+            witnessed_slice(document, crate::token::SelectionRange { start: 0, end: 99 }),
+            None
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn scripted_capture_sequence_and_guarded_restore_are_deterministic() {
+        let mut clipboard = CaptureClipboard::scripted(&[
+            "pre=Old",
+            "copy=New",
+            "newer_before_restore=true",
+            "inserted=4",
+        ]);
+        assert!(clipboard.is_scripted());
+        let pre = std::sync::Arc::new(clipboard.snapshot().unwrap());
+        assert_eq!(
+            crate::clip::unicode_text(&pre).unwrap().as_deref(),
+            Some("Old")
+        );
+        assert_eq!(clipboard.sequence(), pre.seq);
+        assert_eq!(clipboard.send_copy(), 4);
+        assert_eq!(clipboard.sequence(), 2);
+        let post = clipboard.snapshot().unwrap();
+        assert_eq!(
+            crate::clip::unicode_text(&post).unwrap().as_deref(),
+            Some("New")
+        );
+        assert_eq!(
+            clipboard.restore(&pre, post.seq).unwrap(),
+            crate::clip::RestoreDecision::SkipNewerCopy
+        );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn scripted_readiness_refusals_are_fail_closed() {
+        for script in [
+            "readiness=unsupported",
+            "readiness=too_large",
+            "readiness=unreadable",
+        ] {
+            let mut clipboard = CaptureClipboard::scripted(&[script]);
+            assert!(clipboard.snapshot().is_err(), "{script}");
+        }
     }
 }

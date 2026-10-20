@@ -439,6 +439,12 @@ test("general, diagnostics, import and update read honest host state", () => {
   assert.equal(update.currentVersion, "0.1.0");
   assert.equal(update.stagedVersion, "0.2.0");
   assert.match(update.signatureText, /unsigned/i);
+  const staged = updateModel(inspect({ update: { phase: "staged", stagedVersion: "0.2.0", signatureStatus: "verified-manifest:abc", busy: false } }));
+  assert.equal(staged.canInstall, true);
+  assert.match(staged.stagedText, /ready to install/i);
+  const restart = updateModel(inspect({ update: { phase: "restart-required", stagedVersion: null, restartRequired: true, busy: false } }));
+  assert.equal(restart.canRestart, true);
+  assert.equal(restart.canInstall, false);
 });
 
 test("chat settings expose model inheritance, mode and the no-paste note", () => {

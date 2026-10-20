@@ -235,21 +235,38 @@ fn ranges_json(start: i32, end: i32) -> String {
 }
 
 /// One response line for a parsed request.
-fn respond(id: i64, op: &str, start: i32, end: i32) -> String {
+fn respond(id: i64, op: &str, start: i32, end: i32, witness: bool) -> String {
     let env = &*ENV;
     match op {
-        // `read_range` and `capture` answer identically: the same `selected`
-        // payload, or the same refusal. `ping` and `shutdown` only need ack.
-        "read_range" | "capture" | "select_range" => {
-            if env.outcome == "selected" {
+        // `read_range`, `capture`, `witness` and `select_range` answer with the
+        // same selected payload, or the same refusal. A capture-only override
+        // lets the clipboard fallback be reached while the witness succeeds.
+        "read_range" | "capture" | "witness" | "select_range" => {
+            let unsupported_capture = op == "capture"
+                && !witness
+                && std::env::var("STET_STANDIN_CAPTURE_UNSUPPORTED")
+                    .ok()
+                    .as_deref()
+                    == Some("1");
+            if env.outcome == "selected" && !unsupported_capture {
                 format!(
                     "{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\",{}}}",
                     selected_data(start, end)
                 )
             } else {
-                refusal(id, &env.outcome)
+                refusal(
+                    id,
+                    if unsupported_capture {
+                        "unsupported"
+                    } else {
+                        &env.outcome
+                    },
+                )
             }
         }
+        "focused_signature" => format!(
+            "{{\"id\":{id},\"ok\":true,\"data\":{{\"control_type\":\"Edit\",\"class_name\":\"Edit\",\"automation_id\":\"edit-main\",\"element_runtime_id\":[1,2]}}}}"
+        ),
         "ping" | "shutdown" => format!("{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\"}}"),
         _ => format!("{{\"id\":{id},\"ok\":false,\"error\":\"E_BAD_REQUEST\"}}"),
     }
@@ -322,7 +339,11 @@ fn main() {
         }
         let start = field_i64(&line, "start").unwrap_or(ENV.sel_start as i64) as i32;
         let end = field_i64(&line, "end").unwrap_or(ENV.sel_end as i64) as i32;
-        let _ = writeln!(out, "{}", respond(id, &op, start, end));
+        let _ = writeln!(
+            out,
+            "{}",
+            respond(id, &op, start, end, line.contains("\"witness\":true"))
+        );
         let _ = out.flush();
     }
 }

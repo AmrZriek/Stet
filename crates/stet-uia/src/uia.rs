@@ -1152,6 +1152,12 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
     data.push(("supported_selection", jstr(selection_support_name(support))));
     if count <= 0 {
         if support == SupportedTextSelection_None.0 {
+            // Witness mode must exhaust the ValuePattern/EM_GETSEL route before
+            // claiming unsupported: that route is the clipboard fallback's only
+            // independent source of an exact range and a complete document.
+            if args.witness {
+                return value_capture(&element, hwnd, args.pid, data);
+            }
             // No selection support and nothing selected: the contract's `unsupported`.
             return Answer::captured(
                 Outcome::Unsupported,
@@ -1484,6 +1490,7 @@ pub fn select_range(
             hwnd: args.hwnd,
             pid: args.pid,
             deadline: args.deadline,
+            witness: false,
         },
     )
 }

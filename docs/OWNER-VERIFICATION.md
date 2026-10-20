@@ -233,6 +233,22 @@ Automated evidence: replacement/undo/restoration invariants have extensive autom
 the rendered external document text.
 Only you can observe: the document as another application renders it.
 
+### OV-CAP-01 — Clipboard fallback still proves the same selection (H4)
+Steps: choose a real editor/browser field that UIA reports `unsupported` (no usable
+TextPattern, including selection-support `None`) but that exposes ValuePattern or
+`EM_GETSEL`; select a unique phrase; note the clipboard; press F9. Repeat with no
+selection, then with a control that exposes neither pattern.
+
+Pass: no correction is admitted unless the fallback's independent witness names the
+same control, exact range and complete document; no-selection and no-pattern targets
+refuse with a concrete reason; the prior clipboard is restored unless a newer copy
+replaced it; the target document is never changed by a second copy/paste. Record the
+application/version, control class, selected phrase, clipboard before/after and the
+exact Delivery line.
+Automated evidence: `gate9_clipboard_fallback` plus the native suites cover the
+scripted refusal matrix and matching; live provider/timing and physical Ctrl+C are
+owner-only observations.
+
 ### OV-REV-02 — A correction whose model edit is visible (carried Phase 3 gate)
 Steps: repeat OV-REV-01 with a two-paragraph browser selection that has real problems (mixed tense, a
 misspelling, a doubled word).
@@ -1018,6 +1034,16 @@ Pass: both complete from local state only — installed version and staged/previ
 network call. There is no hidden fetch, in the app or in the CLI.
 Automated evidence: the rule is explicit in `UI-CONTRACT.md` §4 (`update_check`: no network) and
 `tools/packaging/README.md` states the folder performs no download step; the observation is yours.
+
+**2026-10-20 H6 amendment.** The desktop now owns the verified install/rollback/restart/recovery
+journey: Stage verifies a local archive under the release policy (no key means fail closed), Install
+publishes only a held verified staging grant while no correction/chat/download is active, and Restart
+spawns `stet-v2-update relaunch <root> --wait-pid <pid>` before normal quit so the profile lease is
+released first. This supersedes OV-UPD-01's “the app does not switch itself” sentence. Check remains
+network-free because this build compiles no feed and no release key; `inspect.update.trustAvailable`
+is false and Check reports that honestly. Owner observation for OV-UPD-01: press Install staged
+update, then Restart Stet, and confirm the running version matches the pointer. A real signed payload,
+feed and clean-machine rehearsal remain the owner gates below.
 
 ### OV-UPD-03 — Clean-machine install (Windows 10 or 11 x64) — **blocked: setup compiled, not executed**
 Steps: on a clean Windows 10/11 x64 machine or VM with no Stet, no Rust toolchain and no V1 installed, run the

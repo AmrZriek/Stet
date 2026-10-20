@@ -20,6 +20,7 @@ pub enum Deferred {
     Load,
     Unload,
     Restart,
+    Quit,
     ChatSend,
     ChatCancel,
     ClearUndo,
@@ -581,10 +582,32 @@ impl Host {
                 | "import_run"
                 | "update_check"
                 | "update_stage"
+                | "update_install"
+                | "update_rollback"
+                | "update_restart"
+                | "update_recover"
+                | "update_cancel"
                 | "welcome_dismiss"
                 | "open_view"
                 | "open_help"
         )
+    }
+
+    /// Update publication is refused while any correction, proof, chat or
+    /// download is active; the update worker and the model worker stay separate.
+    fn require_installed_update_idle(&self, view: &Value) -> Result<(), String> {
+        if view["busy"].as_bool() == Some(true)
+            || self.chat.busy
+            || view["job"].as_u64().unwrap_or(0) != 0
+            || view["availability"] == "Ready"
+            || self.download.view()["busy"].as_bool() == Some(true)
+        {
+            return Err(
+                "Finish or discard the active correction, chat or download before installing an update."
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     /// Apply one surface action. Returns deferred work for the worker when there is any.
@@ -1153,10 +1176,40 @@ impl Host {
                 let path = Path::new(archive).to_owned();
                 self.update.stage(&path)?;
                 self.pending_notice = Some(
-                    "Update staged and verified. Switching versions stays an owner step; nothing was installed."
-                        .into(),
+                    "Update staged and verified. Install it when no correction is active.".into(),
                 );
                 Ok(None)
+            }
+            "update_install" => {
+                self.require_installed_update_idle(view)?;
+                self.update.install()?;
+                self.pending_notice =
+                    Some("Update published. Restart Stet to run the installed version.".into());
+                Ok(None)
+            }
+            "update_rollback" => {
+                self.require_installed_update_idle(view)?;
+                self.update.rollback()?;
+                self.pending_notice =
+                    Some("Rollback published. Restart Stet to run the previous version.".into());
+                Ok(None)
+            }
+            "update_restart" => {
+                self.require_installed_update_idle(view)?;
+                self.update.restart()?;
+                self.pending_notice = Some("Restarting Stet into the selected version.".into());
+                Ok(Some(Deferred::Quit))
+            }
+            "update_recover" => {
+                self.update.recover()?;
+                self.pending_notice =
+                    Some("Recovery report refreshed; nothing was deleted.".into());
+                Ok(None)
+            }
+            "update_cancel" => {
+                // Staging is synchronous in this pass; cancellation is reported
+                // honestly rather than pretending an in-flight write stopped.
+                Err("No cancellable update operation is running.".into())
             }
             "welcome_dismiss" => {
                 self.settings.set("general.show_welcome", json!(false))?;

@@ -133,6 +133,11 @@ pub struct CaptureArgs {
     pub hwnd: i64,
     pub pid: u32,
     pub deadline: Deadline,
+    /// Witness mode: a capture that must try the ValuePattern/`EM_GETSEL`
+    /// route before answering `unsupported`. The clipboard fallback uses it
+    /// to obtain an independent range/document proof; an ordinary capture
+    /// keeps its selection-pattern-first answer.
+    pub witness: bool,
 }
 
 /// Arguments of `read_range` (§9.1). The caller may supply the expectation as a
@@ -215,11 +220,13 @@ impl Request {
                 hwnd: required_i64(value, "hwnd")?,
                 pid: required_u32(value, "pid")?,
                 deadline: Deadline::from_ms(required_u64(value, "deadline_ms")?),
+                witness: optional_bool(value, "witness")?,
             })),
             "focused_signature" => Ok(Request::FocusedSignature(CaptureArgs {
                 hwnd: required_i64(value, "hwnd")?,
                 pid: required_u32(value, "pid")?,
                 deadline: Deadline::from_ms(required_u64(value, "deadline_ms")?),
+                witness: false,
             })),
             "read_range" | "select_range" => {
                 let start = required_i64(value, "start")?;
@@ -349,6 +356,14 @@ fn required_u32(value: &Json, key: &str) -> Result<u32, RequestError> {
         .get(key)
         .and_then(Json::as_u32)
         .ok_or_else(|| RequestError::bad(format!("missing or invalid integer field '{key}'")))
+}
+
+fn optional_bool(value: &Json, key: &str) -> Result<bool, RequestError> {
+    match value.get(key) {
+        None | Some(Json::Null) => Ok(false),
+        Some(Json::Bool(flag)) => Ok(*flag),
+        Some(_) => Err(RequestError::bad(format!("field '{key}' must be a bool"))),
+    }
 }
 
 /// One complete answer for a request: `ok` is transport/execution success while

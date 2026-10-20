@@ -979,7 +979,19 @@ function buildAboutMount(mount) {
   const stage = el("button", "btn compact", "Stage local archive\u2026");
   stage.type = "button";
   stage.dataset.action = "update-stage";
-  updateActions.append(check, stage);
+  const install = el("button", "btn compact", "Install staged update");
+  install.type = "button";
+  install.dataset.action = "update-install";
+  const restart = el("button", "btn compact", "Restart Stet");
+  restart.type = "button";
+  restart.dataset.action = "update-restart";
+  const rollback = el("button", "btn compact", "Roll back");
+  rollback.type = "button";
+  rollback.dataset.action = "update-rollback";
+  const recover = el("button", "btn compact", "Refresh recovery report");
+  recover.type = "button";
+  recover.dataset.action = "update-recover";
+  updateActions.append(check, stage, install, restart, rollback, recover);
   application.append(updateActions);
   const updateError = el("p", "error-line");
   updateError.dataset.role = "update-error";
@@ -1068,7 +1080,21 @@ function renderAboutMount(mount, state) {
   const version = mount.querySelector('[data-role="version"]');
   if (version) version.textContent = about.version;
   const line = mount.querySelector('[data-role="update-line"]');
-  if (line) line.textContent = update.availableVersion ? "Update available: " + update.availableVersion : update.stagedText + " \u00b7 " + update.signatureText;
+  if (line) {
+    var updateLine = update.stagedText + " \u00b7 " + update.signatureText;
+    if (update.installedVersion) updateLine += " \u00b7 installed " + update.installedVersion;
+    if (update.restartRequired) updateLine += " \u00b7 restart required";
+    if (update.pointerPartial) updateLine += " \u00b7 retained pointer entry " + update.pointerPartial;
+    line.textContent = updateLine;
+  }
+  const installControl = mount.querySelector('[data-action="update-install"]');
+  if (installControl) installControl.disabled = !update.canInstall;
+  const restartControl = mount.querySelector('[data-action="update-restart"]');
+  if (restartControl) restartControl.disabled = !update.canRestart;
+  const rollbackControl = mount.querySelector('[data-action="update-rollback"]');
+  if (rollbackControl) rollbackControl.disabled = update.busy || !update.installedVersion;
+  const recoverControl = mount.querySelector('[data-action="update-recover"]');
+  if (recoverControl) recoverControl.disabled = update.busy;
   const updateError = mount.querySelector('[data-role="update-error"]');
   if (updateError) {
     updateError.hidden = !update.error;
@@ -1501,6 +1527,10 @@ const CLICK_ACTIONS = {
     const archive = await command("choose_update_archive");
     if (typeof archive === "string" && archive) send("update_stage", { archive: archive });
   },
+  "update-install": function () { send("update_install", {}); },
+  "update-restart": function () { send("update_restart", {}); },
+  "update-rollback": function () { send("update_rollback", {}); },
+  "update-recover": function () { send("update_recover", {}); },
   "diagnostics-toggle": function (control) { setDiagnostics(!control.checked); },
   "open-logs": function () { command("open_logs"); },
   "export-diagnostics": function () { command("export_diagnostics"); },

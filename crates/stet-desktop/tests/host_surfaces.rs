@@ -599,6 +599,29 @@ fn a_failed_sampling_save_restores_all_four_values_together() {
 }
 
 #[test]
+fn update_publication_is_gated_and_unavailable_without_an_installed_layout() {
+    let (mut app, mut view) = host("update-gates");
+    view["busy"] = true.into();
+    assert!(
+        app.action(&mut view, "update_install", &json!({})).is_err(),
+        "a busy correction must block update publication"
+    );
+    view["busy"] = false.into();
+    assert!(
+        app.action(&mut view, "update_install", &json!({})).is_err(),
+        "no verified staged payload exists"
+    );
+    assert!(
+        app.action(&mut view, "update_restart", &json!({})).is_err(),
+        "an uninstalled test host cannot restart into an installed version"
+    );
+    app.action(&mut view, "update_check", &json!({}))
+        .expect("check reports an honest unavailable state");
+    assert!(app.update.view()["error"].is_string());
+    assert_eq!(app.update.view()["restartRequired"], false);
+}
+
+#[test]
 fn out_of_range_stored_sampling_is_refused_rather_than_clamped() {
     let root = root("sampling-bad");
     std::fs::write(

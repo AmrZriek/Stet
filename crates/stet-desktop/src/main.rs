@@ -870,6 +870,10 @@ fn action(
                     args: Value::Null,
                 },
             ),
+            Some(Deferred::Quit) => {
+                app.exit(0);
+                Ok(())
+            }
             Some(Deferred::ChatSend) => {
                 if state
                     .sender

@@ -29,12 +29,29 @@ Ledger: [evidence/deepseek-completion-2026-10-20.md](evidence/deepseek-completio
         [H3 hardening](evidence/h3-hardening-2026-10-20.md). Anti-injection line fixed Qwen4B
         greedy but not sampled stability; marker line reduced refusals; delimiter/scope lines
         had no effect; Qwen2B remained unusable for protected/injection cases.
-  - [ ] Run promising Full arms on all 16 cases with repeats, add a wrapper-level arm, freeze
-        finalists, then run the sealed confirmation stage and human review.
-- [ ] H4: native clipboard-capture fallback and native/OS qualification.
+  - [x] Full archived-arm development matrix (66 runs, three models, 48+8 cases):
+        [H3 development](evidence/h3-development-2026-10-20.md). Structural finalists frozen;
+        Qwen2B weakest, Ling strongest, no winner/default.
+  - [x] Confirmation inference and blinding for the frozen finalists (21 route×model packages,
+        seed 20261020). No human ratings. Qwen4B baseline stopped at CF-048 with an HTTP failure;
+        12 cases are `not_executed`, not wins/losses. Evidence:
+        [H3 confirmation](evidence/h3-confirmation-2026-10-20.md).
+  - [ ] Owner rubric ratings, sealed mapping release, `analyze_pairs.py`, critical adjudication,
+        and a CF-048 diagnosis or explicit exclusion. No default without human preference.
+- [ ] H4: native clipboard-capture fallback and native/OS qualification. **Engineering in
+      progress:** production fallback caller, witness mode, one copy chord, guarded restore and
+      revalidation implemented; 153 unit + 23 integration tests (4 gate9) and strict Clippy pass.
+      Live provider/input acceptance pending. Evidence: [H4 capture](evidence/h4-capture-2026-10-20.md).
 - [ ] H5: owner-visible surfaces, hardware-observed batch, actual startup/OSD registration.
-- [ ] H6: installed-update composition and signing engineering.
-- [ ] H7: one fresh release candidate; unsigned installer and clean-machine checks, then owner gates.
+- [ ] H6: installed-update composition. **In progress:** app-owned stage/install/rollback/
+      recover/restart with pointer-derived layout, release-policy fail-closed behavior, required
+      payload companions and `relaunch --wait-pid`; focused tests and dev preview pass. No production
+      feed/key, acquisition, async cancel or clean-machine rehearsal yet.
+      Evidence: [H6 update](evidence/h6-update-2026-10-20.md).
+- [x] H7: one fresh release candidate. **Engineering built:** setup and updater archive from the
+      933-test source, byte-for-byte payload digests, 324-package notices, guards 9/9, verify-only
+      writes nothing. Unsigned and not installed. Evidence: [H7 release](evidence/h7-release-2026-10-20.md).
+      Owner gates: Authenticode, clean Win10/11 install/update/rollback/uninstall, key/feed, publication.
 - [ ] H8: independent final audit of the ledger and release artifacts.
 
 ## Comprehensive review — 2026-10-18

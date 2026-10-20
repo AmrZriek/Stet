@@ -29,7 +29,7 @@ does not transfer native/owner acceptance.
 | Requirement ID | Exact authority | Shipping caller/files | State | Required check | Evidence/source identity | Next action |
 |---|---|---|---|---|---|---|
 | P3-journey | IMPLEMENTATION-PLAN Package 3; DECISION-BRIEF §§5–15 | `stet-desktop` main/state → `stet-engine` → `stet-native` | Verified engineering at automated/native-fixture scope; owner physical pending | Real owned-backend correction, review, one replacement, recovery | `.runtime/remaining-2026-10-18/`; 2026-10-18 review | H5 owner journeys |
-| P3-native-fallback | IMPLEMENTATION-PLAN Package 4; native contract §§6–11 | Current capture has UIA/ValuePattern/EM_GETSEL seams; no production fallback caller | Implemented, unverified (the requirement itself is open) | Independently witnessed same target/selection/document | 2026-10-18 review matrix | H4 |
+| P3-native-fallback | IMPLEMENTATION-PLAN Package 4; native contract §§6–11 | `NativeSession::capture` → `decide_clipboard_fallback` → one copy chord → witness → `observe_fallback` | Verified engineering (scripted sidecar/clipboard); live provider pending | Independently witnessed same target/selection/document; refusal matrix | [H4 evidence](h4-capture-2026-10-20.md); `H4/*` | Live target/hardware check |
 | P4-native-coverage | IMPLEMENTATION-PLAN Package 4 | `stet-native`, `stet-native-tests` | Verified engineering (scripted G1–G8 + scoped live clipboard fixtures) | Real lost target/elevated/child crash/DIB+HDROP observations | TODO G1–G8 receipts | H5 hardware-observed batch |
 | P5-engine-protection | IMPLEMENTATION-PLAN Package 5; prompt/message contract | `stet-core` protection/correction → `stet-engine` lifecycle | Verified engineering (protection, lifecycle, templates, chunking, 912-test historical run) | Current-source recheck + model qualification on active set | `.runtime/remaining-2026-10-18/integrated-root-tests-12.log` (pre-pivot) | H1/H2 |
 | P5-hardware-prefs | IMPLEMENTATION-PLAN Package 5; DECISIONS | `settings_store` requested values; engine launch report/observation | Verified engineering (requested vs observed split; Ling CPU/CUDA/Auto smokes) | Measured execution on available device; GPU-vs-CPU tuning is low priority | `.runtime/.../*-cpu-smoke-01.json`, `qwen2b-assembled-cuda-smoke-01.json` | H2/H5 |
@@ -41,11 +41,11 @@ does not transfer native/owner acceptance.
 | P6-chat-empty-state | TODO “Open owner-visible defects” | `web/views/chat.mjs`, settings chat | Failed (known, cosmetic/empty-state) | No bordered void; helper text not repeated/clipped | TODO 2026-10-18 | H5 UI fix |
 | P6-startup-osd | IMPLEMENTATION-PLAN Package 6; DECISIONS 2026-10-18 | `startup.rs`, `osd` web surface, desktop tray | Implemented, unverified (fake-registry/DOM evidence; no real registration or paint/focus receipt) | Actual startup entry and non-activating OSD on a live editor | TODO; p6 report | H5 with explicit owner scope |
 | P7-import | IMPLEMENTATION-PLAN Package 7; MIGRATION-MAP | `stet-import` → desktop import surface | Verified engineering (synthesized corpus, consent, staging) | Consented owner-profile import + unchanged-V1 rollback rehearsal | import audit; p4-p9 report | Owner gate after H7 |
-| P8-development-screen | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `eval-corpus-v2`, frozen 48-case corpus, spelling supplement, 25 candidate arms | Verified engineering (comparison ran on all three active models; failures recorded; no winner) | Comparative runs on active three models | [development screen](development-screen-2026-10-20.md); `H2/*-full-01/` | H3 |
-| P8-confirmation | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `tools/evaluation` author/verify/blind/analyze | Implemented, unverified (inference and human judgments not run) | Frozen finalists → held-out runs → blinded pairs → critical adjudication | 2026-10-18 review | H3 + owner ratings |
-| P9-installed-update | IMPLEMENTATION-PLAN Package 9; DECISION-BRIEF §§17,23 | `stet-update` stage/verify/switch; desktop update surface | Implemented, unverified (app feed/check/acquire/switch/restart journey missing) | Synthetic installed-layout integration using production code; race/cancellation tests | 2026-10-18 review; TODO 2026-10-19/20 | H6 |
-| P9-signing | IMPLEMENTATION-PLAN Package 9 | `stet-update/src/verify.rs`, packaging | Implemented, unverified (no production key; release policy fails closed) | Ed25519 manifest verification + owner key/feed | 2026-10-18 review | H6 engineering; owner key |
-| P9-installer-release | IMPLEMENTATION-PLAN Package 9 | `tools/packaging`, `.iss` | Unverified environment (historical unsigned setups; current source not regenerated) | Fresh candidate, byte-for-byte payload check, clean Win10/11, signing | STATUS historical hashes | H7 + owner gates |
+| P8-development-screen | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `eval-corpus-v2`, frozen 48-case corpus, spelling supplement, 25 candidate arms | Verified engineering (66 development runs; structural finalists frozen; semantic pending) | Comparative runs on active three models | [H3 development](h3-development-2026-10-20.md); `H3/development-01/` | Confirmation + human |
+| P8-confirmation | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `tools/evaluation` author/verify/blind/analyze; confirmation corpus | Inference + blinding complete (no human ratings; Qwen4B 12 cases blocked by CF-048 HTTP stop) | Frozen finalists → held-out runs → blinded pairs → critical adjudication | [H3 confirmation](h3-confirmation-2026-10-20.md); `H3/confirmation-01/`, `H3/blind-route-02/` | Owner ratings + CF-048 diagnosis |
+| P9-installed-update | IMPLEMENTATION-PLAN Package 9; DECISION-BRIEF §§17,23 | `stet-update` stage/verify/switch; desktop update orchestration; `stet-v2-update relaunch` | Verified engineering (in-app stage/install/rollback/restart/recovery; no production key/feed; focused tests) | Signed payload + feed + installed-layout rehearsal; race/cancel scope | [H6 evidence](h6-update-2026-10-20.md); `H6/*` | Owner key/feed; H7 |
+| P9-signing | IMPLEMENTATION-PLAN Package 9 | `stet-update/src/verify.rs`, packaging | Implemented, unverified (no production key; release policy fails closed) | Ed25519 manifest verification + owner key/feed | 2026-10-18 review | Owner key |
+| P9-installer-release | IMPLEMENTATION-PLAN Package 9 | `tools/packaging`, `.iss` | Verified engineering (fresh unsigned candidate, notices, archive, payload digests; guards 9/9) | Clean Win10/11 install/update/rollback/uninstall; signing | [H7 evidence](h7-release-2026-10-20.md); `target/packaging-2026-10-20/` | Owner signing/clean machine |
 | H1-stabilization | Handoff §10 H1 | inherited dirty tree | Verified engineering (gate-02); no ship claim | Current tests/Clippy/fmt/release/frontend; independent review | `H1/gate-02/`, `H1/fixes-01/`, `H1/review-01/` | H2 |
 | H3-hardening | Handoff §10 H3; EVALUATION-PLAN | `fixtures/prompt-candidates-*`, probe | Verified engineering (development): archived Full candidates failed; four single-line arms screened | One changed line per arm; greedy/sampled; repeats on the promising arm | [H3 hardening screen](h3-hardening-2026-10-20.md); `H3/*-01/`, `H3/*-rep*/` | Expand to full case set + wrapper arm |
 | H3-held-out | EVALUATION-PLAN | confirmation corpus/tooling | Skipped intentionally until finalists are frozen | No inference/human run before finalists; corpus remains unread | 2026-10-18 review | H3 |
@@ -167,6 +167,78 @@ were then screened; details and hashes:
 - No-delimiter and spelling-scope lines had no observed effect on Qwen4B/Ling.
 - No production body, sampling setting or default changed; confirmation remains
   sealed and unread. H3 is not complete.
+
+## H6 installed update (engineering checkpoint)
+
+The app now discovers the real install root from its own `versions/<version>`
+layout, reads the installed version from the pointer, stages only under the
+release policy, requires all four payload executables, and owns
+install/rollback/recover/restart with a read-only recovery report. The updater
+CLI gained `relaunch --wait-pid`; the app spawns it and quits normally so the
+profile lease is released first. Focused checks: 4 update-state unit tests, 166
+update-crate tests, 27 host tests, 10 CLI tests, 179 frontend tests, all terminal
+0; the dev preview shows Install enabled on a staged payload and Restart disabled
+until a switch. Details and gaps: [h6-update-2026-10-20.md](h6-update-2026-10-20.md).
+
+Residual and owner-blocked: no production feed/key, so `update_check` is an honest
+`unavailable` and acquisition is not implemented; staging remains synchronous;
+the synthetic install test bypasses the ZIP stage path; Authenticode, clean-machine
+install/update/rollback/uninstall and the owner's install authorization remain
+open. No install, pointer, profile, startup entry, signature or network action was
+performed by the checks.
+
+## H4 clipboard fallback (engineering checkpoint)
+
+The production capture path now reaches §6's single clipboard fallback only on a
+UIA `unsupported`: witness mode tries ValuePattern/`EM_GETSEL` first, one Ctrl+C
+chord is sent after a strict snapshot, the post-copy text must equal the
+independently witnessed slice, the token records `ClipboardCapture`, and
+revalidation uses `read_range` + `focused_signature` without touching
+`verify_before_injection`. Restore is guarded by the post-copy sequence; newer
+copies win. Details: [h4-capture-2026-10-20.md](h4-capture-2026-10-20.md).
+
+Checks: 153 native unit tests, 23 native integration tests (including 4 new
+`gate9_clipboard_fallback` cases), strict Clippy for native/UIA/tests, all exit 0.
+Residual: live-provider behavior, physical Ctrl+C, cross-process `EM_GETSEL`,
+timing/restore races and real target acceptance remain unverified; controls with
+neither pattern still refuse `unsupported`.
+
+## H3 development comparison (freeze)
+
+66 archived-arm runs (48-case corpus + 8-case spelling corpus, three models) all
+terminal. Structural finalists frozen at most two per route: Full DRAFT-F1/SOL-F1;
+Rewrite DRAFT-R2/SOL-R1; Dictation DRAFT-D1/SOL-D1; Notes-from-prose
+SOL-N1A/DRAFT-N1; Existing-notes SOL-N1B plus baseline only (heavy refusals);
+Professional SOL-P1/DRAFT-P1; Spelling SOL-S1/BASE-V2-SPELLING. Full metrics,
+failures and the EV-012 expectation mismatch:
+[h3-development-2026-10-20.md](h3-development-2026-10-20.md).
+
+No semantic or human preference was inferred. Qwen2B remains weakest (12 errors
+on the 48-case baseline; 0/9 admitted on SOL-N1B existing notes); Ling is
+strongest but still has four Full-route errors; Qwen4B has eight. The independent
+confirmation run uses these frozen finalists; blinding and ratings follow.
+
+## H3 confirmation inference and blinding
+
+All frozen finalists ran against the 60-case confirmation corpus on the three
+active models; 21 route×model blind packages were created with seed 20261020 and
+separated public/sealed files. No human ratings exist. Ling baseline admitted
+54/60 (4 protocol errors), Qwen2B 46/60 (12 errors), Qwen4B 38/60 (8 errors) and
+stopped at CF-048 with an HTTP failure, leaving 12 cases `not_run_due_to_early_stop`
+on both attempts. The blind bundle preserves those as `not_executed`; they are not
+failures or wins. Details: [h3-confirmation-2026-10-20.md](h3-confirmation-2026-10-20.md).
+
+## H7 fresh unsigned candidate
+
+One candidate was built from the 933-test source: setup 5,776,911 bytes SHA-256
+`edfee82c…d327f`; updater archive 6,355,241 bytes SHA-256 `c7cc1788…003fc`.
+Payload manifest digests match the four release binaries byte-for-byte, notices
+cover 324 packages, packaging guards pass 9/9, and `-VerifyOnly` writes nothing.
+The candidate is unsigned and was not installed or launched. Details:
+[h7-release-2026-10-20.md](h7-release-2026-10-20.md).
+
+Owner-only: Authenticode signing, clean Win10/11 install→update→rollback→uninstall,
+production Ed25519 key/feed, release notes and publication.
 
 ## Next actions
 

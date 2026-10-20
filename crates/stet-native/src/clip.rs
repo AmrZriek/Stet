@@ -1750,12 +1750,68 @@ pub fn live_restore(
 /// Restore a `clip-dump` capture only while the clipboard is still exactly
 /// the captured state (same sequence), which is what the dump proves.
 pub fn live_restore_capture(snapshot: &Arc<Snapshot>) -> Result<RestoreDecision, ClipError> {
-    let guard = RestoreGuard::Capture { seq: snapshot.seq };
+    live_restore_capture_guarded(snapshot, snapshot.seq)
+}
+
+/// Restore `snapshot` only while the clipboard still carries `guard_seq` — the
+/// sequence observed after this capture's own `Ctrl+C`. A newer copy wins and
+/// the pre-copy snapshot is retained in RAM only.
+pub fn live_restore_capture_guarded(
+    snapshot: &Arc<Snapshot>,
+    guard_seq: u32,
+) -> Result<RestoreDecision, ClipError> {
+    let guard = RestoreGuard::Capture { seq: guard_seq };
     let owned = Arc::clone(snapshot);
     run_on_sta_thread(move |hwnd| unsafe {
         let prepared = prepare_restore(&owned)?;
         restore_guarded(hwnd, &owned, &guard, prepared)
     })
+}
+
+/// Exactly one captured `CF_UNICODETEXT` representation, decoded strictly.
+/// `None` means no such representation; multiple/unpaired/malformed bytes are
+/// a protocol-shaped refusal rather than a lossy decode.
+pub fn unicode_text(snapshot: &Snapshot) -> Result<Option<String>, ClipError> {
+    let mut blobs = snapshot
+        .blobs
+        .iter()
+        .filter(|blob| blob.format == F_UNICODETEXT);
+    let Some(blob) = blobs.next() else {
+        return Ok(None);
+    };
+    if blobs.next().is_some() {
+        return Err(ClipError::MalformedRepresentation {
+            format: F_UNICODETEXT,
+            name: "CF_UNICODETEXT".to_string(),
+            detail: "more than one CF_UNICODETEXT representation".to_string(),
+        });
+    }
+    if blob.bytes.len() % 2 != 0 {
+        return Err(ClipError::MalformedRepresentation {
+            format: F_UNICODETEXT,
+            name: "CF_UNICODETEXT".to_string(),
+            detail: "odd byte count for UTF-16 text".to_string(),
+        });
+    }
+    let units: Vec<u16> = blob
+        .bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    // CF_UNICODETEXT is NUL-terminated; padding after the terminator is not text.
+    let end = units
+        .iter()
+        .rposition(|unit| *unit != 0)
+        .map_or(0, |index| index + 1);
+    String::from_utf16(&units[..end])
+        .map(Some)
+        .map_err(|_| ClipError::MalformedRepresentation {
+            format: F_UNICODETEXT,
+            name: "CF_UNICODETEXT".to_string(),
+            detail: "invalid UTF-16 text".to_string(),
+        })
 }
 
 /// Write the three §7 privacy markers: presence plus an explicit DWORD 0, so
