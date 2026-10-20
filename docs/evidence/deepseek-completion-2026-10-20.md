@@ -175,10 +175,11 @@ layout, reads the installed version from the pointer, stages only under the
 release policy, requires all four payload executables, and owns
 install/rollback/recover/restart with a read-only recovery report. The updater
 CLI gained `relaunch --wait-pid`; the app spawns it and quits normally so the
-profile lease is released first. Focused checks: 4 update-state unit tests, 166
+profile lease is released first. Focused checks: 4 update-state unit tests, 167
 update-crate tests, 27 host tests, 10 CLI tests, 179 frontend tests, all terminal
-0; the dev preview shows Install enabled on a staged payload and Restart disabled
-until a switch. Details and gaps: [h6-update-2026-10-20.md](h6-update-2026-10-20.md).
+0; the mock dev preview shows Install enabled on a staged payload and Restart
+disabled until a switch (`H5/dev-preview-01.json`; mock only, not native).
+Details and gaps: [h6-update-2026-10-20.md](h6-update-2026-10-20.md).
 
 Residual and owner-blocked: no production feed/key, so `update_check` is an honest
 `unavailable` and acquisition is not implemented; staging remains synchronous;
@@ -205,8 +206,9 @@ neither pattern still refuse `unsupported`.
 
 ## H3 development comparison (freeze)
 
-66 archived-arm runs (48-case corpus + 8-case spelling corpus, three models) all
-terminal. Structural finalists frozen at most two per route: Full DRAFT-F1/SOL-F1;
+63 archived-arm runs (48-case corpus + 8-case spelling corpus, three models);
+every retained run records `automation_outcome: completed`. Structural finalists
+frozen at most two per route: Full DRAFT-F1/SOL-F1;
 Rewrite DRAFT-R2/SOL-R1; Dictation DRAFT-D1/SOL-D1; Notes-from-prose
 SOL-N1A/DRAFT-N1; Existing-notes SOL-N1B plus baseline only (heavy refusals);
 Professional SOL-P1/DRAFT-P1; Spelling SOL-S1/BASE-V2-SPELLING. Full metrics,
@@ -242,10 +244,10 @@ production Ed25519 key/feed, release notes and publication.
 
 ## Next actions
 
-1. H1/H2 are closed at their engineering/evidence scope; H3 is in progress.
-   No ship claim.
-2. H3 next: run the two promising Full arms on all development cases with
-   repeats, add a wrapper-level anti-injection arm, then freeze finalists and
-   run the sealed confirmation stage.
-3. H4/H6 engineering per dependency; H5/H7 native/release acceptance on one
-   fresh candidate.
+1. H3: owner rubric ratings in the 21 blind packages, sealed mapping release,
+   `analyze_pairs.py`, critical adjudication, and CF-048 diagnosis/exclusion.
+2. H4: live provider/physical Ctrl+C check and hardware-observed fallback.
+3. H5: native journeys, startup/OSD registration; H6's browser receipt is mock-only.
+4. H6: production feed/trust key, acquisition, async cancel and installed-layout
+   archive rehearsal; H7 signing and clean-machine install/update/rollback/uninstall.
+5. H8: re-audit after these documentation corrections and keep owner gates open.

@@ -14,8 +14,10 @@ this freeze, for the confirmation inference below.
   collision).
 - Models: Ling 3.0 tiny UD-Q4_K_XL, Qwen3.8 4B distill Q4_K_M, Qwen3.8 2B
   distill Q8_0. CPU-only, greedy frozen request.
-- 66 `run-candidate`/`run` invocations (baseline + 20 route arms × 3 models), all
-  terminal exit 0. Evidence: `H3/development-01/`.
+- 63 `run-candidate`/`run` invocations (21 arms × 3 models), one process at a
+  time. Each retained `run.json` records `automation_outcome: "completed"`; the
+  evaluator process exits 1 when it records expectation failures, which is a
+  reported finding, not a crash. Evidence: `H3/development-01/`.
 - Per-case admission, protocol/marker refusals and literal changes were aggregated;
   no semantic scoring is implied by these counts.
 

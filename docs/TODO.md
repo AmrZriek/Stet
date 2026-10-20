@@ -29,7 +29,7 @@ Ledger: [evidence/deepseek-completion-2026-10-20.md](evidence/deepseek-completio
         [H3 hardening](evidence/h3-hardening-2026-10-20.md). Anti-injection line fixed Qwen4B
         greedy but not sampled stability; marker line reduced refusals; delimiter/scope lines
         had no effect; Qwen2B remained unusable for protected/injection cases.
-  - [x] Full archived-arm development matrix (66 runs, three models, 48+8 cases):
+  - [x] Full archived-arm development matrix (63 runs, three models, 48+8 cases):
         [H3 development](evidence/h3-development-2026-10-20.md). Structural finalists frozen;
         Qwen2B weakest, Ling strongest, no winner/default.
   - [x] Confirmation inference and blinding for the frozen finalists (21 route×model packages,

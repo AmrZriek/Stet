@@ -46,7 +46,7 @@ diagnosis, neither of which was invented here.
 21 packages: 7 routes × 3 models, seed `20261020`, under
 `H3/blind-route-02/<model>/<route>/`.
 
-- `public/`: `pairs.jsonl`, empty `ratings.jsonl`, `blind-manifest.json`; no
+- `public/`: `pairs.jsonl`, an unrated `ratings.jsonl` template (180 blank rows), `blind-manifest.json`; no
   candidate identities or seed.
 - `sealed/`: `mapping.json` and `sealed-manifest.json`; retained separately and
   never shown to raters.

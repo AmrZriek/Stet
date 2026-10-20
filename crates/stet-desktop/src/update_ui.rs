@@ -286,10 +286,39 @@ impl UpdateState {
             .current_version()
             .map_err(|error| error.user_message())?
             .ok_or_else(|| "No installed version is selected; nothing was restarted.".to_owned())?;
-        let updater = root.version_dir(&version).join("stet-v2-update.exe");
-        if !updater.is_file() {
+        let version_dir = root.version_dir(&version);
+        let updater = version_dir.join("stet-v2-update.exe");
+        // The install root is per-user; installation writes only a verified
+        // payload there. Relaunch still refuses a symlink, reparse point or a
+        // target outside the selected version directory before spawning.
+        let metadata = std::fs::symlink_metadata(&updater).map_err(|_| {
+            "The selected version has no updater executable; nothing was restarted.".to_owned()
+        })?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes()
+                & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+                != 0
+            {
+                return Err("The updater is a reparse point; nothing was restarted.".into());
+            }
+        }
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
             return Err(
-                "The selected version has no updater executable; nothing was restarted.".into(),
+                "The selected version has no regular updater executable; nothing was restarted."
+                    .into(),
+            );
+        }
+        let canonical = updater
+            .canonicalize()
+            .map_err(|_| "The updater path cannot be resolved; nothing was restarted.")?;
+        let canonical_dir = version_dir.canonicalize().map_err(
+            |_| "The selected version directory cannot be resolved; nothing was restarted.",
+        )?;
+        if !canonical.starts_with(&canonical_dir) {
+            return Err(
+                "The updater resolves outside the selected version; nothing was restarted.".into(),
             );
         }
         let pid = std::process::id();
