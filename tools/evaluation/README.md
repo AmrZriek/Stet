@@ -22,7 +22,7 @@ and disputed critical adjudication remain owner work.
 | `author_confirmation.py` | Literal authoring table for the 60 frozen cases and manifest; `--check` proves byte identity. |
 | `verify_confirmation.py` | Integrity, balance, provenance, independence and exact-hash checks. No model. |
 | `blind_pairs.py` | Validates a result bundle and emits a public rating package plus a sealed mapping/manifest package. |
-| `analyze_pairs.py` | Paired counts, case-resampled bootstrap intervals, dimensions and critical gates. Never declares a winner. |
+| `analyze_pairs.py` | Paired counts, case-resampled bootstrap intervals, dimensions and critical gates; excludes any pair with a `not_executed` side. Never declares a winner. |
 | `tests/test_evaluation_tools.py` | Tool tests, including tamper, blinding, determinism and no-winner checks. |
 | `prompt_candidates.py` | Archives and verifies 25 distinct task-body arms with seven byte-exact source snapshots; no inference or finalist choice. |
 | `tests/test_prompt_candidates.py` | Archive completeness, required pins, extraction, tamper, portability and retained-fixture checks. |
@@ -163,7 +163,9 @@ Each `ratings.jsonl` row keeps `pair_id`, `case_id`, `preference` (`A`, `B` or
 The rater works from `source_text` and the case record in `pairs.jsonl`
 (invariants, required facts, critical features, structural atoms) and never sees
 the mapping. Ties are allowed. Do not infer a candidate from model
-self-identification in an output.
+self-identification in an output. Every row must be present even when a side is
+`not_executed`; record `tie` with `not_applicable` dimensions (the worksheet does
+this automatically). The analyzer excludes those pairs from all counts.
 
 ## Analyze
 
@@ -182,10 +184,12 @@ The report contains wins/ties/losses and a paired win-minus-loss estimate per
 candidate pair, overall and by route; a 95% percentile bootstrap interval that
 resamples independent cases (never repeat runs); pass/fail/not-applicable counts
 for each dimension; unnecessary-edit counts; recorded human preference counts;
-and critical failures as separate gates with exact denominators. Both manifests
-are required: the tool refuses pairs that do not match the public package and a
-mapping that does not match the sealed package. It also verifies that each case
-has exactly one assignment for every candidate pair.
+and critical failures as separate gates with exact denominators. Pairs with either
+side `not_executed` are excluded from preferences, dimensions and critical
+denominators; the `execution` block records total, comparable and `not_executed`
+pair counts. Both manifests are required: the tool refuses pairs that do not match
+the public package and a mapping that does not match the sealed package. It also
+verifies that each case has exactly one assignment for every candidate pair.
 
 Interpretation rules:
 

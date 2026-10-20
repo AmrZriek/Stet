@@ -42,13 +42,13 @@ does not transfer native/owner acceptance.
 | P6-startup-osd | IMPLEMENTATION-PLAN Package 6; DECISIONS 2026-10-18 | `startup.rs`, `osd` web surface, desktop tray | Implemented, unverified (fake-registry/DOM evidence; no real registration or paint/focus receipt) | Actual startup entry and non-activating OSD on a live editor | TODO; p6 report | H5 with explicit owner scope |
 | P7-import | IMPLEMENTATION-PLAN Package 7; MIGRATION-MAP | `stet-import` → desktop import surface | Verified engineering (synthesized corpus, consent, staging) | Consented owner-profile import + unchanged-V1 rollback rehearsal | import audit; p4-p9 report | Owner gate after H7 |
 | P8-development-screen | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `eval-corpus-v2`, frozen 48-case corpus, spelling supplement, 25 candidate arms | Verified engineering (63 development runs; structural finalists frozen; semantic pending) | Comparative runs on active three models | [H3 development](h3-development-2026-10-20.md); `H3/development-01/` | Confirmation + human |
-| P8-confirmation | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `tools/evaluation` author/verify/blind/analyze; confirmation corpus | Inference + blinding complete (no human ratings; Qwen4B 12 cases blocked by CF-048 HTTP stop) | Frozen finalists → held-out runs → blinded pairs → critical adjudication | [H3 confirmation](h3-confirmation-2026-10-20.md); `H3/confirmation-01/`, `H3/blind-route-02/` | Owner ratings + CF-048 diagnosis |
+| P8-confirmation | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `tools/evaluation` author/verify/blind/analyze; confirmation corpus | Inference + blinding complete; rating worksheet ready (515 comparable; `not_executed` auto-excluded); no human ratings | Frozen finalists → held-out runs → blinded pairs → critical adjudication | [H3 confirmation](h3-confirmation-2026-10-20.md); `H3/confirmation-01/`, `H3/blind-route-02/` | Owner ratings + CF-048 diagnosis |
 | P9-installed-update | IMPLEMENTATION-PLAN Package 9; DECISION-BRIEF §§17,23 | `stet-update` stage/verify/switch; desktop update orchestration; `stet-v2-update relaunch` | Verified engineering (in-app stage/install/rollback/restart/recovery; no production key/feed; focused tests) | Signed payload + feed + installed-layout rehearsal; race/cancel scope | [H6 evidence](h6-update-2026-10-20.md); `H6/*` | Owner key/feed; H7 |
 | P9-signing | IMPLEMENTATION-PLAN Package 9 | `stet-update/src/verify.rs`, packaging | Implemented, unverified (no production key; release policy fails closed) | Ed25519 manifest verification + owner key/feed | 2026-10-18 review | Owner key |
 | P9-installer-release | IMPLEMENTATION-PLAN Package 9 | `tools/packaging`, `.iss` | Verified engineering (fresh unsigned candidate, notices, archive, payload digests; guards 9/9) | Clean Win10/11 install/update/rollback/uninstall; signing | [H7 evidence](h7-release-2026-10-20.md); `target/packaging-2026-10-20b/` | Owner signing/clean machine |
 | H1-stabilization | Handoff §10 H1 | inherited dirty tree | Verified engineering (gate-02); no ship claim | Current tests/Clippy/fmt/release/frontend; independent review | `H1/gate-02/`, `H1/fixes-01/`, `H1/review-01/` | H2 |
 | H3-hardening | Handoff §10 H3; EVALUATION-PLAN | `fixtures/prompt-candidates-*`, probe | Verified engineering (development): archived Full candidates failed; four single-line arms screened | One changed line per arm; greedy/sampled; repeats on the promising arm | [H3 hardening screen](h3-hardening-2026-10-20.md); `H3/*-01/`, `H3/*-rep*/` | Expand to full case set + wrapper arm |
-| H3-held-out | EVALUATION-PLAN | confirmation corpus/tooling | Inference + blinding done; human ratings/adjudication pending | Frozen finalists → held-out runs → blinded pairs → critical adjudication | [H3 confirmation](h3-confirmation-2026-10-20.md) | Owner ratings |
+| H3-held-out | EVALUATION-PLAN | confirmation corpus/tooling | Inference + blinding done; worksheet ready; human ratings/adjudication pending | Frozen finalists → held-out runs → blinded pairs → critical adjudication | [H3 confirmation](h3-confirmation-2026-10-20.md) | Owner ratings |
 | H8-final-audit | Handoff §10 H8 | whole tree + ledger | Verified engineering (three independent read-only audits; must-fix items corrected) | Requirement-by-requirement closure; owner gates remain open | `H8/audit-01..03`, `H8/final-gate-04.log` | Owner gates |
 
 ## H0/H1 receipts so far
@@ -228,7 +228,11 @@ separated public/sealed files. No human ratings exist. Ling baseline admitted
 54/60 (4 protocol errors), Qwen2B 46/60 (12 errors), Qwen4B 38/60 (8 errors) and
 stopped at CF-048 with an HTTP failure, leaving 12 cases `not_run_due_to_early_stop`
 on both attempts. The blind bundle preserves those as `not_executed`; they are not
-failures or wins. Details: [h3-confirmation-2026-10-20.md](h3-confirmation-2026-10-20.md).
+failures or wins. A self-contained worksheet now covers 515 comparable pairs across
+the 21 packages (3,265 `not_executed` pairs are auto-filled tie/N/A), and
+`analyze_pairs.py` excludes any pair with a `not_executed` side from preferences,
+dimensions and critical denominators. No ratings exist yet. Details:
+[h3-confirmation-2026-10-20.md](h3-confirmation-2026-10-20.md).
 
 ## H7 fresh unsigned candidate
 
@@ -263,8 +267,9 @@ No ship claim.
 
 ## Next actions
 
-1. H3: owner rubric ratings in the 21 blind packages, sealed mapping release,
-   `analyze_pairs.py`, critical adjudication, and CF-048 diagnosis/exclusion.
+1. H3: owner rubric ratings via the ready worksheet (`H3/blind-route-02/index.html`,
+   515 comparable pairs), sealed mapping release, `analyze_pairs.py`, critical
+   adjudication, and CF-048 diagnosis/exclusion.
 2. H4: live provider/physical Ctrl+C check and hardware-observed fallback.
 3. H5: native journeys, startup/OSD registration; H6's browser receipt is mock-only.
 4. H6: production feed/trust key, acquisition, async cancel and installed-layout

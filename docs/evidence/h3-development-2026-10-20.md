@@ -104,5 +104,7 @@ After this freeze the independent confirmation corpus
 (`STET-EVAL-CONFIRM-2026-10-18`, 60 cases, SHA-256
 `5a725fa70aa27d59bb9c258defc362614317986af9fb19a5a7b468b492474acf`) was used
 for inference with the baseline and the frozen finalists on all three models.
-Inference evidence: `H3/confirmation-01/`. Blinding and rubric ratings are the
-next step; human preference and critical-case adjudication remain the owner gate.
+Inference evidence: `H3/confirmation-01/`. Blinding is complete and a self-contained
+rating worksheet is ready (`H3/blind-route-02/index.html`); rubric ratings are the
+next owner step, and human preference and critical-case adjudication remain the owner
+gate.

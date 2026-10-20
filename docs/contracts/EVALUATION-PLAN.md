@@ -96,7 +96,10 @@ route. They stay frozen with their invariants, and the runner records them as
 `not_executed` / `task_route_absent_in_public_api`; it never substitutes another task and
 never reports them as observed. They execute unchanged once the product adds those routes.
 This is a product-route gap, not a corpus defect, and evaluation tooling did not add a
-substitute task body, prompt or engine API to hide it.
+substitute task body, prompt or engine API to hide it. Analysis excludes any pair
+with either side `not_executed` from preference, dimension and critical
+denominators, and reports comparable/not-executed counts, so an unexecuted route is
+never scored as a candidate failure.
 
 ### Candidate arms, body hashes and prompt-only separability
 
