@@ -37,8 +37,8 @@ does not transfer native/owner acceptance.
 | P6-streamed-review | IMPLEMENTATION-PLAN Package 6; UI-CONTRACT §14 | `stet-engine` stream callback → desktop state → `web` review | Verified engineering (behavioral/DOM); native pixel pending | Native streamed red/green with complete-result-only actions | 2026-10-18 review; host tests | H5 |
 | P6-downloads-acquisition | UI-CONTRACT; Package 6/9 download requirements | `main.rs` → `downloads.rs` → `acquisition.rs` → `ArtifactSink` → `stet-update` extract | Implemented, unverified on this post-pivot tree (latest catalog/preset edits had not run) | H1 affected suite + live seam if changed | H1 `affected-01/02` logs below | H1 |
 | P6-sampling-preset | UI-CONTRACT action table (`sampling_preset`); DECISIONS | `artifact_catalog::sampling_preset` → `settings_store::set_sampling` → `state.rs` → `app.js` | Verified engineering (new tests: explicit/scoped/persisted/refused/save-failure; frontend payload) | Retired/invalid/nonfinite refusal; other scope/paths unchanged; restart persistence | H1 `affected-02/host.log`; `affected-02/frontend.log` | H2 model-specific arms remain separate |
-| P6-history-state | TODO “Open owner-visible defects” | `web/views/history.mjs` + state inspect | Failed (known) | Recording-off state shows count/cap (`OV-HIS-01`) | TODO 2026-10-18 | H5 UI fix |
-| P6-chat-empty-state | TODO “Open owner-visible defects” | `web/views/chat.mjs`, settings chat | Failed (known, cosmetic/empty-state) | No bordered void; helper text not repeated/clipped | TODO 2026-10-18 | H5 UI fix |
+| P6-history-state | TODO “Open owner-visible defects” | `web/views/history.mjs` + state inspect | Verified engineering (count/cap always rendered; off-state not duplicated; tests) | Recording-off and retained-count behavior | `web/tests/history.test.mjs`, `interactions.test.mjs` | Owner pixel check |
+| P6-chat-empty-state | TODO “Open owner-visible defects” | `web/views/chat.mjs`, `settings.chat` | Verified engineering (single empty body, no duplicate placeholder, compact surface; tests) | Shipped-size readability | `interactions.test.mjs`; `H6/frontend-02.log` | Owner pixel check |
 | P6-startup-osd | IMPLEMENTATION-PLAN Package 6; DECISIONS 2026-10-18 | `startup.rs`, `osd` web surface, desktop tray | Implemented, unverified (fake-registry/DOM evidence; no real registration or paint/focus receipt) | Actual startup entry and non-activating OSD on a live editor | TODO; p6 report | H5 with explicit owner scope |
 | P7-import | IMPLEMENTATION-PLAN Package 7; MIGRATION-MAP | `stet-import` → desktop import surface | Verified engineering (synthesized corpus, consent, staging) | Consented owner-profile import + unchanged-V1 rollback rehearsal | import audit; p4-p9 report | Owner gate after H7 |
 | P8-development-screen | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `eval-corpus-v2`, frozen 48-case corpus, spelling supplement, 25 candidate arms | Verified engineering (63 development runs; structural finalists frozen; semantic pending) | Comparative runs on active three models | [H3 development](h3-development-2026-10-20.md); `H3/development-01/` | Confirmation + human |
@@ -207,8 +207,8 @@ neither pattern still refuse `unsupported`.
 ## H3 development comparison (freeze)
 
 63 archived-arm runs (48-case corpus + 8-case spelling corpus, three models);
-each `run.json` records `automation_outcome`, with `failed` used for expectation
-failures. Structural finalists frozen at most two per route: Full DRAFT-F1/SOL-F1;
+each `run.json` records `automation_outcome`: 42 completed, 21 failed for
+expectation/protocol failures. Structural finalists frozen at most two per route: Full DRAFT-F1/SOL-F1;
 Rewrite DRAFT-R2/SOL-R1; Dictation DRAFT-D1/SOL-D1; Notes-from-prose
 SOL-N1A/DRAFT-N1; Existing-notes SOL-N1B plus baseline only (heavy refusals);
 Professional SOL-P1/DRAFT-P1; Spelling SOL-S1/BASE-V2-SPELLING. Full metrics,

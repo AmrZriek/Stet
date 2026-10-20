@@ -15,9 +15,9 @@ this freeze, for the confirmation inference below.
 - Models: Ling 3.0 tiny UD-Q4_K_XL, Qwen3.8 4B distill Q4_K_M, Qwen3.8 2B
   distill Q8_0. CPU-only, greedy frozen request.
 - 63 `run-candidate`/`run` invocations (21 arms × 3 models), one process at a
-  time. The evaluator records `automation_outcome` (`completed` or `failed` for
-  expectation failures) in each `run.json`; a failed outcome is a reported
-  finding, not a crash. Evidence: `H3/development-01/`.
+  time. The evaluator records `automation_outcome` in each `run.json`: **42
+  completed and 21 failed** (failed marks expectation/protocol failures, not a
+  crash). Evidence: `H3/development-01/`.
 - Per-case admission, protocol/marker refusals and literal changes were aggregated;
   no semantic scoring is implied by these counts.
 

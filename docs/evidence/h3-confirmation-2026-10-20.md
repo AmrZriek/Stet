@@ -24,9 +24,11 @@ the H3 development freeze.
 | Qwen2B | 46 | 2 | 12 | none |
 | Qwen4B | 38 | 2 | 8 | **12 cases not run** |
 
-Candidate route runs had one early stop: Qwen4B `SOL-N1B` existing notes stopped at
-CF-048 after 7 of 9 cases (`not_run_due_to_early_stop: 1`); all other candidate
-route runs completed. Examples: Ling Full
+One route run left a case unrun: Qwen4B `SOL-N1B` existing notes stopped at
+CF-048 after 7 of 9 cases (`not_run_due_to_early_stop: 1`). Two other Qwen4B Full
+runs ended with a CF-060 HTTP stop after all their route cases were accounted for
+(no case unrun). All remaining candidate route runs completed without a stop.
+Examples: Ling Full
 DRAFT-F1 8 admitted/1 refused/1 error; Qwen4B Full DRAFT-F1 7/1/2; Qwen2B Full
 DRAFT-F1 8/1/1; Rewrite and Dictation finalists 8–9 admitted on Ling/Qwen4B, 8 on
 Qwen2B; Notes-from-prose SOL-N1A 8/0/0 on all three; Existing-notes

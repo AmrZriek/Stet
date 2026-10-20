@@ -49,7 +49,7 @@ Ledger: [evidence/deepseek-completion-2026-10-20.md](evidence/deepseek-completio
       feed/key, acquisition, async cancel or clean-machine rehearsal yet.
       Evidence: [H6 update](evidence/h6-update-2026-10-20.md).
 - [x] H7: one fresh release candidate. **Engineering built:** setup and updater archive from the
-      934-test source, byte-for-byte payload digests, 324-package notices, guards 9/9, verify-only
+      933-test production source (934 including the added relaunch-guard test), byte-for-byte payload digests, 324-package notices, guards 9/9, verify-only
       writes nothing. Unsigned and not installed. Evidence: [H7 release](evidence/h7-release-2026-10-20.md).
       Owner gates: Authenticode, clean Win10/11 install/update/rollback/uninstall, key/feed, publication.
 - [ ] H8: independent final audit of the ledger and release artifacts.
@@ -285,14 +285,17 @@ findings from the interim grade (Welcome's bare del/ins sample, Models' enabled-
 and verified from pixels. The grade and its bounds are in the [p6 report's §12.6](evidence/p6-product-surfaces-2026-10-17.md#126-owner-checklist).
 The items below remain real and are recorded, not fixed by assumption:
 
-- [ ] History recording-off state hides the count/cap: a fresh profile shows "Recording is off" in both
-      summary slots instead of "0 of 200 stored", and the off-state sentence is printed once per pane. The owner
-      checklist item OV-HIS-01 expects the count/cap, so this is a genuine mismatch to fix (UI, not checklist).
-- [ ] Chat surfaces' empty-state debt: `chat` shows a ~290 px bordered void while the unavailable message is
-      also the composer placeholder; `settings.chat` repeats the identical "Not yet measured…" helper under all
-      four sampling fields and clips the chat-model placeholder and the closing sentence.
-- [ ] Writing at the shipped size cuts the Notes-from-Prose reason at the fold (complete in the tall capture
-      and by scrolling) — it lands on the one row that needs explaining.
+- [x] History recording-off count/cap: fixed in the current source and covered by
+      `web/tests/history.test.mjs` and `interactions.test.mjs` (`historyModel.summary`
+      always renders `N of cap stored`; the off-state sentence is not repeated in
+      the detail pane). This TODO line was stale, not an unfixed defect.
+- [x] Chat empty-state debt: fixed in the current source (`chatModel` supplies one
+      empty body, the unavailable reason is not repeated as the placeholder, and
+      `chat-surface.compact-empty` removes the tall bordered void); covered by
+      `interactions.test.mjs` / `settings.test.mjs`. This TODO line was stale.
+- [x] Notes-from-Prose reason at the shipped size: `conciseReason` keeps the
+      visible refusal short while the full host text stays in the row title;
+      covered by `settings.test.mjs` and `interactions.test.mjs`.
 
 Cosmetic, not blocking (final set): the Review footer wraps to two rows; frozen/min panes clip their last line at
 the scroll edge (scrollbars present); the product palette is cooler/bluer than the warm design study — accepted,
