@@ -232,11 +232,12 @@ failures or wins. Details: [h3-confirmation-2026-10-20.md](h3-confirmation-2026-
 
 ## H7 fresh unsigned candidate
 
-One candidate was built from the 933-test source: setup 5,776,911 bytes SHA-256
-`edfee82c…d327f`; updater archive 6,355,241 bytes SHA-256 `c7cc1788…003fc`.
+One candidate was built from the final source: setup 5,719,336 bytes SHA-256
+`bb9e40c2…75c8`; updater archive 6,354,970 bytes SHA-256 `71cd2021…709c`.
 Payload manifest digests match the four release binaries byte-for-byte, notices
 cover 324 packages, packaging guards pass 9/9, and `-VerifyOnly` writes nothing.
-The candidate is unsigned and was not installed or launched. Details:
+The candidate is unsigned and was not installed or launched. An earlier package
+directory was superseded by the relaunch guard. Details:
 [h7-release-2026-10-20.md](h7-release-2026-10-20.md).
 
 Owner-only: Authenticode signing, clean Win10/11 install→update→rollback→uninstall,
