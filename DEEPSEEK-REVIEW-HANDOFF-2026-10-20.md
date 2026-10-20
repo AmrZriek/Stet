@@ -6,11 +6,11 @@
 |---|---|
 | Repository | `D:/Projects/Software/Stet v2` |
 | Branch | `codex/stet-deepseek-handoff-2026-10-20` |
-| HEAD | `8d21b60` (`docs: record H3 worksheet and exclusion rule`) |
+| HEAD | includes code fix `d1c51f3`; this document is the latest docs commit |
 | Baseline | `687bead` (inherited handoff commit) |
-| Review range | `687bead..HEAD` — 9 commits, 71 paths, +4,775 / −242 |
+| Review range | `687bead..HEAD` — 12 commits including this handoff; use `git diff --stat` for the current total |
 | Worktree | clean (`git status --porcelain` empty) |
-| Current gate | 57 Rust suites / 934 passed / 0 failed / 19 ignored; 179 frontend tests; strict Clippy, fmt, release clean |
+| Current gate | 57 Rust suites / 935 passed / 0 failed / 19 ignored; 180 frontend tests; strict Clippy, fmt, release clean |
 | Tooling gate | 52 Python evaluation-tool tests pass |
 | Ship status | **No release, model winner, default, signature, or clean-machine acceptance claim** |
 
@@ -60,6 +60,8 @@ Review independently and read-only by default.
 | `1bed4a6` | docs: close H8 audit and owner gate list | final ledger/TODO |
 | `4139709` | fix: exclude not-executed pairs from H3 analysis | `analyze_pairs.py` + test |
 | `8d21b60` | docs: record H3 worksheet and exclusion rule | STATUS/TODO/ledger/contract/README |
+| `37bdbc7` | docs: add independent review handoff | this document |
+| `d1c51f3` | fix: repair review, tray and backend regressions | close-to-tray, `llama.exe serve`, clipboard skip, live apply controls |
 
 The inherited work began with 29 dirty paths. A snapshot of those 36 files
 (including supporting files) was verified 36/36 against
@@ -102,8 +104,8 @@ node crates/stet-desktop/web/tests/run.mjs
 git diff --check
 ```
 
-Expected: clean tree; 9 commits; 57 suites / 934 passed / 19 ignored; 52 Python
-tests; 179 frontend tests; all gates exit 0. Counts can differ only if the
+Expected: clean tree; 11 commits; 57 suites / 935 passed / 19 ignored; 52 Python
+tests; 180 frontend tests; all gates exit 0. Counts can differ only if the
 environment skips or adds ignored/live tests; record the actual numbers rather
 than forcing a match.
 
@@ -254,13 +256,45 @@ Check that `STATUS.md`, `TODO.md`, the ledger, `EVALUATION-PLAN.md`,
 - 515 comparable / 3,265 auto-filled;
 - no human ratings;
 - `not_executed` exclusion and `execution` counts;
-- 934 Rust / 52 Python / 179 frontend tests;
+- 935 Rust / 52 Python / 180 frontend tests;
 - H7 candidate hashes and unsigned status;
 - owner gates remaining.
 
 Older `STATUS.md` sections are explicitly historical; do not treat their older
 build hashes or test counts as current. If a current sentence contradicts a
 receipt, report it.
+
+### 10. Post-handoff UI fix pass (`d1c51f3`)
+
+Owner testing after the first handoff reported tray/F9 failures, a misaligned
+warning, `llama.exe` rejection, clipboard-refusal on `DataObject`, and template
+chips changing defaults instead of the proof. The fix pass is documented in
+`docs/evidence/handoff-ui-fixes-2026-10-20.md`; review it separately from the
+earlier H0–H8 claims.
+
+Falsify the fixes:
+
+- **Close-to-tray:** close the window, confirm the process survives and the
+  `main` HWND still exists but is hidden; reopen via tray and via F9.
+- **Shortcuts:** confirm F9 produces a review from a real editor selection, not
+  just that the footer lists the binding.
+- **Alignment:** inspect `.action-reason` padding and the rendered review.
+- **Unified backend:** run the ignored pinned-probe/full-smoke against
+  `llama.exe`; confirm `serve --help`, `serve --list-devices` and a real load.
+- **Clipboard:** seed a registered `DataObject` format (49161) plus text, then
+  confirm Copy corrected / Replace are no longer refused. The helper
+  `stet-v2-clipboard.exe` must be rebuilt; a desktop-only build leaves the old
+  strict helper.
+- **Live apply:** click a template chip and change the Correction control on a
+  live proof; both must send `rerun` and must not send
+  `template_select`/`strength_select`. Settings · Writing remains the defaults
+  owner.
+- **Change menu:** click a changed span on an eligible proof; the menu must open
+  (same for right-click / `Shift+F10`).
+
+**Risk:** the H7 packaged candidate predates `d1c51f3`. Its hashes are still
+valid for the old bytes, but it must not be presented as the current build.
+Rebuild and repackage before any release or clean-machine test.
 
 ## Known gaps and residual risks
 
@@ -276,12 +310,17 @@ receipt, report it.
    install→update→rollback→uninstall remain owner gates.
 7. **Relaunch guard coverage.** The symlink/reparse and out-of-version canonical
    branches are coded/reviewed; only the non-regular-file branch has a test.
-8. **Final gate scope.** The 934-test gate predates the Python-only commits;
-   verify no Rust/frontend source changed afterward.
+8. **Final gate scope.** The 935-test Rust gate and 180 frontend tests are on
+   the current tree; the H7 packaged candidate is older and must be rebuilt.
 9. **Worksheet local storage.** Progress is browser-local; exporting is the
    only durable output. Do not treat saved progress as evidence.
 10. **Sealed mapping.** Do not open it while acting as a rater; use it only for
     hash/coverage audit.
+11. **Physical tray/copy/menu checks.** The shared `show` path, native clipboard
+    policy and live-apply rerun are tested, but a physical tray click, a real
+    `Copy corrected` click and a click on a diff span remain owner checks.
+12. **H7 candidate superseded.** The unsigned package at
+    `target/packaging-2026-10-20b/` predates `d1c51f3`; do not release it.
 
 ## Owner gates (do not mark complete)
 

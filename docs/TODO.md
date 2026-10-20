@@ -52,12 +52,13 @@ Ledger: [evidence/deepseek-completion-2026-10-20.md](evidence/deepseek-completio
       Evidence: [H6 update](evidence/h6-update-2026-10-20.md).
 - [x] H7: one fresh release candidate. **Engineering built:** setup and updater archive from the
       933-test production source (934 including the added relaunch-guard test), byte-for-byte payload digests, 324-package notices, guards 9/9, verify-only
-      writes nothing. Unsigned and not installed. Evidence: [H7 release](evidence/h7-release-2026-10-20.md).
+      writes nothing. Unsigned and not installed. **Superseded:** commits `4139709`/`8d21b60`/`d1c51f3`
+      changed tooling, UI and engine code; rebuild and re-hash before any release. Evidence: [H7 release](evidence/h7-release-2026-10-20.md), [UI fixes](evidence/handoff-ui-fixes-2026-10-20.md).
       Owner gates: Authenticode, clean Win10/11 install/update/rollback/uninstall, key/feed, publication.
 - [x] H8: independent final audit of the ledger and release artifacts. Three read-only rounds
       corrected stale receipts/counts, the H7 provenance, notices distinction and relaunch guard;
       no must-fix remained after round 3. Residual coverage/owner gates are listed in the ledger.
-      Final gate: 57 suites / 934 passed / 19 ignored (`H8/final-gate-04.log`).
+      Current gate: 57 suites / 935 passed / 19 ignored; 180 frontend, 52 evaluation-tool tests.
 
 ## Comprehensive review — 2026-10-18
 
