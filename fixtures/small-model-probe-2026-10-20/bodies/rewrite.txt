@@ -1,0 +1,1 @@
+Rewrite for clear, natural wording. Fix errors and remove filler or repetition. Keep the meaning, facts, tone and level of formality. Keep all line breaks and formatting. Copy every __STET_ marker exactly once, in order. Output only the rewritten text.

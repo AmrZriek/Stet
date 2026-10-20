@@ -19,6 +19,8 @@ pub enum InflateError {
     Malformed(&'static str),
     /// Decoding would have produced more bytes than the caller's cap.
     OutputOverflow,
+    /// The caller cancelled decoding; no complete output is returned.
+    Cancelled,
 }
 
 impl fmt::Display for InflateError {
@@ -27,6 +29,7 @@ impl fmt::Display for InflateError {
             Self::Truncated => f.write_str("deflate stream ended before its final block"),
             Self::Malformed(reason) => write!(f, "malformed deflate stream: {reason}"),
             Self::OutputOverflow => f.write_str("deflate stream exceeds the output cap"),
+            Self::Cancelled => f.write_str("deflate decoding cancelled"),
         }
     }
 }
@@ -49,14 +52,33 @@ pub struct Inflated {
 /// Returns [`InflateError::OutputOverflow`] the moment the stream would exceed the
 /// cap; it never truncates and reports success.
 pub fn inflate_bounded(input: &[u8], max_output: usize) -> Result<Inflated, InflateError> {
+    inflate_bounded_cancelable(input, max_output, &|| false)
+}
+
+/// Bounded decoding with cancellation between blocks and at most 1024 Huffman
+/// symbols apart. Existing size and malformed-stream checks remain unchanged.
+pub fn inflate_bounded_cancelable(
+    input: &[u8],
+    max_output: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Inflated, InflateError> {
     let mut reader = BitReader::new(input);
     let mut output: Vec<u8> = Vec::new();
     loop {
+        if cancelled() {
+            return Err(InflateError::Cancelled);
+        }
         let last = reader.bits(1)? != 0;
         let kind = reader.bits(2)?;
         match kind {
             0 => inflate_stored(&mut reader, &mut output, max_output)?,
-            1 => inflate_huffman(&mut reader, &mut output, max_output, &TableRef::Fixed)?,
+            1 => inflate_huffman(
+                &mut reader,
+                &mut output,
+                max_output,
+                &TableRef::Fixed,
+                cancelled,
+            )?,
             2 => {
                 let dynamic = Box::new(read_dynamic_table(&mut reader)?);
                 inflate_huffman(
@@ -64,6 +86,7 @@ pub fn inflate_bounded(input: &[u8], max_output: usize) -> Result<Inflated, Infl
                     &mut output,
                     max_output,
                     &TableRef::Dynamic(dynamic),
+                    cancelled,
                 )?;
             }
             _ => return Err(InflateError::Malformed("reserved block type")),
@@ -111,8 +134,14 @@ fn inflate_huffman(
     output: &mut Vec<u8>,
     max_output: usize,
     table: &TableRef,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(), InflateError> {
+    let mut symbols = 0_u16;
     loop {
+        if symbols & 1023 == 0 && cancelled() {
+            return Err(InflateError::Cancelled);
+        }
+        symbols = symbols.wrapping_add(1);
         let symbol = table.literal().decode(reader)?;
         match symbol {
             0..=255 => push(output, symbol as u8, max_output)?,
@@ -471,6 +500,23 @@ mod tests {
         let inflated = inflate_bounded(&hex(EMPTY), 0).expect("empty stream decodes");
         assert!(inflated.output.is_empty());
         assert!(inflated.finished);
+    }
+
+    #[test]
+    fn cancellation_inside_a_compressed_block_does_not_return_partial_success() {
+        let calls = std::cell::Cell::new(0);
+        let result = inflate_bounded_cancelable(&hex(PROSE_DEFLATED), PROSE.len(), &|| {
+            let call = calls.get();
+            calls.set(call + 1);
+            call > 0
+        });
+        assert_eq!(result.unwrap_err(), InflateError::Cancelled);
+        assert_eq!(
+            inflate_bounded_cancelable(&hex(PROSE_DEFLATED), PROSE.len(), &|| false)
+                .unwrap()
+                .output,
+            PROSE.as_bytes()
+        );
     }
 
     #[test]

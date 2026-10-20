@@ -53,7 +53,7 @@ function harness(invoke = async () => {}) {
   const documentHandlers = new Map();
   const context = vm.createContext({
     ...actions, ...settings, ...chat, ...review, ...history, ...navigation,
-    console, setInterval() {}, setTimeout() {}, clearTimeout() {},
+    console, URL, setInterval() {}, setTimeout() {}, clearTimeout() {},
     Option: function (name, value) { return { text: name, value }; },
     document: {
       getElementById: node, activeElement: null,
@@ -415,4 +415,22 @@ test("the Models device select sends the shared backend device request", async (
     matches(selector) { return selector === "[data-backend-device]"; },
   }});
   assert.deepEqual(calls[0].payload.args, { key: "device", value: "cpu" });
+});
+
+test("download controls dispatch only the chosen catalog ID", async () => {
+  const { api, node, calls } = harness();
+  api.setState(inspect({job:0,availability:"Unloaded"}));
+  node("download-model").value = "qwen2b-family";
+  await api.click["download-model"]();
+  assert.equal(calls[0].payload.name,"download_start");
+  assert.deepEqual(calls[0].payload.args,{kind:"model",id:"qwen2b-family"});
+});
+
+test("model sampling is an explicit writing-only catalog request", async () => {
+  const { api, node, calls } = harness();
+  api.setState(inspect({job:0,availability:"Unloaded"}));
+  node("download-model").value = "ling-challenger";
+  await api.click["model-sampling-preset"]();
+  assert.equal(calls[0].payload.name,"sampling_preset");
+  assert.deepEqual(calls[0].payload.args,{scope:"writing",id:"ling-challenger"});
 });

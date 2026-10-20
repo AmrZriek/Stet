@@ -520,6 +520,85 @@ fn default_sampling_maps_to_the_unchanged_greedy_request() {
 }
 
 #[test]
+fn catalog_sampling_is_explicit_scoped_and_persisted_without_changing_paths() {
+    let (mut app, mut view) = host("catalog-sampling");
+    let paths = app.settings.body()["models"].clone();
+    let chat = app.settings.body()["chat"].clone();
+    app.action(
+        &mut view,
+        "sampling_preset",
+        &json!({"scope":"writing","id":"qwen2b-family"}),
+    )
+    .unwrap();
+    assert_eq!(
+        app.settings.sampling_leaves("writing"),
+        (0.6, 20, 0.95, 0.0)
+    );
+    assert_eq!(app.settings.body()["chat"], chat);
+    assert_eq!(app.settings.body()["models"], paths);
+    let reopened = Host::open(app.root.clone(), Some("review".into()));
+    assert_eq!(
+        reopened.settings.sampling_leaves("writing"),
+        (0.6, 20, 0.95, 0.0)
+    );
+    app.action(
+        &mut view,
+        "sampling_preset",
+        &json!({"scope":"writing","id":"ling-challenger"}),
+    )
+    .unwrap();
+    assert_eq!(
+        app.settings.sampling_leaves("writing"),
+        (1.0, 20, 0.95, 0.0)
+    );
+}
+
+#[test]
+fn invalid_or_retired_catalog_sampling_never_changes_the_profile() {
+    let (mut app, mut view) = host("invalid-catalog-sampling");
+    let before = app.settings.body().clone();
+    for args in [
+        json!({"scope":"writing","id":"gemma-provisional"}),
+        json!({"scope":"writing","id":"swift-control"}),
+        json!({"scope":"general","id":"qwen2b-family"}),
+    ] {
+        assert!(app.action(&mut view, "sampling_preset", &args).is_err());
+        assert_eq!(app.settings.body(), &before);
+    }
+    assert!(
+        app.settings
+            .set_sampling("writing", f64::NAN, 20, 0.95, 0.0)
+            .is_err()
+    );
+    assert_eq!(app.settings.body(), &before);
+}
+
+#[test]
+fn a_failed_sampling_save_restores_all_four_values_together() {
+    let (mut app, mut view) = host("sampling-save-failure");
+    app.settings
+        .set_sampling("writing", 0.2, 40, 0.8, 0.05)
+        .unwrap();
+    let before = app.settings.body().clone();
+    let root = app.root.clone();
+    std::fs::rename(&root, root.with_extension("preserved")).unwrap();
+    std::fs::write(&root, b"not a directory").unwrap();
+    assert!(
+        app.action(
+            &mut view,
+            "sampling_preset",
+            &json!({"scope":"writing","id":"qwen2b-family"}),
+        )
+        .is_err()
+    );
+    assert_eq!(
+        app.settings.sampling_leaves("writing"),
+        (0.2, 40, 0.8, 0.05)
+    );
+    assert_eq!(app.settings.body(), &before);
+}
+
+#[test]
 fn out_of_range_stored_sampling_is_refused_rather_than_clamped() {
     let root = root("sampling-bad");
     std::fs::write(

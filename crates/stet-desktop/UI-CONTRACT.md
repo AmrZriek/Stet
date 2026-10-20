@@ -183,10 +183,12 @@ New actions (names frozen; host returns `Result<(), String>`):
 | `protected_term_add` / `protected_term_remove` | `{term}` / `{term}` | one protected-term list; trims, refuses empty |
 | `additional_instructions_set` | `{text}` | `writing.additional_instructions` |
 | `sampling_set` | `{scope:"writing"\|"chat", key:"temperature"\|"top_k"\|"top_p"\|"min_p", value:number}` | `writing.sampling` or `chat.sampling` |
+| `sampling_preset` | `{scope:"writing"\|"chat", id}` | Explicit active-catalog sampling starting point, saved as one transaction. UI offers writing only. Does not select/download/load a model or establish quality. Invalid/retired IDs refused; existing settings change only on this action. |
 | `paths_set` | `{server, model}` | validates existence; writes `backend.executable`/`models.correction.path`; marks unavailable paths |
 | `recents_use` | `{path, kind:"correction"\|"chat"}` | picks a recent model path |
 | `hardware_set` | `{key:"gpu_layers"\|"context_size"\|"flash_attn", value}` | requested value only; effective state reported separately |
 | `model_unload` / `model_restart` | `{}` | stop / restart the owned backend |
+| `download_start` | `{kind:"backend"\|"model", id}` | exact reviewed catalog ID only; empty proof, idle correction/chat and unloaded backend required. Receives, verifies and extracts owned files, then saves the selection without loading. Uses ordinary `cancel` with current job/operation. |
 | `chat_send` | `{text}` | one chat turn on the chat model (or the correction model when no separate model is set); **never** injects input |
 | `chat_cancel` | `{}` | cancel the running chat job |
 | `chat_mode_set` | `{conversation:boolean}` | conversation vs single-response |
@@ -205,6 +207,17 @@ New actions (names frozen; host returns `Result<(), String>`):
 Anything that would write user text, delete data, or inject input keeps its existing native
 authority model. Chat has **no** native authority: it may copy to the clipboard only through
 the existing explicit Copy actions.
+
+Download additions to `inspect`: `downloadCatalog` contains host-owned model/backend
+IDs, display sizes and licence references; it never accepts frontend transport metadata.
+`downloadBlockedReason` explains a settings write block before acquisition.
+`download` reports `status`, `name`, `part`, `parts`, `totalBytes`, `receivedBytes`
+and `error`. Status is idle/starting/downloading/extracting/verified/complete/cancelled/error.
+Byte progress is transport progress; only complete verification and a successfully
+saved selection yield `complete`. This never yields model `Ready`; Load still proves
+template/tokenizer compatibility. Cancellation is checked during archive decoding
+and bounded writes, and shares the selection lock. Retained files are never
+silently cleaned up or reused as a complete installation.
 
 ## 5. Commands (outside `action`)
 

@@ -3675,6 +3675,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "serde_json",
+ "sha2",
  "similar",
  "stet-v2-core",
  "stet-v2-engine",

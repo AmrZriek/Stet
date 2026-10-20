@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use acquisition::{AcquisitionPolicy, DEFAULT_MAX_REDIRECTS};
 use artifact_catalog::{
     ArtifactKind, BACKEND_CPU_ID, BACKEND_CUDA12_ID, BACKEND_CUDART12_ID, BACKENDS, BackendKind,
-    CatalogError, MODELS, ModelRole, PROVISIONAL_MODEL_ID, backend, model,
+    CatalogError, MODELS, ModelRole, QWEN2B_MODEL_ID, backend, model, sampling_preset,
 };
 
 fn sink(label: &str) -> PathBuf {
@@ -123,11 +123,11 @@ fn every_reviewed_entry_converts_and_passes_the_existing_acquisition_policy() {
 
 #[test]
 fn reviewed_provenance_anchors_match_the_retained_receipts() {
-    let gemma = model(PROVISIONAL_MODEL_ID).expect("Gemma");
-    assert_eq!(gemma.expected_bytes, 3_184_496_736);
+    let qwen2b = model(QWEN2B_MODEL_ID).expect("Qwen2B");
+    assert_eq!(qwen2b.expected_bytes, 2_076_674_432);
     assert_eq!(
-        gemma.expected_sha256,
-        "b52f438017efaec5debf1c0d8be690571e212a07c312f1102bbce927258cfc32"
+        qwen2b.expected_sha256,
+        "866773b0d68f09a1db9733555e92daff85b617f9a2e601773dff494c5ca2bbf2"
     );
     let cpu = backend(BACKEND_CPU_ID).expect("CPU");
     assert_eq!(cpu.expected_bytes, 18_426_343);
@@ -144,10 +144,26 @@ fn reviewed_provenance_anchors_match_the_retained_receipts() {
 }
 
 #[test]
+fn sampling_presets_exist_only_for_active_catalog_models() {
+    for artifact in MODELS {
+        assert!(
+            sampling_preset(artifact.id).is_ok(),
+            "{} must have a preset",
+            artifact.id
+        );
+    }
+    for id in ["gemma-provisional", "swift-control", "qwen3b-family", ""] {
+        assert_eq!(sampling_preset(id), Err(CatalogError::UnknownArtifact));
+    }
+    assert_eq!(sampling_preset(QWEN2B_MODEL_ID), Ok((0.6, 20, 0.95, 0.0)));
+    assert_eq!(sampling_preset("ling-challenger"), Ok((1.0, 20, 0.95, 0.0)));
+}
+
+#[test]
 fn unknown_ids_are_typed_and_never_fall_back_to_another_artifact() {
     assert_eq!(model("no-such-model"), Err(CatalogError::UnknownArtifact));
     assert_eq!(
-        model("Gemma-provisional"),
+        model("Qwen2B-provisional"),
         Err(CatalogError::UnknownArtifact)
     );
     assert_eq!(
@@ -169,27 +185,24 @@ fn unknown_ids_are_typed_and_never_fall_back_to_another_artifact() {
 }
 
 #[test]
-fn ids_are_unique_and_only_gemma_is_the_provisional_model() {
+fn ids_are_unique_and_active_models_are_only_owner_selected_candidates() {
     let ids: BTreeSet<&str> = MODELS
         .iter()
         .map(|artifact| artifact.id)
         .chain(BACKENDS.iter().map(|artifact| artifact.id))
         .collect();
     assert_eq!(ids.len(), MODELS.len() + BACKENDS.len());
-
-    let provisional: Vec<&artifact_catalog::ModelArtifact> = MODELS
-        .iter()
-        .filter(|artifact| artifact.role == ModelRole::ProvisionalFreshInstall)
-        .collect();
-    assert_eq!(provisional.len(), 1);
-    assert_eq!(provisional[0].id, PROVISIONAL_MODEL_ID);
+    assert_eq!(
+        MODELS.iter().map(|entry| entry.id).collect::<BTreeSet<_>>(),
+        BTreeSet::from([QWEN2B_MODEL_ID, "ling-challenger", "qwen4b-family"])
+    );
     for artifact in MODELS {
         assert_eq!(artifact.kind(), ArtifactKind::Model);
+        assert_eq!(artifact.role, ModelRole::Challenger);
     }
-    assert_eq!(
-        model(PROVISIONAL_MODEL_ID).expect("Gemma").role,
-        ModelRole::ProvisionalFreshInstall
-    );
+    for retired in ["gemma-provisional", "swift-control"] {
+        assert_eq!(model(retired), Err(CatalogError::UnknownArtifact));
+    }
     for artifact in BACKENDS {
         assert_eq!(artifact.kind(), ArtifactKind::Backend);
     }
@@ -237,36 +250,16 @@ fn backend_dependencies_are_explicit_and_acyclic() {
 }
 
 #[test]
-fn swifts_custom_license_stays_distinct_and_not_provisional() {
-    let gemma = model(PROVISIONAL_MODEL_ID).expect("Gemma");
-    assert!(gemma.license_label.contains("Apache-2.0"));
-    assert!(
-        gemma
-            .license_reference
-            .starts_with("https://ai.google.dev/")
-    );
-
-    let ling = model("ling-challenger").expect("Ling");
+fn active_license_references_stay_pinned_and_cuda_terms_distinct() {
+    for id in [QWEN2B_MODEL_ID, "qwen4b-family"] {
+        let entry = model(id).unwrap();
+        assert!(entry.license_label.contains("Apache-2.0"));
+        assert!(entry.license_reference.contains(entry.revision));
+    }
+    let ling = model("ling-challenger").unwrap();
     assert!(ling.license_label.contains("MIT"));
     assert!(ling.license_reference.contains(ling.revision));
-
-    let qwen = model("qwen4b-family").expect("Qwen");
-    assert!(qwen.license_label.contains("Apache-2.0"));
-    assert!(qwen.license_reference.contains(qwen.revision));
-
-    let swift = model("swift-control").expect("Swift");
-    assert_eq!(swift.role, ModelRole::DevelopmentControl);
-    assert_ne!(swift.role, ModelRole::ProvisionalFreshInstall);
-    assert!(
-        swift
-            .license_label
-            .to_lowercase()
-            .contains("swift open license")
-    );
-    assert!(!swift.license_label.to_lowercase().contains("apache"));
-    assert!(swift.license_reference.contains("license-and-access"));
-
-    let runtime = backend(BACKEND_CUDART12_ID).expect("CUDA runtime");
+    let runtime = backend(BACKEND_CUDART12_ID).unwrap();
     assert!(
         runtime
             .license_reference
@@ -279,9 +272,11 @@ fn swifts_custom_license_stays_distinct_and_not_provisional() {
 fn conversion_keeps_reviewed_metadata_and_accepts_only_the_sink() {
     let first = sink("first-sink");
     let second = sink("second-sink");
-    let gemma = model(PROVISIONAL_MODEL_ID).expect("Gemma");
-    let a = gemma.acquisition_entry(&first).expect("first conversion");
-    let b = gemma.acquisition_entry(&second).expect("second conversion");
+    let qwen2b = model(QWEN2B_MODEL_ID).expect("Qwen2B");
+    let a = qwen2b.acquisition_entry(&first).expect("first conversion");
+    let b = qwen2b
+        .acquisition_entry(&second)
+        .expect("second conversion");
     assert_eq!(a.source_url, b.source_url);
     assert_eq!(a.redirect_hosts, b.redirect_hosts);
     assert_eq!(a.expected_bytes, b.expected_bytes);
@@ -293,7 +288,7 @@ fn conversion_keeps_reviewed_metadata_and_accepts_only_the_sink() {
     assert_eq!(b.sink_directory, second);
 
     assert_eq!(
-        gemma
+        qwen2b
             .acquisition_entry(Path::new("relative-sink"))
             .unwrap_err(),
         CatalogError::InvalidSinkDirectory

@@ -9,6 +9,7 @@ export const CONTRACT_ACTIONS = Object.freeze([
   "chat_model_set", "protected_term_add", "protected_term_remove",
   "additional_instructions_set", "sampling_set", "paths_set", "recents_use", "hardware_set",
   "model_unload", "model_restart",
+  "download_start", "sampling_preset",
   "chat_send", "chat_cancel", "chat_mode_set", "chat_clear",
   "history_enable", "history_clear", "history_open", "history_close",
   "import_pick", "import_preview", "import_run",
@@ -49,6 +50,10 @@ function has(args, key) {
 function payload(name, args) {
   var input = args && typeof args === "object" ? args : {};
   switch (name) {
+    case "download_start": return {
+      kind: oneOf(input.kind, ["backend", "model"], "download kind"),
+      id: requiredText(input, "id", "catalog artifact"),
+    };
     case "settings_set": {
       var path = requiredText(input, "path", "settings path");
       if (!has(input, "value")) throw new Error("settings value is required");
@@ -99,6 +104,10 @@ function payload(name, args) {
       if (typeof input.value !== "number" || !Number.isFinite(input.value)) throw new Error("sampling value must be a number");
       return { scope: scope, key: key, value: input.value };
     }
+    case "sampling_preset": return {
+      scope: oneOf(input.scope, ["writing", "chat"], "sampling scope"),
+      id: requiredText(input, "id", "catalog model id"),
+    };
     case "paths_set": return {
       server: asText(input.server).trim(),
       model: asText(input.model).trim(),

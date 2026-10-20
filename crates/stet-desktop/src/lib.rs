@@ -8,6 +8,7 @@ pub mod acquisition;
 pub mod artifact_catalog;
 pub mod chat;
 pub mod diagnostics;
+pub mod downloads;
 pub mod hardware;
 pub mod history_ui;
 pub mod hotkeys;

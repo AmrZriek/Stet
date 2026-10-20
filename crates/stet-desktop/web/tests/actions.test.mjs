@@ -6,6 +6,8 @@ import { inspect } from "./fixtures.mjs";
 const state = inspect({ job: 7, revision: 3 });
 
 const SAMPLES = {
+  sampling_preset: { scope: "writing", id: "qwen2b-family" },
+  download_start: { kind: "backend", id: "llama-b10944-cpu-x64" },
   settings_set: { path: "general.show_welcome", value: true },
   settings_reset: { section: "writing" },
   shortcut_set: { id: "review", binding: "F9", mode: "panel", taskId: "full" },
@@ -45,6 +47,12 @@ test("actionRequest wraps every contract action in the frozen envelope", () => {
 test("unknown actions are refused instead of being sent to the host", () => {
   assert.throws(() => actionRequest("settings_write", state, {}), /Unknown action/);
   assert.throws(() => actionRequest("", state, {}), /Unknown action/);
+});
+
+test("download payload sends an ID and never accepts transport overrides", () => {
+  assert.deepEqual(actionRequest("download_start", state, {kind:"model",id:"qwen2b-family",url:"https://evil.invalid",sha256:"wrong"}).args,
+    {kind:"model",id:"qwen2b-family"});
+  assert.throws(() => actionRequest("download_start",state,{kind:"url",id:"anything"}),/download kind/);
 });
 
 test("UI-only names are not smuggled into the host action surface", () => {

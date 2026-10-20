@@ -217,6 +217,27 @@
   }
 
   var state = baseState();
+  state.download = {status:"idle",receivedBytes:0,totalBytes:0};
+  state.downloadCatalog = {
+    backends:[
+      {id:"llama-b10944-cpu-x64",name:"CPU",bytes:18426343,licenses:[{name:"MIT (llama.cpp)",url:"https://raw.githubusercontent.com/ggml-org/llama.cpp/b10944/LICENSE"}]},
+      {id:"llama-b10944-cuda-12.4-x64",name:"NVIDIA CUDA 12",bytes:645508378,licenses:[{name:"NVIDIA CUDA Toolkit 12.4 EULA",url:"https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html"}]}
+    ],
+    models:[
+      {id:"qwen2b-family",name:"Qwen3.8-2B-Q8_0.gguf",bytes:2076674432,candidate:true,license:"Apache 2.0",licenseUrl:"https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/blob/f4f73582d0b149595450c719b9a7521a03894f9c/README.md",samplingPreset:{temperature:0.6,top_k:20,top_p:0.95,min_p:0}},
+      {id:"ling-challenger",name:"Ling-3.0-tiny-UD-Q4_K_XL.gguf",bytes:5340611552,candidate:true,license:"MIT",licenseUrl:"https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/blob/9abc60203407b59a4f22eaeeb09b789717643fb0/README.md",samplingPreset:{temperature:1,top_k:20,top_p:0.95,min_p:0}},
+      {id:"qwen4b-family",name:"Qwen3.8-4B-Q4_K_M.gguf",bytes:2783446304,candidate:true,license:"Apache 2.0",licenseUrl:"https://huggingface.co/empero-ai/Qwen3.8-4B-Distill-GGUF/blob/391fc7d103e3942a408def3e4f51c2f85d464417/README.md",samplingPreset:{temperature:0.6,top_k:20,top_p:0.95,min_p:0}}
+    ]
+  };
+  if (scenario === "download" || scenario === "download-error") {
+    state.job = 0; state.busy = scenario === "download";
+    state.availability = "Unloaded"; state.modelState = "Unloaded";
+    state.hardware.launched = null;
+    state.hardware.observed = null;
+    state.download = {status:scenario === "download" ? "downloading" : "error",
+      name:"Qwen3.8-2B-Q8_0.gguf",receivedBytes:1200000000,totalBytes:2076674432,
+      error:scenario === "download-error" ? "Connection stopped. Partial files were retained; retry or choose a local file." : null};
+  }
   mock.state = state;
 
   function emitNotice(text) {
@@ -228,6 +249,7 @@
   }
 
   var handlers = {
+    download_start: function () { throw new Error("Browser preview only: downloads run in the Windows app."); },
     open_view: function (args) { state.view = args.view; },
     settings_set: function (args) { setPath(state.settings, args.path, args.value); },
     settings_reset: function (args) { emitNotice("Section " + args.section + " reset to defaults (mock)."); },
@@ -274,6 +296,11 @@
       state.settings.writing.protected_terms = state.settings.writing.protected_terms.filter(function (term) { return term !== args.term; });
     },
     additional_instructions_set: function (args) { state.settings.writing.additional_instructions = args.text; },
+    sampling_preset: function (args) {
+      var entry = state.downloadCatalog.models.find(function (item) { return item.id === args.id; });
+      if (!entry || !entry.samplingPreset || ["writing","chat"].indexOf(args.scope) < 0) throw new Error("Choose an active model and sampling scope.");
+      setPath(state.settings, args.scope + ".sampling", JSON.parse(JSON.stringify(entry.samplingPreset)));
+    },
     sampling_set: function (args) { setPath(state.settings, args.scope + ".sampling." + args.key, args.value); },
     paths_set: function (args) {
       state.settings.backend.executable.path = args.server;

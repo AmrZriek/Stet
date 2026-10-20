@@ -2,6 +2,14 @@
 
 Updated 2026-10-17. The [approved baseline](contracts/DECISION-BRIEF.md) retains the detailed product/native/engine/data contracts. Amendments below supersede conflicting clauses. The [current plan](IMPLEMENTATION-PLAN.md) owns execution. Earlier engineering attempts/provider stories are preserved in the [pre-edit ledger](archive/2026-09-30-consolidation/pre-edit/docs/DECISIONS.md); they are not current implementation instructions.
 
+## DeepSeek takeover amendments, 2026-10-20
+
+- Active local set: Ling 3.0 tiny UD-Q4_K_XL, Qwen3.8 2B distill Q8_0, Qwen3.8 4B distill Q4_K_M. Gemma is retired; Swift remains historical. Development comparisons are evidence, never a default winner without owner confirmation.
+- Sampling presets are explicit opt-in starting points, not quality qualifications: Qwen cards 0.6/20/0.95/min_p 0; Ling 1.0/20/0.95/min_p 0; engine greedy arms stay frozen. A 0.6 Ling arm must never be described as the vendor setting.
+- Development probes use synthetic cases only and stay disjoint from the sealed confirmation corpus. A caught overlap is logged; the affected confirmation case remains sealed.
+- The laptop was plugged in on 2026-10-20. Local builds/tests and CPU-only inference are authorized; GPU-vs-CPU tuning is low priority.
+- These amendments supersede conflicting historical Gemma/Swift/model-matrix statements below; historical receipts keep their original scope.
+
 ## Binding scope
 
 Independent V2 workspace, Windows first, later Mac hardware release. Rust owns native/application policy; frontend language is neutral. Preserve V1 source/profiles and all user-authored prompts, custom strengths/templates and saved My Style data. Retain three strengths and three task templates, automatic capture/replacement, silent mode, selectable inline review and explicit recovery.

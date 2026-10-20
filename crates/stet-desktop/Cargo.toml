@@ -17,6 +17,7 @@ tauri-runtime = "=2.11.3"
 tauri-runtime-wry = "=2.11.4"
 tauri-utils = "=2.9.3"
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 stet-v2-core = { path = "../stet-core" }

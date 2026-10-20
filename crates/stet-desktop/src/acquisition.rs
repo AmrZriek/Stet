@@ -18,6 +18,7 @@ use std::future::Future;
 use std::io;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -38,6 +39,17 @@ pub const DEFAULT_TOTAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 pub const DEFAULT_MAX_REDIRECTS: usize = 5;
 /// Hard upper bound a caller may request.
 pub const MAX_REDIRECTS_LIMIT: usize = 10;
+
+/// Bytes accepted by the bounded transport channel. This is transfer progress,
+/// not verification or publication: only an acquisition receipt proves those.
+#[derive(Clone, Debug, Default)]
+pub struct AcquisitionProgress(Arc<AtomicU64>);
+
+impl AcquisitionProgress {
+    pub fn received_bytes(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
 
 /// Trusted caller metadata for one catalog artifact.
 ///
@@ -492,6 +504,7 @@ impl Drop for TerminalGuard {
 #[doc(hidden)]
 pub struct SourceSender {
     inner: mpsc::Sender<ChannelItem>,
+    progress: AcquisitionProgress,
 }
 
 impl SourceSender {
@@ -503,10 +516,13 @@ impl SourceSender {
         if chunk.len() > MAX_CHUNK_BYTES {
             return Err(SourceError::InvalidChunk);
         }
+        let bytes = chunk.len() as u64;
         self.inner
             .send(ChannelItem::Data(chunk))
             .await
-            .map_err(|_| SourceError::SinkClosed)
+            .map_err(|_| SourceError::SinkClosed)?;
+        self.progress.0.fetch_add(bytes, Ordering::Relaxed);
+        Ok(())
     }
 }
 
@@ -537,6 +553,17 @@ pub async fn acquire_https(
     limits: &AcquisitionLimits,
     cancel: CancellationToken,
 ) -> Result<AcquisitionReceipt, AcquisitionError> {
+    acquire_https_with_progress(entry, limits, cancel, AcquisitionProgress::default()).await
+}
+
+/// HTTPS acquisition with a pollable counter; the receipt remains authoritative.
+/// Use a fresh counter per acquisition and retain a clone for the UI.
+pub async fn acquire_https_with_progress(
+    entry: &CatalogEntry,
+    limits: &AcquisitionLimits,
+    cancel: CancellationToken,
+    progress: AcquisitionProgress,
+) -> Result<AcquisitionReceipt, AcquisitionError> {
     let policy = AcquisitionPolicy::new(&entry.redirect_hosts, limits.max_redirects)?;
     policy.validate_source(&entry.source_url)?;
     validate_catalog(entry, limits)?;
@@ -547,7 +574,7 @@ pub async fn acquire_https(
         #[cfg(test)]
         request_override: None,
     });
-    run_acquisition(entry, limits, source, cancel).await
+    run_acquisition(entry, limits, source, cancel, progress).await
 }
 
 /// Test seam for deterministic offline composition; production always uses
@@ -559,10 +586,29 @@ pub async fn acquire_with_source(
     source: Box<dyn AcquisitionSource>,
     cancel: CancellationToken,
 ) -> Result<AcquisitionReceipt, AcquisitionError> {
+    acquire_with_source_and_progress(
+        entry,
+        limits,
+        source,
+        cancel,
+        AcquisitionProgress::default(),
+    )
+    .await
+}
+
+/// Offline source seam with the same transfer counter as production HTTPS.
+#[doc(hidden)]
+pub async fn acquire_with_source_and_progress(
+    entry: &CatalogEntry,
+    limits: &AcquisitionLimits,
+    source: Box<dyn AcquisitionSource>,
+    cancel: CancellationToken,
+    progress: AcquisitionProgress,
+) -> Result<AcquisitionReceipt, AcquisitionError> {
     let policy = AcquisitionPolicy::new(&entry.redirect_hosts, limits.max_redirects)?;
     policy.validate_source(&entry.source_url)?;
     validate_catalog(entry, limits)?;
-    run_acquisition(entry, limits, source, cancel).await
+    run_acquisition(entry, limits, source, cancel, progress).await
 }
 
 fn validate_catalog(entry: &CatalogEntry, limits: &AcquisitionLimits) -> Result<(), PolicyError> {
@@ -603,6 +649,7 @@ async fn run_acquisition(
     limits: &AcquisitionLimits,
     source: Box<dyn AcquisitionSource>,
     cancel: CancellationToken,
+    progress: AcquisitionProgress,
 ) -> Result<AcquisitionReceipt, AcquisitionError> {
     // A child token lets this future cancel its own work on abort/drop without
     // cancelling the caller's shared token. Parent cancellation still propagates.
@@ -611,6 +658,7 @@ async fn run_acquisition(
     let (sender, receiver) = mpsc::channel::<ChannelItem>(CHANNEL_CAPACITY);
     let source_sender = SourceSender {
         inner: sender.clone(),
+        progress,
     };
     let (terminal_sender, terminal_receiver) = oneshot::channel::<TerminalStatus>();
     let reader_handle = tokio::runtime::Handle::current();
@@ -1098,8 +1146,13 @@ mod tests {
         };
         let (sender, _receiver) = mpsc::channel::<ChannelItem>(CHANNEL_CAPACITY);
         let cancel = CancellationToken::new();
-        let task =
-            tokio::spawn(Box::new(source).stream(cancel.clone(), SourceSender { inner: sender }));
+        let task = tokio::spawn(Box::new(source).stream(
+            cancel.clone(),
+            SourceSender {
+                inner: sender,
+                progress: AcquisitionProgress::default(),
+            },
+        ));
         tokio::time::sleep(Duration::from_millis(50)).await;
         cancel.cancel();
         let result = tokio::time::timeout(Duration::from_secs(2), task)

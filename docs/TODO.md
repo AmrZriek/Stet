@@ -10,6 +10,33 @@ The earlier read-back-floor and replay-root-cause explanations were incorrect;
 the G1–G5 evidence claims have been replaced with checks that reach their named paths.
 Full product/release acceptance remains separate from these repairs.
 
+## DeepSeek takeover — 2026-10-20
+
+Ledger: [evidence/deepseek-completion-2026-10-20.md](evidence/deepseek-completion-2026-10-20.md).
+
+- [x] H0: verify the 36-file inherited snapshot, reconcile current docs, build the requirement ledger.
+- [x] H1: stabilize the inherited tree. Probe builds in default/evaluation modes; full gate 918/0/19;
+      strict Clippy/fmt/release; review fixes (probe/confirmation isolation, dead reset guard,
+      active-catalog preset gate, backend extraction-limit pin). Live CUDA bundle extraction rechecked.
+- [x] H2: short readiness/format/protected-text smoke per active model, then the preregistered
+      development probe with fresh output directories and per-model results/failures. No winner.
+      Result: [development screen](evidence/development-screen-2026-10-20.md). Qwen2B/Qwen4B
+      admitted an injected “BANANA” output; Qwen2B lost protected markers; Qwen4B intermittently
+      echoed delimiters; Ling preserved markers but admitted no-ops. Semantic review pending.
+- [ ] H3: repair sustained defects, then freeze finalists, new held-out cases, blinded pairs,
+      critical adjudication. Human preference remains an owner gate.
+  - [x] Archived Full candidates and four single-line hardening arms screened:
+        [H3 hardening](evidence/h3-hardening-2026-10-20.md). Anti-injection line fixed Qwen4B
+        greedy but not sampled stability; marker line reduced refusals; delimiter/scope lines
+        had no effect; Qwen2B remained unusable for protected/injection cases.
+  - [ ] Run promising Full arms on all 16 cases with repeats, add a wrapper-level arm, freeze
+        finalists, then run the sealed confirmation stage and human review.
+- [ ] H4: native clipboard-capture fallback and native/OS qualification.
+- [ ] H5: owner-visible surfaces, hardware-observed batch, actual startup/OSD registration.
+- [ ] H6: installed-update composition and signing engineering.
+- [ ] H7: one fresh release candidate; unsigned installer and clean-machine checks, then owner gates.
+- [ ] H8: independent final audit of the ledger and release artifacts.
+
 ## Comprehensive review — 2026-10-18
 
 The [review report](evidence/rewrite-review-2026-10-18.md) supersedes the earlier

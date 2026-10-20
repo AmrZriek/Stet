@@ -305,3 +305,6 @@ dialog textarea{min-height:96px;resize:vertical}
 @media(prefers-reduced-motion:no-preference){
   .btn,.setting-link,.history-row,.template-chip{transition:background .15s ease,color .15s ease,border-color .15s ease}
 }
+/* Transfer progress shares the platform control and the existing accent. */
+.download-progress { display: block; width: 100%; height: 8px; margin: 8px 0 14px; accent-color: var(--amber); }
+.download-progress[hidden] { display: none; }

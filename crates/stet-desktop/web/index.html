@@ -192,10 +192,18 @@
           <h2>Models</h2><p class="page-lead">The GGUF model and llama.cpp server that run locally.</p>
           <p class="availability" id="model-availability"><i class="lamp lamp-info" id="model-availability-lamp" aria-hidden="true"></i><span id="model-availability-text">Unknown</span><span id="model-availability-reason"></span></p>
           <h3>Files</h3>
+          <p class="helper">Choose your own files below, or <a href="#model-downloads">download verified files</a> from the catalog.</p>
           <div class="setting-row"><label class="label" for="model-server">llama.cpp server</label><div><div class="field-row"><input class="field" id="model-server" spellcheck="false" placeholder="Select llama-server.exe"><button class="btn compact" type="button" data-action="choose-server">Browse…</button></div><p class="helper" id="model-server-state"></p></div></div>
           <div class="setting-row"><label class="label" for="model-path">GGUF model</label><div><div class="field-row"><input class="field" id="model-path" spellcheck="false" placeholder="Select a local GGUF"><button class="btn compact" type="button" data-action="choose-model">Browse…</button></div><p class="helper" id="model-path-state"></p></div></div>
           <div class="btn-row"><button class="btn compact" type="button" data-action="paths-save">Save paths</button><button class="btn compact" type="button" data-action="load">Load model</button><button class="btn compact" type="button" data-action="model-unload">Unload</button><button class="btn compact" type="button" data-action="model-restart">Restart backend</button></div>
           <div class="setting-row"><label class="label" for="model-recents">Recent models</label><div><select class="field" id="model-recents"></select></div></div>
+          <h3 id="model-downloads" tabindex="-1">Download files</h3>
+          <p class="helper">Downloads are saved in Stet’s data folder. After verification, the file is selected; use Load model to check compatibility. Existing files and cancelled downloads are kept.</p>
+          <div class="setting-row"><label class="label" for="download-backend">Backend</label><div><div class="field-row"><select class="field" id="download-backend"></select><button class="btn compact" type="button" id="download-backend-start" data-action="download-backend">Download and use</button></div><p class="helper" id="download-backend-licenses"></p></div></div>
+          <div class="setting-row"><label class="label" for="download-model">Model</label><div><div class="field-row"><select class="field" id="download-model"></select><button class="btn compact" type="button" id="download-model-start" data-action="download-model">Download and use</button></div><p class="helper" id="download-model-note"></p><button class="btn compact" type="button" id="download-model-preset" data-action="model-sampling-preset">Use this model's settings</button><p class="helper" id="download-model-license"></p></div></div>
+          <p class="helper" id="download-status" role="status" aria-live="polite"></p>
+          <progress class="download-progress" id="download-progress" max="1" value="0" aria-label="Downloaded bytes" hidden></progress>
+          <div class="btn-row"><button class="btn compact" type="button" id="download-cancel" data-action="cancel" hidden>Cancel download</button></div>
           <div class="setting-row"><span class="label">Backend preference</span><div><p id="backend-preference"></p></div></div>
           <h3>Requested hardware</h3>
           <p class="helper">Requested values only; the effective hardware state is reported by the running backend.</p>
@@ -255,7 +263,7 @@
           <h1>Make the next sentence yours.</h1>
           <p>Select text in any app, press a shortcut, then review each proposed change or copy the corrected text silently.</p>
           <ol class="welcome-steps">
-            <li><strong>1. Choose a local model</strong><p>Pick a GGUF file and the llama.cpp server in Model settings.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
+            <li><strong>1. Choose a local model</strong><p>Download a backend and model, or choose your own local files, in Model settings. Load the model there to check compatibility.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
             <li><strong>2. Check your shortcuts</strong><p id="welcome-shortcuts"></p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="shortcuts">Customize shortcuts</button></li>
             <li><strong>3. Open Review</strong><p>Review is reachable from the tray and from this window; this welcome never blocks it.</p><button class="btn compact" type="button" data-view-target="review">Go to Review</button></li>
           </ol>

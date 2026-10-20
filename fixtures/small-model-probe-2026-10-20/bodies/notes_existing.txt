@@ -1,0 +1,1 @@
+Fix errors and unclear wording in these notes. Keep the existing sections, bullets, tasks, line breaks and XML or Markdown structure. Keep every fact, uncertainty, action, owner and deadline. Copy every __STET_ marker exactly once, in order. Output only the edited notes.

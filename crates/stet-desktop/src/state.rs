@@ -114,6 +114,7 @@ pub struct Host {
     pub hardware_launched: Option<Value>,
     pub hardware_observed: Option<Value>,
     pub hardware_error: Option<String>,
+    pub download: crate::downloads::DownloadState,
 }
 
 impl Host {
@@ -273,6 +274,7 @@ impl Host {
             hardware_launched: None,
             hardware_observed: None,
             hardware_error: None,
+            download: crate::downloads::DownloadState::default(),
         }
     }
 
@@ -424,6 +426,16 @@ impl Host {
     /// Write the additive contract block into the state document. Availability comes from
     /// the worker; modelState is derived from it here so the two can never disagree.
     pub fn sync(&self, view: &mut Value, availability: &str, reason: Option<&str>) {
+        view["downloadCatalog"] = crate::downloads::catalog_view();
+        view["download"] = self.download.view();
+        view["downloadBlockedReason"] = self
+            .settings
+            .write_blocked_reason()
+            .map(|reason| {
+                format!("Settings are read-only; downloaded files cannot be selected: {reason}")
+            })
+            .map(Value::from)
+            .unwrap_or(Value::Null);
         view["availability"] = json!(availability);
         view["availabilityReason"] = reason.map(Value::from).unwrap_or(Value::Null);
         view["modelState"] = json!(models::model_state_alias(availability));
@@ -550,6 +562,7 @@ impl Host {
                 | "protected_term_remove"
                 | "additional_instructions_set"
                 | "sampling_set"
+                | "sampling_preset"
                 | "paths_set"
                 | "recents_use"
                 | "hardware_set"
@@ -622,7 +635,7 @@ impl Host {
                 if path.starts_with("models.shared_hardware.") || path == "backend.device" {
                     return Err("Use the Models hardware controls; unload the model before changing its launch settings.".into());
                 }
-                if path.starts_with("models.") {
+                if path.starts_with("models.") || path.starts_with("backend.") {
                     return Err("Use the dedicated model setting action.".into());
                 }
                 self.settings.set(path, args["value"].clone())?;
@@ -906,6 +919,20 @@ impl Host {
                     "Additional instructions saved. They are appended to the next correction request."
                         .into(),
                 );
+                Ok(None)
+            }
+            "sampling_preset" => {
+                let scope = args["scope"].as_str().ok_or("Missing sampling scope")?;
+                let id = args["id"].as_str().ok_or("Missing catalog model ID")?;
+                let (temperature, top_k, top_p, min_p) =
+                    crate::artifact_catalog::sampling_preset(id).map_err(|_| {
+                        "Choose an active catalog model for these settings.".to_owned()
+                    })?;
+                self.settings
+                    .set_sampling(scope, temperature, top_k, top_p, min_p)?;
+                self.pending_notice = Some(format!(
+                    "Sampling starting point saved for {scope}. This does not select a model or establish correction quality."
+                ));
                 Ok(None)
             }
             "sampling_set" => {

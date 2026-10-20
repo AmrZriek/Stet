@@ -11,12 +11,10 @@
 //! acquisition, extraction, compatibility and launch readiness stay outside this catalog:
 //! a downloaded artifact is not Ready.
 //!
-//! Model roles are deliberately separated. Gemma is the owner-selected provisional
-//! fresh-install option only; it is not a quality winner and never overwrites an imported
-//! local model. Ling and Qwen are challengers, and Swift is a development control retained
-//! with its custom license. Backend CPU, CUDA 12 backend and the separate CUDA 12 runtime
-//! archive are distinct IDs with an explicit dependency; a CUDA request is never silently
-//! satisfied by the CPU archive.
+//! The active owner-selected candidates are Ling and Qwen3.8 2B/4B. No quality
+//! winner or fresh-install default has been selected. Imported paths stay untouched.
+//! Backend CPU, CUDA 12 backend and the separate CUDA 12 runtime archive are distinct
+//! IDs with an explicit dependency; CUDA never silently falls back to CPU.
 //!
 //! License labels are metadata, not a legal conclusion. Reference URLs are source evidence;
 //! they do not prove that every distribution obligation is met.
@@ -33,15 +31,10 @@ pub enum ArtifactKind {
     Backend,
 }
 
-/// Model selection role. Only Gemma is provisional.
+/// Active models are candidates until correction-specific qualification completes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelRole {
-    /// Owner-selected fresh-install download option; not a measured quality winner.
-    ProvisionalFreshInstall,
-    /// Development challenger with verified provenance.
     Challenger,
-    /// Stronger development control retained with its own license/access terms.
-    DevelopmentControl,
 }
 
 /// Backend distribution role. CPU and CUDA are explicit choices.
@@ -142,7 +135,20 @@ impl BackendArtifact {
     }
 }
 
-pub const PROVISIONAL_MODEL_ID: &str = "gemma-provisional";
+pub const QWEN2B_MODEL_ID: &str = "qwen2b-family";
+
+/// Vendor sampling starting points, not correction-quality qualifications.
+/// Explicit opt-in only: selecting/downloading a model never overwrites sampling.
+/// The ID must be an active `MODELS` entry; a retired or unpublished ID never
+/// receives a preset.
+pub fn sampling_preset(id: &str) -> Result<(f64, u64, f64, f64), CatalogError> {
+    let active = model(id)?;
+    match active.id {
+        QWEN2B_MODEL_ID | "qwen4b-family" => Ok((0.6, 20, 0.95, 0.0)),
+        "ling-challenger" => Ok((1.0, 20, 0.95, 0.0)),
+        _ => Err(CatalogError::UnknownArtifact),
+    }
+}
 pub const BACKEND_CPU_ID: &str = "llama-b10944-cpu-x64";
 pub const BACKEND_CUDA12_ID: &str = "llama-b10944-cuda-12.4-x64";
 pub const BACKEND_CUDART12_ID: &str = "cudart-b10944-cuda-12.4-x64";
@@ -156,25 +162,24 @@ const LLAMA_RELEASE_ASSETS: &str =
 const LLAMA_RELEASE_TAG: &str = "https://github.com/ggml-org/llama.cpp/releases/tag/b10944";
 const CUDA_12_4_EULA: &str = "https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html";
 
-/// Reviewed model registry. Gemma is provisional; the others are challengers/controls.
+/// Reviewed active candidates; listing order is not a quality ranking.
 pub const MODELS: &[ModelArtifact] = &[
     ModelArtifact {
-        id: PROVISIONAL_MODEL_ID,
-        role: ModelRole::ProvisionalFreshInstall,
-        repository: "unsloth/gemma-4-E2B-it-GGUF",
-        base_model: "google/gemma-4-E2B-it",
-        revision: "0314792d7f1f7e229411f620751375812bb9faf2",
-        file_name: "gemma-4-E2B-it-UD-Q4_K_XL.gguf",
-        source_url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-UD-Q4_K_XL.gguf",
-        expected_bytes: 3_184_496_736,
-        expected_sha256: "b52f438017efaec5debf1c0d8be690571e212a07c312f1102bbce927258cfc32",
+        id: QWEN2B_MODEL_ID,
+        role: ModelRole::Challenger,
+        repository: "empero-ai/Qwen3.8-2B-Distill-GGUF",
+        base_model: "empero-ai/Qwen3.8-2B-Distill",
+        revision: "f4f73582d0b149595450c719b9a7521a03894f9c",
+        file_name: "Qwen3.8-2B-Q8_0.gguf",
+        source_url: "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/resolve/f4f73582d0b149595450c719b9a7521a03894f9c/Qwen3.8-2B-Q8_0.gguf",
+        expected_bytes: 2_076_674_432,
+        expected_sha256: "866773b0d68f09a1db9733555e92daff85b617f9a2e601773dff494c5ca2bbf2",
         redirect_hosts: HF_HOSTS,
         license_label: "Apache-2.0 (model-card label)",
-        license_reference: "https://ai.google.dev/gemma/apache_2",
+        license_reference: "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/blob/f4f73582d0b149595450c719b9a7521a03894f9c/README.md",
         provenance_references: &[
-            "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/tree/0314792d7f1f7e229411f620751375812bb9faf2",
-            "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/blob/0314792d7f1f7e229411f620751375812bb9faf2/README.md",
-            "https://ai.google.dev/gemma/docs/gemma_4_license",
+            "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/tree/f4f73582d0b149595450c719b9a7521a03894f9c",
+            "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill",
         ],
     },
     ModelArtifact {
@@ -199,7 +204,7 @@ pub const MODELS: &[ModelArtifact] = &[
         id: "qwen4b-family",
         role: ModelRole::Challenger,
         repository: "empero-ai/Qwen3.8-4B-Distill-GGUF",
-        base_model: "empero-ai/Qwen3.8-4B",
+        base_model: "empero-ai/Qwen3.8-4B-Distill",
         revision: "391fc7d103e3942a408def3e4f51c2f85d464417",
         file_name: "Qwen3.8-4B-Q4_K_M.gguf",
         source_url: "https://huggingface.co/empero-ai/Qwen3.8-4B-Distill-GGUF/resolve/391fc7d103e3942a408def3e4f51c2f85d464417/Qwen3.8-4B-Q4_K_M.gguf",
@@ -211,24 +216,6 @@ pub const MODELS: &[ModelArtifact] = &[
         provenance_references: &[
             "https://huggingface.co/empero-ai/Qwen3.8-4B-Distill-GGUF/tree/391fc7d103e3942a408def3e4f51c2f85d464417",
             "https://huggingface.co/empero-ai/Qwen3.8-4B",
-        ],
-    },
-    ModelArtifact {
-        id: "swift-control",
-        role: ModelRole::DevelopmentControl,
-        repository: "ukisai/Swift-Qwen3.8-27B-GGUF",
-        base_model: "ukisai/Swift-Qwen3.8-27b",
-        revision: "98a6100719e3aafa186041089b71c7b48390dbe1",
-        file_name: "Swift-Qwen3.8-27B-Q5_K_M.gguf",
-        source_url: "https://huggingface.co/ukisai/Swift-Qwen3.8-27B-GGUF/resolve/98a6100719e3aafa186041089b71c7b48390dbe1/Swift-Qwen3.8-27B-Q5_K_M.gguf",
-        expected_bytes: 20_199_745_696,
-        expected_sha256: "8803944ed95e724f0d9864aea99c92383277a9d00de1b2ede9744e5e6193cc01",
-        redirect_hosts: HF_HOSTS,
-        license_label: "Swift Open License 1.0 (custom; model-card label)",
-        license_reference: "https://huggingface.co/ukisai/Swift-Qwen3.8-27b#license-and-access",
-        provenance_references: &[
-            "https://huggingface.co/ukisai/Swift-Qwen3.8-27B-GGUF/tree/98a6100719e3aafa186041089b71c7b48390dbe1",
-            "https://huggingface.co/ukisai/Swift-Qwen3.8-27b",
         ],
     },
 ];

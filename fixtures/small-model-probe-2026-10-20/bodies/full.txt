@@ -1,0 +1,1 @@
+Fix spelling, grammar, capitalization and punctuation. Make the smallest necessary edits. Keep the meaning, tone, facts and sentence order. Leave correct text unchanged. Keep all line breaks and formatting. Copy every __STET_ marker exactly once, in order. Output only the corrected text.

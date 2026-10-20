@@ -487,14 +487,20 @@ export function modelControlState(state) {
   var paths = modelPaths(state);
   var ready = availabilityModel(state).level === "ok";
   var usable = paths.server !== "" && paths.model !== "" && !paths.serverUnavailable && !paths.modelUnavailable;
+  var blocked = state?.busy === true || state?.chat?.busy === true || ["Loading", "Stopping"].includes(state?.availability);
+  if (blocked) {
+    var unavailable = { enabled: false, reason: "Wait for the current operation to finish or cancel it." };
+    return { load: unavailable, unload: unavailable, restart: unavailable };
+  }
+  var proof = Number(state?.job || 0) !== 0;
   return {
-    load: usable
+    load: proof ? { enabled: false, reason: "Discard the current proof before loading another model." } : usable
       ? { enabled: true, reason: "" }
       : { enabled: false, reason: "Choose the llama.cpp server and the GGUF model before loading." },
     unload: ready
       ? { enabled: true, reason: "" }
       : { enabled: false, reason: "The model is not loaded." },
-    restart: ready
+    restart: proof ? { enabled: false, reason: "Discard the current proof before restarting the model." } : ready
       ? { enabled: true, reason: "" }
       : { enabled: false, reason: "The backend is not running; use Load model." },
   };
@@ -627,4 +633,43 @@ export function aboutModel(state) {
       "Custom templates can be added and edited but not deleted this pass.",
     ],
   };
+}
+
+export function downloadSize(value) {
+  var bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes < 0) return "size unknown";
+  if (bytes >= 1e9) return (bytes / 1e9).toFixed(2) + " GB";
+  if (bytes >= 1e6) return (bytes / 1e6).toFixed(1) + " MB";
+  if (bytes >= 1e3) return (bytes / 1e3).toFixed(1) + " KB";
+  return String(bytes) + " B";
+}
+
+export function downloadModel(state) {
+  state = object(state);
+  var catalog = object(state.downloadCatalog);
+  var transfer = object(state.download);
+  var entries = function (value) { return Array.isArray(value) ? value.filter(function (item) { return item && typeof item.id === "string"; }) : []; };
+  var active = state.busy === true && ["starting", "downloading", "extracting", "verified"].includes(transfer.status);
+  var reason = typeof state.downloadBlockedReason === "string" && state.downloadBlockedReason ? state.downloadBlockedReason
+    : state.busy === true || object(state.chat).busy === true ? "Wait for the current operation to finish."
+    : Number(state.job || 0) !== 0 ? "Discard the current proof before selecting other files."
+    : ["Ready", "Loading", "Stopping"].includes(state.availability) ? "Unload the model before selecting other files." : "";
+  var received = Number(transfer.receivedBytes);
+  var total = Number(transfer.totalBytes);
+  received = Number.isFinite(received) && received >= 0 ? received : 0;
+  total = Number.isFinite(total) && total > 0 ? total : 0;
+  var text = "Select a backend or model to download. Large models need enough free disk space for the download and retained files.";
+  if (active) {
+    text = transfer.status === "extracting" ? "Extracting " + String(transfer.name || "backend") + ". Completed and partial files are kept if cancelled."
+      : transfer.status === "verified" ? "Files verified. Saving the selection…"
+      : transfer.status === "starting" ? "Preparing the download…"
+      : "Receiving and checking " + String(transfer.name || "file") + ": " + downloadSize(received) + " / " + downloadSize(total) + ".";
+    if (state.cancelled === true) text = "Cancellation requested. Waiting for owned work to settle; files will be kept and not selected.";
+  } else if (transfer.status === "complete") text = "Files verified and selected. Load the model to check compatibility.";
+  else if (transfer.status === "cancelled") text = "Download cancelled. Files were kept; the selection was not changed.";
+  else if (transfer.status === "error") text = "Download stopped. " + String(transfer.error || "Try again or choose a local file.");
+  else if (!active && reason) text = reason;
+  return { backends: entries(catalog.backends), models: entries(catalog.models), active: active,
+    canStart: !reason, reason: reason, canCancel: active && state.cancelled !== true,
+    received: received, total: total, text: text };
 }

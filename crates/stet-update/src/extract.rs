@@ -15,7 +15,7 @@ use std::path::Path;
 use crate::UpdateError;
 use crate::archive::{self, ArchiveEntry, CompressionMethod};
 use crate::fsutil::ensure_directory;
-use crate::inflate::inflate_bounded;
+use crate::inflate::inflate_bounded_cancelable;
 use crate::paths::SafePath;
 
 /// Limits one extraction enforces. The defaults are the release policy.
@@ -70,6 +70,24 @@ pub fn extract_archive(
     destination: &Path,
     policy: &ExtractionPolicy,
 ) -> Result<ExtractionReport, UpdateError> {
+    extract_archive_cancelable(archive_bytes, destination, policy, &|| false)
+}
+
+/// Extract with cancellation during decoding and between bounded write chunks.
+/// Completed and partial files remain retained; a cancelled installation must
+/// never be selected by the caller.
+pub fn extract_archive_cancelable(
+    archive_bytes: &[u8],
+    destination: &Path,
+    policy: &ExtractionPolicy,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ExtractionReport, UpdateError> {
+    if cancelled() {
+        return Err(UpdateError::EntryRefused {
+            entry: destination.display().to_string(),
+            rule: "extraction cancelled before writing",
+        });
+    }
     let entries = archive::parse(archive_bytes)?;
     if entries.len() > policy.max_entries {
         return Err(UpdateError::TooManyEntries {
@@ -82,6 +100,12 @@ pub fn extract_archive(
     let mut report = ExtractionReport::default();
     let mut declared_total = 0u64;
     for entry in &entries {
+        if cancelled() {
+            return Err(UpdateError::EntryRefused {
+                entry: entry.name.clone(),
+                rule: "extraction cancelled; completed files retained",
+            });
+        }
         let safe = SafePath::parse(&entry.name).map_err(|error| UpdateError::EntryRefused {
             entry: entry.name.clone(),
             rule: error.rule(),
@@ -147,7 +171,7 @@ pub fn extract_archive(
             });
         }
 
-        let data = decode(entry, policy)?;
+        let data = decode(entry, policy, cancelled)?;
         if archive::crc32(&data) != entry.crc32 {
             return Err(UpdateError::ChecksumMismatch {
                 entry: entry.name.clone(),
@@ -177,8 +201,16 @@ pub fn extract_archive(
                 ));
             }
         };
-        file.write_all(&data)
-            .map_err(|error| UpdateError::from_io("write a payload file", &target, error))?;
+        for chunk in data.chunks(64 * 1024) {
+            if cancelled() {
+                return Err(UpdateError::EntryRefused {
+                    entry: entry.name.clone(),
+                    rule: "extraction cancelled; partial file retained",
+                });
+            }
+            file.write_all(chunk)
+                .map_err(|error| UpdateError::from_io("write a payload file", &target, error))?;
+        }
         report.files += 1;
         report.bytes += data.len() as u64;
         if report.bytes > policy.max_total_bytes {
@@ -251,7 +283,11 @@ fn check_declared(entry: &ArchiveEntry<'_>, policy: &ExtractionPolicy) -> Result
     Ok(())
 }
 
-fn decode(entry: &ArchiveEntry<'_>, policy: &ExtractionPolicy) -> Result<Vec<u8>, UpdateError> {
+fn decode(
+    entry: &ArchiveEntry<'_>,
+    policy: &ExtractionPolicy,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, UpdateError> {
     match entry.method {
         CompressionMethod::Stored => {
             if entry.compressed.len() as u64 != entry.declared_uncompressed {
@@ -267,7 +303,7 @@ fn decode(entry: &ArchiveEntry<'_>, policy: &ExtractionPolicy) -> Result<Vec<u8>
             // Allow exactly one byte past the declared size so overproduction is
             // detected without ever allocating a bomb.
             let cap = (entry.declared_uncompressed as usize).saturating_add(1);
-            let inflated = match inflate_bounded(entry.compressed, cap) {
+            let inflated = match inflate_bounded_cancelable(entry.compressed, cap, cancelled) {
                 Ok(inflated) => inflated,
                 Err(crate::inflate::InflateError::OutputOverflow) => {
                     return Err(UpdateError::DeclaredSizeMismatch {

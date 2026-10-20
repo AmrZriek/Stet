@@ -9,7 +9,7 @@ import {
   availabilityModel, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
   additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, MODEL_CONTROL_ACTIONS, readonlyRows,
-  isSettable, generalModel, chatSettingsModel, importModel, updateModel,
+  isSettable, generalModel, chatSettingsModel, importModel, updateModel, downloadModel, downloadSize,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
 import { chatModel, shouldSendOnEnter } from "./views/chat.mjs";
@@ -832,6 +832,7 @@ function renderSettings(state) {
   if (lamp) lamp.className = "lamp lamp-" + availability.level;
   setText("model-availability-text", availability.text);
   setText("model-availability-reason", availability.reason ? "\u00b7 " + availability.reason : "");
+  renderDownloads(state);
   const controls = modelControlState(state);
   for (const [action, key] of Object.entries(MODEL_CONTROL_ACTIONS)) {
     const control = document.querySelector('[data-action="' + action + '"]');
@@ -854,6 +855,14 @@ function renderSettings(state) {
   setText("backend-preference", paths.preference.text);
   buildHardware();
   const hardwareLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Ready", "Loading", "Stopping"].includes(state.availability);
+  for (const id of ["model-server", "model-path", "model-recents"]) {
+    const field = byId(id);
+    if (field) field.disabled = hardwareLocked || (id === "model-recents" && paths.recents.length === 0);
+  }
+  for (const action of ["choose-server", "choose-model", "paths-save"]) {
+    const button = document.querySelector('[data-action="' + action + '"]');
+    if (button) {button.disabled = hardwareLocked; button.title = hardwareLocked ? "Discard the current proof and unload the model before changing files." : "";}
+  }
   const deviceLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Loading", "Stopping"].includes(state.availability);
   const device = backendDeviceModel(state);
   const deviceSelect = document.querySelector("[data-backend-device]");
@@ -890,6 +899,56 @@ function renderSettings(state) {
 
   renderReadonly("readonly-writing", ["writing.", "inference."]);
   renderReadonly("readonly-models", ["models."]);
+}
+
+function renderDownloads(state) {
+  const model = downloadModel(state);
+  for (const [kind, entries] of [["backend", model.backends], ["model", model.models]]) {
+    const select = byId("download-" + kind);
+    if (!select) continue;
+    if (signature("download-" + kind + "-catalog", entries)) {
+      const previous = select.value;
+      select.replaceChildren();
+      if (!entries.length) select.append(new Option("Catalog unavailable", ""));
+      for (const entry of entries) select.append(new Option(String(entry.name || entry.id) + " · " + downloadSize(entry.bytes), entry.id));
+      select.value = entries.some(function (entry) { return entry.id === previous; }) ? previous
+        : (entries[0] || {}).id || "";
+    }
+    select.disabled = !model.canStart || !entries.length;
+    const button = byId("download-" + kind + "-start");
+    if (button) {
+      button.disabled = select.disabled;
+      button.title = model.reason || (!entries.length ? "The host has not supplied a download catalog." : "Download, verify and save this file selection.");
+    }
+  }
+  function licenses(id, entries) {
+    const target = byId(id);
+    if (!target) return;
+    target.replaceChildren();
+    for (const item of entries) {
+      if (!item || typeof item.url !== "string") continue;
+      let url;
+      try { url = new URL(item.url); } catch (_) { continue; }
+      if (url.protocol !== "https:" || !url.hostname || url.username || url.password) continue;
+      const link = el("a", "", String(item.name || "Licence"));
+      link.href = url.href; link.target = "_blank"; link.rel = "noopener noreferrer";
+      target.append(link, " ");
+    }
+  }
+  const backend = model.backends.find(function (entry) { return entry.id === byId("download-backend")?.value; });
+  licenses("download-backend-licenses", backend?.licenses || []);
+  const selected = model.models.find(function (entry) { return entry.id === byId("download-model")?.value; });
+  licenses("download-model-license", selected ? [{ name: selected.license, url: selected.licenseUrl }] : []);
+  const preset = selected?.samplingPreset;
+  setText("download-model-note", "Candidate model. Download size is not a speed or quality ranking."
+    + (preset ? " Sampling starting point: temperature " + preset.temperature + ", top-k " + preset.top_k + ", top-p " + preset.top_p + ". Correction quality still requires evaluation." : ""));
+  const presetButton = byId("download-model-preset");
+  if (presetButton) presetButton.disabled = !preset || state.busy === true || state.chat?.busy === true || Boolean(state.downloadBlockedReason);
+  setText("download-status", model.text);
+  const progress = byId("download-progress");
+  if (progress) { progress.hidden = !model.active; progress.max = model.total || 1; progress.value = Math.min(model.received, model.total); }
+  const cancel = byId("download-cancel");
+  if (cancel) { cancel.hidden = !model.active; cancel.disabled = !model.canCancel; }
 }
 
 function buildAboutMount(mount) {
@@ -1404,6 +1463,9 @@ const CLICK_ACTIONS = {
   "additional-instructions-save": function () { send("additional_instructions_set", { text: fieldValue("additional-instructions") }); },
   "choose-server": function () { send("choose_server"); },
   "choose-model": function () { send("choose_model"); },
+  "download-backend": function () { send("download_start", { kind: "backend", id: fieldValue("download-backend") }); },
+  "download-model": function () { send("download_start", { kind: "model", id: fieldValue("download-model") }); },
+  "model-sampling-preset": function () { send("sampling_preset", { scope: "writing", id: fieldValue("download-model") }); },
   "paths-save": function () {
     send("paths_set", { server: fieldValue("model-server").trim(), model: fieldValue("model-path").trim() });
   },
@@ -1551,6 +1613,7 @@ document.addEventListener("input", function (event) {
 });
 
 document.addEventListener("change", async function (event) {
+  if (["download-backend", "download-model"].includes(event.target.id)) { renderDownloads(data); return; }
   const target = event.target;
   if (target.matches("#history-enabled")) {
     const wanted = target.checked;

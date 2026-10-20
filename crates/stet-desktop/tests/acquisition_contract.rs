@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use stet_v2_desktop::acquisition::{
-    AcquisitionError, AcquisitionLimits, AcquisitionPolicy, AcquisitionSource, CatalogEntry,
-    MAX_CHUNK_BYTES, PolicyError, SourceError, SourceSender, TransportErrorKind, acquire_https,
-    acquire_with_source,
+    AcquisitionError, AcquisitionLimits, AcquisitionPolicy, AcquisitionProgress, AcquisitionSource,
+    CatalogEntry, MAX_CHUNK_BYTES, PolicyError, SourceError, SourceSender, TransportErrorKind,
+    acquire_https, acquire_with_source, acquire_with_source_and_progress,
 };
 use stet_v2_store::artifacts::ArtifactError;
 use tokio::sync::oneshot;
@@ -23,6 +23,83 @@ use tokio_util::sync::CancellationToken;
 
 const PAYLOAD_LEN: usize = 200_000;
 const PAYLOAD_SHA256: &str = "05ece9bde690bf39239aca4213a06d0a5ddb2eb6ec9ce0c2a5593bb1832f5b2a";
+
+#[tokio::test]
+async fn progress_is_visible_before_completion_and_cancellation_never_publishes() {
+    let root = scratch("progress-cancel");
+    let payload = vec![b'A'; PAYLOAD_LEN];
+    let entry = catalog_entry(&root, &payload, PAYLOAD_SHA256);
+    let progress = AcquisitionProgress::default();
+    let monitor = progress.clone();
+    let cancel = CancellationToken::new();
+    let operation_cancel = cancel.clone();
+    let operation = tokio::spawn(async move {
+        acquire_with_source_and_progress(
+            &entry,
+            &limits(),
+            fake(
+                vec![payload[..1024].to_vec()],
+                Arc::new(AtomicBool::new(false)),
+                Behavior::WaitCancel,
+            ),
+            operation_cancel,
+            progress,
+        )
+        .await
+    });
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while monitor.received_bytes() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("live transfer progress");
+    assert_eq!(monitor.received_bytes(), 1024);
+    assert!(!operation.is_finished());
+    assert!(!root.join("model.bin").exists());
+    cancel.cancel();
+    let result = operation.await.unwrap();
+    assert!(matches!(result, Err(AcquisitionError::Cancelled { .. })));
+    assert_eq!(monitor.received_bytes(), 1024);
+    assert!(!root.join("model.bin").exists());
+}
+
+#[tokio::test]
+async fn full_transfer_counter_does_not_substitute_for_hash_verification() {
+    for (label, hash, succeeds) in [
+        ("progress-valid", PAYLOAD_SHA256, true),
+        (
+            "progress-bad-hash",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            false,
+        ),
+    ] {
+        let root = scratch(label);
+        let payload = vec![b'A'; PAYLOAD_LEN];
+        let progress = AcquisitionProgress::default();
+        let result = acquire_with_source_and_progress(
+            &catalog_entry(&root, &payload, hash),
+            &limits(),
+            fake(
+                payload.chunks(MAX_CHUNK_BYTES).map(Vec::from).collect(),
+                Arc::new(AtomicBool::new(false)),
+                Behavior::Complete,
+            ),
+            CancellationToken::new(),
+            progress.clone(),
+        )
+        .await;
+        assert_eq!(progress.received_bytes(), PAYLOAD_LEN as u64);
+        assert_eq!(result.is_ok(), succeeds);
+        assert_eq!(root.join("model.bin").exists(), succeeds);
+        if !succeeds {
+            assert!(matches!(
+                result,
+                Err(AcquisitionError::Sink(ArtifactError::HashMismatch { .. }))
+            ));
+        }
+    }
+}
 
 #[test]
 fn policy_rejects_non_https_hosts_ports_credentials_fragments_and_wildcards() {

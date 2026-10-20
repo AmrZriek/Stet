@@ -261,6 +261,10 @@ impl SettingsDocument {
         self.warning.as_deref()
     }
 
+    pub fn write_blocked_reason(&self) -> Option<&str> {
+        self.write_blocked.as_deref()
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
         if let Some(reason) = &self.write_blocked {
             self.body = self.saved_body.clone();
@@ -306,6 +310,37 @@ impl SettingsDocument {
             ));
         }
         write_leaf(&mut self.body, path, value)?;
+        self.save()
+    }
+
+    /// Apply a complete sampler in one profile transaction, with normal rollback.
+    pub fn set_sampling(
+        &mut self,
+        scope: &str,
+        temperature: f64,
+        top_k: u64,
+        top_p: f64,
+        min_p: f64,
+    ) -> Result<(), String> {
+        if !matches!(scope, "writing" | "chat")
+            || !temperature.is_finite()
+            || !(0.0..=2.0).contains(&temperature)
+            || !(1..=65_536).contains(&top_k)
+            || !top_p.is_finite()
+            || !(0.0..=1.0).contains(&top_p)
+            || !min_p.is_finite()
+            || !(0.0..=1.0).contains(&min_p)
+        {
+            return Err("Invalid sampling preset; nothing was written.".into());
+        }
+        for (key, value) in [
+            ("temperature", json!(temperature)),
+            ("top_k", json!(top_k)),
+            ("top_p", json!(top_p)),
+            ("min_p", json!(min_p)),
+        ] {
+            write_leaf(&mut self.body, &format!("{scope}.sampling.{key}"), value)?;
+        }
         self.save()
     }
 

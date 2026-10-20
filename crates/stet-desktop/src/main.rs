@@ -20,7 +20,7 @@ use stet_v2_core::{
     protection::{ProtectionError, full_correction},
 };
 use stet_v2_desktop::{
-    hardware, history_ui, hotkeys, models,
+    downloads, hardware, history_ui, hotkeys, models,
     profile_lease::ProfileLease,
     review, settings_store, shortcuts, startup,
     state::{Deferred, Host},
@@ -534,11 +534,35 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     }
     if matches!(
         request.name.as_str(),
-        "capture" | "load" | "choose_server" | "choose_model" | "model_restart"
+        "capture" | "load" | "choose_server" | "choose_model" | "model_restart" | "download_start"
     ) && shared.view["job"].as_u64().unwrap_or(0) != 0
         && !(request.name == "capture" && shared.view["delivery"]["outcome"] == "verified")
     {
         return Err("Discard the current review before capturing or changing the model.".into());
+    }
+    if matches!(
+        request.name.as_str(),
+        "download_start" | "choose_server" | "choose_model"
+    ) && matches!(
+        shared.view["availability"].as_str(),
+        Some("Ready" | "Loading" | "Stopping")
+    ) {
+        return Err("Unload the model before selecting another file.".into());
+    }
+    if request.name == "download_start" {
+        if let Some(reason) = shared
+            .host
+            .as_ref()
+            .and_then(|host| host.settings.write_blocked_reason())
+        {
+            return Err(format!(
+                "Settings are read-only; a download cannot be selected: {reason}"
+            ));
+        }
+        downloads::DownloadChoice::from_id(
+            request.args["kind"].as_str().unwrap_or(""),
+            request.args["id"].as_str().unwrap_or(""),
+        )?;
     }
     if request.name == "capture" && shared.view["modelState"] == "Unloaded" {
         let (server, model) = shared
@@ -565,7 +589,7 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     shared.native_cancel = Cancellation::default();
     if matches!(
         request.name.as_str(),
-        "rerun" | "capture" | "retry_capture" | "discard" | "load_on_capture"
+        "rerun" | "capture" | "retry_capture" | "discard" | "load_on_capture" | "download_start"
     ) {
         shared.view["cancelled"] = false.into();
     }
@@ -677,7 +701,9 @@ fn inspect(app: tauri::AppHandle, state: State<Controller>) -> Result<Value, Str
             registration,
         );
         let startup = host.startup.clone();
+        let download = host.download.view();
         shared.view["startup"] = startup;
+        shared.view["download"] = download;
     }
     shared.view["clipboardRecovery"] = stet_v2_native::clipboard_recovery_available().into();
     let mut snapshot = shared.view.clone();
@@ -1320,6 +1346,82 @@ fn surface(app: &tauri::AppHandle, controller: &Controller, name: &str, args: Va
     }
 }
 
+fn download_from_catalog(
+    shared: &Arc<Mutex<Shared>>,
+    runtime: &tokio::runtime::Runtime,
+    args: &Value,
+) -> Result<(), String> {
+    let choice = downloads::DownloadChoice::from_id(
+        args["kind"].as_str().unwrap_or(""),
+        args["id"].as_str().unwrap_or(""),
+    )?;
+    let (root, cancel) = {
+        let mut state = shared.lock().map_err(|_| "Application state unavailable")?;
+        state.host.as_mut().ok_or("Settings unavailable")?.download = downloads::DownloadState {
+            status: "starting",
+            name: args["id"].as_str().unwrap_or("").into(),
+            ..Default::default()
+        };
+        (
+            state
+                .host
+                .as_ref()
+                .ok_or("Settings unavailable")?
+                .root
+                .clone(),
+            state.cancel.clone(),
+        )
+    };
+    let selected = runtime.block_on(downloads::download(
+        &root,
+        choice,
+        cancel.clone(),
+        |progress| {
+            if let Ok(mut state) = shared.lock()
+                && let Some(host) = state.host.as_mut()
+            {
+                host.download = progress;
+            }
+        },
+    ));
+    let mut state = shared.lock().map_err(|_| "Application state unavailable")?;
+    let host = state.host.as_mut().ok_or("Settings unavailable")?;
+    // Cancellation and selection share the same lock as the cancel command.
+    let result = selected.and_then(|path| save_download_selection(host, choice, &path, &cancel));
+    host.download.status = if result.is_ok() {
+        "complete"
+    } else if cancel.is_cancelled() {
+        "cancelled"
+    } else {
+        "error"
+    };
+    host.download.error = result.as_ref().err().cloned();
+    if result.is_ok() {
+        state.view["pathsRevision"] =
+            (state.view["pathsRevision"].as_u64().unwrap_or(0) + 1).into();
+    }
+    result
+}
+
+fn save_download_selection(
+    host: &mut Host,
+    choice: downloads::DownloadChoice,
+    path: &Path,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    if cancel.is_cancelled() {
+        return Err("Setup cancelled. Files were retained but not selected.".into());
+    }
+    if choice.is_model() {
+        host.settings.set_correction_path(path)
+    } else {
+        host.settings.set_backend_path(path)
+    }
+    .map_err(|error| {
+        format!("Files were verified, but their selection could not be saved: {error}")
+    })
+}
+
 fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Receiver<Request>) {
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -1373,6 +1475,27 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             if let Ok(mut state) = shared.lock() {
                 state.undo_clear_requested = false;
             }
+        }
+        if request.name == "download_start" {
+            if let Some(mut old) = backend.take() {
+                old.stop();
+            }
+            if let Some((_, mut old)) = chat_backend.take() {
+                old.stop();
+            }
+            let result = download_from_catalog(&shared, &runtime, &request.args);
+            set(&shared, |view| {
+                view["busy"] = false.into();
+                view["status"] = match &result {
+                    Ok(()) => {
+                        "Download verified and selected. Load the model to check compatibility."
+                            .into()
+                    }
+                    Err(error) => error.clone().into(),
+                };
+            });
+            publish(&shared, None);
+            continue;
         }
         if request.name == "chat_send" {
             chat_turn(
@@ -2719,6 +2842,152 @@ fn main() {
             });
         }
     });
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+
+    fn controller() -> (Controller, mpsc::Receiver<Request>) {
+        let root = std::env::temp_dir().join(format!(
+            "stet-download-host-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let host = Host::open(root, None);
+        let (sender, receiver) = mpsc::channel();
+        (
+            Controller {
+                sender,
+                shared: Arc::new(Mutex::new(Shared {
+                    view: initial_view("review"),
+                    host: Some(host),
+                    cancel: CancellationToken::new(),
+                    native_cancel: Cancellation::default(),
+                    native_epochs: None,
+                    undo_clear_requested: false,
+                })),
+            },
+            receiver,
+        )
+    }
+
+    fn request() -> Request {
+        Request {
+            name: "download_start".into(),
+            job: 0,
+            args: json!({"kind":"backend","id":stet_v2_desktop::artifact_catalog::BACKEND_CPU_ID}),
+        }
+    }
+
+    #[test]
+    fn download_admission_refuses_busy_loaded_stale_and_unknown_requests_before_queueing() {
+        for mode in [
+            "busy",
+            "loaded",
+            "proof",
+            "chat",
+            "unknown",
+            "future-schema",
+        ] {
+            let (controller, receiver) = controller();
+            let mut request = request();
+            {
+                let mut shared = controller.shared.lock().unwrap();
+                match mode {
+                    "busy" => shared.view["busy"] = true.into(),
+                    "loaded" => shared.view["availability"] = "Ready".into(),
+                    "proof" => {
+                        shared.view["job"] = 1.into();
+                        request.job = 1;
+                    }
+                    "chat" => shared.host.as_mut().unwrap().chat.busy = true,
+                    "future-schema" => {
+                        let root = shared.host.as_ref().unwrap().root.clone();
+                        std::fs::write(
+                            root.join(settings_store::DOCUMENT),
+                            b"{\"schema\":999,\"future\":true}",
+                        )
+                        .unwrap();
+                        shared.host = Some(Host::open(root, None));
+                    }
+                    _ => request.args["id"] = "not-in-catalog".into(),
+                }
+            }
+            assert!(enqueue(&controller, request).is_err(), "{mode}");
+            assert!(receiver.try_recv().is_err());
+            assert!(
+                !controller
+                    .shared
+                    .lock()
+                    .unwrap()
+                    .host
+                    .as_ref()
+                    .unwrap()
+                    .root
+                    .join("downloads")
+                    .exists()
+            );
+        }
+    }
+
+    #[test]
+    fn download_uses_the_current_operation_for_cancellation() {
+        let (controller, receiver) = controller();
+        enqueue(&controller, request()).unwrap();
+        assert_eq!(receiver.try_recv().unwrap().name, "download_start");
+        assert!(
+            enqueue(
+                &controller,
+                Request {
+                    name: "cancel".into(),
+                    job: 0,
+                    args: json!({"operation":0})
+                }
+            )
+            .is_err()
+        );
+        assert!(!controller.shared.lock().unwrap().cancel.is_cancelled());
+        enqueue(
+            &controller,
+            Request {
+                name: "cancel".into(),
+                job: 0,
+                args: json!({"operation":1}),
+            },
+        )
+        .unwrap();
+        assert!(controller.shared.lock().unwrap().cancel.is_cancelled());
+    }
+
+    #[test]
+    fn cancellation_preserves_the_old_model_and_successful_selection_survives_restart() {
+        let (controller, _) = controller();
+        let mut shared = controller.shared.lock().unwrap();
+        let host = shared.host.as_mut().unwrap();
+        let old = host.root.join("old.gguf");
+        let new = host.root.join("new.gguf");
+        std::fs::create_dir_all(&host.root).unwrap();
+        std::fs::write(&old, b"old-local-file").unwrap();
+        std::fs::write(&new, b"verified-file-fixture").unwrap();
+        host.settings.set_correction_path(&old).unwrap();
+        let choice = downloads::DownloadChoice::from_id(
+            "model",
+            stet_v2_desktop::artifact_catalog::QWEN2B_MODEL_ID,
+        )
+        .unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(save_download_selection(host, choice, &new, &cancel).is_err());
+        assert_eq!(host.settings.correction_path().as_deref(), old.to_str());
+        save_download_selection(host, choice, &new, &CancellationToken::new()).unwrap();
+        let reopened = Host::open(host.root.clone(), None);
+        assert_eq!(reopened.settings.correction_path().as_deref(), new.to_str());
+        assert_eq!(std::fs::read(old).unwrap(), b"old-local-file");
+    }
 }
 
 #[cfg(test)]

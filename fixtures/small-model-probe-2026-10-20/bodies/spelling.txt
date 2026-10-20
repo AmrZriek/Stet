@@ -1,0 +1,1 @@
+Fix misspelled words and typing errors only. For example, "Tomorow we meet." becomes "Tomorrow we meet." Leave grammar, punctuation, wording and capitalization unchanged. If no spelling error is clear, copy the input unchanged. Copy every __STET_ marker exactly once, in order. Output only the edited text.

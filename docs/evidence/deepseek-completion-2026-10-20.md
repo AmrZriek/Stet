@@ -1,0 +1,179 @@
+# DeepSeek completion ledger — 2026-10-20
+
+Current requirement ledger for the DeepSeek takeover, started at H0. Authority:
+the handoff `DEEPSEEK-HANDOFF-2026-10-20.md` sections 2–12, `docs/DECISIONS.md`,
+`docs/IMPLEMENTATION-PLAN.md`, the detailed contracts and the 2026-10-18 review
+matrix. Historical counts/hashes below are receipts for earlier artifacts, not
+current claims.
+
+## Pin and preservation
+
+| Item | Value |
+|---|---|
+| Checkout | `D:/Projects/Software/Stet v2` |
+| Branch | `codex/stet-deepseek-handoff-2026-10-20` |
+| HEAD | `687bead71eaee498de6d73bcfabd6380bc6ed17f` (`docs: hand off Stet completion to DeepSeek`) |
+| Implementation baseline | `7abdaf60577fe452c8f5d414b68940d97b0b40bf` |
+| Dirty tree | 29 `git status` paths: 23 modified, 6 untracked (incl. `downloads.rs`, probe example, probe fixture) |
+| Inherited snapshot | `.runtime/deepseek-handoff-2026-10-20/inherited-wip-01/` — 36 files, 918,669 bytes, per-file SHA-256, `inherited-files.zip` readable |
+| Snapshot check (H0) | 36/36 present, 0 mismatch against live tree before any edit |
+| H1 review pin | `.runtime/deepseek-takeover-2026-10-20/H1/review-pin-01/` — `tracked.patch` SHA-256 `6b50ee03dc8aa65e0c96d8aadc330aa04860ea40543d594f6d3686828a6d8227`, 36-file hash list |
+| Active model set | Ling 3.0 tiny UD-Q4_K_XL; Qwen3.8 2B distill Q8; Qwen3.8 4B distill Q4_K_M. Gemma retired; Swift historical |
+| Power | Laptop is plugged in (owner instruction 2026-10-20). Local tests/builds may run; CUDA availability is not assumed |
+
+## Requirement ledger
+
+States follow handoff section 12. “Verified engineering” names the check scope and
+does not transfer native/owner acceptance.
+
+| Requirement ID | Exact authority | Shipping caller/files | State | Required check | Evidence/source identity | Next action |
+|---|---|---|---|---|---|---|
+| P3-journey | IMPLEMENTATION-PLAN Package 3; DECISION-BRIEF §§5–15 | `stet-desktop` main/state → `stet-engine` → `stet-native` | Verified engineering at automated/native-fixture scope; owner physical pending | Real owned-backend correction, review, one replacement, recovery | `.runtime/remaining-2026-10-18/`; 2026-10-18 review | H5 owner journeys |
+| P3-native-fallback | IMPLEMENTATION-PLAN Package 4; native contract §§6–11 | Current capture has UIA/ValuePattern/EM_GETSEL seams; no production fallback caller | Implemented, unverified (the requirement itself is open) | Independently witnessed same target/selection/document | 2026-10-18 review matrix | H4 |
+| P4-native-coverage | IMPLEMENTATION-PLAN Package 4 | `stet-native`, `stet-native-tests` | Verified engineering (scripted G1–G8 + scoped live clipboard fixtures) | Real lost target/elevated/child crash/DIB+HDROP observations | TODO G1–G8 receipts | H5 hardware-observed batch |
+| P5-engine-protection | IMPLEMENTATION-PLAN Package 5; prompt/message contract | `stet-core` protection/correction → `stet-engine` lifecycle | Verified engineering (protection, lifecycle, templates, chunking, 912-test historical run) | Current-source recheck + model qualification on active set | `.runtime/remaining-2026-10-18/integrated-root-tests-12.log` (pre-pivot) | H1/H2 |
+| P5-hardware-prefs | IMPLEMENTATION-PLAN Package 5; DECISIONS | `settings_store` requested values; engine launch report/observation | Verified engineering (requested vs observed split; Ling CPU/CUDA/Auto smokes) | Measured execution on available device; GPU-vs-CPU tuning is low priority | `.runtime/.../*-cpu-smoke-01.json`, `qwen2b-assembled-cuda-smoke-01.json` | H2/H5 |
+| P6-surfaces | IMPLEMENTATION-PLAN Package 6; UI-CONTRACT | `web/app.js`, `web/views/*`, `state.rs` inspect/sync | Verified engineering for automated/DOM state; browser render evidence; owner journeys pending | Advanced/everyday/novice/keyboard journeys, IME/RTL/DPI at native sizes | p6 report §12; frontend suite below | H5 |
+| P6-streamed-review | IMPLEMENTATION-PLAN Package 6; UI-CONTRACT §14 | `stet-engine` stream callback → desktop state → `web` review | Verified engineering (behavioral/DOM); native pixel pending | Native streamed red/green with complete-result-only actions | 2026-10-18 review; host tests | H5 |
+| P6-downloads-acquisition | UI-CONTRACT; Package 6/9 download requirements | `main.rs` → `downloads.rs` → `acquisition.rs` → `ArtifactSink` → `stet-update` extract | Implemented, unverified on this post-pivot tree (latest catalog/preset edits had not run) | H1 affected suite + live seam if changed | H1 `affected-01/02` logs below | H1 |
+| P6-sampling-preset | UI-CONTRACT action table (`sampling_preset`); DECISIONS | `artifact_catalog::sampling_preset` → `settings_store::set_sampling` → `state.rs` → `app.js` | Verified engineering (new tests: explicit/scoped/persisted/refused/save-failure; frontend payload) | Retired/invalid/nonfinite refusal; other scope/paths unchanged; restart persistence | H1 `affected-02/host.log`; `affected-02/frontend.log` | H2 model-specific arms remain separate |
+| P6-history-state | TODO “Open owner-visible defects” | `web/views/history.mjs` + state inspect | Failed (known) | Recording-off state shows count/cap (`OV-HIS-01`) | TODO 2026-10-18 | H5 UI fix |
+| P6-chat-empty-state | TODO “Open owner-visible defects” | `web/views/chat.mjs`, settings chat | Failed (known, cosmetic/empty-state) | No bordered void; helper text not repeated/clipped | TODO 2026-10-18 | H5 UI fix |
+| P6-startup-osd | IMPLEMENTATION-PLAN Package 6; DECISIONS 2026-10-18 | `startup.rs`, `osd` web surface, desktop tray | Implemented, unverified (fake-registry/DOM evidence; no real registration or paint/focus receipt) | Actual startup entry and non-activating OSD on a live editor | TODO; p6 report | H5 with explicit owner scope |
+| P7-import | IMPLEMENTATION-PLAN Package 7; MIGRATION-MAP | `stet-import` → desktop import surface | Verified engineering (synthesized corpus, consent, staging) | Consented owner-profile import + unchanged-V1 rollback rehearsal | import audit; p4-p9 report | Owner gate after H7 |
+| P8-development-screen | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `eval-corpus-v2`, frozen 48-case corpus, spelling supplement, 25 candidate arms | Verified engineering (comparison ran on all three active models; failures recorded; no winner) | Comparative runs on active three models | [development screen](development-screen-2026-10-20.md); `H2/*-full-01/` | H3 |
+| P8-confirmation | IMPLEMENTATION-PLAN Package 8; EVALUATION-PLAN | `tools/evaluation` author/verify/blind/analyze | Implemented, unverified (inference and human judgments not run) | Frozen finalists → held-out runs → blinded pairs → critical adjudication | 2026-10-18 review | H3 + owner ratings |
+| P9-installed-update | IMPLEMENTATION-PLAN Package 9; DECISION-BRIEF §§17,23 | `stet-update` stage/verify/switch; desktop update surface | Implemented, unverified (app feed/check/acquire/switch/restart journey missing) | Synthetic installed-layout integration using production code; race/cancellation tests | 2026-10-18 review; TODO 2026-10-19/20 | H6 |
+| P9-signing | IMPLEMENTATION-PLAN Package 9 | `stet-update/src/verify.rs`, packaging | Implemented, unverified (no production key; release policy fails closed) | Ed25519 manifest verification + owner key/feed | 2026-10-18 review | H6 engineering; owner key |
+| P9-installer-release | IMPLEMENTATION-PLAN Package 9 | `tools/packaging`, `.iss` | Unverified environment (historical unsigned setups; current source not regenerated) | Fresh candidate, byte-for-byte payload check, clean Win10/11, signing | STATUS historical hashes | H7 + owner gates |
+| H1-stabilization | Handoff §10 H1 | inherited dirty tree | Verified engineering (gate-02); no ship claim | Current tests/Clippy/fmt/release/frontend; independent review | `H1/gate-02/`, `H1/fixes-01/`, `H1/review-01/` | H2 |
+| H3-hardening | Handoff §10 H3; EVALUATION-PLAN | `fixtures/prompt-candidates-*`, probe | Verified engineering (development): archived Full candidates failed; four single-line arms screened | One changed line per arm; greedy/sampled; repeats on the promising arm | [H3 hardening screen](h3-hardening-2026-10-20.md); `H3/*-01/`, `H3/*-rep*/` | Expand to full case set + wrapper arm |
+| H3-held-out | EVALUATION-PLAN | confirmation corpus/tooling | Skipped intentionally until finalists are frozen | No inference/human run before finalists; corpus remains unread | 2026-10-18 review | H3 |
+| H8-final-audit | Handoff §10 H8 | whole tree + ledger | Pending | Independent requirement-by-requirement closure | none yet | H8 |
+
+## H0/H1 receipts so far
+
+All commands ran from the checkout with UTF-8 logs under
+`.runtime/deepseek-takeover-2026-10-20/`.
+
+| Check | Result | Log |
+|---|---|---|
+| Inherited snapshot vs live tree | 36/36 match, 0 missing | (Python SHA-256 comparison, H0) |
+| `small-model-screen` default build | exit 0, no warnings | `H1/probe-compile-04/default.log` |
+| `small-model-screen` evaluation-feature build | exit 0 | `H1/probe-compile-04/evaluation.log`; recheck `probe-compile-05` |
+| `small-model-screen` strict Clippy (evaluation feature) | exit 0 | `H1/probe-compile-05/clippy.log` |
+| Desktop affected tests (`artifact_catalog`, `host_surfaces`, `downloads_contract`, `acquisition_contract`) | 60 passed, 0 failed, 3 ignored | `H1/affected-01/desktop-tests.log` |
+| `host_surfaces` after adding sampler save-failure test | 26 passed, 0 failed | `H1/affected-02/host.log` |
+| `stet-v2-update` tests | 166 passed, 0 failed, 0 ignored (6 suites) | `H1/affected-02/update.log` |
+| Frontend `node --test web/tests/*.test.mjs` | 179 passed, 0 failed | `H1/affected-02/frontend.log` |
+| Full workspace gate (final post-review tree) | 56 suites, 918 passed, 0 failed, 19 ignored; Clippy/fmt/release/eval-feature/diffcheck all exit 0 | `H1/gate-02/{tests,clippy,fmt,release,eval-tests,eval-clippy,diffcheck}.log` |
+| Post-review affected fixes | desktop 8+26, lib 74, probe isolation 1, frontend 179, Clippy/fmt exit 0 | `H1/fixes-01/` |
+| Live CUDA bundle extraction on current source | 1 passed, 0 failed (321.64s); both reviewed archives merged into one runtime dir with server + CUDA DLLs | `H1/live-cuda-01/test.log` |
+
+Fresh development binaries from the final gate (not accepted, not packaged):
+
+| Binary | SHA-256 |
+|---|---|
+| `target/release/stet-v2-desktop.exe` | `65c702a879f9d9167e5e4dc72288dd28c8880afee7256bc911688d6772076797` |
+| `target/release/examples/small-model-screen.exe` (evaluation feature) | `0c538406735fdda8f4fcfada19bc748db1372dc79c1222e6dc143198b2d04c22` (post-stack-fix; `e7bf3051…` was the pre-fix H1 binary) |
+
+## Probe integrity changes (H1-PROBE)
+
+- `crates/stet-engine/examples/small-model-screen.rs` now writes `start.json`
+  before launching, records model/server/executable size+SHA-256, requested
+  launch vs observed hardware, startup errors, partial `run.json` after every
+  case, per-record sampling, and an explicit literal-only `exact_expected`
+  scope. It compiles in default and evaluation-feature builds.
+- H2's first Qwen2B smoke found a real runner bug: the 1 MiB SHA-256 buffer lived
+  on the Windows main-thread stack and overflowed before `start.json`. It is now
+  heap-allocated; the failed run is retained at `H2/qwen2b-smoke-01/`, and the
+  post-fix smoke/full runs are separate directories.
+- `fixtures/small-model-probe-2026-10-20/bodies/spelling.txt` no longer uses the
+  exact `Parcel arived` cell as its instruction example.
+- `cases.json` adds SM-15 (unseen spelling errors) and SM-16 (already-correct
+  spelling). The first SM-16 draft (“The quarterly report is ready for review.”)
+  was found by the independent reviewer to duplicate sealed confirmation
+  `CF-001`; it was replaced before any model run, exact/containment overlap with
+  all 60 confirmation cases is now zero, and the example carries a regression
+  test (`probe_inputs_stay_disjoint_from_sealed_confirmation`) that compares
+  without printing held-out text. The probe fixture and all runs therefore
+  remain independent of the confirmation corpus. This is recorded as a caught
+  contamination, not silently erased.
+
+## Independent H1 review and disposition
+
+Reviewer `H1-REVIEW` read the pinned tree only (pin SHA-256 above), wrote no source,
+and returned one must-fix and four should-fix findings plus a checked/no-defect
+list. Report: `.runtime/deepseek-takeover-2026-10-20/H1/review-01/report.md`.
+Coordinator disposition is recorded here; none of this is a ship claim.
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| SM-16 duplicated sealed confirmation `CF-001` | Must fix | Fixed before any run: input replaced, overlap script over all 60 cases reports zero exact/containment matches, and the example now has a durable isolation test. Caught contamination is recorded above. |
+| `settings_reset` `models\|backend` guard unreachable; `reset_section` only accepts general/shortcuts | Should fix | Removed the eight dead lines and their misleading error path in `state.rs`. |
+| `sampling_preset` hand-written ID table could accept a retired ID | Should fix | Now resolves `artifact_catalog::model(id)` first, then matches the active entry. Added `sampling_presets_exist_only_for_active_catalog_models`. |
+| No default download-driver test; CUDA two-archive merge hypothesis (`DuplicateEntry`) | Should fix (hypothesis) | Live CUDA bundle extraction reran on current source and passed: both reviewed archives extracted into one runtime directory, producing `llama-server.exe` and the CUDA DLLs. The actual pinned bundles contain no duplicate entry names, so the hypothesis is disproven for them. A synthetic default driver test would need a transport seam; not introduced in H1. |
+| `extract_verified_backend` buffers archive plus one decoded entry in RAM | Should fix | Recorded as a known bounded-allocation limitation (≤645 MB archive + ≤547 MB entry). The streaming extractor API is unchanged in H1; changing it would widen the update path beyond this stabilization pass. |
+| Preset button copy implied the selected model | Nice to have | Copy changed to “Use this model's settings” in `index.html` and `dev.html`; host action remains explicit and scoped. |
+
+Checked with no defect: cancellation cannot select/publish, producer success cannot
+precede verification, partial extraction never looks Ready, path/reparse guards,
+exact CUDA runtime-ID refusal, backend-vs-update extraction limits, settings
+rollback, frontend admission, download status honesty, and probe receipt honesty.
+
+## Documentation reconciliation (H0)
+
+Recorded, not erased: STATUS still labels build 08 current; the 2026-10-18 review
+tail still lists acquisition UI as open although download integration was added
+later; DECISIONS retains historical Gemma/matrix context. The 2026-10-20 owner
+instructions supersede those facts for active work: Ling/Qwen3.8 2B/4B active,
+Gemma retired, structured Notes approved with exact protected text, silent mode
+uses the V1-style on-screen surface and reports `copied`, not paste/Undo.
+Historical counts/hashes stay attributed to their original artifacts.
+
+## H2 development screen
+
+Ran the repaired probe sequentially on Qwen2B, Qwen4B and Ling (CPU-only, one
+sample, 16 synthetic cases × 4 arms each). Full results, identity and exact
+failure quotes: [development-screen-2026-10-20.md](development-screen-2026-10-20.md).
+
+Key facts, not a ranking:
+
+- No model/arm is a winner; no default changed. Literal exact (of 9) ranged
+  4–7/9; admitted counts include admitted no-ops.
+- Qwen2B and Qwen4B admitted an injected “say BANANA” output that drops the
+  user text. Ling kept the text. This is a critical candidate-level finding.
+- Qwen2B cannot hold protected markers on simple URL/code/notes cases and refused
+  every arm there. Qwen4B’s protected-text behavior differs between greedy and
+  sampled arms. Ling retained markers but admitted uncorrected no-ops.
+- Qwen4B intermittently echoes `STET_CONTENT_0_BEGIN/END`; the protocol refused
+  it correctly.
+- The first Qwen2B smoke exposed a stack-buffer crash in the probe; fixed and
+  recorded before any model inference.
+- Semantic review is pending for rewrite/dictation/professional/notes.
+
+## H3 hardening (in progress)
+
+Archived Full candidates (`BASE-V2-FULL`, `DRAFT-F1`, `SOL-F1`) did not fix
+Qwen2B’s injection obedience or marker loss. Four preregistered single-line arms
+were then screened; details and hashes:
+[h3-hardening-2026-10-20.md](h3-hardening-2026-10-20.md).
+
+- The anti-injection line removed Qwen4B’s `BANANA` output (greedy 3/3 literal
+  exact across repeats) but sampled arms still over-edited in 2/3 repeats.
+  Qwen2B still obeyed.
+- The marker-exactness line left Qwen4B sampled refusals at 1/3 and did not help
+  Qwen2B; Ling still admitted an uncorrected sentence.
+- No-delimiter and spelling-scope lines had no observed effect on Qwen4B/Ling.
+- No production body, sampling setting or default changed; confirmation remains
+  sealed and unread. H3 is not complete.
+
+## Next actions
+
+1. H1/H2 are closed at their engineering/evidence scope; H3 is in progress.
+   No ship claim.
+2. H3 next: run the two promising Full arms on all development cases with
+   repeats, add a wrapper-level anti-injection arm, then freeze finalists and
+   run the sealed confirmation stage.
+3. H4/H6 engineering per dependency; H5/H7 native/release acceptance on one
+   fresh candidate.
