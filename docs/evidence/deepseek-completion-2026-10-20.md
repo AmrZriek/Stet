@@ -48,8 +48,8 @@ does not transfer native/owner acceptance.
 | P9-installer-release | IMPLEMENTATION-PLAN Package 9 | `tools/packaging`, `.iss` | Verified engineering (fresh unsigned candidate, notices, archive, payload digests; guards 9/9) | Clean Win10/11 install/update/rollback/uninstall; signing | [H7 evidence](h7-release-2026-10-20.md); `target/packaging-2026-10-20b/` | Owner signing/clean machine |
 | H1-stabilization | Handoff §10 H1 | inherited dirty tree | Verified engineering (gate-02); no ship claim | Current tests/Clippy/fmt/release/frontend; independent review | `H1/gate-02/`, `H1/fixes-01/`, `H1/review-01/` | H2 |
 | H3-hardening | Handoff §10 H3; EVALUATION-PLAN | `fixtures/prompt-candidates-*`, probe | Verified engineering (development): archived Full candidates failed; four single-line arms screened | One changed line per arm; greedy/sampled; repeats on the promising arm | [H3 hardening screen](h3-hardening-2026-10-20.md); `H3/*-01/`, `H3/*-rep*/` | Expand to full case set + wrapper arm |
-| H3-held-out | EVALUATION-PLAN | confirmation corpus/tooling | Skipped intentionally until finalists are frozen | No inference/human run before finalists; corpus remains unread | 2026-10-18 review | H3 |
-| H8-final-audit | Handoff §10 H8 | whole tree + ledger | Pending | Independent requirement-by-requirement closure | none yet | H8 |
+| H3-held-out | EVALUATION-PLAN | confirmation corpus/tooling | Inference + blinding done; human ratings/adjudication pending | Frozen finalists → held-out runs → blinded pairs → critical adjudication | [H3 confirmation](h3-confirmation-2026-10-20.md) | Owner ratings |
+| H8-final-audit | Handoff §10 H8 | whole tree + ledger | Verified engineering (three independent read-only audits; must-fix items corrected) | Requirement-by-requirement closure; owner gates remain open | `H8/audit-01..03`, `H8/final-gate-04.log` | Owner gates |
 
 ## H0/H1 receipts so far
 
@@ -243,6 +243,24 @@ directory was superseded by the relaunch guard. Details:
 Owner-only: Authenticode signing, clean Win10/11 install→update→rollback→uninstall,
 production Ed25519 key/feed, release notes and publication.
 
+## H8 independent audit
+
+Three read-only audit rounds checked the ledger, evidence and artifacts against
+the commits. Round 1 (`bca6dff`) found stale H7 receipts, a missing H5 browser
+receipt, a 66-vs-63 count, a 166-vs-167 count, stale next actions, a diff-check
+pointer and an unguarded relaunch target. Round 2 (`c3de320`) confirmed those
+fixes and found the superseded H7 build-log pointer, pre-build receipt timestamps,
+remaining count wording, a notices-inventory distinction and missing guard-branch
+coverage. Round 3 (`37fb037`) found no must-fix; the remaining documentation
+residuals were corrected and the exact final tree was gated at 57 suites / 934
+passed / 0 failed / 19 ignored (`H8/final-gate-04.log`).
+
+Remaining test-coverage gap: the relaunch guard’s symlink/reparse and
+out-of-version canonical branches are coded and reviewed but only the non-regular
+file branch has a test. CF-048’s Qwen4B HTTP stop and the absent production
+key/feed/signing/clean-machine observations remain open (owner/backend work).
+No ship claim.
+
 ## Next actions
 
 1. H3: owner rubric ratings in the 21 blind packages, sealed mapping release,
@@ -251,4 +269,5 @@ production Ed25519 key/feed, release notes and publication.
 3. H5: native journeys, startup/OSD registration; H6's browser receipt is mock-only.
 4. H6: production feed/trust key, acquisition, async cancel and installed-layout
    archive rehearsal; H7 signing and clean-machine install/update/rollback/uninstall.
-5. H8: re-audit after these documentation corrections and keep owner gates open.
+5. H8 audits are complete; keep the owner gates (H3 ratings, H4 live provider, H5 native,
+   H6 key/feed, H7 signing/clean machine) open and re-audit after any further change.
