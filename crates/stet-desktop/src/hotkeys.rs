@@ -3,9 +3,12 @@
 //! Bindings come from the settings document (contract §3 shortcuts) and are registered at
 //! launch and changed on the same owner thread. A registration conflict rolls back the
 //! previous active bindings and reports their actual status; a
-//! product-level duplicate is refused before it is stored. Cancellation is not a separate
-//! global binding: a hotkey pressed while a correction runs cancels that operation in the
-//! host, so the review keeps its explicit Cancel button and safety wording.
+//! product-level duplicate is refused before it is stored. A binding that could not be
+//! registered at launch is retried on the pump thread until it succeeds, because a
+//! transient conflict used to disable that key for the whole process lifetime. The current
+//! registration table is shared so the host can publish a later retry. Cancellation is not
+//! a separate global binding: a hotkey pressed while a correction runs cancels that
+//! operation in the host, so the review keeps its explicit Cancel button and safety wording.
 use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +113,35 @@ impl Registrations {
         Ok(planned)
     }
 
+    /// Register one configured request on the pump thread. The id/slot/key checks are the same
+    /// ones launch and a later retry must both apply; nothing is guessed.
+    fn register_one(
+        active: &mut Vec<Registered>,
+        slot: i32,
+        request: &BindingRequest,
+        registrar: &mut impl Registrar,
+    ) -> Result<(), String> {
+        let key = crate::shortcuts::parse(&request.binding)?;
+        if !crate::shortcuts::IDS.contains(&request.id.as_str())
+            || active.iter().any(|known| known.request.id == request.id)
+        {
+            return Err("Unknown or duplicate shortcut id.".into());
+        }
+        if active.iter().any(|known| known.key == key) {
+            return Err("This key is already assigned to another configured shortcut.".into());
+        }
+        if active.iter().any(|known| known.slot == slot) {
+            return Err(format!("Registration slot {slot} is still occupied."));
+        }
+        registrar.register(slot, &key)?;
+        active.push(Registered {
+            slot,
+            request: request.clone(),
+            key,
+        });
+        Ok(())
+    }
+
     /// Launch retains every binding it can register and reports individual failures.
     fn initial(
         &mut self,
@@ -124,29 +156,8 @@ impl Registrations {
         let mut errors = Vec::new();
         let mut outcomes = Vec::new();
         for (index, request) in self.configured.iter().enumerate() {
-            let result = crate::shortcuts::parse(&request.binding).and_then(|key| {
-                if !crate::shortcuts::IDS.contains(&request.id.as_str())
-                    || self
-                        .active
-                        .iter()
-                        .any(|active| active.request.id == request.id)
-                {
-                    return Err("Unknown or duplicate shortcut id.".into());
-                }
-                if self.active.iter().any(|active| active.key == key) {
-                    return Err(
-                        "This key is already assigned to another configured shortcut.".into(),
-                    );
-                }
-                let binding = Registered {
-                    slot: (index + 1) as i32,
-                    request: request.clone(),
-                    key,
-                };
-                registrar.register(binding.slot, &binding.key)?;
-                self.active.push(binding);
-                Ok(())
-            });
+            let result =
+                Self::register_one(&mut self.active, (index + 1) as i32, request, registrar);
             if let Err(error) = &result {
                 errors.push(format!("{}: {error}", request.binding));
             }
@@ -162,6 +173,56 @@ impl Registrations {
             }
         }
         report
+    }
+
+    /// True while any configured binding is not registered. A binding that failed at launch is
+    /// not permanent: another application holding the key at startup can release it later.
+    fn retry_needed(&self) -> bool {
+        self.configured.iter().any(|request| {
+            !self
+                .active
+                .iter()
+                .any(|active| active.request.id == request.id)
+        })
+    }
+
+    /// Retry every configured binding that is not registered, on the owning thread. Returns a
+    /// report when at least one binding was retried; the caller publishes it only if it changed.
+    fn retry_missing(&mut self, registrar: &mut impl Registrar) -> Option<BindingUpdate> {
+        let mut attempted = false;
+        let mut errors = Vec::new();
+        let mut outcomes = Vec::new();
+        for (index, request) in self.configured.iter().enumerate() {
+            if self
+                .active
+                .iter()
+                .any(|active| active.request.id == request.id)
+            {
+                outcomes.push(None);
+                continue;
+            }
+            attempted = true;
+            match Self::register_one(&mut self.active, (index + 1) as i32, request, registrar) {
+                Ok(()) => outcomes.push(None),
+                Err(error) => {
+                    errors.push(format!("{}: {error}", request.binding));
+                    outcomes.push(Some(error));
+                }
+            }
+        }
+        if !attempted {
+            return None;
+        }
+        let mut report = self.report(
+            errors.is_empty(),
+            (!errors.is_empty()).then(|| errors.join(" ")),
+        );
+        for (status, outcome) in report.statuses.iter_mut().zip(outcomes) {
+            if let Some(error) = outcome {
+                status.conflict = Some(error);
+            }
+        }
+        Some(report)
     }
 
     fn remove_active(&mut self, registrar: &mut impl Registrar) -> Vec<String> {
@@ -280,8 +341,13 @@ mod imp {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_HOTKEY, WM_QUIT,
+        GetMessageW, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
+        WM_HOTKEY, WM_QUIT, WM_TIMER,
     };
+
+    /// The last published registration outcome: one status line plus per-binding results.
+    type RegistrationReport = (String, Vec<BindingStatus>);
+    type SharedReport = Arc<Mutex<RegistrationReport>>;
 
     pub struct HotkeyPump {
         pub receiver: Receiver<HotkeyEvent>,
@@ -295,7 +361,8 @@ mod imp {
     #[derive(Clone)]
     pub struct HotkeyController {
         thread_id: u32,
-        commands: SyncSender<Command>,
+        commands: Sender<Command>,
+        report: SharedReport,
     }
 
     #[derive(Default)]
@@ -310,28 +377,89 @@ mod imp {
         notify: Sender<()>,
     }
 
+    /// Publish a registration outcome to the shared snapshot. An unchanged outcome is not
+    /// rewritten, so a retry that keeps failing cannot churn the host's state document.
+    fn publish(report: &SharedReport, update: &BindingUpdate) {
+        let Ok(mut current) = report.lock() else {
+            return;
+        };
+        if current.0 == update.status && current.1 == update.statuses {
+            return;
+        }
+        *current = (update.status.clone(), update.statuses.clone());
+    }
+
     fn apply_command(
         command: Command,
         registered: &mut Registrations,
         registrar: &mut impl Registrar,
+        report: &SharedReport,
     ) {
+        let mut update = None;
         if let Ok(mut completion) = command.completion.lock()
             && !completion.cancelled
         {
-            completion.result = Some(registered.replace(command.bindings, registrar));
+            let result = registered.replace(command.bindings, registrar);
+            update = Some(result.clone());
+            completion.result = Some(result);
+        }
+        if let Some(update) = &update {
+            publish(report, update);
         }
         let _ = command.notify.send(());
     }
 
     const WM_RECONFIGURE: u32 = 0x8000 + 31;
+    /// A thread timer (SetTimer with a null window) posts WM_TIMER to this thread while its
+    /// queue is otherwise idle, so a failed binding is retried without polling.
+    const RETRY_TIMER_ID: usize = 0x8000 + 32;
+    const RETRY_INTERVAL_MS: u32 = 2_000;
+
+    /// A missing binding is not permanent: another application can hold the key at launch and
+    /// release it later, so keep a bounded-cost timer armed while any configured binding is
+    /// unregistered.
+    fn arm_retry_timer(registered: &Registrations) {
+        if registered.retry_needed() {
+            unsafe {
+                SetTimer(
+                    core::ptr::null_mut(),
+                    RETRY_TIMER_ID,
+                    RETRY_INTERVAL_MS,
+                    None,
+                );
+            }
+        } else {
+            unsafe { KillTimer(core::ptr::null_mut(), RETRY_TIMER_ID) };
+        }
+    }
 
     impl HotkeyPump {
         pub fn controller(&self) -> HotkeyController {
             self.controller.clone()
         }
+
+        /// The most recent registration outcome, including a binding that a later automatic
+        /// retry registered. The host publishes this so the shortcut list cannot keep claiming
+        /// a failure that no longer exists.
+        pub fn registration(&self) -> RegistrationReport {
+            self.controller.registration()
+        }
     }
 
     impl HotkeyController {
+        /// The current registration outcome, readable from any thread.
+        pub fn registration(&self) -> RegistrationReport {
+            self.report
+                .lock()
+                .map(|report| report.clone())
+                .unwrap_or_else(|_| {
+                    (
+                        "error: the hotkey registration state is unavailable".to_string(),
+                        Vec::new(),
+                    )
+                })
+        }
+
         /// Register before saving. A refused update reports the restored binding table.
         /// If a wait expires, the shared completion lock prevents a delayed application.
         pub fn reconfigure(&self, bindings: Vec<BindingRequest>) -> Result<BindingUpdate, String> {
@@ -341,7 +469,7 @@ mod imp {
             let completion = Arc::new(Mutex::new(Completion::default()));
             let (notify, ready) = mpsc::channel();
             self.commands
-                .try_send(Command {
+                .send(Command {
                     bindings,
                     completion: completion.clone(),
                     notify,
@@ -395,30 +523,43 @@ mod imp {
     pub fn start(bindings: Vec<BindingRequest>) -> HotkeyPump {
         let (event_tx, receiver) = mpsc::channel::<HotkeyEvent>();
         let (ready_tx, ready_rx) = mpsc::sync_channel::<PumpReport>(0);
-        let (commands, command_rx) = mpsc::sync_channel::<Command>(1);
+        // Unbounded: a command that could not be delivered must never occupy the only slot and
+        // wedge every later shortcut change. A cancelled command is a no-op on the owner thread.
+        let (commands, command_rx) = mpsc::channel::<Command>();
+        let report = Arc::new(Mutex::new((
+            "error: pump thread did not report readiness".to_string(),
+            Vec::new(),
+        )));
+        let pump_report = report.clone();
         let planned = bindings.clone();
         let join = match thread::Builder::new()
             .name("hotkey-pump".into())
-            .spawn(move || pump_thread(planned, event_tx, ready_tx, command_rx))
+            .spawn(move || pump_thread(planned, event_tx, ready_tx, command_rx, pump_report))
         {
             Ok(join) => Some(join),
             Err(error) => {
+                let status = format!("error: failed to spawn hotkey pump thread: {error}");
+                let statuses: Vec<BindingStatus> = bindings
+                    .into_iter()
+                    .map(|binding| BindingStatus {
+                        id: binding.id,
+                        binding: binding.binding,
+                        conflict: Some("the hotkey thread could not start".into()),
+                    })
+                    .collect();
+                if let Ok(mut current) = report.lock() {
+                    *current = (status.clone(), statuses.clone());
+                }
                 return HotkeyPump {
                     receiver,
-                    status: format!("error: failed to spawn hotkey pump thread: {error}"),
-                    statuses: bindings
-                        .into_iter()
-                        .map(|binding| BindingStatus {
-                            id: binding.id,
-                            binding: binding.binding,
-                            conflict: Some("the hotkey thread could not start".into()),
-                        })
-                        .collect(),
+                    status,
+                    statuses,
                     thread_id: 0,
                     join: None,
                     controller: HotkeyController {
                         thread_id: 0,
                         commands,
+                        report,
                     },
                 };
             }
@@ -429,12 +570,15 @@ mod imp {
         }
         let mut status = "error: pump thread did not report readiness".to_string();
         let mut statuses = Vec::new();
-        if let Ok((id, report)) = ready_rx.recv_timeout(READY_TIMEOUT) {
+        if let Ok((id, reported)) = ready_rx.recv_timeout(READY_TIMEOUT) {
             thread_id = id;
-            if let Some((text, reported)) = report {
+            if let Some((text, reported)) = reported {
                 status = text;
                 statuses = reported;
             }
+        }
+        if let Ok(mut current) = report.lock() {
+            *current = (status.clone(), statuses.clone());
         }
         HotkeyPump {
             receiver,
@@ -445,6 +589,7 @@ mod imp {
             controller: HotkeyController {
                 thread_id,
                 commands,
+                report,
             },
         }
     }
@@ -454,6 +599,7 @@ mod imp {
         event_tx: Sender<HotkeyEvent>,
         ready_tx: SyncSender<PumpReport>,
         commands: Receiver<Command>,
+        report: SharedReport,
     ) {
         let thread_id = unsafe { GetCurrentThreadId() };
         if ready_tx.send((thread_id, None)).is_err() {
@@ -462,7 +608,8 @@ mod imp {
         let hwnd: HWND = core::ptr::null_mut();
         let mut registered = Registrations::default();
         let mut registrar = Win32Registrar;
-        let report = registered.initial(bindings, &mut registrar);
+        let initial = registered.initial(bindings, &mut registrar);
+        publish(&report, &initial);
         unsafe {
             PeekMessageW(
                 &mut MSG::default(),
@@ -473,12 +620,13 @@ mod imp {
             );
         }
         if ready_tx
-            .send((thread_id, Some((report.status, report.statuses))))
+            .send((thread_id, Some((initial.status, initial.statuses))))
             .is_err()
         {
             registered.remove_active(&mut registrar);
             return;
         }
+        arm_retry_timer(&registered);
         let mut msg = MSG::default();
         loop {
             let got = unsafe { GetMessageW(&mut msg, hwnd, 0, 0) };
@@ -500,10 +648,17 @@ mod imp {
                 }
             } else if msg.message == WM_RECONFIGURE {
                 while let Ok(command) = commands.try_recv() {
-                    apply_command(command, &mut registered, &mut registrar);
+                    apply_command(command, &mut registered, &mut registrar, &report);
+                    arm_retry_timer(&registered);
                 }
+            } else if msg.message == WM_TIMER && msg.wParam == RETRY_TIMER_ID {
+                if let Some(update) = registered.retry_missing(&mut registrar) {
+                    publish(&report, &update);
+                }
+                arm_retry_timer(&registered);
             }
         }
+        unsafe { KillTimer(hwnd, RETRY_TIMER_ID) };
         registered.remove_active(&mut registrar);
     }
 
@@ -554,11 +709,16 @@ mod imp {
                 notify,
             };
             let mut registered = Registrations::default();
-            apply_command(command, &mut registered, &mut NoRegistration);
+            let report = Arc::new(Mutex::new((String::new(), Vec::new())));
+            apply_command(command, &mut registered, &mut NoRegistration, &report);
             ready.recv().unwrap();
             assert!(completion.lock().unwrap().result.is_none());
             assert!(registered.configured.is_empty());
             assert!(registered.active.is_empty());
+            assert!(
+                report.lock().unwrap().0.is_empty(),
+                "an expired command must not publish a registration outcome"
+            );
         }
     }
 }
@@ -580,10 +740,20 @@ mod imp {
         pub fn reconfigure(&self, _: Vec<BindingRequest>) -> Result<BindingUpdate, String> {
             Err("Global hotkeys require Windows.".into())
         }
+        pub fn registration(&self) -> (String, Vec<BindingStatus>) {
+            (
+                "unavailable: Win32 global hotkeys require Windows; no binding registered"
+                    .to_string(),
+                Vec::new(),
+            )
+        }
     }
     impl HotkeyPump {
         pub fn controller(&self) -> HotkeyController {
             HotkeyController
+        }
+        pub fn registration(&self) -> (String, Vec<BindingStatus>) {
+            (self.status.clone(), self.statuses.clone())
         }
     }
 
@@ -744,6 +914,107 @@ mod tests {
                 .unwrap()
                 .contains("already assigned")
         );
+    }
+
+    #[test]
+    fn a_binding_that_failed_at_launch_is_registered_by_a_later_retry() {
+        let mut registrations = Registrations::default();
+        let mut registrar = FakeRegistrar::default();
+        registrar.blocked.insert(key("F10"));
+        let launch = registrations.initial(requests(["F9", "F10", "Shift+F9"]), &mut registrar);
+        assert!(!launch.applied);
+        assert_eq!(registrar.active.len(), 2);
+        assert!(registrations.retry_needed());
+        assert!(
+            registrations.retry_missing(&mut registrar).is_some(),
+            "a still-failing retry reports the unchanged outcome"
+        );
+        assert_eq!(
+            registrar.active.len(),
+            2,
+            "a failed retry registers nothing"
+        );
+        registrar.blocked.remove(&key("F10"));
+        let update = registrations
+            .retry_missing(&mut registrar)
+            .expect("a successful retry publishes its outcome");
+        assert!(update.applied);
+        assert!(!registrations.retry_needed());
+        assert_eq!(
+            registrar.active.values().copied().collect::<BTreeSet<_>>(),
+            [key("F9"), key("F10"), key("Shift+F9")]
+                .into_iter()
+                .collect()
+        );
+        assert!(
+            update
+                .statuses
+                .iter()
+                .all(|status| status.conflict.is_none())
+        );
+        assert!(update.status.starts_with("active: 3 of 3"));
+        assert!(
+            registrations.retry_missing(&mut registrar).is_none(),
+            "a fully registered table has nothing to retry"
+        );
+    }
+
+    #[test]
+    fn a_retry_reuses_the_failed_launch_slot_and_reports_only_that_binding() {
+        let mut registrations = Registrations::default();
+        let mut registrar = FakeRegistrar::default();
+        registrar.blocked.insert(key("F9"));
+        assert!(
+            !registrations
+                .initial(requests(["F9", "F10", "Shift+F9"]), &mut registrar)
+                .applied
+        );
+        assert_eq!(
+            registrar.active.keys().copied().collect::<BTreeSet<_>>(),
+            [2, 3].into_iter().collect()
+        );
+        registrar.blocked.remove(&key("F9"));
+        let before = registrar.calls;
+        let update = registrations
+            .retry_missing(&mut registrar)
+            .expect("retry outcome");
+        assert!(update.applied);
+        assert_eq!(
+            registrar.active.keys().copied().collect::<BTreeSet<_>>(),
+            [1, 2, 3].into_iter().collect()
+        );
+        assert_eq!(
+            registrar.calls,
+            before + 1,
+            "only the missing binding is registered again"
+        );
+        assert!(update.statuses[0].conflict.is_none());
+    }
+
+    #[test]
+    fn a_retry_never_registers_a_product_duplicate_key() {
+        let mut registrations = Registrations::default();
+        let mut registrar = FakeRegistrar::default();
+        let launch = registrations.initial(requests(["F9", "F9", "Shift+F9"]), &mut registrar);
+        assert!(!launch.applied);
+        assert_eq!(registrar.active.len(), 2);
+        let before = registrar.calls;
+        let update = registrations
+            .retry_missing(&mut registrar)
+            .expect("the refused duplicate is reported again");
+        assert!(!update.applied);
+        assert_eq!(
+            registrar.calls, before,
+            "a duplicate key is refused before RegisterHotKey"
+        );
+        assert!(
+            update.statuses[1]
+                .conflict
+                .as_ref()
+                .unwrap()
+                .contains("already assigned")
+        );
+        assert_eq!(registrar.active.len(), 2);
     }
 
     #[test]

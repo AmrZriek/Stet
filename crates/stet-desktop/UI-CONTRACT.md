@@ -63,10 +63,15 @@ and type.** Additive keys below are frozen for this pass; a lane that needs anot
 to this file's list in its handover and messages the Lead.
 
 Existing (unchanged): `busy`, `job`, `revision`, `segments` (array of
-`{id,text,original,restored}`), `original`, `corrected`, `eligible`, `delivery`
+`{id,text,original,restored,edited}`), `original`, `corrected`, `eligible`, `delivery`
 (`{outcome,clipboard}`|null), `undoAvailable`, `retryArmed`, `status`, `modelState`,
 `server`, `model`, `pathsRevision`, `nativeReady`, `nativeError`, `diagnostics`,
 `diagnosticError`, `hotkey`.
+
+`edited` is display metadata only and is omitted for unchanged segments: it is true when the
+owner replaced that change's own text through the edit action (`change(id, Some(text))`), false
+for text the model corrected, and it never affects `text()`, `keep_all_original`, ids or
+reconstruction. It exists so the diff legend's third swatch ("Edited") describes something real.
 
 New keys:
 

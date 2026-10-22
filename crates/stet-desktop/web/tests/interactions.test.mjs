@@ -32,7 +32,11 @@ function harness(invoke = async () => {}) {
         get lastChild() { return this.children[this.children.length - 1] || null; },
         addEventListener(name, handler) { handlers.set(name, handler); },
         async fire(name, event = {}) { return handlers.get(name)?.(event); },
-        focus() {}, select() {}, setAttribute() {}, removeAttribute() {},
+        attributes: {},
+        focus() {}, select() {},
+        setAttribute(name, value) { this.attributes[name] = String(value); },
+        getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null; },
+        removeAttribute(name) { delete this.attributes[name]; },
         showModal() { this.open = true; },
         close(value) { this.open = false; if (value !== undefined) this.returnValue = value; return this.fire("close"); },
         click() {
@@ -54,7 +58,9 @@ function harness(invoke = async () => {}) {
   const context = vm.createContext({
     ...actions, ...settings, ...chat, ...review, ...history, ...navigation,
     console, URL, setInterval() {}, setTimeout() {}, clearTimeout() {},
-    Option: function (name, value) { return { text: name, value }; },
+    Option: function (name, value, defaultSelected, selected) {
+      return { text: name, value, selected: selected === true || defaultSelected === true };
+    },
     document: {
       getElementById: node, activeElement: null,
       createElement() { return node("generated-" + nodes.size); },
@@ -73,7 +79,8 @@ function harness(invoke = async () => {}) {
   const source = readFileSync(new URL("../app.js", import.meta.url), "utf8")
     .replace(/^import\s+[\s\S]*?from\s+"[^"]+";\r?\n/gm, "");
   vm.runInContext(source + `\n globalThis.testApi = {
-    setState(value) { data = value; }, sendChat, askConfirm, openEditor, renderAboutMount, renderReview,
+    setState(value) { data = value; }, getState() { return data; }, applyStreamEvent,
+    sendChat, askConfirm, openEditor, renderAboutMount, renderReview,
     renderChat, renderSettings, renderHistory, descriptionRow, copy,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
     selectHistory(id) { historySelection.id = id; }
@@ -82,7 +89,7 @@ function harness(invoke = async () => {}) {
   return { api: context.testApi, node, calls, documentHandlers };
 }
 
-test("streamed changes render read-only red/green text and leave completion actions disabled", () => {
+test("streamed text stays plain until the correction completes and offers no fake changes", () => {
   const { api, node } = harness();
   const state = inspect({job: 2, busy: true, corrected: null, stream: "the package ",
     streamSegments: [
@@ -91,14 +98,103 @@ test("streamed changes render read-only red/green text and leave completion acti
     ],
   });
   api.setState(state);
+  node("diff-key").hidden = false;
   api.renderReview(state);
   const fragment = node("review").children[0];
-  assert.equal(fragment.children[0].className, "stream-change");
-  assert.equal(fragment.children[0].children[0].textContent, "teh");
-  assert.equal(fragment.children[0].children[1].textContent, "the");
-  assert.equal(fragment.children[0].dataset.id, undefined);
-  assert.equal(fragment.children[2].className, "pending-source");
+  // Plain text, with no change id, no del/ins and nothing to act on.
+  assert.equal(fragment.children[0].nodeType, 3);
+  assert.equal(fragment.children[0].textContent, "the package ");
+  assert.equal(fragment.children[0].dataset, undefined);
+  assert.equal(fragment.children[1].className, "pending-source");
+  assert.equal(fragment.children[1].textContent, "arrived.");
+  assert.equal(node("diff-key").hidden, true);
   for (const id of ["replace", "copy-all", "keep-all"]) assert.equal(node(id).disabled, true, id);
+});
+
+test("a stream event repaints only the current job and never revives a stale frame", () => {
+  const { api, node } = harness();
+  const busy = inspect({ job: 2, revision: 3, busy: true, corrected: null, stream: "the ",
+    streamSegments: [{ text: "the " }, { pending: true, text: "package arrived." }] });
+  api.setState(busy);
+  api.renderReview(busy);
+  const review = node("review");
+  assert.equal(review.children[0].children[1].className, "pending-source");
+
+  api.applyStreamEvent({ job: 1, revision: 99, stream: "stale output" });
+  assert.equal(api.getState().stream, "the ");
+  assert.equal(review.children[0].children[0].textContent, "the ");
+
+  api.applyStreamEvent({ job: 2, revision: 4, stream: "the package " });
+  assert.equal(api.getState().stream, "the package ");
+  assert.equal(review.children[0].children[0].textContent, "the package ");
+  // The host segments describe the older text, so the old tail is not shown as current.
+  assert.equal(review.children[0].children.length, 1);
+
+  api.applyStreamEvent({ job: 2, revision: 2, stream: "the" });
+  assert.equal(api.getState().stream, "the package ");
+});
+
+test("a manually edited change renders blue and says so in its accessible name", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 5, revision: 2, corrected: "Hello there.", eligible: true, segments: [
+    { text: "Hello " },
+    { id: 1, text: "there", original: "their", restored: false, edited: true },
+    { text: "." },
+  ] });
+  api.setState(state);
+  api.renderReview(state);
+  const change = node("review").children[0].children[1];
+  assert.equal(change.className, "change is-edited");
+  assert.match(change.attributes["aria-label"], /their changed to there, manually edited/);
+  assert.equal(change.children[0].textContent, "their");
+  assert.equal(change.children[1].textContent, "there");
+  assert.equal(node("diff-key").hidden, false);
+});
+
+test("the Review controls name the proof on screen, not the saved defaults", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 5, revision: 2, corrected: "Hello there.", eligible: true,
+    capturedStrength: "spelling", capturedTemplate: null });
+  state.surfaces.strengths = state.surfaces.strengths.map(function (row) {
+    return Object.assign({}, row, { selected: row.id === "full" });
+  });
+  api.setState(state);
+  api.renderReview(state);
+  const options = node("strength-select").children;
+  assert.equal(options.find(function (row) { return row.value === "spelling"; }).selected, true);
+  assert.equal(options.find(function (row) { return row.value === "full"; }).selected, false);
+  assert.equal(node("template-chips").children.some(function (chip) { return /selected/.test(chip.className); }), false);
+});
+
+test("changing the Review strength applies it to the proof on screen", () => {
+  const { api, calls, documentHandlers } = harness();
+  api.setState(inspect({ job: 3, revision: 4, corrected: "Hello there.", eligible: true, capturedStrength: "full" }));
+  documentHandlers.get("change")({ target: {
+    id: "strength-select", value: "spelling",
+    matches(selector) { return selector === "#strength-select"; },
+  } });
+  assert.equal(calls[0].payload.name, "rerun");
+  assert.equal(calls[0].payload.args.strengthId, "spelling");
+});
+
+test("without a proof the Review strength select saves the next-capture default", () => {
+  const { api, calls, documentHandlers } = harness();
+  api.setState(inspect({ job: 0 }));
+  documentHandlers.get("change")({ target: {
+    id: "strength-select", value: "tighten",
+    matches(selector) { return selector === "#strength-select"; },
+  } });
+  assert.equal(calls[0].payload.name, "strength_select");
+  assert.equal(calls[0].payload.args.id, "tighten");
+  assert.ok(!calls.some(function (call) { return call.payload.name === "rerun"; }));
+});
+
+test("a captured original can be rerun after a failed correction", () => {
+  const { api, calls } = harness();
+  api.setState(inspect({ job: 8, revision: 3, busy: false, corrected: null }));
+  api.click["apply-strength"]({ dataset: { id: "spelling" } });
+  assert.equal(calls[0].payload.name, "rerun");
+  assert.equal(calls[0].payload.args.strengthId, "spelling");
 });
 
 test("Escape cannot reuse a previous confirmation result", async () => {

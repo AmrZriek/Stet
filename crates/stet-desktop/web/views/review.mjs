@@ -118,12 +118,16 @@ export function reviewSegments(state) {
       continue;
     }
     var original = textOr(segment.original);
+    // A change the user replaced by hand is still a change, but it is their own
+    // correction rather than the model's, so the surface must say which it is.
+    var edited = segment.edited === true;
     out.push({
       kind: "change",
       id: segment.id,
       original: original,
       text: text,
-      ariaLabel: clipLabel(original + " changed to " + text, 220),
+      edited: edited,
+      ariaLabel: clipLabel(original + " changed to " + text + (edited ? ", manually edited" : ""), 220),
     });
   }
   return out;

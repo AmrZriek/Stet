@@ -111,6 +111,22 @@ test("segments become text and change nodes with clipped aria labels", () => {
   assert.ok([...long[0].ariaLabel].length <= 240);
 });
 
+test("a manual edit stays a change, says so, and restored still wins", () => {
+  const segments = reviewSegments(inspect({ segments: [
+    { id: 1, text: "there", original: "their", restored: false, edited: true },
+    { id: 2, text: "done", original: "don", restored: false, edited: false },
+    { id: 3, text: "kept", original: "kep", restored: true, edited: true },
+  ] }));
+  assert.equal(segments[0].kind, "change");
+  assert.equal(segments[0].edited, true);
+  assert.match(segments[0].ariaLabel, /their changed to there, manually edited/);
+  assert.equal(segments[1].edited, false);
+  assert.match(segments[1].ariaLabel, /don changed to done$/);
+  // Restored text is plain regardless of the edit that preceded it.
+  assert.equal(segments[2].kind, "text");
+  assert.equal(segments[2].text, "kept");
+});
+
 test("restored segments render as plain text (undo state wins)", () => {
   const segments = reviewSegments(inspect({ segments: [{ id: 1, text: "fixed", original: "fied", restored: true }] }));
   assert.equal(segments[0].kind, "text");

@@ -65,6 +65,7 @@ let settingsPage = "general";
 let welcomeDismissedLocally = false;
 let navigationTouched = false;
 let renderedRevision = null;
+let streamRendered = { job: 0, revision: 0 };
 let localStatus = null;
 let noticeTimer = null;
 let pendingConfirm = null;
@@ -270,6 +271,21 @@ function applyButton(model, id) {
   button.title = model.reason || "";
 }
 
+function streamPendingTail(state) {
+  const segments = state && state.streamSegments;
+  if (!Array.isArray(segments)) return "";
+  let rendered = "";
+  let pending = "";
+  for (const segment of segments) {
+    if (!segment) continue;
+    if (segment.pending === true) pending = String(segment.text || "");
+    else rendered += String(segment.text || "");
+  }
+  // The tail is only honest while the host's segments describe exactly the text on
+  // screen; a newer stream event makes the previous tail stale, so it is not shown.
+  return pending !== "" && rendered === String(state.stream || "") ? pending : "";
+}
+
 function renderReview(state) {
   const model = reviewModel(state);
   const availability = availabilityModel(state);
@@ -335,15 +351,16 @@ function renderReview(state) {
   const documentNode = byId("review");
   if (model.documentKind === "diff") {
     const identity = String(state.job) + ":" + String(state.revision);
+    const segments = reviewSegments(state);
     if (renderedRevision !== identity) {
       closeMenu(false);
       const fragment = document.createDocumentFragment();
-      for (const segment of reviewSegments(state)) {
+      for (const segment of segments) {
         if (segment.kind === "text") {
           fragment.append(document.createTextNode(segment.text));
           continue;
         }
-        const span = el("span", "change");
+        const span = el("span", segment.edited ? "change is-edited" : "change");
         span.dataset.id = String(segment.id);
         span.tabIndex = 0;
         span.setAttribute("aria-label", segment.ariaLabel);
@@ -355,11 +372,13 @@ function renderReview(state) {
       documentNode.replaceChildren(fragment);
       renderedRevision = identity;
     } else {
+      const changes = {};
+      for (const segment of segments) if (segment.kind === "change") changes[segment.id] = segment;
       documentNode.querySelectorAll(".change").forEach(function (span) {
-        const segment = state.segments.find(function (item) { return item && item.id === Number(span.dataset.id); });
+        const segment = changes[Number(span.dataset.id)];
         if (!segment) return;
-        const label = (segment.original || "") + " changed to " + (segment.text || "");
-        if (span.getAttribute("aria-label") !== label) span.setAttribute("aria-label", label);
+        if (span.getAttribute("aria-label") !== segment.ariaLabel) span.setAttribute("aria-label", segment.ariaLabel);
+        if (span.classList.contains("is-edited") !== segment.edited) span.classList.toggle("is-edited", segment.edited);
         const added = span.querySelector("ins");
         const removed = span.querySelector("del");
         if (added && added.textContent !== segment.text) added.textContent = segment.text;
@@ -367,24 +386,22 @@ function renderReview(state) {
       });
     }
     setHidden("diff-key", false);
-  } else if (model.documentKind === "streaming" && Array.isArray(state.streamSegments)) {
+  } else if (model.documentKind === "streaming") {
     renderedRevision = null;
-    if (signature("stream-preview", [state.job, state.revision, state.stream, state.streamSegments])) {
+    const stream = String(state.stream || "");
+    const pending = streamPendingTail(state);
+    const waiting = stream === "" && pending === "";
+    const held = waiting ? model.documentText : stream;
+    // Provisional output carries no change ids and nothing to act on, so it is read
+    // as plain text until the correction completes. Only the not-yet-regenerated
+    // tail keeps a muted marker; there is no diff to key while text is still arriving.
+    if (signature("stream-preview", [state.job, state.revision, held, pending])) {
       const fragment = document.createDocumentFragment();
-      for (const segment of state.streamSegments) {
-        if (segment.changed === true) {
-          const span = el("span", "stream-change");
-          span.append(el("del", null, String(segment.original || "")), el("ins", null, String(segment.text || "")));
-          fragment.append(span);
-        } else if (segment.pending === true) {
-          fragment.append(el("span", "pending-source", String(segment.text || "")));
-        } else {
-          fragment.append(document.createTextNode(String(segment.text || "")));
-        }
-      }
+      if (held !== "") fragment.append(document.createTextNode(held));
+      if (pending !== "") fragment.append(el("span", "pending-source", pending));
       documentNode.replaceChildren(fragment);
     }
-    setHidden("diff-key", false);
+    setHidden("diff-key", true);
   } else {
     renderedRevision = null;
     if (documentNode.textContent !== model.documentText) documentNode.textContent = model.documentText;
@@ -394,9 +411,19 @@ function renderReview(state) {
 }
 
 function renderReviewControls(state) {
-  const strengths = strengthRows(state);
+  // A proof on screen owns its own strength and template: the controls must describe
+  // what produced this correction, not the default saved for the next capture.
+  const hasProof = Number(state.job) !== 0;
+  const capturedStrength = hasProof && typeof state.capturedStrength === "string" ? state.capturedStrength : null;
+  const proofTemplate = hasProof ? (typeof state.capturedTemplate === "string" ? state.capturedTemplate : null) : undefined;
+  const strengths = strengthRows(state).map(function (row) {
+    return capturedStrength === null ? row : Object.assign({}, row, { selected: row.id === capturedStrength });
+  });
   const strength = byId("strength-select");
   if (strength) {
+    strength.setAttribute("aria-label", capturedStrength === null
+      ? "Correction strength for the next capture"
+      : "Correction strength for this correction; changing it reruns the correction");
     const rows = strengths.map(function (row) { return { id: row.id, name: row.name + (row.selected ? " \u00b7 selected" : "") }; });
     if (signature("strength-options", rows)) {
       strength.replaceChildren();
@@ -421,7 +448,9 @@ function renderReviewControls(state) {
     unavailableLine.hidden = label === "";
   }
 
-  const templates = templateRows(state);
+  const templates = templateRows(state).map(function (row) {
+    return proofTemplate === undefined ? row : Object.assign({}, row, { selected: row.id === proofTemplate });
+  });
   if (signature("templates", templates.map(function (row) { return [row.id, row.name, row.selected]; }))) {
     const holder = byId("template-chips");
     if (holder) {
@@ -1279,6 +1308,59 @@ async function poll() {
   }
 }
 
+/* --------------------------------------------------------------- polling */
+/* A run streams token by token, so the old fixed 400 ms tick showed output in
+   lumps. The tick follows the state: fast only while a run is producing output,
+   slow while idle so an idle window does no meaningful work. */
+const POLL_IDLE_MS = 400;
+const POLL_STREAM_MS = 50;
+
+let pollTimer = null;
+
+function pollDelay(state) {
+  const streaming = state
+    && state.busy === true
+    && state.corrected === null
+    && Number(state.job) !== 0;
+  return streaming ? POLL_STREAM_MS : POLL_IDLE_MS;
+}
+
+function schedulePoll(delay) {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(runPoll, delay);
+}
+
+async function runPoll() {
+  pollTimer = null;
+  await poll();
+  schedulePoll(pollDelay(data));
+}
+
+/* ------------------------------------------------------------- streaming */
+/* The host emits the provisional preview between polls. It carries text only:
+   it is display state, never authority, and it must not revive a stale job. */
+function applyStreamEvent(payload) {
+  try {
+    if (!data || !payload || typeof payload !== "object") return;
+    if (data.busy !== true || data.corrected !== null) return;
+    const job = Number(payload.job);
+    if (!Number.isFinite(job) || job === 0 || job !== Number(data.job)) return;
+    if (streamRendered.job !== job) {
+      streamRendered.job = job;
+      streamRendered.revision = 0;
+    }
+    const revision = Number(payload.revision);
+    if (Number.isFinite(revision) && revision < streamRendered.revision) return;
+    if (Number.isFinite(revision)) streamRendered.revision = revision;
+    const stream = typeof payload.stream === "string" ? payload.stream : null;
+    if (stream === null || stream === String(data.stream || "")) return;
+    data.stream = stream;
+    if (reviewModel(data).documentKind === "streaming") renderReview(data);
+  } catch (error) {
+    console.warn("stet://stream ignored", error);
+  }
+}
+
 /* ------------------------------------------------------------- UI actions */
 
 function openHelp() {
@@ -1299,16 +1381,18 @@ function editSegment(id) {
   openEditor(segment);
 }
 
-function applyToCurrentProof(args) {
-  if (!data || data.job === 0 || data.corrected === null) {
-    notice("Capture text first. Set the default in Settings.", "error");
-    return;
+async function applyToCurrentProof(args) {
+  if (!data || Number(data.job) === 0) {
+    notice("Capture text first. The selected default applies to the next capture.", "error");
+    return false;
   }
   if (data.busy) {
     notice("The current correction is still running.", "error");
-    return;
+    return false;
   }
-  send("rerun", args);
+  const accepted = await send("rerun", args);
+  if (accepted) notice("Reran the current correction with the selected " + (args && args.templateId ? "template" : "strength") + ".");
+  return accepted;
 }
 
 const CLICK_ACTIONS = {
@@ -1403,8 +1487,8 @@ const CLICK_ACTIONS = {
   },
   "shortcut-cancel": function () { byId("shortcut-editor").hidden = true; shortcutEditing = null; },
   "shortcut-reset": function (control) { send("shortcut_reset", { id: control.dataset.id }); },
-  "apply-template": function (control) { applyToCurrentProof({ templateId: control.dataset.id }); },
-  "apply-strength": function (control) { applyToCurrentProof({ strengthId: control.dataset.id }); },
+  "apply-template": function (control) { return applyToCurrentProof({ templateId: control.dataset.id }); },
+  "apply-strength": function (control) { return applyToCurrentProof({ strengthId: control.dataset.id }); },
   "strength-select": async function (control) {
     if (await send("strength_select", { id: control.dataset.id })) {
       notice("Strength saved. The next capture uses it; an existing proof must be rerun from the original.");
@@ -1694,8 +1778,11 @@ document.addEventListener("change", async function (event) {
     return;
   }
   if (target.matches("#strength-select")) {
-    if (target.value) {
-      applyToCurrentProof({ strengthId: target.value });
+    if (!target.value) return;
+    if (data && Number(data.job) !== 0) {
+      await applyToCurrentProof({ strengthId: target.value });
+    } else if (await send("strength_select", { id: target.value })) {
+      notice("Strength saved. The next capture uses it.");
     }
     return;
   }
@@ -1873,11 +1960,13 @@ if (typeof listenNative === "function") {
     const payload = event && event.payload ? event.payload : {};
     if (payload.text) notice(String(payload.text));
   }).catch(function () {});
+  listenNative("stet://stream", function (event) {
+    applyStreamEvent(event && event.payload ? event.payload : null);
+  }).catch(function () { /* an older host simply keeps polling */ });
 }
 
 if (!invokeNative) {
   notice("Native bridge unavailable. This is the design preview; open the app for real state.", "error");
 }
 
-setInterval(poll, 400);
-poll();
+runPoll();

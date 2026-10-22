@@ -8,6 +8,9 @@ pub struct Segment {
     pub corrected: String,
     pub changed: bool,
     pub restored: bool,
+    /// Set when the user replaced the model's correction by hand. Display only:
+    /// it never changes text() authority, which restored still owns.
+    pub edited: bool,
 }
 
 #[derive(Clone)]
@@ -46,6 +49,7 @@ impl Review {
                     corrected: String::new(),
                     changed,
                     restored: false,
+                    edited: false,
                 });
             }
             let segment = segments.last_mut().expect("one segment per diff group");
@@ -70,7 +74,7 @@ impl Review {
                     if segment.changed {
                         json!({"id": index + 1, "original": segment.original,
                     "text": if segment.restored { &segment.original } else { &segment.corrected },
-                    "restored": segment.restored})
+                    "restored": segment.restored, "edited": segment.edited})
                     } else {
                         json!({"text": segment.corrected})
                     }
@@ -102,6 +106,7 @@ impl Review {
             Some(text) => {
                 segment.corrected = text;
                 segment.restored = false;
+                segment.edited = true;
             }
             None => segment.restored = true,
         }
@@ -201,5 +206,72 @@ mod tests {
                 .filter(|segment| segment["id"].is_number())
                 .all(|segment| segment["restored"] == true)
         );
+    }
+
+    fn changed_segment(snapshot: &Value, id: usize) -> &Value {
+        snapshot
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|segment| segment["id"].as_u64() == Some(id as u64))
+            .expect("a changed segment with that id")
+    }
+
+    #[test]
+    fn manual_edits_are_flagged_apart_from_model_corrections() {
+        let mut review = Review::new("teh package arrived", "the package arrived");
+        let before = review.snapshot();
+        let id = before
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|segment| segment["id"].as_u64())
+            .unwrap() as usize;
+        assert_eq!(changed_segment(&before, id)["edited"], false);
+
+        review.change(id, Some("a".into())).unwrap();
+        let after = review.snapshot();
+        let segment = changed_segment(&after, id);
+        assert_eq!(segment["edited"], true);
+        assert_eq!(segment["restored"], false);
+        assert_eq!(segment["original"], "teh");
+        assert_eq!(segment["text"], "a");
+        assert_eq!(review.text(), "a package arrived");
+        // The flag is display metadata: the segment list and ids do not move.
+        assert_eq!(
+            after.as_array().unwrap().len(),
+            before.as_array().unwrap().len()
+        );
+    }
+
+    #[test]
+    fn an_edit_is_harmless_after_restore_and_rearms_when_edited_again() {
+        let mut review = Review::new("one two", "one three two");
+        let id = review
+            .snapshot()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|segment| segment["id"].as_u64())
+            .unwrap() as usize;
+        review.change(id, Some("edited ".into())).unwrap();
+        assert_eq!(review.text(), "one edited two");
+
+        review.change(id, None).unwrap();
+        let restored = review.snapshot();
+        assert_eq!(changed_segment(&restored, id)["restored"], true);
+        // Restoring an insertion publishes the original (empty) text again.
+        assert_eq!(changed_segment(&restored, id)["text"], "");
+        assert_eq!(review.text(), "one two");
+
+        review.keep_all_original();
+        assert_eq!(review.text(), "one two");
+        assert_eq!(changed_segment(&review.snapshot(), id)["restored"], true);
+
+        review.change(id, Some("again ".into())).unwrap();
+        let again = review.snapshot();
+        assert_eq!(changed_segment(&again, id)["edited"], true);
+        assert_eq!(changed_segment(&again, id)["restored"], false);
+        assert_eq!(review.text(), "one again two");
     }
 }

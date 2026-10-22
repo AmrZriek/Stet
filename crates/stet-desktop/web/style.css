@@ -127,8 +127,10 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .review-document .change del{color:var(--red);background:var(--red-bg);text-decoration-color:var(--red);text-decoration-thickness:1px;padding:1px 2px}
 .review-document .change ins{color:var(--green);background:var(--green-bg);text-decoration:none;font-weight:600;padding:1px 2px;margin-left:1px}
 .review-document .change::after{content:"\00b7";color:var(--amber);font-family:Consolas,monospace;font-size:.6em;vertical-align:super}
-.review-document .stream-change del{color:var(--red);background:var(--red-bg);text-decoration-color:var(--red);padding:1px 2px}
-.review-document .stream-change ins{color:var(--green);background:var(--green-bg);text-decoration:none;font-weight:600;padding:1px 2px;margin-left:1px}
+/* Blue is the third key: a correction the reader rewrote by hand. */
+.review-document .change.is-edited del{color:var(--blue);background:var(--blue-bg);text-decoration-color:var(--blue);padding:1px 2px}
+.review-document .change.is-edited ins{color:var(--blue);background:var(--blue-bg);text-decoration:none;font-weight:600;padding:1px 2px;margin-left:1px}
+.review-document .change.is-edited::after{color:var(--blue)}
 .review-document .pending-source{color:var(--muted)}
 .review-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:5px 11px;border-top:1px solid var(--rule-soft);flex:none}
 .review-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 11px 5px;flex:none}

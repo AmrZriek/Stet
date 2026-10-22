@@ -143,6 +143,33 @@ struct Shared {
     undo_clear_requested: bool,
 }
 
+/// Marks the operation worker as dead when its thread ends, including by panic. Without this a
+/// worker that ended leaves "busy" latched forever, and every later trigger is either refused or
+/// turned into a cancellation of an operation that no longer exists.
+struct WorkerGuard(Option<Arc<Mutex<Shared>>>);
+
+impl WorkerGuard {
+    /// A planned shutdown is not a crash: leave the published state alone.
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        let Some(shared) = self.0.take() else {
+            return;
+        };
+        if let Ok(mut state) = shared.lock() {
+            state.view["workerAlive"] = false.into();
+            state.view["busy"] = false.into();
+            state.view["status"] =
+                "The operation worker stopped. The stale operation was dismissed; try again."
+                    .into();
+        }
+    }
+}
+
 struct Request {
     name: String,
     job: u64,
@@ -483,6 +510,22 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
         .lock()
         .map_err(|_| "Application state unavailable")?;
     expire_undo(&mut shared.view, now_ms());
+    // A dead worker latches "busy" forever, so every later trigger would be refused or turned
+    // into a cancellation nobody can observe. Detect an explicitly dead worker and recover.
+    if shared.view["workerAlive"] == false {
+        if shared.view["busy"] == true {
+            shared.view["busy"] = false.into();
+            shared.view["status"] =
+                "The operation worker is not running. Retrying on a fresh worker is required."
+                    .into();
+        }
+        if request.name == "cancel" {
+            shared.view["cancelled"] = false.into();
+            return Err(
+                "The operation worker stopped. Refresh the application to start a new one.".into(),
+            );
+        }
+    }
     if request.name == "cancel" {
         if shared.view["busy"] != true {
             return Err("The operation has already settled.".into());
@@ -675,6 +718,23 @@ fn host_sampling(shared: &Arc<Mutex<Shared>>, scope: &str) -> Sampling {
         .unwrap_or_default()
 }
 
+/// The stream poll is much faster than any tray change; keep native menu writes bounded while
+/// still reflecting a transition within a fifth of a second.
+static LAST_TRAY_SYNC: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn tray_sync_due() -> bool {
+    const MIN_INTERVAL: Duration = Duration::from_millis(200);
+    let Ok(mut last) = LAST_TRAY_SYNC.lock() else {
+        return true;
+    };
+    let now = std::time::Instant::now();
+    if last.is_some_and(|previous| now.duration_since(previous) < MIN_INTERVAL) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
 fn take_pending(shared: &Arc<Mutex<Shared>>) -> (Option<String>, Option<String>) {
     if let Ok(mut state) = shared.lock()
         && let Some(host) = state.host.as_mut()
@@ -705,6 +765,31 @@ fn inspect(app: tauri::AppHandle, state: State<Controller>) -> Result<Value, Str
         shared.view["startup"] = startup;
         shared.view["download"] = download;
     }
+    // The pump retries a binding that failed at launch, so its outcome has to be read back
+    // instead of frozen at startup; otherwise Settings keeps reporting a conflict that a later
+    // retry already cleared and the shortcut stays listed as unusable.
+    if let Some(controller) = app.try_state::<hotkeys::HotkeyController>() {
+        let (status, reported) = controller.registration();
+        let statuses: Vec<shortcuts::BindingStatus> = reported
+            .iter()
+            .map(|status| shortcuts::BindingStatus {
+                id: status.id.clone(),
+                binding: status.binding.clone(),
+                conflict: status.conflict.clone(),
+            })
+            .collect();
+        let stale = shared.view["hotkey"].as_str() != Some(status.as_str())
+            || shared
+                .host
+                .as_ref()
+                .is_none_or(|host| host.shortcut_status != statuses);
+        if stale {
+            shared.view["hotkey"] = status.into();
+            if let Some(host) = shared.host.as_mut() {
+                host.shortcut_status = statuses;
+            }
+        }
+    }
     shared.view["clipboardRecovery"] = stet_v2_native::clipboard_recovery_available().into();
     let mut snapshot = shared.view.clone();
     drop(shared);
@@ -719,7 +804,11 @@ fn inspect(app: tauri::AppHandle, state: State<Controller>) -> Result<Value, Str
     }
     // The tray is a projection of this same state document (contract §7): refresh it only after
     // the shared lock is released so the menu code never runs under the application mutex.
-    tray::sync(&app, &snapshot);
+    // The stream poll runs at ~20 Hz while text arrives, but the tray only changes on a state
+    // transition, so writing every menu item on every frame is pure waste (and native calls).
+    if tray_sync_due() {
+        tray::sync(&app, &snapshot);
+    }
     Ok(snapshot)
 }
 
@@ -1058,9 +1147,23 @@ fn show_status_without_focus(app: &tauri::AppHandle) {
         let _ = app.run_on_main_thread(move || {
             if let Ok(hwnd) = window.hwnd() {
                 unsafe {
-                    windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        HWND_TOP, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+                    };
+                    ShowWindow(hwnd.0 as _, SW_SHOWNOACTIVATE);
+                    // ShowWindow alone does nothing to an already-visible window, so a status
+                    // that must be seen while the editor keeps focus has to be raised explicitly.
+                    // Without this the window can stay behind the editor and the press reads as
+                    // "the shortcut did nothing" even though a status was published.
+                    SetWindowPos(
                         hwnd.0 as _,
-                        windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+                        HWND_TOP as _,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                     );
                 }
             }
@@ -1427,6 +1530,12 @@ fn save_download_selection(
 }
 
 fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Receiver<Request>) {
+    // Held for the whole thread: if any operation panics, the guard clears the latched busy
+    // state so the next trigger can recover instead of being refused forever.
+    if let Ok(mut state) = shared.lock() {
+        state.view["workerAlive"] = true.into();
+    }
+    let mut guard = WorkerGuard(Some(shared.clone()));
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -1466,6 +1575,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     publish(&shared, backend.as_ref());
     while let Ok(request) = receiver.recv() {
         if request.name == "shutdown" {
+            guard.disarm();
             break;
         }
         let (cancel, native_cancel) = match shared.lock() {
@@ -1545,6 +1655,12 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 }
                 "choose_server" | "choose_model" => {
                     let server = operation == "choose_server";
+                    // The dialog is unowned and this thread holds busy: if it ends up behind the
+                    // editor every later trigger is refused as busy, which reads as a dead app.
+                    // Bring the window forward first so the dialog has a visible parent surface.
+                    if !silent {
+                        show(&app);
+                    }
                     let selected = rfd::FileDialog::new()
                         .set_title(if server {
                             "Choose llama-server.exe"
@@ -1765,6 +1881,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     }
                     correct(
                         &runtime,
+                        &app,
                         &shared,
                         backend.as_mut().ok_or("Model unavailable")?,
                         job.as_mut().ok_or("Capture unavailable")?,
@@ -1824,6 +1941,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     });
                     correct(
                         &runtime,
+                        &app,
                         &shared,
                         backend
                             .as_mut()
@@ -2025,21 +2143,27 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             if let Some(proof) = &job {
                 proof_view(&shared, proof, &review, false);
             }
+            // A refused panel capture keeps the editor focused by design, so the reason has to
+            // reach the owner some other way; otherwise the press looks like it did nothing.
+            if !silent
+                && matches!(
+                    operation.as_str(),
+                    "capture" | "retry_capture" | "load_on_capture" | "rerun"
+                )
+            {
+                show_silent_status(&app, &error, osd::OsdKind::Warning);
+            }
             set(&shared, |view| {
                 view["status"] = error.into();
                 view["eligible"] = false.into();
             });
         }
-        set(&shared, |view| {
-            view["busy"] = false.into();
-            if success {
-                view["eligible"] = (job.as_ref().is_some_and(|job| job.corrected().is_some())
-                    && !attempted
-                    && !cancel.is_cancelled()
-                    && view["taskChanged"] != true)
-                    .into();
-            }
-        });
+        if success {
+            let complete = job.as_ref().is_some_and(|job| job.corrected().is_some());
+            set(&shared, |view| settle_proof(view, complete, attempted));
+        } else {
+            set(&shared, |view| view["busy"] = false.into());
+        }
         publish(&shared, backend.as_ref());
         // Record what the correction request actually applied, including optional keys.
         if let Some(report) = backend
@@ -2382,11 +2506,26 @@ fn status_without_focus(operation: &str, success: bool) -> bool {
     operation == "load_on_capture" || (!success && matches!(operation, "capture" | "retry_capture"))
 }
 
-/// What one global-hotkey press becomes. A press while the worker is busy keeps the existing
-/// cancellation gesture for every binding, including silent; silent mode never sends the
+/// What one settled operation publishes about the proof it leaves behind.
+///
+/// A correction is complete when the job holds an admitted output. A cancellation requested after
+/// that point cannot have stopped it, so it must not brand a whole proof unusable: that late-cancel
+/// race is what made "Replace unavailable" appear at random on proofs that were plainly complete.
+fn settle_proof(view: &mut Value, complete: bool, attempted: bool) {
+    view["busy"] = false.into();
+    if complete && view["cancelled"] == true {
+        view["cancelled"] = false.into();
+    }
+    view["eligible"] = (complete && !attempted && view["taskChanged"] != true).into();
+}
+
+/// What one global-hotkey press becomes. The silent binding keeps its cancellation gesture
+/// while the worker is busy; a panel press while busy brings the review window forward instead
+/// of being swallowed, so every press produces a visible result. Silent mode never sends the
 /// replacement-recovery `retry_capture` operation, and a capture request is never a replace.
 enum HotkeyAction {
     Cancel { job: u64, operation: Value },
+    ShowBusy,
     Capture(Request),
 }
 
@@ -2409,7 +2548,14 @@ fn hotkey_action(
     event_id: &str,
 ) -> HotkeyAction {
     if busy {
-        return HotkeyAction::Cancel { job, operation };
+        // The silent binding is the documented cancel gesture (F10). A panel binding pressed
+        // during an operation must still surface the window: canceling the operation the owner
+        // is watching, or doing nothing at all, is how "the shortcut never opens the app" reads.
+        return if silent_binding(binding, event_id) {
+            HotkeyAction::Cancel { job, operation }
+        } else {
+            HotkeyAction::ShowBusy
+        };
     }
     let silent = silent_binding(binding, event_id);
     // The trigger is the key actually bound, so the native helper waits for that key's
@@ -2435,8 +2581,13 @@ fn hotkey_action(
     })
 }
 
+// This is the one place that owns the whole correction pass: engine runtime, the event sink and
+// the shared state are all genuinely needed together, and bundling them into a synthetic struct
+// would only hide which of them the streaming emit touches.
+#[allow(clippy::too_many_arguments)]
 fn correct(
     runtime: &tokio::runtime::Runtime,
+    app: &tauri::AppHandle,
     shared: &Arc<Mutex<Shared>>,
     backend: &mut OwnedBackend,
     job: &mut CorrectionJob,
@@ -2447,6 +2598,29 @@ fn correct(
     let identity = job.identity();
     let preview = job.stream_preview();
     let raw_stream = std::cell::RefCell::new(String::new());
+    // Push each preview frame to the webview instead of waiting for its poll. Coalesced so a fast
+    // CPU/GPU model cannot flood the IPC channel; the preview text is small and plain.
+    let last_push = std::cell::Cell::new(None::<std::time::Instant>);
+    let push_stream = |text: &str, force: bool| {
+        let due = force
+            || last_push
+                .get()
+                .is_none_or(|last| last.elapsed() >= Duration::from_millis(32));
+        if !due {
+            return;
+        }
+        last_push.set(Some(std::time::Instant::now()));
+        let (job, revision) = shared.lock().map_or((0, 0), |state| {
+            (
+                state.view["job"].as_u64().unwrap_or(0),
+                state.view["revision"].as_u64().unwrap_or(0),
+            )
+        });
+        let _ = app.emit(
+            "stet://stream",
+            json!({"job": job, "revision": revision, "stream": text}),
+        );
+    };
     set(shared, |view| {
         view["stream"] = "".into();
         view["corrected"] = Value::Null;
@@ -2465,7 +2639,8 @@ fn correct(
             }
             raw_stream.borrow_mut().push_str(chunk);
             let text = preview.render(&raw_stream.borrow());
-            set(shared, |view| view["stream"] = text.into());
+            set(shared, |view| view["stream"] = text.clone().into());
+            push_stream(&text, false);
             true
         },
         |prefix| {
@@ -2473,9 +2648,10 @@ fn correct(
             *raw_stream.borrow_mut() = prefix.to_owned();
             let text = preview.render(prefix);
             set(shared, |view| {
-                view["stream"] = text.into();
+                view["stream"] = text.clone().into();
                 view["status"] = "Output limit reached. Regenerating with a larger budget; review actions remain unavailable.".into();
             });
+            push_stream(&text, true);
             true
         },
     ));
@@ -2766,70 +2942,94 @@ fn main() {
                             epochs.activation();
                         }
                         let _received_at = event.received_at;
-                        let (job, busy, retry) = shared
-                            .lock()
-                            .ok()
-                            .map(|state| {
-                                (
-                                    state.view["job"].as_u64().unwrap_or(0),
-                                    state.view["busy"] == true,
-                                    state.view["retryArmed"] == true,
-                                )
-                            })
-                            .unwrap_or((0, false, false));
-                        let operation = shared
-                            .lock()
-                            .ok()
-                            .map(|state| state.view["operation"].clone())
-                            .unwrap_or(Value::Null);
-                        let current_bindings = shared
-                            .lock()
-                            .ok()
-                            .and_then(|state| {
+                        // One consistent snapshot: reading job, busy, operation and the binding
+                        // table under separate locks let an operation settle in between, which is
+                        // how a press could be classified as a cancellation of an operation that
+                        // had already ended.
+                        let snapshot = shared.lock().ok().map(|state| {
+                            (
+                                state.view["job"].as_u64().unwrap_or(0),
+                                state.view["busy"] == true,
+                                state.view["retryArmed"] == true,
+                                state.view["operation"].clone(),
                                 state
                                     .host
                                     .as_ref()
                                     .map(|host| shortcuts::from_entries(&host.settings.bindings()))
-                            })
-                            .unwrap_or_default();
+                                    .unwrap_or_default(),
+                            )
+                        });
+                        let Some((job, busy, retry, operation, current_bindings)) = snapshot else {
+                            continue;
+                        };
                         let binding = current_bindings.iter().find(|binding| {
                             binding.id == event.id && binding.binding == event.binding
                         });
                         if binding.is_none() {
                             continue;
                         }
+                        // A press is never discarded silently: it either reaches the worker or
+                        // publishes why it could not, and a panel press always brings the window
+                        // forward so its result is actually visible.
+                        let capture = |request: Request| {
+                            let silent = request.args["mode"].as_str() == Some("silent");
+                            let label = binding
+                                .map(|binding| binding.binding.as_str())
+                                .unwrap_or("the silent shortcut");
+                            if let Err(error) = enqueue(&controller, request) {
+                                let error = if silent {
+                                    silent_reason(error, label)
+                                } else {
+                                    error
+                                };
+                                set(&shared, |view| view["status"] = error.clone().into());
+                                if silent {
+                                    show_silent_status(
+                                        &hotkey_handle,
+                                        &error,
+                                        osd::OsdKind::Warning,
+                                    );
+                                } else {
+                                    show_status_without_focus(&hotkey_handle);
+                                }
+                            }
+                        };
                         match hotkey_action(job, busy, operation, retry, binding, &event.id) {
                             HotkeyAction::Cancel { job, operation } => {
-                                let _ = enqueue(
-                                    &controller,
-                                    Request {
-                                        name: "cancel".into(),
-                                        job,
-                                        args: json!({"operation": operation}),
-                                    },
-                                );
-                            }
-                            HotkeyAction::Capture(request) => {
-                                let silent = request.args["mode"].as_str() == Some("silent");
-                                let label = binding
-                                    .map(|binding| binding.binding.as_str())
-                                    .unwrap_or("the silent shortcut");
-                                if let Err(error) = enqueue(&controller, request) {
-                                    let error = if silent {
-                                        silent_reason(error, label)
-                                    } else {
-                                        error
-                                    };
-                                    set(&shared, |view| view["status"] = error.clone().into());
-                                    if silent {
-                                        show_silent_status(
-                                            &hotkey_handle,
-                                            &error,
-                                            osd::OsdKind::Warning,
-                                        );
+                                let cancel = Request {
+                                    name: "cancel".into(),
+                                    job,
+                                    args: json!({"operation": operation}),
+                                };
+                                if enqueue(&controller, cancel).is_err() {
+                                    // The operation settled between the state read and the
+                                    // enqueue. That race used to swallow the press entirely;
+                                    // treat it as a fresh capture instead. The job must be
+                                    // re-read: the settled operation may have produced one, and
+                                    // a stale zero would be refused as "This review is stale".
+                                    let (fresh_job, fresh_retry) = shared
+                                        .lock()
+                                        .map(|state| {
+                                            (
+                                                state.view["job"].as_u64().unwrap_or(0),
+                                                state.view["retryArmed"] == true,
+                                            )
+                                        })
+                                        .unwrap_or((0, retry));
+                                    if let HotkeyAction::Capture(request) = hotkey_action(
+                                        fresh_job,
+                                        false,
+                                        Value::Null,
+                                        fresh_retry,
+                                        binding,
+                                        &event.id,
+                                    ) {
+                                        capture(request);
                                     }
                                 }
                             }
+                            HotkeyAction::ShowBusy => show(&hotkey_handle),
+                            HotkeyAction::Capture(request) => capture(request),
                         }
                     }
                 }
@@ -3278,6 +3478,78 @@ mod operation_tests {
     }
 
     #[test]
+    fn a_late_cancel_never_marks_a_complete_proof_unusable() {
+        // The owner pressed cancel after the model had already finished. The proof is whole, so
+        // Replace must stay available instead of flipping to "Replace unavailable" at random.
+        let mut view = json!({
+            "job": 7, "revision": 9, "busy": true, "eligible": false,
+            "cancelled": true, "taskChanged": false
+        });
+        settle_proof(&mut view, true, false);
+        assert_eq!(view["busy"], false);
+        assert_eq!(view["cancelled"], false);
+        assert_eq!(view["eligible"], true);
+    }
+
+    #[test]
+    fn a_settled_proof_closes_replace_when_it_is_incomplete_attempted_or_stale() {
+        let mut incomplete = json!({"busy": true, "eligible": false, "cancelled": false});
+        settle_proof(&mut incomplete, false, false);
+        assert_eq!(incomplete["busy"], false);
+        assert_eq!(incomplete["eligible"], false);
+
+        let mut attempted = json!({"busy": true, "eligible": false, "cancelled": false});
+        settle_proof(&mut attempted, true, true);
+        assert_eq!(attempted["eligible"], false);
+
+        let mut changed = json!({
+            "busy": true, "eligible": false, "cancelled": false, "taskChanged": true
+        });
+        settle_proof(&mut changed, true, false);
+        assert_eq!(changed["eligible"], false);
+
+        // An already-cancelled proof that was never shown to be complete stays cancelled.
+        let mut cancelled = json!({"busy": true, "eligible": false, "cancelled": true});
+        settle_proof(&mut cancelled, false, false);
+        assert_eq!(cancelled["cancelled"], true);
+        assert_eq!(cancelled["eligible"], false);
+    }
+
+    #[test]
+    fn a_dead_worker_cannot_latch_busy_forever() {
+        // A worker that ended (panic or early return) must not make every later trigger look
+        // busy; the state has to say so and let a fresh attempt through.
+        let (controller, _receiver) = fixture(json!({
+            "job":0,"revision":1,"operation":0,"busy":true,"eligible":false,
+            "workerAlive":false
+        }));
+        let cancel = enqueue(
+            &controller,
+            Request {
+                name: "cancel".into(),
+                job: 0,
+                args: json!({"operation": 0}),
+            },
+        );
+        assert!(cancel.is_err());
+        let view = controller.shared.lock().unwrap().view.clone();
+        assert_eq!(view["busy"], false);
+        assert_eq!(view["cancelled"], false);
+
+        // The next real trigger is admitted instead of being refused as busy.
+        let admitted = enqueue(
+            &controller,
+            Request {
+                name: "capture".into(),
+                job: 0,
+                args: json!({"mode": "panel"}),
+            },
+        );
+        assert!(admitted.is_ok());
+        assert_eq!(controller.shared.lock().unwrap().view["busy"], true);
+    }
+
+    #[test]
     fn proof_view_bumps_the_revision_only_when_the_proof_changed() {
         let (controller, _receiver) = fixture(json!({
             "job":7,"revision":9,"operation":3,"busy":false,"eligible":false,
@@ -3487,7 +3759,7 @@ mod silent_tests {
         let silent = binding("silent");
         let request = match hotkey_action(4, false, Value::Null, true, Some(&silent), "silent") {
             HotkeyAction::Capture(request) => request,
-            HotkeyAction::Cancel { .. } => panic!("an idle press is a capture, not a cancellation"),
+            _ => panic!("an idle press is a capture, not a cancellation"),
         };
         assert_eq!(request.name, "capture");
         assert_eq!(request.job, 4);
@@ -3499,7 +3771,7 @@ mod silent_tests {
         let review = binding("review");
         let panel = match hotkey_action(0, false, Value::Null, true, Some(&review), "review") {
             HotkeyAction::Capture(request) => request,
-            HotkeyAction::Cancel { .. } => panic!(),
+            _ => panic!("an idle panel press is a capture"),
         };
         assert_eq!(panel.name, "retry_capture");
         assert_eq!(panel.args["mode"].as_str(), Some("panel"));
@@ -3516,7 +3788,7 @@ mod silent_tests {
         };
         let request = match hotkey_action(0, false, Value::Null, true, Some(&custom), "silent") {
             HotkeyAction::Capture(request) => request,
-            HotkeyAction::Cancel { .. } => panic!("an idle press is a capture"),
+            _ => panic!("an idle press is a capture"),
         };
         assert_eq!(request.name, "capture");
         assert_eq!(request.args["taskId"].as_str(), Some("typos"));
@@ -3524,15 +3796,31 @@ mod silent_tests {
     }
 
     #[test]
-    fn a_hotkey_press_while_busy_keeps_the_existing_cancel_safety() {
+    fn a_hotkey_press_while_busy_cancels_on_silent_and_surfaces_the_window_on_panel() {
+        // The silent binding is the documented cancel gesture while an operation runs.
         let silent = binding("silent");
         match hotkey_action(9, true, json!(3), false, Some(&silent), "silent") {
             HotkeyAction::Cancel { job, operation } => {
                 assert_eq!(job, 9);
                 assert_eq!(operation, json!(3));
             }
-            HotkeyAction::Capture(_) => panic!("a busy press cancels instead of queueing"),
+            _ => panic!("a busy silent press cancels instead of queueing"),
         }
+        // A panel press must never cancel unnoticed nor vanish: it brings the window forward.
+        let review = binding("review");
+        assert!(matches!(
+            hotkey_action(9, true, json!(3), false, Some(&review), "review"),
+            HotkeyAction::ShowBusy
+        ));
+        // An unreadable binding table still falls back to the built-in id behaviour.
+        assert!(matches!(
+            hotkey_action(9, true, json!(3), false, None, "review"),
+            HotkeyAction::ShowBusy
+        ));
+        assert!(matches!(
+            hotkey_action(9, true, json!(3), false, None, "silent"),
+            HotkeyAction::Cancel { .. }
+        ));
     }
 
     #[test]

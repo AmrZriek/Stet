@@ -10,6 +10,37 @@ The earlier read-back-floor and replay-root-cause explanations were incorrect;
 the G1–G5 evidence claims have been replaced with checks that reach their named paths.
 Full product/release acceptance remains separate from these repairs.
 
+## Owner-defect review — 2026-10-22
+
+Record: [evidence/owner-defects-review-2026-10-22.md](evidence/owner-defects-review-2026-10-22.md).
+
+- [x] Read the live `%LOCALAPPDATA%/Stet/V2` records before touching code; archive the old history
+      files so only fresh records remain (archive: `log-archive-2026-10-22-2206`).
+- [x] Shortcut: retry a binding that lost `RegisterHotKey` at launch on the pump thread; unbounded
+      command channel; publish the live registration outcome so a recovered key stops reading as
+      conflicted.
+- [x] Shortcut: a panel press while an operation runs shows the review window instead of being
+      swallowed; a stale cancellation falls through to a capture; job/busy/operation/bindings read
+      under one lock.
+- [x] Latch: a worker that ends clears `busy`/`cancelled` through `WorkerGuard`, and `enqueue`
+      admits the next trigger; refused panel captures raise the window without focus and report
+      through the OSD.
+- [x] Replace: a cancellation that arrived after a complete correction no longer marks the proof
+      ineligible (`settle_proof`).
+- [x] Strength/template: the review controls rerun the proof on screen and mark
+      `capturedStrength`/`capturedTemplate`; a failed correction can be rerun; no-job changes save
+      the next-capture default.
+- [x] Streaming: plain text until completion; `edited` changes render in blue; `stet://stream`
+      event plus an adaptive 50 ms poll; tray sync throttled.
+- [ ] Build and hash a fresh release binary once the development instance is closed, then qualify
+      the shortcut, replace, rerun and streaming paths on real hardware. **Nothing above is
+      hardware-accepted.**
+- [ ] Worker restart after a dead worker (today it unlatches and reports, but needs an app restart).
+- [ ] Parent the model/server file dialog or give it a timeout so an unanswered dialog cannot hold
+      `busy` for its lifetime.
+- [ ] `state.rs refresh_shortcut_status` clears every conflict to `None`; unreachable from the
+      desktop action path today, so latent only.
+
 ## DeepSeek takeover — 2026-10-20
 
 Ledger: [evidence/deepseek-completion-2026-10-20.md](evidence/deepseek-completion-2026-10-20.md).

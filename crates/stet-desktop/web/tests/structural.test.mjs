@@ -101,7 +101,11 @@ test("dev harness cannot leak into the shipped page", () => {
 test("events and polling follow contract section 6", () => {
   assert.ok(app.includes('"stet://navigate"'));
   assert.ok(app.includes('"stet://notice"'));
-  assert.match(app, /setInterval\(poll,\s*400\)/);
+  assert.ok(app.includes('"stet://stream"'), "the host's stream event must be consumed");
+  assert.match(app, /POLL_STREAM_MS = 50/);
+  assert.match(app, /POLL_IDLE_MS = 400/);
+  assert.match(app, /setTimeout\(runPoll,\s*delay\)/);
+  assert.ok(!/setInterval\(poll/.test(app), "the fixed 400 ms tick must be gone");
 });
 
 test("app modules are local ES modules only", () => {
@@ -118,6 +122,14 @@ test("draft-only controls never ship", () => {
   for (const banned of ["toggle-clean", "clean-view", "Clean view", "System states", "Components", "Tray menu", "prototype tab"]) {
     assert.ok(!html.includes(banned) && !source.includes(banned), "draft-only control present: " + banned);
   }
+});
+
+test("the diff legend is true: blue marks manual edits and streaming fakes no diff", () => {
+  assert.ok(css.includes(".change.is-edited del{color:var(--blue)"), "a manual edit's removed text is blue");
+  assert.ok(css.includes(".change.is-edited ins{color:var(--blue)"), "a manual edit's replacement is blue");
+  assert.ok(app.includes('segment.edited ? "change is-edited" : "change"'), "the edited flag must reach the DOM");
+  assert.ok(!css.includes(".stream-change"), "provisional streaming text must not wear diff colours");
+  assert.ok(!app.includes("stream-change"), "app.js must not render streaming as a diff");
 });
 
 test("welcome sample renders through the inline diff wrapper", () => {
