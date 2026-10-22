@@ -35,10 +35,7 @@ a{color:var(--amber)}
 
 /* Mast */
 .mast{display:flex;align-items:center;gap:9px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--rule);flex:none}
-.brand-mark{display:block;width:26px;height:26px;flex:none}
-.brand-text{display:flex;align-items:baseline;gap:7px}
-.brand-name{font-size:16px;font-weight:720;letter-spacing:.16em}
-.brand-sub{font-size:11px;color:var(--muted);letter-spacing:.07em}
+.brand-lockup{display:block;height:26px;width:auto;flex:none}
 .mast-status{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12px;color:var(--sub);min-width:0}
 #model-state-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:420px}
 main{flex:1;min-height:0;overflow:hidden;padding:10px 12px 8px;display:flex;flex-direction:column}
@@ -284,8 +281,7 @@ dialog textarea{min-height:96px;resize:vertical}
   .view.active{flex:0 0 auto}
   .window{flex:0 0 auto}
   .mast{padding:4px 11px}
-  .brand-mark{width:22px;height:22px}
-  .brand-name{font-size:14px}
+  .brand-lockup{height:22px}
   .window-top{padding:4px 9px;min-height:30px}
   .review-toolbar,.template-strip{padding:4px 9px}
   .review-toolbar .field{width:158px}

@@ -1,6 +1,6 @@
 # Package 3 application host
 
-The active webview header uses `web/stet-mark.svg`, the split-baseline caret in muted blue. The Windows executable uses `icons/stet.ico`, generated from the approved app-icon master at 16, 24, 32, 48, 64, 128 and 256 px. Its approved exploration, palette, and variants are documented in [the Stet identity guide](../../docs/design/logo-exploration-2026-10-09/logo-kit/BRAND-GUIDE.md). The webview source has the cool blue-gray palette; build a fresh candidate before evaluating the rendered app.
+The active webview header uses `web/stet-lockup.svg`: the framed-caret mark (bone frame and caret, accent rule) locked up with the constructed STET caps, 26 px tall in the mast and 22 px in the compact layout. `web/stet-mark.svg` is the same mark alone, for surfaces that need the square mark without the wordmark. The Windows executable uses `icons/stet.ico`, generated from that mark at 16, 24, 32, 48, 64, 128 and 256 px. Its approved exploration, palette, and variants are documented in [the Stet identity guide](../../docs/design/logo-exploration-2026-10-09/logo-kit/BRAND-GUIDE.md). The webview source has the cool blue-gray palette; build a fresh candidate before evaluating the rendered app.
 
 This is the Full Correction application composition under qualification. The Tauri/WebView2 shell remains a candidate until its required desktop gates pass; the Iced probe is preserved. It uses the approved Proof Workbench appearance and contains no fixture correction seeds or native test commands.
 

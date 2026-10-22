@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="97.85" height="26" viewBox="0 0 97.85 26" role="img" aria-labelledby="stet-lockup-title">
+  <title id="stet-lockup-title">Stet</title>
+  <rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="#dce5ee" stroke-width="1.5"/>
+  <g transform="translate(13 11.9125) scale(1.0456612) translate(-13 -11.96)"><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="#dce5ee" stroke-width="4.6" stroke-linecap="butt" stroke-linejoin="bevel"/></g>
+  <rect x="35.29" y="2.35" width="1.73" height="21.3" fill="#abc4dc"/>
+  <g transform="translate(47.26 6.9) scale(0.122066)" fill="none" stroke="#dce5ee" stroke-width="19.5" stroke-linecap="square" stroke-linejoin="miter" stroke-miterlimit="4">
+    <path d="M72 24C64 4 14 3 14 27C14 45 64 50 64 72C64 94 18 96 6 84" transform="translate(0 0)"/>
+    <path d="M0 6.5H78M39 6.5V93.5" transform="translate(108.5 0)"/>
+    <path d="M6.5 6.5V93.5M6.5 6.5H78M6.5 50H66M6.5 93.5H78" transform="translate(217 0)"/>
+    <path d="M0 6.5H78M39 6.5V93.5" transform="translate(325.5 0)"/>
+  </g>
+</svg>
