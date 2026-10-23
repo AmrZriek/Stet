@@ -54,7 +54,7 @@ Focused copy-path change:
 
 Only one display was enumerated, 2560×1440. **Mixed-DPI crossing cannot be closed from this environment.** Minimum-size dragging, actual IME composition, RTL/grapheme editing and physical input remain unverified. This leaves Tauri a candidate; the Iced defect is not declared fixed. The coordinator asked whether both monitors are available, without changing OS/display settings.
 
-Prepared owner check: launch `spikes/p3-shell/target/release/stet-p3-shell.exe`; move its titlebar between the existing differently scaled monitors in both directions and maximize/restore on each, then try actual mixed-script/IME input in the scratch editor and change dialog. Report any jump, stall, clipped controls or broken selection/composition. Do not change scaling merely to make a row pass. An available two-monitor session permits the delegated operator to collect fresh measurements; physical observations remain separately labeled. No paste/native document mutation is part of this shell test.
+Prepared owner check: rebuild the shell first (`cargo build --release` in `spikes/p3-shell`; its `target/` was recycled on 2026-10-23), then launch `spikes/p3-shell/target/release/stet-p3-shell.exe`; move its titlebar between the existing differently scaled monitors in both directions and maximize/restore on each, then try actual mixed-script/IME input in the scratch editor and change dialog. Report any jump, stall, clipped controls or broken selection/composition. Do not change scaling merely to make a row pass. An available two-monitor session permits the delegated operator to collect fresh measurements; physical observations remain separately labeled. No paste/native document mutation is part of this shell test.
 
 ## Exact next work and limits
 

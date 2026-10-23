@@ -18,7 +18,14 @@
 </header>
 <main id="main-content">
   <p class="boot-state" id="boot-state" role="status">Connecting to Stet…</p>
+  <div class="banner banner-boot" id="boot-error" role="alert" hidden>
+    <p id="boot-error-text"></p>
+    <button class="btn compact" type="button" data-action="boot-retry">Retry connection</button>
+  </div>
   <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
+  <div class="banner banner-stop" id="worker-stopped" role="alert" hidden>
+    <p id="worker-stopped-text"></p>
+  </div>
 
   <section class="view" id="view-review" aria-label="Review correction">
     <div class="window">
@@ -41,6 +48,15 @@
       <p class="unavailable-line" id="surface-unavailable" role="note" hidden></p>
       <div class="document-heading"><span id="document-label">Selected text</span><span class="grow"></span><span id="changes">No correction yet</span></div>
       <div class="review-document" id="review" tabindex="0" aria-label="Selectable inline changes" dir="auto"></div>
+      <div class="refusal" id="review-refusal" role="status" hidden>
+        <p class="refusal-title" id="review-refusal-title"></p>
+        <p class="refusal-reason" id="review-refusal-reason"></p>
+        <div class="btn-row">
+          <button class="btn compact" type="button" id="review-refusal-rerun" data-action="rerun">Rerun from original</button>
+          <button class="btn compact" type="button" id="review-refusal-copy" data-action="copy-original">Copy original</button>
+          <button class="btn compact" type="button" id="review-refusal-discard" data-action="discard">Discard review</button>
+        </div>
+      </div>
       <div class="review-meta"><span id="chunk-note"></span><span class="grow"></span><span id="size"></span></div>
       <div class="diff-key" id="diff-key" hidden>
         <span><i class="swatch swatch-red"></i>Removed</span>
@@ -161,7 +177,7 @@
             <div class="btn-row"><button class="btn compact primary" type="button" data-action="strength-save">Save strength</button><button class="btn compact" type="button" data-action="strength-cancel">Cancel</button></div>
           </div>
           <h3>Templates</h3>
-          <p class="helper">Templates appear in Review and the tray. Built-ins are read-only; custom templates can be added and edited but not deleted this pass.</p>
+          <p class="helper">Templates appear in Review and the tray. Built-ins are read-only; custom templates can be added and edited, but not deleted yet.</p>
           <div id="template-list" class="row-list"></div>
           <div class="btn-row"><button class="btn compact" type="button" data-action="template-new">Add custom template</button></div>
           <div class="inline-editor" id="template-editor" hidden>
@@ -183,34 +199,35 @@
           <div class="param-grid" id="sampling-writing"></div>
           <p class="helper" id="sampling-writing-note" hidden></p>
           <h3>Preserved read-only settings</h3>
-          <p class="helper">Imported values below are kept and displayed, never changed in this pass.</p>
+          <p class="helper">Imported values below are kept and displayed, never changed here.</p>
           <div class="readonly-groups" id="readonly-writing"></div>
         </div>
 
         <div class="setting-page" id="settings-models" aria-label="Model settings">
-          <h2>Models</h2><p class="page-lead">The GGUF model and llama.cpp server that run locally.</p>
+          <h2>Models</h2><p class="page-lead">The GGUF model and the local server that run on this machine.</p>
           <p class="availability" id="model-availability"><i class="lamp lamp-info" id="model-availability-lamp" aria-hidden="true"></i><span id="model-availability-text">Unknown</span><span id="model-availability-reason"></span></p>
           <p class="helper" id="model-operation-status" role="status" aria-live="polite"></p>
+          <p class="error-line" id="model-operation-failure" role="alert" hidden></p>
           <button class="btn compact danger" type="button" id="model-operation-cancel" data-action="cancel" hidden>Cancel model operation</button>
           <h3>Files</h3>
           <p class="helper">Choose your own files below, or <a href="#model-downloads">download verified files</a> from the catalog.</p>
-          <div class="setting-row"><label class="label" for="model-server">llama.cpp server</label><div><div class="field-row"><input class="field" id="model-server" spellcheck="false" placeholder="Select llama-server.exe"><button class="btn compact" type="button" data-action="choose-server">Browse…</button></div><p class="helper" id="model-server-state"></p></div></div>
+          <div class="setting-row"><label class="label" for="model-server">Local server</label><div><div class="field-row"><input class="field" id="model-server" spellcheck="false" placeholder="Select llama-server.exe"><button class="btn compact" type="button" data-action="choose-server">Browse…</button></div><p class="helper" id="model-server-state"></p></div></div>
           <div class="setting-row"><label class="label" for="model-path">GGUF model</label><div><div class="field-row"><input class="field" id="model-path" spellcheck="false" placeholder="Select a local GGUF"><button class="btn compact" type="button" data-action="choose-model">Browse…</button></div><p class="helper" id="model-path-state"></p></div></div>
-          <div class="btn-row"><button class="btn compact" type="button" data-action="paths-save">Save paths</button><button class="btn compact" type="button" data-action="load">Load model</button><button class="btn compact" type="button" data-action="model-unload">Unload</button><button class="btn compact" type="button" data-action="model-restart">Restart backend</button></div>
+          <div class="btn-row"><button class="btn compact" type="button" data-action="paths-save">Save paths</button><button class="btn compact" type="button" data-action="load">Load model</button><button class="btn compact" type="button" data-action="model-unload">Unload</button><button class="btn compact" type="button" data-action="model-restart">Restart local server</button></div>
           <div class="setting-row"><label class="label" for="model-recents">Recent models</label><div><select class="field" id="model-recents"></select></div></div>
           <h3 id="model-downloads" tabindex="-1">Download files</h3>
           <p class="helper">Downloads are saved in Stet’s data folder. After verification, the file is selected; use Load model to check compatibility. Existing files and cancelled downloads are kept.</p>
-          <div class="setting-row"><label class="label" for="download-backend">Backend</label><div><div class="field-row"><select class="field" id="download-backend"></select><button class="btn compact" type="button" id="download-backend-start" data-action="download-backend">Download and use</button></div><p class="helper" id="download-backend-licenses"></p></div></div>
+          <div class="setting-row"><label class="label" for="download-backend">Local server</label><div><div class="field-row"><select class="field" id="download-backend"></select><button class="btn compact" type="button" id="download-backend-start" data-action="download-backend">Download and use</button></div><p class="helper" id="download-backend-licenses"></p></div></div>
           <div class="setting-row"><label class="label" for="download-model">Model</label><div><div class="field-row"><select class="field" id="download-model"></select><button class="btn compact" type="button" id="download-model-start" data-action="download-model">Download and use</button></div><p class="helper" id="download-model-note"></p><button class="btn compact" type="button" id="download-model-preset" data-action="model-sampling-preset">Use this model's settings</button><p class="helper" id="download-model-license"></p></div></div>
           <p class="helper" id="download-status" role="status" aria-live="polite"></p>
           <progress class="download-progress" id="download-progress" max="1" value="0" aria-label="Downloaded bytes" hidden></progress>
           <div class="btn-row"><button class="btn compact" type="button" id="download-cancel" data-action="cancel" hidden>Cancel download</button></div>
-          <div class="setting-row"><span class="label">Backend preference</span><div><p id="backend-preference"></p></div></div>
+          <div class="setting-row"><span class="label">Server preference</span><div><p id="backend-preference"></p></div></div>
           <h3>Requested hardware</h3>
-          <p class="helper">Requested values only; the effective hardware state is reported by the running backend.</p>
+          <p class="helper">Requested values only; the effective hardware state is reported by the running local server.</p>
           <div class="param-grid" id="hardware-fields"></div>
           <h3>Preserved read-only settings</h3>
-          <p class="helper">Imported advanced values are kept and displayed, never changed in this pass.</p>
+          <p class="helper">Imported advanced values are kept and displayed, never changed here.</p>
           <div class="readonly-groups" id="readonly-models"></div>
         </div>
 
@@ -227,7 +244,7 @@
         </div>
 
         <div class="setting-page" id="settings-about" aria-label="About and diagnostics settings">
-          <h2>About &amp; Diagnostics</h2><p class="page-lead">Version, updates, diagnostics, the V1 import and the limitations of this pass.</p>
+          <h2>About &amp; Diagnostics</h2><p class="page-lead">Version, updates, diagnostics, the V1 import and the known limitations.</p>
           <div class="about-mount" id="settings-about-mount"></div>
         </div>
       </div>
@@ -245,7 +262,7 @@
         <button class="btn primary" type="button" id="chat-send" data-action="chat-send">Send</button>
       </form>
       <p class="helper" id="chat-help">Enter sends while the message field is focused. Chat never pastes into another app.</p>
-      <div class="window-foot"><button class="btn compact" type="button" data-view-target="review">Back to proof</button><span class="grow"></span><span id="chat-model"></span></div>
+      <div class="window-foot"><button class="btn compact" type="button" data-view-target="review">Back to review</button><span class="grow"></span><span id="chat-model"></span></div>
     </div>
   </section>
 
@@ -260,13 +277,14 @@
     <div class="window">
       <div class="window-top"><span class="window-title">STET / WELCOME</span><span class="window-status"><i class="lamp lamp-info" id="welcome-lamp" aria-hidden="true"></i><span id="welcome-state">Model status unknown</span></span></div>
       <p class="helper" id="welcome-model-status" role="status" aria-live="polite"></p>
+      <p class="error-line" id="welcome-model-failure" role="alert" hidden></p>
       <button class="btn compact danger" type="button" id="welcome-model-cancel" data-action="cancel" hidden>Cancel model operation</button>
       <div class="welcome-grid">
         <div class="welcome-intro">
           <h1>Make the next sentence yours.</h1>
           <p>Select text in any app, press a shortcut, then review each proposed change or copy the corrected text silently.</p>
           <ol class="welcome-steps">
-            <li><strong>1. Choose a local model</strong><p>Download a backend and model, or choose your own local files, in Model settings. Load the model there to check compatibility.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
+            <li><strong>1. Choose a local model</strong><p>Choose a local server and a GGUF model, then press Load model. You can download verified files or choose your own in Model settings.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
             <li><strong>2. Check your shortcuts</strong><p id="welcome-shortcuts"></p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="shortcuts">Customize shortcuts</button></li>
             <li><strong>3. Open Review</strong><p>Review is reachable from the tray and from this window; this welcome never blocks it.</p><button class="btn compact" type="button" data-view-target="review">Go to Review</button></li>
           </ol>

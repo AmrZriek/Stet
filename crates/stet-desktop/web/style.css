@@ -305,4 +305,33 @@ dialog textarea{min-height:96px;resize:vertical}
 }
 /* Transfer progress shares the platform control and the existing accent. */
 .download-progress { display: block; width: 100%; height: 8px; margin: 8px 0 14px; accent-color: var(--amber); }
+
+/* Refusal and the non-applied output. A refused or cancelled attempt is evidence,
+   never an editable diff: the note says what happened, the preview is muted and
+   bounded so it cannot be mistaken for the correction in review. */
+.pane-note{margin:0 0 6px;color:var(--ink);font-size:12px;line-height:1.5}
+.pane-label{margin:4px 0 3px;color:var(--muted);font-size:10px;letter-spacing:.06em;text-transform:uppercase}
+.rejected-preview{margin:0;padding:7px 9px;border:1px solid var(--rule);border-left:2px solid var(--red);background:var(--raised);color:var(--muted);font-family:Georgia,"Iowan Old Style",serif;font-size:13px;line-height:1.6;white-space:pre-wrap;max-height:132px;overflow-y:auto;scrollbar-color:var(--rule) var(--base)}
+.refusal{margin:6px 9px 0;padding:7px 9px;border:1px solid var(--red);background:var(--red-bg)}
+.refusal-title{margin:0;color:var(--red);font-size:12px;font-weight:600}
+.refusal-reason{margin:3px 0 6px;color:var(--ink);font-size:11px;line-height:1.5}
+.refusal .btn-row{margin:0}
+.refusal.is-cancelled{border-color:var(--rule);background:var(--raised)}
+.refusal.is-cancelled .refusal-title{color:var(--ink)}
+
+/* Persistent banners: a boot that failed and a worker that stopped. Both stay
+   until the condition changes; neither replaces the views. */
+.banner{margin:0 0 8px;padding:7px 10px;border:1px solid var(--red);background:var(--red-bg);color:var(--ink);font-size:12px}
+.banner p{margin:0;line-height:1.5}
+.banner-boot{display:flex;align-items:center;gap:9px;justify-content:space-between}
+.banner-boot p{flex:1}
+.banner-stop{display:flex;align-items:flex-start;gap:9px}
+.banner-stop p{flex:1}
+
+@media(max-height:539px){
+  .rejected-preview{max-height:76px;font-size:12px}
+  .refusal{margin:4px 9px 0;padding:5px 8px}
+  .refusal .btn-row{gap:5px}
+  .banner{padding:5px 8px;font-size:11px}
+}
 .download-progress[hidden] { display: none; }

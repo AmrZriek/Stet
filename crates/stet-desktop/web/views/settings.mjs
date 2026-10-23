@@ -1,6 +1,6 @@
 // Settings render models. Every value comes from the inspect settings document,
 // surfaces or host state; this module never reads files or calls the host.
-import { formatCount } from "./format.mjs";
+import { formatCount, operationLine, availabilityReasonLabel } from "./format.mjs";
 
 export const SETTINGS_PAGE_IDS = ["general", "shortcuts", "writing", "models", "chat", "about"];
 
@@ -11,7 +11,7 @@ const HARDWARE_FIELDS = [
   { key: "context_size", label: "Context size" },
   { key: "flash_attn", label: "Flash attention" },
 ];
-const READONLY_REASON = "Read-only in this pass; the stored value is preserved and is not changeable here.";
+const READONLY_REASON = "Read-only here; the stored value is kept and cannot be changed on this screen.";
 const DEVICE_VALUES = ["auto", "cpu", "cuda"];
 
 function object(value) {
@@ -59,9 +59,8 @@ function idOf(value) {
 
 export function availabilityModel(state) {
   var availability = typeof state?.availability === "string" ? state.availability : null;
-  var reason = typeof state?.availabilityReason === "string" && state.availabilityReason !== ""
-    ? state.availabilityReason
-    : null;
+  var reason = availabilityReasonLabel(typeof state?.availabilityReason === "string" ? state.availabilityReason : null);
+  if (reason === "") reason = null;
   if (availability === null) {
     var legacy = typeof state?.modelState === "string" ? state.modelState : "";
     if (legacy === "Ready") return { level: "ok", text: "Model ready", reason: reason };
@@ -80,6 +79,32 @@ export function availabilityModel(state) {
   };
   var entry = table[availability] || { level: "info", text: "Model state: " + availability };
   return { level: entry.level, text: entry.text, reason: reason };
+}
+
+// One sentence for a first run: the two choices the owner has to make, in the
+// order the Models page makes them.
+export const SETUP_SENTENCE = "Choose a local server and a GGUF model, then press Load model.";
+
+// The host publishes operationPhase (a finished name) and operationStartedAt
+// (epoch ms). This model only adds measured elapsed time and the last failure;
+// it never invents a percentage, a phase name, or a remaining-time estimate.
+export function modelOperationModel(state, now) {
+  var data = state || {};
+  var phase = typeof data.operationPhase === "string" && data.operationPhase !== "" ? data.operationPhase : null;
+  var status = operationLine(phase, data.operationStartedAt, now);
+  var failure = null;
+  var record = data.lastFailure && typeof data.lastFailure === "object" && !Array.isArray(data.lastFailure) ? data.lastFailure : null;
+  // A successful operation states its result in modelStatus; an old failure
+  // underneath it would contradict the status line.
+  if (record && typeof record.reason === "string" && record.reason !== "" && availabilityModel(data).level !== "ok") {
+    failure = record.reason;
+  }
+  return {
+    phase: phase,
+    status: status,
+    failure: failure,
+    cancellable: phase !== null && data.busy === true,
+  };
 }
 
 function nameMaps(state) {
@@ -376,7 +401,7 @@ export function backendDeviceModel(state) {
     ? "Server launch: " + (typeof launched.device === "string" ? launched.device : "Auto")
       + ", GPU layers " + (launched.gpu_layers === null || launched.gpu_layers === undefined ? "Auto" : String(launched.gpu_layers))
       + ", Flash Attention " + (typeof launched.flash_attention === "string" ? launched.flash_attention : "unknown") + "."
-    : "Server launch: not reported.";
+    : "Local server launch: not reported.";
   var observedText;
   if (observed.status === "observed") {
     var facts = [];
@@ -389,9 +414,9 @@ export function backendDeviceModel(state) {
     }
     if (typeof observed.flash_attention === "string") facts.push("Flash Attention " + observed.flash_attention);
     if (typeof observed.flash_note === "string" && observed.flash_note !== "") facts.push(observed.flash_note);
-    observedText = "Backend reported: " + (facts.length ? facts.join("; ") : "startup hardware facts") + ".";
+    observedText = "Local server reported: " + (facts.length ? facts.join("; ") : "startup hardware facts") + ".";
   } else {
-    observedText = "Backend report: unknown. No GPU execution or Flash Attention use is claimed.";
+    observedText = "Local server report: unknown. No GPU execution or Flash Attention use is claimed.";
   }
   return {
     requested: requested,
@@ -492,17 +517,17 @@ export function modelControlState(state) {
     var unavailable = { enabled: false, reason: "Wait for the current operation to finish or cancel it." };
     return { load: unavailable, unload: unavailable, restart: unavailable };
   }
-  var proof = Number(state?.job || 0) !== 0;
+  var reviewing = Number(state?.job || 0) !== 0;
   return {
-    load: proof ? { enabled: false, reason: "Discard the current proof before loading another model." } : usable
+    load: reviewing ? { enabled: false, reason: "Close the open review before loading another model." } : usable
       ? { enabled: true, reason: "" }
-      : { enabled: false, reason: "Choose the llama.cpp server and the GGUF model before loading." },
+      : { enabled: false, reason: SETUP_SENTENCE },
     unload: ready
       ? { enabled: true, reason: "" }
       : { enabled: false, reason: "The model is not loaded." },
-    restart: proof ? { enabled: false, reason: "Discard the current proof before restarting the model." } : ready
+    restart: reviewing ? { enabled: false, reason: "Close the open review before restarting the model." } : ready
       ? { enabled: true, reason: "" }
-      : { enabled: false, reason: "The backend is not running; use Load model." },
+      : { enabled: false, reason: "No model is loaded; press Load model." },
   };
 }
 
@@ -638,10 +663,10 @@ export function aboutModel(state) {
     // G10: local text only. No URL, nothing clickable, no network request.
     support: "Stet is a local-first writing tool. Support and release notes are described in the project README next to the installer.",
     limitations: [
-      "Screen reader support is deferred in this pass; controls are keyboard reachable but not announced beyond native roles.",
+      "Screen reader support is deferred; controls are keyboard reachable but not announced beyond native roles.",
       "Builds are unsigned, so Windows may warn on first launch.",
       "Development builds keep WebView data under the workspace .runtime directory; production uses %LOCALAPPDATA%.",
-      "Custom templates can be added and edited but not deleted this pass.",
+      "Custom templates can be added and edited, but not deleted yet.",
     ],
   };
 }
@@ -663,19 +688,19 @@ export function downloadModel(state) {
   var active = state.busy === true && ["starting", "downloading", "extracting", "verified"].includes(transfer.status);
   var reason = typeof state.downloadBlockedReason === "string" && state.downloadBlockedReason ? state.downloadBlockedReason
     : state.busy === true || object(state.chat).busy === true ? "Wait for the current operation to finish."
-    : Number(state.job || 0) !== 0 ? "Discard the current proof before selecting other files."
+    : Number(state.job || 0) !== 0 ? "Close the open review before selecting other files."
     : ["Ready", "Loading", "Stopping"].includes(state.availability) ? "Unload the model before selecting other files." : "";
   var received = Number(transfer.receivedBytes);
   var total = Number(transfer.totalBytes);
   received = Number.isFinite(received) && received >= 0 ? received : 0;
   total = Number.isFinite(total) && total > 0 ? total : 0;
-  var text = "Select a backend or model to download. Large models need enough free disk space for the download and retained files.";
+  var text = "Choose a local server or a model to download. Large models need enough free disk space for the download and the files kept afterwards.";
   if (active) {
-    text = transfer.status === "extracting" ? "Extracting " + String(transfer.name || "backend") + ". Completed and partial files are kept if cancelled."
+    text = transfer.status === "extracting" ? "Extracting " + String(transfer.name || "local server") + ". Completed and partial files are kept if cancelled."
       : transfer.status === "verified" ? "Files verified. Saving the selection…"
       : transfer.status === "starting" ? "Preparing the download…"
       : "Receiving and checking " + String(transfer.name || "file") + ": " + downloadSize(received) + " / " + downloadSize(total) + ".";
-    if (state.cancelled === true) text = "Cancellation requested. Waiting for owned work to settle; files will be kept and not selected.";
+    if (state.cancelled === true) text = "Cancellation requested. Waiting for the download to stop; files will be kept and not selected.";
   } else if (transfer.status === "complete") text = "Files verified and selected. Load the model to check compatibility.";
   else if (transfer.status === "cancelled") text = "Download cancelled. Files were kept; the selection was not changed.";
   else if (transfer.status === "error") text = "Download stopped. " + String(transfer.error || "Try again or choose a local file.");

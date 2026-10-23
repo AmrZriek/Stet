@@ -8,7 +8,7 @@ import { historyModel } from "./views/history.mjs";
 import {
   availabilityModel, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
-  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, MODEL_CONTROL_ACTIONS, readonlyRows,
+  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, modelOperationModel, MODEL_CONTROL_ACTIONS, readonlyRows,
   isSettable, generalModel, chatSettingsModel, importModel, updateModel, downloadModel, downloadSize,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
@@ -287,15 +287,12 @@ function streamPendingTail(state) {
 }
 
 function renderReview(state) {
-  const model = reviewModel(state);
+  const model = reviewModel(state, Date.now());
   const availability = availabilityModel(state);
   const header = availability.reason ? availability.text + " \u00b7 " + availability.reason : availability.text;
   setText("model-state-text", header);
-  setText("review-state", state.busy
-    ? "Working locally"
-    : Number(state.job) !== 0
-      ? (state.corrected === null ? "No complete correction" : "Reviewing correction")
-      : (state.delivery ? "Delivered" : "No correction yet"));
+  setText("document-label", model.documentLabel);
+  setText("review-state", model.statusLine);
   const lamp = byId("review-lamp");
   if (lamp) lamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
 
@@ -330,9 +327,11 @@ function renderReview(state) {
   const keepAll = byId("keep-all");
   if (keepAll) keepAll.disabled = !model.actions.replace.available || model.changes === 0;
 
+  // An empty review has nothing to explain; the first-run hint already says what to
+  // do. A reason line belongs to a correction that exists and cannot be replaced.
   const reason = byId("action-reason");
   if (reason) {
-    const showReason = !model.actions.replace.available;
+    const showReason = Number(state.job) !== 0 && !model.actions.replace.available;
     reason.hidden = !showReason;
     reason.textContent = showReason ? "Replace unavailable: " + model.actions.replace.reason : "";
   }
@@ -402,12 +401,55 @@ function renderReview(state) {
       documentNode.replaceChildren(fragment);
     }
     setHidden("diff-key", true);
+  } else if (model.documentKind === "rejected" || model.documentKind === "cancelled") {
+    // A refused or cancelled attempt keeps the model's text on screen as evidence of
+    // what was refused, clearly labelled and never merged into the diff, so the owner
+    // can see why nothing was applied instead of watching text appear then vanish.
+    renderedRevision = null;
+    if (signature("refusal-pane", [state.job, state.revision, model.documentKind, model.documentPreview])) {
+      const fragment = document.createDocumentFragment();
+      fragment.append(el("p", "pane-note", model.documentText));
+      if (model.documentPreview !== "") {
+        fragment.append(el("div", "pane-label", model.documentKind === "cancelled" ? "Model output before you cancelled" : "Model output that was refused"));
+        fragment.append(el("div", "rejected-preview", model.documentPreview));
+      }
+      documentNode.replaceChildren(fragment);
+    }
+    setHidden("diff-key", true);
   } else {
     renderedRevision = null;
     if (documentNode.textContent !== model.documentText) documentNode.textContent = model.documentText;
     setHidden("diff-key", true);
   }
+  renderRefusal(model);
   renderReviewControls(state);
+}
+
+// The refusal block states the outcome, the reason, and the only three recoveries
+// that exist. It is shown only for a correction that ended as nothing applied.
+function renderRefusal(model) {
+  const panel = byId("review-refusal");
+  if (!panel) return;
+  const refusal = model.refusal;
+  panel.hidden = !refusal;
+  if (!refusal) {
+    setText("review-refusal-reason", "");
+    return;
+  }
+  panel.classList.toggle("is-cancelled", refusal.kind === "cancelled");
+  setText("review-refusal-title", refusal.kind === "cancelled" ? "Cancelled \u2014 nothing applied" : "Not accepted \u2014 nothing applied");
+  setText("review-refusal-reason", refusal.reason);
+  for (const [id, action] of [
+    ["review-refusal-rerun", model.actions.rerun],
+    ["review-refusal-copy", model.actions.copyOriginal],
+    ["review-refusal-discard", model.actions.discard],
+  ]) {
+    const button = byId(id);
+    if (!button) continue;
+    button.hidden = !action.visible;
+    button.disabled = !action.available;
+    button.title = action.reason;
+  }
 }
 
 function renderReviewControls(state) {
@@ -522,7 +564,7 @@ function renderHistory(state) {
       holder.append(el("h2", null, model.detail.timestamp));
       const detailMeta = [model.detail.taskName];
       if (model.detail.strengthName !== "-") detailMeta.push(model.detail.strengthName);
-      detailMeta.push(model.detail.delivery);
+      detailMeta.push(model.detail.deliveryText);
       if (model.detail.imported) detailMeta.push("imported");
       if (model.detail.undone) detailMeta.push("undone");
       holder.append(el("p", "meta", detailMeta.join(" \u00b7 ")));
@@ -844,7 +886,7 @@ function renderSettings(state) {
     if (!row) continue;
     ensureValue(input, row.value === null ? "" : String(row.value));
     input.disabled = !isSettable(state, scope + ".sampling." + row.key) && !isSettable(state, scope + ".sampling");
-    input.title = input.disabled ? "The host has not published this sampling leaf as settable." : (row.measured ? "Requested vs last measured." : "Not measured yet.");
+    input.title = input.disabled ? "This value cannot be changed here." : (row.measured ? "Requested vs last measured." : "Not measured yet.");
     const effective = input.parentElement ? input.parentElement.querySelector("[data-effective]") : null;
     if (effective) {
       effective.textContent = row.effectiveText;
@@ -864,10 +906,14 @@ function renderSettings(state) {
   if (lamp) lamp.className = "lamp lamp-" + availability.level;
   setText("model-availability-text", availability.text);
   setText("model-availability-reason", availability.reason ? "\u00b7 " + availability.reason : "");
-  setText("model-operation-status", state.modelStatus || availability.reason || "");
-  const modelCancelling = state.busy === true && ["Loading", "Stopping"].includes(state.availability);
-  setHidden("model-operation-cancel", !modelCancelling);
-  if (byId("model-operation-cancel")) byId("model-operation-cancel").disabled = !modelCancelling || state.cancelled === true;
+  // The host publishes operationPhase and operationStartedAt; this line adds measured
+  // elapsed time so a slow load reads as progress instead of a silent window.
+  const operation = modelOperationModel(state, Date.now());
+  setText("model-operation-status", operation.status || state.modelStatus || availability.reason || "");
+  setHidden("model-operation-failure", !operation.failure);
+  setText("model-operation-failure", operation.failure || "");
+  setHidden("model-operation-cancel", !operation.cancellable);
+  if (byId("model-operation-cancel")) byId("model-operation-cancel").disabled = !operation.cancellable || state.cancelled === true;
   renderDownloads(state);
   const controls = modelControlState(state);
   for (const [action, key] of Object.entries(MODEL_CONTROL_ACTIONS)) {
@@ -897,7 +943,7 @@ function renderSettings(state) {
   }
   for (const action of ["choose-server", "choose-model", "paths-save"]) {
     const button = document.querySelector('[data-action="' + action + '"]');
-    if (button) {button.disabled = hardwareLocked; button.title = hardwareLocked ? "Discard the current proof and unload the model before changing files." : "";}
+    if (button) {button.disabled = hardwareLocked; button.title = hardwareLocked ? "Close the open review and unload the model before changing files." : "";}
   }
   const deviceLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Loading", "Stopping"].includes(state.availability);
   const device = backendDeviceModel(state);
@@ -907,8 +953,8 @@ function renderSettings(state) {
     else deviceSelect.value = device.requested;
     deviceSelect.disabled = deviceLocked;
     deviceSelect.title = deviceLocked
-      ? "Wait for the current operation to finish before changing the backend device."
-      : "Shared by correction and chat. A loaded backend reloads with the new device; the saved request is kept even when CUDA is unavailable.";
+      ? "Wait for the current operation to finish before changing the device."
+      : "Shared by correction and chat. A loaded model reloads with the new device; the saved request is kept even when CUDA is unavailable.";
     const deviceNote = document.querySelector("[data-backend-device-note]");
     if (deviceNote) deviceNote.textContent = device.note + " " + device.launchedText + " " + device.observedText;
   }
@@ -918,8 +964,8 @@ function renderSettings(state) {
     ensureValue(input, hardwareDisplayValue(row.key, row.value));
     const locked = hardwareLocked;
     input.disabled = locked || !isSettable(state, "models.shared_hardware." + row.key);
-    input.title = locked ? "Discard the current proof and unload the model before changing launch preferences."
-      : input.disabled ? "The host has not published this hardware leaf as settable." : (row.note || "Requested value only.");
+    input.title = locked ? "Close the open review and unload the model before changing launch preferences."
+      : input.disabled ? "This value cannot be changed here." : (row.note || "Requested value only.");
   }
 
   const chatSettings = chatSettingsModel(state);
@@ -976,7 +1022,7 @@ function renderDownloads(state) {
   const selected = model.models.find(function (entry) { return entry.id === byId("download-model")?.value; });
   licenses("download-model-license", selected ? [{ name: selected.license, url: selected.licenseUrl }] : []);
   const preset = selected?.samplingPreset;
-  setText("download-model-note", "Candidate model. Download size is not a speed or quality ranking."
+  setText("download-model-note", "Suggested model. Download size is not a speed or quality ranking."
     + (preset ? " Sampling starting point: temperature " + preset.temperature + ", top-k " + preset.top_k + ", top-p " + preset.top_p + ". Correction quality still requires evaluation." : ""));
   const presetButton = byId("download-model-preset");
   if (presetButton) presetButton.disabled = !preset || state.busy === true || state.chat?.busy === true || Boolean(state.downloadBlockedReason);
@@ -1099,7 +1145,7 @@ function buildAboutMount(mount) {
   const supportNote = el("p", "about-note");
   supportNote.dataset.role = "support";
   support.append(supportNote);
-  const limitations = section("Limitations of this pass");
+  const limitations = section("Known limitations");
   const limitationList = el("ul", "limitation-list");
   limitationList.dataset.role = "limitations";
   limitations.append(limitationList);
@@ -1261,10 +1307,12 @@ function renderWelcome(state) {
   const welcomeLamp = byId("welcome-lamp");
   if (welcomeLamp) welcomeLamp.className = "lamp lamp-" + availability.level;
   setText("welcome-state", availability.text + (availability.reason ? " \u00b7 " + availability.reason : ""));
-  setText("welcome-model-status", state.modelStatus || availability.reason || "");
-  const cancellable = state.busy === true && ["Loading", "Stopping"].includes(state.availability);
-  setHidden("welcome-model-cancel", !cancellable);
-  if (byId("welcome-model-cancel")) byId("welcome-model-cancel").disabled = !cancellable || state.cancelled === true;
+  const operation = modelOperationModel(state, Date.now());
+  setText("welcome-model-status", operation.status || state.modelStatus || availability.reason || "");
+  setHidden("welcome-model-failure", !operation.failure);
+  setText("welcome-model-failure", operation.failure || "");
+  setHidden("welcome-model-cancel", !operation.cancellable);
+  if (byId("welcome-model-cancel")) byId("welcome-model-cancel").disabled = !operation.cancellable || state.cancelled === true;
   buildWelcomeSample();
   setText("welcome-shortcuts", model.shortcuts.length
     ? model.shortcuts.map(function (row) { return row.binding + " \u00b7 " + row.modeLabel + " \u00b7 " + row.taskName; }).join("  \u00b7  ")
@@ -1272,9 +1320,47 @@ function renderWelcome(state) {
   ensureChecked(byId("welcome-history"), model.historyEnabled);
 }
 
+// A failed read is stated once, with a retry, and never replaces the views: the
+// owner keeps whatever already rendered and can still open every surface.
+function bootFailure(message) {
+  setHidden("boot-state", true);
+  setHidden("boot-error", false);
+  setText("boot-error-text", "Stet could not read its own state: " + (message || "the host did not answer"));
+  document.body.dataset.boot = "error";
+}
+
+function retryBoot() {
+  setHidden("boot-error", true);
+  setText("boot-error-text", "");
+  setText("boot-state", "Reconnecting to Stet\u2026");
+  setHidden("boot-state", false);
+  document.body.dataset.boot = "loading";
+  runPoll();
+}
+
+// A stopped worker is permanent for this session: no action can run, and the only
+// honest recovery is to keep the text and restart Stet. There is no "restart" button
+// here because the host exposes no such command.
+function renderBanners(state) {
+  const stopped = state.workerStopped === true;
+  setHidden("worker-stopped", !stopped);
+  // The host's own sentence is repeated only when it adds something; the banner
+  // never invents a restart button because the host exposes no restart command.
+  const hostText = typeof state.status === "string" && state.status !== "" && !/worker/i.test(state.status)
+    ? " " + state.status
+    : "";
+  setText("worker-stopped-text", stopped
+    ? "Stet's operation worker stopped, so no button in this window can run." + hostText
+      + " Copy the text you need, then restart Stet. To report it, open About & Diagnostics and choose Export diagnostics."
+    : "");
+}
+
 function render(state) {
   if (!state || typeof state !== "object") return;
   data = state;
+  setHidden("boot-state", true);
+  setHidden("boot-error", true);
+  renderBanners(state);
   if (!booted) {
     booted = true;
     document.body.dataset.boot = "ready";
@@ -1314,6 +1400,7 @@ async function poll() {
   } catch (error) {
     console.error("inspect/render failed", error);
     setText("status", "Application unavailable: " + messageOf(error));
+    bootFailure(messageOf(error));
   } finally {
     pollInFlight = false;
   }
@@ -1414,6 +1501,7 @@ async function applyToCurrentProof(args) {
 
 const CLICK_ACTIONS = {
   "open-help": function () { openHelp(); },
+  "boot-retry": function () { retryBoot(); },
   "ask": function () { showView("chat", null, { dispatch: true }); },
   "copy-original": function () { copy("original"); },
   "copy-corrected": function () { copy("corrected"); },
@@ -1432,7 +1520,7 @@ const CLICK_ACTIONS = {
     closeMenu(false);
     if (!context) return;
     if (context.job !== data.job || context.revision !== data.revision) {
-      notice("The proof changed. Open the change again before editing.", "error");
+      notice("The correction changed. Open the change again before editing.", "error");
       return;
     }
     editSegment(context.id);
@@ -1450,7 +1538,7 @@ const CLICK_ACTIONS = {
     const segment = (data.segments || []).find(function (item) { return item && item.id === menuContext.id; });
     closeMenu(false);
     if (context.job !== data.job || context.revision !== data.revision) {
-      notice("The proof changed. Open the change again before protecting a term.", "error");
+      notice("The correction changed. Open the change again before protecting a term.", "error");
       return;
     }
     const term = protectableTerm(segment && segment.original);
@@ -1508,7 +1596,7 @@ const CLICK_ACTIONS = {
   "apply-strength": function (control) { return applyToCurrentProof({ strengthId: control.dataset.id }); },
   "strength-select": async function (control) {
     if (await send("strength_select", { id: control.dataset.id })) {
-      notice("Strength saved. The next capture uses it; an existing proof must be rerun from the original.");
+      notice("Strength saved. The next capture uses it; an open review must be rerun from the original.");
     }
   },
   "strength-new": function () {
@@ -1557,7 +1645,7 @@ const CLICK_ACTIONS = {
   "strength-cancel": function () { byId("strength-editor").hidden = true; strengthEditing = null; },
   "template-select": async function (control) {
     if (await send("template_select", { id: control.dataset.id })) {
-      notice("Template saved. The next capture uses it; an existing proof must be rerun from the original.");
+      notice("Template saved. The next capture uses it; an open review must be rerun from the original.");
     }
   },
   "template-new": function () {

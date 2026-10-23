@@ -64,3 +64,27 @@ The UIA, clipboard and updater executables are alongside it; their exact identit
 The owner clarified that the process stayed open but stopped responding. The original audit found no matching recent Windows crash event/dump or persistent application failure log; that absence does not rule out a hang. New routine events provide evidence for subsequent failures, but no debugger dump or reproduction diagnoses the original incident.
 
 Physically qualify the candidate's picker, loading/cancel/reload, tray/shortcuts, strength/template rerun, streaming and replacement in real editors, including relevant IME/DPI/accessibility cases. Reproduce the reported unresponsiveness and inspect the resulting events/dump if it recurs. Resolve model task quality through the existing evaluation/owner decision process; keep the XML refusal and frozen prompt/default boundaries intact. Installed update, signing, clean-machine and release gates stay open.
+
+## Amendment — 2026-10-23 (handoff follow-up)
+
+Three statements in this record are corrected, append-only; the original text above is kept.
+
+1. **Finding 3, "a separate model-operation message on Models and Welcome"**, overstated what the
+   candidate did. The host published `modelStatus` and `availability`; Models and Welcome rendered
+   the last status string, not a message that tracked the *current* operation. In the owner's run a
+   13.2 s load changed nothing on screen, which is exactly the ambiguity the owner reported. The
+   follow-up pass adds `operationPhase` + `operationStartedAt` and renders one measured phase line
+   with real elapsed time on Review, Models and Welcome. See
+   [the follow-up record](handoff-followup-2026-10-23.md) §4.
+2. **The candidate in §"Runnable candidate" is superseded as the runnable build.** Its SHA-256 still
+   identifies the phase-4 executable, and it is the binary the owner was running during the failing
+   journey, but the runnable build is now the one `dist/current.json` names. Only the superseded
+   dirty-tree `dist` publish was recycled. The phase-4 candidate directory remains in place because
+   the owner's running desktop process still uses it; cleanup there is deferred until it closes.
+3. **The admission code quoted for a refusal** in that candidate is the coarse `admission`; the
+   typed `admission_*` subtype codes were added in the follow-up pass, so no historical subtype can
+   be reconstructed from that build's log. The recorded refusal remains correct and safe: original
+   retained, nothing replaced, backend still Ready.
+
+The final counts in this record (938/19 workspace, 206 frontend) supersede its 929/19 and 195 rows
+quoted in §"Final verification"; both were measured on their own trees.

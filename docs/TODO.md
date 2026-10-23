@@ -1,6 +1,6 @@
 # Stet V2 task list
 
-Updated 2026-10-23. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
+Updated 2026-10-24. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
 cards it was given for Packages 4–9; its per-card record is the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
 The board now carries 20 done cards, but the 2026-10-18 release correction (tab strip, tray, capture evidence,
 these docs) has no card of its own — its record is the [p6 report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
@@ -28,6 +28,41 @@ Review completed; the [repair record](evidence/phase4-repairs-2026-10-23.md) tra
       A protected-marker refusal is a safe failure and must not be removed to pass the smoke.
 The earlier apparent-exit report was clarified to a process that stayed open but stopped
 responding. Its diagnosis is tracked in the hang qualification above; no process crash is established.
+
+## Handoff follow-up — 2026-10-23
+
+Record: [evidence/handoff-followup-2026-10-23.md](evidence/handoff-followup-2026-10-23.md).
+The owner's "streamed then reverted" report is diagnosed as a safe admission refusal, not a crash.
+
+- [x] Identify the exact build and profile behind the owner's report from the running app's routine
+      log (candidate `2243066…ab552`, pid 10976, production profile) and reconstruct the timeline.
+- [x] Reproduce the refusal class through the real engine: the recorded text admits; line-break and
+      block-syntax variants refuse with `Admission(Protection(MarkerMismatch))` while the backend
+      stays Ready and the original is retained.
+- [x] Replace the coarse `admission` code with 14 content-free typed subtypes and owner-readable
+      reasons; keep refused output visible, labelled and permanently ineligible.
+- [x] Make loading distinguishable from loaded with `operationPhase`/`operationStartedAt` and one
+      measured elapsed line on Review, Models and Welcome; report failures once per operation.
+- [x] Fix the boot dead-end (hidden error behind a hidden view) with a visible banner and Retry, and
+      surface a stopped worker as a persistent banner instead of a silent dead end.
+- [x] Correct owner-facing terminology across the six surfaces and add a frontend test that walks
+      every rendered string for jargon and internal tokens.
+- [x] Publish one documented build layout (`dist/current.json` + `MANIFEST.json`) and republish from
+      clean source; recycle the superseded dirty-tree publish after the replacement was verified.
+      The pre-fix candidate directory remains: the owner's running process still uses it.
+- [x] Reduce local runtime clutter with verified Recycle-Bin removals while keeping
+      `.runtime/remaining-2026-10-18` (hard-coded by three committed suites) and the owner's profile.
+- [ ] Owner decisions in the follow-up record §10: one noun for the on-screen thing, keep versus
+      discard refused output, the loading budget sentence, cancellation wording, "local server"
+      versus "backend", and tray phase wording.
+- [ ] Physical qualification of the published build (same list as [OWNER-VERIFICATION](OWNER-VERIFICATION.md));
+      nothing in the follow-up is physical acceptance.
+- [x] Exercise real model cancellation/retry and fix the duplicate, correction-specific failure
+      message on a cancelled load: final cancellation 100 ms, reload Ready 12.322 s; see record §12.
+- [ ] Diagnose the one 25-second cancellation stall (four controls settled in 2–111 ms). Capture
+      stacks while stalled; source inspection alone has not identified the blocking call.
+- [ ] The owner's historical unresponsiveness remains undiagnosed; no evidence yet connects it
+      to the new intermittent cancellation stall. Capture routine events and a dump if it recurs.
 
 ## Owner-defect review — 2026-10-22
 

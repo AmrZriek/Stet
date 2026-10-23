@@ -75,7 +75,7 @@ Fresh development binaries from the final gate (not accepted, not packaged):
 
 | Binary | SHA-256 |
 |---|---|
-| `target/release/stet-v2-desktop.exe` | `65c702a879f9d9167e5e4dc72288dd28c8880afee7256bc911688d6772076797` |
+| `target/release/stet-v2-desktop.exe` (2026-10-20) | `65c702a879f9d9167e5e4dc72288dd28c8880afee7256bc911688d6772076797` — **superseded in place**: that path was rebuilt, so this hash now identifies only the copy preserved at `target/packaging-guard-tests/run-e790c…/payload/stet-v2-desktop.exe`. The current build identity is `dist/current.json` |
 | `target/release/examples/small-model-screen.exe` (evaluation feature) | `0c538406735fdda8f4fcfada19bc748db1372dc79c1222e6dc143198b2d04c22` (post-stack-fix; `e7bf3051…` was the pre-fix H1 binary) |
 
 ## Probe integrity changes (H1-PROBE)

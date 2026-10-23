@@ -79,8 +79,13 @@ New keys:
 {
   "availability": "Missing" | "Unloaded" | "Loading" | "Ready" | "Stopping" | "Error",
   "availabilityReason": "no server path" | "no model file" | "<engine error>" | null,
-  "modelStatus": "<current model operation or recovery message>",
+  "modelStatus": "<model fact only: loading/ready/error sentence, never an operation instruction>",
   "operationName": "<admitted worker action>",
+  "operationPhase": "Loading model" | "Capturing selection" | "Correcting" | "Replacing selection" | "Closing review" | ... | null,
+  "operationStartedAt": <epoch ms when the current operation began> | null,
+  "lastFailure": {"operation": "<operation code>", "reason": "<owner-facing sentence>"} | null,
+  "workerStopped": false,
+  "rejected": {"job": 1, "code": "admission_marker_mismatch", "reason": "<owner-facing sentence>", "text": "<provisional model output>"} | null,
   "routineLogError": "<bounded routine logging failure>" | null,
   "view": "review",                       // host's last-requested view (tray/startup)
   "settings": { /* the config.v2.json document, minus "migration" */ },
@@ -168,8 +173,16 @@ Frozen field details:
   and `chat_model_set` write those shapes and recompute `unavailable`; the UI reads `.path` and
   `.unavailable`, never a bare string where an object is published.
 - The frontend shows a neutral loading state until the first `inspect` arrives; it never decides
-  Welcome/Review from a missing `settings` object. History search/filter is allowed as a purely
-  client-side filter over `entries` (no action, no state).
+  Welcome/Review from a missing `settings` object. If `inspect` keeps failing, it must leave that
+  state and show a visible error with a retry instead of an open window that looks frozen.
+  History search/filter is allowed as a purely client-side filter over `entries` (no action, no state).
+- `operationPhase` and `operationStartedAt` are the only permitted source for "what is running and
+  for how long"; elapsed time is measured, and no percentage is shown because none is measured.
+- `lastFailure` is published for every failed operation and is what Models and Welcome render; the
+  review surface additionally renders a refusal for the current job.
+- `rejected` holds the provisional text of a refused correction for explanation only. It must be
+  labelled as not accepted, must never be merged into the diff, and must never enable Copy corrected
+  or Replace. The host clears it when a new correction starts or one is admitted.
 
 ## 4. Action vocabulary (the `action` command)
 

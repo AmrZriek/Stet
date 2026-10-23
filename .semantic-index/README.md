@@ -19,7 +19,8 @@ document precedence rules and the duplicate findings live there.
 | `duplicate-files.json` | Exact-duplicate file groups across the whole tree |
 
 `stet-v2.sqlite` and the two JSON reports are gitignored: they are local, regenerable
-build products, not source.
+build products, not source. They were recycled to the Recycle Bin on 2026-10-23 during
+the runtime cleanup, so run `rebuild.cmd` before `search.cmd` returns results again.
 
 ## Quick use
 

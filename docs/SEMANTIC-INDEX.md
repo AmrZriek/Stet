@@ -5,6 +5,8 @@ evidence, and where it disagrees with a document it points at, that document win
 
 This workspace has 185 Markdown files (23,256 files on disk once probe output is
 counted) and the [document map](DOCUMENT-MAP.md) is a *catalogue*, not a search engine.
+Its build products were recycled on 2026-10-23 during the runtime cleanup, so run
+`.semantic-index\rebuild.cmd` once before the first query.
 The semantic index answers "where is X handled / what does phase 5 require" with the
 handful of chunks that actually match, so a session can read two files instead of thirty.
 

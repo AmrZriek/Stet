@@ -1,8 +1,35 @@
 # Stet V2 status
 
-Updated 2026-10-23. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
+Updated 2026-10-24. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
-**2026-10-23 Phase 4–9 repairs (current engineering checkpoint).** The ten audit findings are
+**2026-10-23 handoff follow-up (current checkpoint).** The owner's four reports were worked from
+the running app's own content-free routine log rather than from guesses. The "streamed then
+reverted" journey is **not a crash**: at 17:31:57 the model was refused by the safe admission path
+(exact subtype and failing selection unavailable) 3.8 s later, nothing was replaced,
+the original was retained, and the pre-fix UI removed the provisional text so it read as a
+rollback; the same text was delivered `verified` two minutes later. A real-engine harness
+reproduces the refusal class deterministically while admitting the recorded text. A 13.2 s model
+load previously changed nothing on screen; Review, Models and Welcome now render one measured
+phase line ("Loading model… 13 s") from new `operationPhase`/`operationStartedAt` host keys.
+Refused model output is now kept, labelled and explained but never eligible, and cancelling is
+distinct from refusing. `dist/` plus `tools/release/publish-build.ps1` now define exactly one
+runnable build with hashed, immutable directories, and runtime clutter fell from 12.44 GB to
+8.65 GB by Recycle-Bin removals that kept the data three committed suites depend on. Gates:
+**940 workspace tests passed / 19 ignored**, **206 frontend tests**, strict Clippy, fmt and
+`git diff --check` clean, release build exit 0; the fresh build starts on an isolated profile,
+records its own digest and renders Welcome. On 2026-10-24 the published executable also completed
+a real, automation-assisted 15.016 s model load: Models visibly showed elapsed loading and then
+Ready, with matching routine events. The test profile had to be outside the Google Drive-synced
+project tree: Drive upload hard links correctly trigger the store's alias-write refusal.
+A further live check found a cancelled-load message incorrectly styled as a correction failure;
+that is repaired and regressed. The rebuilt executable cancelled in 100 ms and loaded again in
+12.322 s without restarting. One earlier cancellation probe stalled for 25 s; four controls settled
+in 2–111 ms, so its cause remains open and is not equated with the owner's historical hang.
+The current manifest transparently flags only unrelated untracked `reviews/`; tracked source matches
+its recorded commit. The Ling nine-case smoke still fails its task cases, and physical UI/editor acceptance remains the
+owner's. [Follow-up record](evidence/handoff-followup-2026-10-23.md).
+
+**2026-10-23 Phase 4–9 repairs (superseded checkpoint).** The ten audit findings are
 repaired, including Windows shortcut retry, rerun/native identity, canonical model loading/error
 and cancellation feedback, content-free persistent routine events and stale/empty UI controls.
 A fresh final reviewer found three further gaps; all received failing regressions and fixes.
@@ -66,7 +93,7 @@ release candidate has been accepted. The owner chose structural Notes generation
 and V1-style on-screen feedback; see [DECISIONS](DECISIONS.md).
 
 **Historical development integration build 08 (2026-10-20, superseded by the H7 candidate; not physically accepted):**
-`target/release/stet-v2-desktop.exe`, 15,490,048 bytes, SHA-256
+`target/release/stet-v2-desktop.exe`, 15,490,048 bytes *(historical identity: that path is rebuilt in place, so the current build identity is `dist/current.json`)*, SHA-256
 `cdafb16f74615460eac1df5071d81fabe8053fb227293e0c0a62f00f61c05012`.
 Full Rust checks pass 901 tests / 17 intentionally ignored; strict workspace
 Clippy, formatting and the release workspace build pass. The 171 frontend tests

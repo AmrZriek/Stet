@@ -69,7 +69,7 @@ test("entries carry task, strength, delivery and read timestamps as milliseconds
   const row = model.entries.find((entry) => entry.id === "a");
   assert.equal(row.delivery, "verified");
   assert.match(row.meta, /Full Correction/);
-  assert.match(row.meta, /verified/);
+  assert.match(row.meta, /Verified/);
   assert.equal(row.undoAuthority, false);
   assert.match(row.timestamp, /2026/); // ms since epoch, not seconds (seconds would land in 1970)
   assert.equal(row.timestamp.length > 8, true);
@@ -137,7 +137,7 @@ test("a null strength renders as a dash, never as the task id", () => {
   assert.equal((model.entries[0].meta.match(/-/g) || []).length, 0);
   assert.ok(!model.entries[0].meta.includes("\u00b7  \u00b7"));
   assert.equal(model.entries[0].meta.split(" \u00b7 ").length, 2); // task + delivery only
-  assert.ok(model.entries[0].meta.includes("verified"));
+  assert.ok(model.entries[0].meta.includes("Verified"));
   const detailPayload = { id: "n", ts: 1, taskId: "full", strengthId: null, delivery: "verified", imported: false, undone: false, undoAuthority: false, original: "o", corrected: "c" };
   const opened = historyModel(inspect({ history: { enabled: true, count: 1, cap: 200, entries: noStrength, detail: detailPayload } }), { selectedId: "n" });
   assert.equal(opened.detail.strengthName, "-");

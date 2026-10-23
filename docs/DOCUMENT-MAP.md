@@ -58,6 +58,8 @@ Everything here is current. Nothing here is superseded.
 | File | What it is | Open it when |
 |---|---|---|
 | [../README.md](../README.md) | Repository front door: state, next step, build and test commands | First. Then `docs/README.md` |
+| [../dist/README.md](../dist/README.md) | **The one runnable build.** Published build layout, the three required helper executables, profile paths and the never-rebuild-in-place rule | Launching or testing Stet |
+| [../.runtime/README.md](../.runtime/README.md) | Local-only map of `.runtime`: what each session directory is, what is scratch, and the current cleanup rules (gitignored, so absent from a fresh clone) | Looking for a past session's output or deciding what is disposable |
 
 ### docs/ — procedure, state and plan
 
@@ -112,6 +114,7 @@ task list or permission.
 | [evidence/rewrite-review-2026-10-18.md](evidence/rewrite-review-2026-10-18.md) | Comprehensive Package 4–9 review, repaired safety/integration defects, evaluator provenance, final checks and engineering-versus-owner requirement matrix; supersedes the claim that only owner verification remains |
 | [evidence/phase4-audit-2026-10-23.md](evidence/phase4-audit-2026-10-23.md) | Original Phase 4–9 audit, with a correction to its initial hotkey fixture; companion JSON preserves original results |
 | [evidence/phase4-repairs-2026-10-23.md](evidence/phase4-repairs-2026-10-23.md) | Repairs, regression evidence, independent final review, isolated candidate identity and remaining hang/model/physical acceptance limits; companion JSON preserves command receipts |
+| [evidence/handoff-followup-2026-10-23.md](evidence/handoff-followup-2026-10-23.md) | Owner-reported journey reproduced from the running app's routine log (safe admission refusal, not a crash), real-engine refusal reproduction, loading/refusal/recovery feedback and terminology changes, the one published build, this pass's gates, verified-versus-unverified scope and the owner decisions still open |
 | [evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | V1 c220ed6d key-mapping audit verdict, the six stale map rules and the fixture corpus decisions |
 | [evidence/v1-import-audit-2026-10-17/key-table.md](evidence/v1-import-audit-2026-10-17/key-table.md) | Per-key table: 94 defaults + 2 non-default keys, verdict, cited line and evidence |
 | [evidence/v1-import-audit-2026-10-17/map-crosscheck.md](evidence/v1-import-audit-2026-10-17/map-crosscheck.md) | Machine cross-check of every MIGRATION-MAP row against the V1 AST scan |

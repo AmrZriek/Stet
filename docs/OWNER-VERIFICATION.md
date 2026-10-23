@@ -47,7 +47,7 @@ rendered-state evidence only — wherever an item below says `verify screenshot`
 never stands in for the behavioural observation the item asks you to make.
 
 ```powershell
-$exe = 'D:\Projects\Software\Stet v2\target\release\stet-v2-desktop.exe'
+$exe = Join-Path 'D:\Projects\Software\Stet v2\dist' ((Get-Content 'D:\Projects\Software\Stet v2\dist\current.json' | ConvertFrom-Json).desktop)
 (Get-FileHash $exe -Algorithm SHA256).Hash
 (Get-Item $exe).Length
 ```

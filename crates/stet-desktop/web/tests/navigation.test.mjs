@@ -75,7 +75,7 @@ test("product surfaces stay reachable through contextual controls", () => {
   assert.match(review, /id="ask-about-text"[^>]*data-action="ask"/, "Review must carry the Ask control");
   assert.ok(app.includes('"ask": function () { showView("chat"'), "the Ask control must open Chat");
   assert.match(viewMarkup("settings"), /data-view-target="history"[^>]*>Open History</, "Settings - General must open History");
-  assert.match(viewMarkup("chat"), /data-view-target="review"[^>]*>Back to proof</, "Chat must carry Back to proof");
+  assert.match(viewMarkup("chat"), /data-view-target="review"[^>]*>Back to review</, "Chat must carry Back to review");
   assert.ok(app.includes("viewTarget.dataset.viewTarget"), "the data-view-target handler must read its own dataset key");
   assert.ok(!app.includes("viewTarget.dataset.view,"), "the data-view-target handler must not read a missing dataset key");
 });

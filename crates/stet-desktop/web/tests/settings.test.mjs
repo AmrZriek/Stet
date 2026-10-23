@@ -48,11 +48,11 @@ test("model control action names map to published keys", () => {
 test("model controls are disabled with a reason that matches the state", () => {
   const idle = modelControlState(inspect());
   assert.equal(idle.load.enabled, false);
-  assert.match(idle.load.reason, /server and the GGUF model/i);
+  assert.match(idle.load.reason, /local server and a GGUF model/i);
   assert.equal(idle.unload.enabled, false);
   assert.match(idle.unload.reason, /not loaded/i);
   assert.equal(idle.restart.enabled, false);
-  assert.match(idle.restart.reason, /use Load model/i);
+  assert.match(idle.restart.reason, /Load model/i);
   const loaded = modelControlState(inspect({
     availability: "Ready",
     availabilityReason: null,
@@ -68,8 +68,10 @@ test("model controls are disabled with a reason that matches the state", () => {
   });
 });
 
-test("availability is displayed with the host's exact reason", () => {
-  assert.deepEqual(availabilityModel(inspect()), { level: "warn", text: "Model unloaded", reason: "no server path" });
+test("availability is displayed with the host's reason in words", () => {
+  assert.deepEqual(availabilityModel(inspect()), { level: "warn", text: "Model unloaded", reason: "no local server chosen" });
+  // An unknown host reason is still shown verbatim rather than swallowed.
+  assert.equal(availabilityModel(inspect({ availability: "Missing", availabilityReason: "engine crashed" })).reason, "the local server stopped");
   assert.equal(availabilityModel(inspect({ availability: "Ready", availabilityReason: null })).level, "ok");
   assert.equal(availabilityModel(inspect({ availability: "Missing", availabilityReason: "no model file" })).level, "bad");
   assert.equal(availabilityModel(inspect({ availability: "Error", availabilityReason: "engine crashed" })).text, "Model error");
@@ -365,7 +367,7 @@ test("backend device separates saved request, launch flags and backend report", 
   assert.equal(cpu.requested, "cpu");
   assert.match(cpu.note, /0 GPU layers/);
   assert.match(cpu.launchedText, /none, GPU layers 0, Flash Attention off/);
-  assert.match(cpu.observedText, /Backend reported: 0\/33 layers on GPU/);
+  assert.match(cpu.observedText, /Local server reported: 0\/33 layers on GPU/);
   const cpuRows = hardwareRows(inspect({ settings: { backend: { device: "cpu" } } }));
   assert.match(cpuRows.find((row) => row.key === "gpu_layers").note, /CPU launch applies 0 GPU layers/);
   assert.match(cpuRows.find((row) => row.key === "flash_attn").note, /Flash Attention Off/);
@@ -459,7 +461,7 @@ test("chat settings expose model inheritance, mode and the no-paste note", () =>
   assert.match(own.modelText, /chat\.gguf/);
 });
 
-test("about model lists the pass limitations honestly", () => {
+test("about model lists its limitations honestly", () => {
   const model = aboutModel(inspect());
   assert.equal(model.version, "0.1.0");
   assert.ok(model.limitations.some((line) => /screen reader/i.test(line)));

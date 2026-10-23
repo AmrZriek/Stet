@@ -38,6 +38,15 @@ __pycache__/
 /.semantic-index/*.json
 /.semantic-index/*.txt
 
+# Published builds. dist/README.md is the tracked document; the build directories are
+# generated artifacts (executables, MANIFEST.json, staging) and the current build is named
+# by the mutable current.json pointer. Identity lives with the artifact it describes, and
+# the committed evidence records the desktop digest it verified, so publishing a build never
+# leaves uncommitted source behind.
+/dist/build-*/
+/dist/current.json
+/dist/.current.json.tmp
+
 # Scratch copy of docs/TODO.md; not a project document
 .todo_base.md
 

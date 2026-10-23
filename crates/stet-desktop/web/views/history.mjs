@@ -1,6 +1,6 @@
 // History render model. History is read-only: the full stored text exists in the
 // webview only while history.detail is served by history_open.
-import { formatCount, formatTimestamp, plural } from "./format.mjs";
+import { formatCount, formatTimestamp, plural, deliveryLabel } from "./format.mjs";
 
 function historyOf(state) {
   var history = state && state.history;
@@ -61,13 +61,16 @@ export function historyModel(state, selection) {
     var delivery = String(entry.delivery || "unknown");
     var metaParts = [taskName];
     if (strengthName !== "-") metaParts.push(strengthName);
-    metaParts.push(delivery);
+    // The stored token ("refused(target_mismatch)") is an internal verdict; the row
+    // says what happened in words and keeps the token only as data.
+    metaParts.push(deliveryLabel(entry.delivery));
     if (entry.undone === true) metaParts.push("undone");
     var meta = metaParts.join(" \u00b7 ");
     return {
       id: String(entry.id == null ? "" : entry.id),
       timestamp: formatTimestamp(entry.ts),
       delivery: delivery,
+      deliveryText: deliveryLabel(entry.delivery),
       taskName: taskName,
       strengthName: strengthName,
       preview: String(entry.preview == null ? "" : entry.preview),
@@ -91,6 +94,7 @@ export function historyModel(state, selection) {
       taskName: resolved.tasks.get(String(rawDetail.taskId)) || String(rawDetail.taskId || "Unknown task"),
       strengthName: strengthLabel(resolved, rawDetail.strengthId),
       delivery: String(rawDetail.delivery || "unknown"),
+      deliveryText: deliveryLabel(rawDetail.delivery),
       imported: rawDetail.imported === true,
       undone: rawDetail.undone === true,
       undoAuthority: rawDetail.undoAuthority === true,

@@ -157,17 +157,16 @@ recording is opt-in and was off.
 
 ### Producing a runnable build
 
-`target/release/stet-v2-desktop.exe` is held open by the running development instance, so the
-build must wait until Stet is closed:
+Builds no longer have to wait for a running instance: build into a scratch `--target-dir`,
+publish with `tools/release/publish-build.ps1`, and run the build `dist/current.json` names.
+Each published build is a new directory, so a running executable never blocks the next
+build. Keep `stet-v2-uia.exe`, `stet-v2-clipboard.exe` and `stet-v2-update.exe` beside the
+desktop executable; there are three required helpers, not two.
 
-```bat
-cargo build --release --workspace --locked
-target\release\stet-v2-desktop.exe
-```
-
-Keep `stet-v2-uia.exe` and `stet-v2-clipboard.exe` beside the desktop executable, as the crate
-README requires.
-
-An untracked `undefined/temp/geometer/` directory holding five small probe scripts (written
-21:14-21:31 on 2026-10-22) is not part of this pass; it was left untouched.
+An untracked `undefined/temp/geometer/` directory held six Pillow-based logo-lockup
+measurement scripts (written 21:14-21:33 on 2026-10-22; the earlier count of five and the
+21:31 end time were wrong). They read only
+`.runtime/logo-lockup-variations-2026-10-22/previews-geometer`, proved nothing about the
+application, and were recycled to the Recycle Bin on 2026-10-23 as part of the approved
+runtime cleanup.
 

@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use stet_v2_core::{correction::CorrectionError, protection::ProtectionError};
 use stet_v2_engine::EngineError;
 use stet_v2_store::diagnostics::{AppendOutcome, RoutineLog, RoutineOutcome, RoutineRecord};
 
@@ -145,6 +146,65 @@ pub fn engine_code(error: &EngineError) -> &'static str {
         EngineError::ResponseTooLarge => "response_too_large",
         EngineError::Protocol => "protocol",
         EngineError::Sampling(_) => "sampling",
-        EngineError::Admission(_) => "admission",
+        // The typed admission subtype is the one fact an after-the-fact diagnosis needs:
+        // "admission" alone cannot separate a marker refusal from an incomplete stream.
+        // These are fixed codes, so the routine log still carries no selected text.
+        EngineError::Admission(error) => admission_code(error),
+    }
+}
+
+pub fn admission_code(error: &CorrectionError) -> &'static str {
+    match error {
+        CorrectionError::StaleResult => "admission_stale_result",
+        CorrectionError::IncompleteOutput => "admission_incomplete_output",
+        CorrectionError::ProtocolFailure => "admission_protocol_failure",
+        CorrectionError::Cancelled => "admission_cancelled",
+        CorrectionError::AlreadyAttempted => "admission_already_attempted",
+        CorrectionError::NotComplete => "admission_not_complete",
+        CorrectionError::Protection(error) => match error {
+            ProtectionError::EmptySelection => "admission_empty_selection",
+            ProtectionError::TooLarge => "admission_too_large",
+            ProtectionError::InvalidSpan => "admission_invalid_span",
+            ProtectionError::InvalidTerms => "admission_invalid_terms",
+            ProtectionError::MarkerMismatch => "admission_marker_mismatch",
+            ProtectionError::EmptyOutput => "admission_empty_output",
+            ProtectionError::AmbiguousEdit => "admission_ambiguous_edit",
+            ProtectionError::UnsupportedSyntax => "admission_unsupported_syntax",
+        },
+    }
+}
+
+#[cfg(test)]
+mod admission_code_tests {
+    use super::*;
+
+    #[test]
+    fn every_admission_subtype_has_its_own_content_free_code() {
+        let cases = [
+            CorrectionError::StaleResult,
+            CorrectionError::IncompleteOutput,
+            CorrectionError::ProtocolFailure,
+            CorrectionError::Cancelled,
+            CorrectionError::AlreadyAttempted,
+            CorrectionError::NotComplete,
+            CorrectionError::Protection(ProtectionError::EmptySelection),
+            CorrectionError::Protection(ProtectionError::TooLarge),
+            CorrectionError::Protection(ProtectionError::InvalidSpan),
+            CorrectionError::Protection(ProtectionError::InvalidTerms),
+            CorrectionError::Protection(ProtectionError::MarkerMismatch),
+            CorrectionError::Protection(ProtectionError::EmptyOutput),
+            CorrectionError::Protection(ProtectionError::AmbiguousEdit),
+            CorrectionError::Protection(ProtectionError::UnsupportedSyntax),
+        ];
+        let mut codes = std::collections::BTreeSet::new();
+        for error in &cases {
+            let code = admission_code(error);
+            assert!(code.starts_with("admission_"), "{code}");
+            assert!(
+                codes.insert(code),
+                "{code} must identify one subtype, not several"
+            );
+        }
+        assert_eq!(codes.len(), cases.len());
     }
 }

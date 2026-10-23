@@ -63,6 +63,7 @@ function harness(invoke = async () => {}) {
       return { text: name, value, selected: selected === true || defaultSelected === true };
     },
     document: {
+      body: { dataset: {} },
       getElementById: node, activeElement: null,
       createElement() { return node("generated-" + nodes.size); },
       createDocumentFragment() { return node("fragment-" + nodes.size); },
@@ -83,6 +84,7 @@ function harness(invoke = async () => {}) {
     setState(value) { data = value; }, getState() { return data; }, applyStreamEvent,
     sendChat, askConfirm, openEditor, renderAboutMount, renderReview,
     renderChat, renderSettings, renderWelcome, renderHistory, descriptionRow, copy,
+    renderBanners, bootFailure, retryBoot,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
     selectHistory(id) { historySelection.id = id; }
   };`, context);
@@ -122,13 +124,16 @@ test("a refused strength change restores the actual captured strength", async ()
   assert.equal(calls.length, 0);
 });
 
-test("Models shows the current load operation and offers cancellation", () => {
+test("Models shows the current load operation with measured time and offers cancellation", () => {
   const { api, node } = harness();
   const state = inspect({ availability: "Loading", availabilityReason: null, modelState: "Loading", busy: true,
+    operationPhase: "Loading model", operationStartedAt: Date.now() - 13000,
     modelStatus: "Loading the selected local model… Cancel is available." });
   api.setState(state);
   api.renderSettings(state);
-  assert.match(node("model-operation-status").textContent, /Loading/);
+  assert.match(node("model-operation-status").textContent, /Loading model/);
+  assert.match(node("model-operation-status").textContent, /\d+ s/);
+  assert.match(node("model-operation-status").textContent, /up to 2 min/);
   assert.equal(node("model-operation-cancel").hidden, false);
   assert.equal(node("model-operation-cancel").disabled, false);
 });
@@ -136,6 +141,7 @@ test("Models shows the current load operation and offers cancellation", () => {
 test("a fresh load can be cancelled on both model surfaces, and a stopped worker shows recovery", () => {
   const { api, node } = harness();
   const loading = inspect({availability: "Loading", modelState: "Loading", busy: true, cancelled: false,
+    operationPhase: "Loading model", operationStartedAt: Date.now(),
     modelStatus: "Loading; Cancel is available"});
   api.setState(loading);
   api.renderSettings(loading);
@@ -144,15 +150,63 @@ test("a fresh load can be cancelled on both model surfaces, and a stopped worker
     assert.equal(node(id).hidden, false, id);
     assert.equal(node(id).disabled, false, id);
   }
-  const stopped = {...loading, availability: "Error", modelState: "Error", workerAlive: false, busy: false,
-    modelStatus: "The operation worker stopped; restart Stet to continue."};
+  const stopped = {...loading, availability: "Error", modelState: "Error", workerStopped: true, busy: false,
+    operationPhase: null, modelStatus: "The operation worker stopped; restart Stet to continue."};
   api.setState(stopped);
   api.renderSettings(stopped);
   api.renderWelcome(stopped);
+  api.renderBanners(stopped);
+  assert.equal(node("worker-stopped").hidden, false);
+  assert.match(node("worker-stopped-text").textContent, /no button in this window can run/);
+  assert.match(node("worker-stopped-text").textContent, /Export diagnostics/);
+  api.renderBanners(loading);
+  assert.equal(node("worker-stopped").hidden, true);
   for (const id of ["model-operation-status", "welcome-model-status"]) {
     assert.match(node(id).textContent, /restart Stet/, id);
   }
   for (const id of ["model-operation-cancel", "welcome-model-cancel"]) assert.equal(node(id).hidden, true, id);
+});
+
+test("an idle Review never explains a replacement that cannot exist yet", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 0, busy: false, corrected: null, availability: "Ready", modelState: "Ready", availabilityReason: null });
+  api.setState(state);
+  api.renderReview(state);
+  assert.equal(node("action-reason").hidden, true, "an empty review must not print a Replace-unavailable line");
+  assert.equal(node("action-reason").textContent, "");
+});
+
+test("a refused correction keeps its output labelled and cannot be copied or replaced", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 3, busy: false, corrected: null,
+    availability: "Ready", modelState: "Ready", availabilityReason: null,
+    rejected: { job: 3, code: "target_mismatch", reason: "The selection changed before the correction finished.", text: "teh package" } });
+  api.setState(state);
+  api.renderReview(state);
+  const fragment = node("review").children[0];
+  assert.equal(fragment.children[0].className, "pane-note");
+  assert.match(fragment.children[0].textContent, /refused/i);
+  assert.equal(fragment.children[1].className, "pane-label");
+  assert.equal(fragment.children[2].className, "rejected-preview");
+  assert.equal(fragment.children[2].textContent, "teh package");
+  assert.equal(node("copy-all").disabled, true, "refused output is not the correction to copy");
+  assert.equal(node("replace").disabled, true, "refused output must not be applied");
+  assert.equal(node("review-refusal").hidden, false);
+  assert.match(node("review-refusal-title").textContent, /Not accepted/);
+  assert.match(node("review-refusal-reason").textContent, /selection changed/);
+  assert.equal(node("review-refusal-rerun").disabled, false);
+});
+
+test("a failed read states the failure once and leaves a retry", () => {
+  const { api, node } = harness();
+  api.bootFailure("the host did not answer");
+  assert.equal(node("boot-error").hidden, false);
+  assert.match(node("boot-error-text").textContent, /could not read its own state/);
+  assert.equal(node("boot-state").hidden, true);
+  api.click["boot-retry"]();
+  assert.equal(node("boot-error").hidden, true);
+  assert.equal(node("boot-state").hidden, false);
+  assert.match(node("boot-state").textContent, /Reconnecting/);
 });
 
 test("Load refuses unsaved file edits instead of running a different model identity", () => {

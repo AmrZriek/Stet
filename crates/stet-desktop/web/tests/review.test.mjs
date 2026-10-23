@@ -34,7 +34,7 @@ test("busy disables every native action with a visible reason", () => {
   const model = reviewModel({ ...complete, busy: true });
   for (const key of ["replace", "copyCorrected", "copyOriginal", "retry", "undo", "rerun", "discard"]) {
     assert.equal(model.actions[key].available, false, key);
-    assert.match(model.actions[key].reason, /operation|running|Waiting/i, key);
+    assert.match(model.actions[key].reason, /wait|operation|running/i, key);
   }
   assert.equal(model.actions.cancel.visible, true);
 });
@@ -88,14 +88,18 @@ test("streaming, incomplete and empty proofs are rendered honestly", () => {
   assert.equal(streaming.documentText, "partial");
   const incomplete = reviewModel(inspect({ job: 4, busy: false, corrected: null }));
   assert.equal(incomplete.documentKind, "incomplete");
-  assert.match(incomplete.documentText, /No complete correction/);
+  assert.match(incomplete.documentText, /Nothing was applied/);
   const empty = reviewModel(inspect({ job: 0 }));
   assert.equal(empty.documentKind, "empty");
   assert.equal(empty.documentText, "No correction yet.");
   assert.equal(empty.headline, "");
   assert.match(empty.actions.replace.reason, /No correction yet/);
-  // One instruction, in the hint; the pane is only a state label.
-  assert.match(empty.hint, /press F9/);
+  // One instruction, in the hint; the pane is only a state label. An unloaded model
+  // makes setup the next step; only a ready model names the shortcut.
+  const ready = reviewModel(inspect({ job: 0, availability: "Ready", modelState: "Ready", availabilityReason: null }));
+  assert.match(ready.hint, /press F9/);
+  assert.match(empty.hint, /Load model/);
+  assert.ok(!/press F9/i.test(empty.hint));
   assert.ok(!/press F9/i.test(empty.documentText));
 });
 
