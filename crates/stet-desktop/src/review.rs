@@ -21,17 +21,20 @@ pub struct Review {
 /// Provisional display only. The ungenerated tail remains ordinary source text,
 /// and these segments deliberately have no change ids or mutation authority.
 pub fn streaming_snapshot(original: &str, partial: &str) -> Value {
-    let review = Review::new(original, partial);
-    let last = review.segments.len().saturating_sub(1);
-    Value::Array(review.segments.iter().enumerate().map(|(index, segment)| {
-        if index == last && segment.changed && segment.corrected.is_empty() {
-            json!({"text": segment.original, "pending": true})
-        } else if segment.changed {
-            json!({"text": segment.corrected, "original": segment.original, "changed": true})
-        } else {
-            json!({"text": segment.corrected})
-        }
-    }).collect())
+    // Polling is presentation only. A full edit-distance diff here can occupy
+    // the UI command thread for longer than the next 50 ms stream poll.
+    // Only an exact prefix proves which source suffix has not been generated.
+    let mut segments = Vec::new();
+    if !partial.is_empty() {
+        segments.push(json!({"text": partial}));
+    }
+    if let Some(tail) = original
+        .strip_prefix(partial)
+        .filter(|tail| !tail.is_empty())
+    {
+        segments.push(json!({"text": tail, "pending": true}));
+    }
+    Value::Array(segments)
 }
 
 impl Review {
@@ -126,17 +129,15 @@ impl Review {
 mod tests {
     use super::*;
     #[test]
-    fn streaming_changes_are_visible_without_authority_and_the_tail_is_pending() {
+    fn provisional_text_does_not_guess_source_alignment_after_a_changed_prefix() {
         let snapshot = streaming_snapshot("teh package arrived. More follows.", "the package ");
         let segments = snapshot.as_array().unwrap();
-        assert!(
-            segments
-                .iter()
-                .any(|s| s["changed"] == true && s["original"] == "teh" && s["text"] == "the")
-        );
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0]["text"], "the package ");
         assert!(segments.iter().all(|s| s.get("id").is_none()));
-        assert!(segments.last().unwrap()["pending"] == true);
-        assert_eq!(segments.last().unwrap()["text"], "arrived. More follows.");
+        let exact = streaming_snapshot("the package arrived.", "the package ");
+        assert_eq!(exact[1]["pending"], true);
+        assert_eq!(exact[1]["text"], "arrived.");
         let empty = streaming_snapshot("مرحبا café 🎯", "");
         assert_eq!(empty[0]["text"], "مرحبا café 🎯");
         assert_eq!(empty[0]["pending"], true);

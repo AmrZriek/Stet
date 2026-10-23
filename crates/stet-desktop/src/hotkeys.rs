@@ -412,24 +412,28 @@ mod imp {
     const WM_RECONFIGURE: u32 = 0x8000 + 31;
     /// A thread timer (SetTimer with a null window) posts WM_TIMER to this thread while its
     /// queue is otherwise idle, so a failed binding is retried without polling.
-    const RETRY_TIMER_ID: usize = 0x8000 + 32;
     const RETRY_INTERVAL_MS: u32 = 2_000;
 
     /// A missing binding is not permanent: another application can hold the key at launch and
     /// release it later, so keep a bounded-cost timer armed while any configured binding is
     /// unregistered.
-    fn arm_retry_timer(registered: &Registrations) {
+    fn arm_retry_timer(registered: &Registrations, timer: &mut usize, report: &SharedReport) {
         if registered.retry_needed() {
-            unsafe {
-                SetTimer(
-                    core::ptr::null_mut(),
-                    RETRY_TIMER_ID,
-                    RETRY_INTERVAL_MS,
-                    None,
-                );
+            if *timer == 0 {
+                // A null-window timer receives a Windows-generated ID. Retain that
+                // ID for both WM_TIMER dispatch and cancellation.
+                *timer = unsafe { SetTimer(core::ptr::null_mut(), 0, RETRY_INTERVAL_MS, None) };
+                if *timer == 0
+                    && let Ok(mut status) = report.lock()
+                {
+                    status.0.push_str(
+                        "; automatic retry timer unavailable; save shortcuts to retry registration",
+                    );
+                }
             }
-        } else {
-            unsafe { KillTimer(core::ptr::null_mut(), RETRY_TIMER_ID) };
+        } else if *timer != 0 {
+            unsafe { KillTimer(core::ptr::null_mut(), *timer) };
+            *timer = 0;
         }
     }
 
@@ -626,7 +630,8 @@ mod imp {
             registered.remove_active(&mut registrar);
             return;
         }
-        arm_retry_timer(&registered);
+        let mut retry_timer = 0;
+        arm_retry_timer(&registered, &mut retry_timer, &report);
         let mut msg = MSG::default();
         loop {
             let got = unsafe { GetMessageW(&mut msg, hwnd, 0, 0) };
@@ -649,16 +654,18 @@ mod imp {
             } else if msg.message == WM_RECONFIGURE {
                 while let Ok(command) = commands.try_recv() {
                     apply_command(command, &mut registered, &mut registrar, &report);
-                    arm_retry_timer(&registered);
+                    arm_retry_timer(&registered, &mut retry_timer, &report);
                 }
-            } else if msg.message == WM_TIMER && msg.wParam == RETRY_TIMER_ID {
+            } else if msg.message == WM_TIMER && retry_timer != 0 && msg.wParam == retry_timer {
                 if let Some(update) = registered.retry_missing(&mut registrar) {
                     publish(&report, &update);
                 }
-                arm_retry_timer(&registered);
+                arm_retry_timer(&registered, &mut retry_timer, &report);
             }
         }
-        unsafe { KillTimer(hwnd, RETRY_TIMER_ID) };
+        if retry_timer != 0 {
+            unsafe { KillTimer(hwnd, retry_timer) };
+        }
         registered.remove_active(&mut registrar);
     }
 

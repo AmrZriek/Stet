@@ -79,6 +79,9 @@ New keys:
 {
   "availability": "Missing" | "Unloaded" | "Loading" | "Ready" | "Stopping" | "Error",
   "availabilityReason": "no server path" | "no model file" | "<engine error>" | null,
+  "modelStatus": "<current model operation or recovery message>",
+  "operationName": "<admitted worker action>",
+  "routineLogError": "<bounded routine logging failure>" | null,
   "view": "review",                       // host's last-requested view (tray/startup)
   "settings": { /* the config.v2.json document, minus "migration" */ },
   "surfaces": {
@@ -557,8 +560,10 @@ the remaining release gates.
 
 ### Remaining implementation — 2026-10-18
 
-- While a correction is running, `streamSegments` contains display-only inline
-  changes plus a `pending` source suffix. It has no change IDs or edit authority.
+- While a correction is running, `streamSegments` contains plain generated text.
+  A `pending` source suffix appears only for an exact unchanged source prefix;
+  changed text does not claim an inferred alignment. Polling does no full diff.
+  It has no change IDs or edit authority.
   The complete result still passes normal admission before any action is enabled.
   A completeness retry resets presentation to the exact completed-chunk prefix.
 - Built-in Notes from Prose uses the owner-approved `WRAP-V2-NOTES-1` wrapper.

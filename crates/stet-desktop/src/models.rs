@@ -124,6 +124,17 @@ pub fn entry_unavailable_reason(entry: &Value) -> Option<String> {
     {
         return Some("This instruction requires grammar or JSON schema generation, which this build does not support. Its constraints have been preserved.".into());
     }
+    if entry["id"].is_string()
+        && entry["builtin_class"] != "builtin"
+        && entry["prompt"]
+            .as_str()
+            .or_else(|| entry["instructions"].as_str())
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
+    {
+        return Some("This custom instruction has no instructions. Add instruction text in Settings · Writing before selecting it.".into());
+    }
     None
 }
 

@@ -1,5 +1,7 @@
 # Independent Phase 4–9 audit — 2026-10-23
 
+**Repair/evidence amendment, 2026-10-23:** the owner clarified that the app stayed open but stopped responding; no process crash is established. The original shortcut conflict probe used the invalid binding ID `audit-fixture`, so its conflict/recovery result did not isolate the timer defect. Retain that original JSON/raw artifact as historical evidence, not a valid pump reproduction. The permanent `hotkey_retry` test now uses the supported `review` ID: it fails on the audited timer implementation and passes after retaining Windows' returned ID, recovering in 2.02 seconds. The independent API return-value observation and source finding stand. See the [repair report](phase4-repairs-2026-10-23.md) for subsequent implementation and qualification limits. The original audit below describes its original source, not the repaired candidate.
+
 What this repo does: Stet captures selected text from another Windows application, runs a local model, and offers review, copying and guarded replacement. This review assumes one person using the native desktop app, its tray and shortcuts, with one operation worker.
 
 **Verdict: the current app has reproducible integration defects despite green regression suites. Fix findings 1–4 first. The reported application exit is not diagnosed.** This is a review, not a repair pass; application source and the owner's profile were not changed.

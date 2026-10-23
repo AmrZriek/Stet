@@ -13,20 +13,21 @@ Full product/release acceptance remains separate from these repairs.
 ## Independent review — 2026-10-23
 
 Record: [Phase 4–9 audit](evidence/phase4-audit-2026-10-23.md) and its committed result JSON.
-Review completed; application repairs below remain open. Earlier check-offs are retained as
-historical claims, not reconfirmed by this audit.
+Review completed; the [repair record](evidence/phase4-repairs-2026-10-23.md) tracks the subsequent fixes and checks. Earlier check-offs below are historical claims, not physical acceptance.
 
-- [ ] Repair audit findings 1–4 first: real Windows shortcut retry timer, rerun/native identity,
+- [x] Repair audit findings 1–4 first: real Windows shortcut retry timer, rerun/native identity,
       canonical visible model-load/error/cancel state, and content-free routine failure logging.
-- [ ] Repair audit findings 5–10: cancellation recovery, idle backend-exit reporting, no-job
+- [x] Repair audit findings 5–10: cancellation recovery, idle backend-exit reporting, no-job
       template selection, strength display after refusal, loaded-versus-saved file identity,
       and empty custom-instruction availability.
-- [ ] Retest the affected cross-boundary journeys; the existing 918 workspace and 188 frontend
-      tests pass while the additional audit checks still fail.
+- [x] Retest affected controller/native, Win32 timer and frontend handler boundaries, including
+      failure/cancel/retry paths and typed routine logging with content diagnostics off.
+- [ ] Reproduce and diagnose the owner's hang; qualify the rebuilt candidate's real UI,
+      file picker, model load/cancel/reload and editor replacement on the desktop.
 - [ ] Resolve/requalify the selected model's observed XML, Dictation and Notes task failures.
       A protected-marker refusal is a safe failure and must not be removed to pass the smoke.
-- [ ] Diagnose the owner's apparent application exit when reproducible; current records do not
-      establish a process crash, a worker failure or a backend exit as its cause.
+The earlier apparent-exit report was clarified to a process that stayed open but stopped
+responding. Its diagnosis is tracked in the hang qualification above; no process crash is established.
 
 ## Owner-defect review — 2026-10-22
 

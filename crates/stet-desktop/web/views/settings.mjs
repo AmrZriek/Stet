@@ -622,7 +622,8 @@ export function updateModel(state) {
 export function diagnosticsModel(state) {
   return {
     enabled: state?.diagnostics === true,
-    error: typeof state?.diagnosticError === "string" ? state.diagnosticError : null,
+    error: typeof state?.diagnosticError === "string" ? state.diagnosticError
+      : typeof state?.routineLogError === "string" ? state.routineLogError : null,
     sessionOnly: true,
   };
 }

@@ -16,6 +16,7 @@ pub mod import_ui;
 pub mod models;
 pub mod profile_lease;
 pub mod review;
+pub mod runtime_events;
 pub mod settings;
 pub mod settings_store;
 pub mod shortcuts;

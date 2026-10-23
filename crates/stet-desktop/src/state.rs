@@ -54,6 +54,29 @@ pub struct RunSelection {
 }
 
 impl RunSelection {
+    /// Build a fresh generation from the captured original using this selection.
+    pub fn prepare_rerun(
+        &self,
+        previous: &stet_v2_core::correction::CorrectionJob,
+        generation: u64,
+    ) -> Result<stet_v2_core::correction::CorrectionJob, String> {
+        use stet_v2_core::{correction::CorrectionJob, protection::full_correction};
+        let mut identity = previous.identity();
+        // Native authority belongs to the capture, not to each generated proof.
+        // Advance the configuration epoch so an old generation is still stale.
+        identity.config = identity
+            .config
+            .checked_add(1)
+            .ok_or("The generation counter is exhausted. Capture a new selection.")?
+            .max(generation);
+        Ok(CorrectionJob::with_options(
+            identity,
+            full_correction(previous.original(), &self.terms)
+                .map_err(|error| format!("Protection failed: {error:?}"))?,
+            self.options()?,
+        ))
+    }
+
     /// The core route for this run. A custom body still goes through the same protection,
     /// wrapper and reconstruction path as a built-in body.
     pub fn options(&self) -> Result<Options, String> {
@@ -98,6 +121,7 @@ pub struct Host {
     pub import: ImportState,
     pub update: UpdateState,
     pub diagnostics: ContentDiagnostics,
+    pub events: crate::runtime_events::RuntimeEvents,
     pub view: String,
     pub shortcut_status: Vec<BindingStatus>,
     pub shortcut_conflict: Option<(String, String)>,
@@ -227,6 +251,7 @@ impl Host {
     }
 
     pub fn open(root: PathBuf, startup_view: Option<String>) -> Host {
+        let events = crate::runtime_events::RuntimeEvents::new(&root);
         let settings = SettingsDocument::open(&root);
         let warning = settings.warning().map(str::to_owned);
         let history = HistoryUi::open(&root);
@@ -261,6 +286,7 @@ impl Host {
             import: ImportState::default(),
             update,
             diagnostics,
+            events,
             view,
             shortcut_status,
             shortcut_conflict: None,
@@ -797,6 +823,9 @@ impl Host {
                             "builtin_class": "builtin", "task": task}));
                     }
                     _ => {
+                        if instructions.trim().is_empty() {
+                            return Err("Custom strength instructions must not be empty.".into());
+                        }
                         let task_id = args["taskId"].as_str().ok_or("Missing task id")?;
                         if !models::is_task_id(task_id) {
                             return Err(format!("{task_id} is not a task id."));
@@ -887,6 +916,9 @@ impl Host {
                     return Err("A custom template needs a usable name.".into());
                 }
                 let mut templates = self.settings.templates();
+                if instructions.trim().is_empty() {
+                    return Err("Custom template instructions must not be empty.".into());
+                }
                 if models::template_task(&custom).is_some()
                     || (creating && templates.iter().any(|entry| entry["id"] == custom))
                 {

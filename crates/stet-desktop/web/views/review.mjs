@@ -50,6 +50,7 @@ export function reviewModel(state) {
   else if (modelState === "Loading") hint = "Loading the model, then correcting your selection. Keep the text selected; Cancel is available.";
   else if (job !== 0 && corrected !== null) hint = "Review the correction, then Replace selection. Discard review to capture new text.";
   else if (job !== 0 && busy) hint = "Correction in progress. The original is retained below.";
+  else if (job !== 0 && availability !== "Ready") hint = "The model is not ready. Copy the original if needed, then discard this review and load the model before capturing again.";
   else if (job !== 0) hint = "No complete correction. Rerun from original, or discard to capture new text.";
   else hint = "Select text in an editor, then press F9.";
 
@@ -92,7 +93,9 @@ export function reviewModel(state) {
         var visible = delivery !== null && undoAvailable;
         return action(!busy && visible, busy ? busyReason : "No live undo token; Copy original is the recovery path.", visible);
       })(),
-      rerun: action(!busy && job !== 0 && delivery === null, busy ? busyReason : "No active review to rerun."),
+      rerun: action(!busy && job !== 0 && delivery === null && availability === "Ready", busy ? busyReason : availability !== "Ready"
+        ? "Copy the original if needed, then discard this review and load the model before capturing again."
+        : "No active review to rerun."),
       discard: action(!busy && job !== 0, busy ? busyReason : "There is no review to discard."),
       cancel: action(busy, "There is no operation to cancel.", busy),
       ask: (function () {

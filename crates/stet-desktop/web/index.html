@@ -190,6 +190,8 @@
         <div class="setting-page" id="settings-models" aria-label="Model settings">
           <h2>Models</h2><p class="page-lead">The GGUF model and llama.cpp server that run locally.</p>
           <p class="availability" id="model-availability"><i class="lamp lamp-info" id="model-availability-lamp" aria-hidden="true"></i><span id="model-availability-text">Unknown</span><span id="model-availability-reason"></span></p>
+          <p class="helper" id="model-operation-status" role="status" aria-live="polite"></p>
+          <button class="btn compact danger" type="button" id="model-operation-cancel" data-action="cancel" hidden>Cancel model operation</button>
           <h3>Files</h3>
           <p class="helper">Choose your own files below, or <a href="#model-downloads">download verified files</a> from the catalog.</p>
           <div class="setting-row"><label class="label" for="model-server">llama.cpp server</label><div><div class="field-row"><input class="field" id="model-server" spellcheck="false" placeholder="Select llama-server.exe"><button class="btn compact" type="button" data-action="choose-server">Browse…</button></div><p class="helper" id="model-server-state"></p></div></div>
@@ -257,6 +259,8 @@
   <section class="view" id="view-welcome" aria-label="Welcome to Stet">
     <div class="window">
       <div class="window-top"><span class="window-title">STET / WELCOME</span><span class="window-status"><i class="lamp lamp-info" id="welcome-lamp" aria-hidden="true"></i><span id="welcome-state">Model status unknown</span></span></div>
+      <p class="helper" id="welcome-model-status" role="status" aria-live="polite"></p>
+      <button class="btn compact danger" type="button" id="welcome-model-cancel" data-action="cancel" hidden>Cancel model operation</button>
       <div class="welcome-grid">
         <div class="welcome-intro">
           <h1>Make the next sentence yours.</h1>

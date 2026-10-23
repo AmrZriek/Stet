@@ -110,12 +110,13 @@ task list or permission.
 | [evidence/p6-product-surfaces-2026-10-17.md](evidence/p6-product-surfaces-2026-10-17.md) | Package 6 product-surfaces and wiring: per-card measured gaps, changes, defects before→after, command tails, limitations/PENDING, source appendix; **§11** is the 2026-10-17 build record and **§12** is the 2026-10-18 release correction (tab strip, tray, capture evidence, release hygiene) |
 | [evidence/p4-p9-backlog-2026-10-17.md](evidence/p4-p9-backlog-2026-10-17.md) | Packages 4–9 non-blocking backlog: per-card gap, change, defects, commands and remaining owner-observable items; also records the root gate results |
 | [evidence/rewrite-review-2026-10-18.md](evidence/rewrite-review-2026-10-18.md) | Comprehensive Package 4–9 review, repaired safety/integration defects, evaluator provenance, final checks and engineering-versus-owner requirement matrix; supersedes the claim that only owner verification remains |
-| [evidence/phase4-audit-2026-10-23.md](evidence/phase4-audit-2026-10-23.md) | Independent Phase 4–9/current-fix audit: ten open integration defects, real Windows timer and native identity reproductions, live model smoke and crash-log evidence limits; companion JSON preserves actual results |
+| [evidence/phase4-audit-2026-10-23.md](evidence/phase4-audit-2026-10-23.md) | Original Phase 4–9 audit, with a correction to its initial hotkey fixture; companion JSON preserves original results |
+| [evidence/phase4-repairs-2026-10-23.md](evidence/phase4-repairs-2026-10-23.md) | Repairs, regression evidence, independent final review, isolated candidate identity and remaining hang/model/physical acceptance limits; companion JSON preserves command receipts |
 | [evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | V1 c220ed6d key-mapping audit verdict, the six stale map rules and the fixture corpus decisions |
 | [evidence/v1-import-audit-2026-10-17/key-table.md](evidence/v1-import-audit-2026-10-17/key-table.md) | Per-key table: 94 defaults + 2 non-default keys, verdict, cited line and evidence |
 | [evidence/v1-import-audit-2026-10-17/map-crosscheck.md](evidence/v1-import-audit-2026-10-17/map-crosscheck.md) | Machine cross-check of every MIGRATION-MAP row against the V1 AST scan |
 
-Non-Markdown companions in the same directory: `phase4-audit-2026-10-23.json` contains the independent audit's result snapshot and local-evidence hashes; `*.sha256` source/evidence manifests,
+Non-Markdown companions in the same directory: `phase4-audit-2026-10-23.json` preserves the original audit snapshot; `phase4-repairs-2026-10-23.json` binds repair sources, test receipts and candidate hashes; `*.sha256` source/evidence manifests,
 `source-baseline-2026-09-28.json` / `source-baseline-2026-09-29.json` source-identity
 baselines, and under `evidence/v1-import-audit-2026-10-17/` the scan/probe/integrity JSON plus the
 Python scripts that reproduce every number in that audit.

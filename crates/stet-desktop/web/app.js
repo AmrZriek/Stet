@@ -414,6 +414,7 @@ function renderReviewControls(state) {
   // A proof on screen owns its own strength and template: the controls must describe
   // what produced this correction, not the default saved for the next capture.
   const hasProof = Number(state.job) !== 0;
+  const controlsLocked = state.busy === true || state.chat?.busy === true || (hasProof && state.delivery !== null && state.delivery !== undefined);
   const capturedStrength = hasProof && typeof state.capturedStrength === "string" ? state.capturedStrength : null;
   const proofTemplate = hasProof ? (typeof state.capturedTemplate === "string" ? state.capturedTemplate : null) : undefined;
   const strengths = strengthRows(state).map(function (row) {
@@ -434,7 +435,9 @@ function renderReviewControls(state) {
       }
       if (strengths.length === 0) strength.append(new Option("Host reports no strengths", "", true, true));
     }
-    strength.disabled = strengths.length === 0;
+    const selected = strengths.find(function (row) { return row.selected; });
+    if (selected) strength.value = selected.id;
+    strength.disabled = strengths.length === 0 || controlsLocked;
   }
 
   const unavailable = unavailableSurfaces(state);
@@ -451,7 +454,7 @@ function renderReviewControls(state) {
   const templates = templateRows(state).map(function (row) {
     return proofTemplate === undefined ? row : Object.assign({}, row, { selected: row.id === proofTemplate });
   });
-  if (signature("templates", templates.map(function (row) { return [row.id, row.name, row.selected]; }))) {
+  if (signature("templates", [controlsLocked, templates.map(function (row) { return [row.id, row.name, row.selected]; })])) {
     const holder = byId("template-chips");
     if (holder) {
       holder.replaceChildren();
@@ -460,7 +463,7 @@ function renderReviewControls(state) {
         chip.type = "button";
         chip.dataset.action = "apply-template";
         chip.dataset.id = row.id;
-        chip.disabled = !row.available;
+        chip.disabled = !row.available || controlsLocked;
         chip.title = row.available ? "" : "Unavailable: " + (row.reason || "the host reports this template cannot run");
         chip.setAttribute("aria-pressed", String(row.selected));
         holder.append(chip);
@@ -861,6 +864,10 @@ function renderSettings(state) {
   if (lamp) lamp.className = "lamp lamp-" + availability.level;
   setText("model-availability-text", availability.text);
   setText("model-availability-reason", availability.reason ? "\u00b7 " + availability.reason : "");
+  setText("model-operation-status", state.modelStatus || availability.reason || "");
+  const modelCancelling = state.busy === true && ["Loading", "Stopping"].includes(state.availability);
+  setHidden("model-operation-cancel", !modelCancelling);
+  if (byId("model-operation-cancel")) byId("model-operation-cancel").disabled = !modelCancelling || state.cancelled === true;
   renderDownloads(state);
   const controls = modelControlState(state);
   for (const [action, key] of Object.entries(MODEL_CONTROL_ACTIONS)) {
@@ -1254,6 +1261,10 @@ function renderWelcome(state) {
   const welcomeLamp = byId("welcome-lamp");
   if (welcomeLamp) welcomeLamp.className = "lamp lamp-" + availability.level;
   setText("welcome-state", availability.text + (availability.reason ? " \u00b7 " + availability.reason : ""));
+  setText("welcome-model-status", state.modelStatus || availability.reason || "");
+  const cancellable = state.busy === true && ["Loading", "Stopping"].includes(state.availability);
+  setHidden("welcome-model-cancel", !cancellable);
+  if (byId("welcome-model-cancel")) byId("welcome-model-cancel").disabled = !cancellable || state.cancelled === true;
   buildWelcomeSample();
   setText("welcome-shortcuts", model.shortcuts.length
     ? model.shortcuts.map(function (row) { return row.binding + " \u00b7 " + row.modeLabel + " \u00b7 " + row.taskName; }).join("  \u00b7  ")
@@ -1350,6 +1361,7 @@ function applyStreamEvent(payload) {
       streamRendered.revision = 0;
     }
     const revision = Number(payload.revision);
+    if (Number.isFinite(revision) && revision < Number(data.revision || 0)) return;
     if (Number.isFinite(revision) && revision < streamRendered.revision) return;
     if (Number.isFinite(revision)) streamRendered.revision = revision;
     const stream = typeof payload.stream === "string" ? payload.stream : null;
@@ -1382,16 +1394,21 @@ function editSegment(id) {
 }
 
 async function applyToCurrentProof(args) {
-  if (!data || Number(data.job) === 0) {
-    notice("Capture text first. The selected default applies to the next capture.", "error");
+  if (data && (data.busy || data.chat?.busy)) {
+    notice("The current operation is still running.", "error");
+    renderReviewControls(data);
     return false;
   }
-  if (data.busy) {
-    notice("The current correction is still running.", "error");
-    return false;
+  if (!data || Number(data.job) === 0) {
+    const template = args && args.templateId;
+    const accepted = await send(template ? "template_select" : "strength_select", { id: template || args.strengthId });
+    if (accepted) notice("Default saved for the next capture.");
+    else if (data) renderReviewControls(data);
+    return accepted;
   }
   const accepted = await send("rerun", args);
   if (accepted) notice("Reran the current correction with the selected " + (args && args.templateId ? "template" : "strength") + ".");
+  else renderReviewControls(data);
   return accepted;
 }
 
@@ -1594,7 +1611,11 @@ const CLICK_ACTIONS = {
     send("paths_set", { server: fieldValue("model-server").trim(), model: fieldValue("model-path").trim() });
   },
   "load": function () {
-    send("load", { server: fieldValue("model-server").trim() || data.server, model: fieldValue("model-path").trim() || data.model });
+    if (fieldValue("model-server").trim() !== String(data.server || "") || fieldValue("model-path").trim() !== String(data.model || "")) {
+      notice("Save the changed file paths before loading the model.", "error");
+      return;
+    }
+    send("load", {});
   },
   "model-unload": function () { send("model_unload", {}); },
   "model-restart": function () { send("model_restart", {}); },

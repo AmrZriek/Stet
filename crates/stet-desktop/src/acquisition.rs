@@ -712,15 +712,17 @@ async fn run_acquisition(
                 Ok(()) => {
                     // Completion is appended only after the source future reports
                     // actual success. A seam cannot publish by sending it itself.
-                    let sent = tokio::select! {
-                        _ = producer_cancel.cancelled() => false,
-                        result = sender.send(ChannelItem::Complete) => result.is_ok(),
-                    };
-                    if sent {
-                        terminal.completed();
-                        Ok(())
-                    } else {
-                        Err(SourceError::Cancelled)
+                    tokio::select! {
+                        _ = producer_cancel.cancelled() => Err(SourceError::Cancelled),
+                        result = sender.send(ChannelItem::Complete) => match result {
+                            Ok(()) => {
+                                terminal.completed();
+                                Ok(())
+                            }
+                            // A sink rejection closes the channel without cancelling
+                            // the caller. Preserve its typed length/hash/write error.
+                            Err(_) => Err(SourceError::SinkClosed),
+                        },
                     }
                 }
                 Err(error) => Err(error),

@@ -2,16 +2,22 @@
 
 Updated 2026-10-23. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
-**2026-10-23 independent Phase 4–9 audit (current).** Ten open code/integration findings,
-including a real Windows timer-ID defect in the latest shortcut retry, stale native capture
-identity after rerun, hidden/stale model-load feedback and missing routine failure logging.
-Default workspace tests pass (918 passed, 19 ignored) and all 188 frontend tests pass, but
-additional boundary checks reproduce failures. The selected model loads and corrects simple
-synthetic text; the broader engine smoke exits 1 on protected XML and also exposes task misses
-in admitted outputs. No recent matching Windows crash event/dump or current app failure log
-was found, so the owner's apparent exit remains undiagnosed. This was review only; no application
-code or owner profile changed. The prior October 22 completion claims are historical and are
-superseded where contradicted by the [audit and evidence](evidence/phase4-audit-2026-10-23.md).
+**2026-10-23 Phase 4–9 repairs (current engineering checkpoint).** The ten audit findings are
+repaired, including Windows shortcut retry, rerun/native identity, canonical model loading/error
+and cancellation feedback, content-free persistent routine events and stale/empty UI controls.
+A fresh final reviewer found three further gaps; all received failing regressions and fixes.
+Final checks: 929 workspace tests passed / 19 ignored, 195 frontend tests, 52 evaluation-tool
+tests, 56 evaluation-feature tests, strict Clippy, fmt and isolated release build. The rebuilt
+candidate starts with an isolated profile and records its matching executable digest. The
+selected model smoke still exits 1 on protected XML and admitted task misses remain. The owner
+clarified that the process stayed open but stopped responding: the original hang is not
+reproduced or diagnosed. Physical UI/editor, model quality and release acceptance remain open.
+[Repair report and candidate identity](evidence/phase4-repairs-2026-10-23.md).
+
+The [original audit](evidence/phase4-audit-2026-10-23.md) remains historical evidence, amended
+to correct its initial unsupported-ID shortcut fixture. The permanent supported-ID test fails
+on the audited timer code and passes after repair. Earlier October 22 completion claims are
+superseded where contradicted by these records.
 
 **2026-10-22 owner-defect review (historical repair claims; see the audit above).** The owner reported the shortcut not registering,
 "replace unavailable" appearing at random, Replace greyed out, a strength switch not applying, the

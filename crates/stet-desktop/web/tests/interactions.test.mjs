@@ -10,6 +10,7 @@ import * as chat from "../views/chat.mjs";
 import * as review from "../views/review.mjs";
 import * as history from "../views/history.mjs";
 import * as navigation from "../views/navigation.mjs";
+import * as welcome from "../views/welcome.mjs";
 import { inspect } from "./fixtures.mjs";
 
 function harness(invoke = async () => {}) {
@@ -56,7 +57,7 @@ function harness(invoke = async () => {}) {
   const calls = [];
   const documentHandlers = new Map();
   const context = vm.createContext({
-    ...actions, ...settings, ...chat, ...review, ...history, ...navigation,
+    ...actions, ...settings, ...chat, ...review, ...history, ...navigation, ...welcome,
     console, URL, setInterval() {}, setTimeout() {}, clearTimeout() {},
     Option: function (name, value, defaultSelected, selected) {
       return { text: name, value, selected: selected === true || defaultSelected === true };
@@ -81,13 +82,89 @@ function harness(invoke = async () => {}) {
   vm.runInContext(source + `\n globalThis.testApi = {
     setState(value) { data = value; }, getState() { return data; }, applyStreamEvent,
     sendChat, askConfirm, openEditor, renderAboutMount, renderReview,
-    renderChat, renderSettings, renderHistory, descriptionRow, copy,
+    renderChat, renderSettings, renderWelcome, renderHistory, descriptionRow, copy,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
     selectHistory(id) { historySelection.id = id; }
   };`, context);
   context.testApi.setState(inspect());
   return { api: context.testApi, node, calls, documentHandlers };
 }
+
+test("a template chip before capture saves the next-capture template", async () => {
+  const { api, calls } = harness();
+  api.setState(inspect({ job: 0, busy: false, original: "", corrected: null }));
+  api.click["apply-template"]({ dataset: { id: "professional" } });
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.name, "template_select");
+  assert.equal(calls[0].payload.args.id, "professional");
+});
+
+test("a late stream from the previous generation cannot overwrite a rerun of the same capture", () => {
+  const { api } = harness();
+  api.setState(inspect({job: 2, revision: 8, busy: true, corrected: null, stream: "new generation"}));
+  api.applyStreamEvent({job: 2, revision: 4, stream: "old generation"});
+  assert.equal(api.getState().stream, "new generation");
+});
+
+test("a refused strength change restores the actual captured strength", async () => {
+  const { api, node, calls, documentHandlers } = harness();
+  const state = inspect({job: 2, busy: true, corrected: null, capturedStrength: "full", capturedTemplate: null});
+  api.setState(state);
+  api.renderReview(state);
+  const select = node("strength-select");
+  assert.equal(select.disabled, true);
+  select.value = "rewrite";
+  select.matches = (selector) => selector === "#strength-select";
+  await documentHandlers.get("change")({ target: select });
+  api.renderReview(state);
+  assert.equal(select.value, "full");
+  assert.equal(calls.length, 0);
+});
+
+test("Models shows the current load operation and offers cancellation", () => {
+  const { api, node } = harness();
+  const state = inspect({ availability: "Loading", availabilityReason: null, modelState: "Loading", busy: true,
+    modelStatus: "Loading the selected local model… Cancel is available." });
+  api.setState(state);
+  api.renderSettings(state);
+  assert.match(node("model-operation-status").textContent, /Loading/);
+  assert.equal(node("model-operation-cancel").hidden, false);
+  assert.equal(node("model-operation-cancel").disabled, false);
+});
+
+test("a fresh load can be cancelled on both model surfaces, and a stopped worker shows recovery", () => {
+  const { api, node } = harness();
+  const loading = inspect({availability: "Loading", modelState: "Loading", busy: true, cancelled: false,
+    modelStatus: "Loading; Cancel is available"});
+  api.setState(loading);
+  api.renderSettings(loading);
+  api.renderWelcome(loading);
+  for (const id of ["model-operation-cancel", "welcome-model-cancel"]) {
+    assert.equal(node(id).hidden, false, id);
+    assert.equal(node(id).disabled, false, id);
+  }
+  const stopped = {...loading, availability: "Error", modelState: "Error", workerAlive: false, busy: false,
+    modelStatus: "The operation worker stopped; restart Stet to continue."};
+  api.setState(stopped);
+  api.renderSettings(stopped);
+  api.renderWelcome(stopped);
+  for (const id of ["model-operation-status", "welcome-model-status"]) {
+    assert.match(node(id).textContent, /restart Stet/, id);
+  }
+  for (const id of ["model-operation-cancel", "welcome-model-cancel"]) assert.equal(node(id).hidden, true, id);
+});
+
+test("Load refuses unsaved file edits instead of running a different model identity", () => {
+  const { api, node, calls } = harness();
+  const state = inspect({server: "saved-server.exe", model: "saved-model.gguf", busy: false});
+  api.setState(state);
+  node("model-server").value = "saved-server.exe";
+  node("model-path").value = "unsaved-model.gguf";
+  api.click.load();
+  assert.equal(calls.length, 0);
+  assert.match(node("notice").textContent, /save.*paths/i);
+});
 
 test("streamed text stays plain until the correction completes and offers no fake changes", () => {
   const { api, node } = harness();

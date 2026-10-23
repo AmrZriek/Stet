@@ -360,6 +360,48 @@ async fn too_long_too_short_and_hash_mismatch_keep_a_partial_and_never_publish()
 }
 
 #[tokio::test]
+async fn a_completed_producer_cannot_hide_an_already_rejected_sink_as_cancellation() {
+    struct FinishAfterRejection;
+    impl AcquisitionSource for FinishAfterRejection {
+        fn stream(
+            self: Box<Self>,
+            _: CancellationToken,
+            sender: SourceSender,
+        ) -> Pin<Box<dyn Future<Output = Result<(), SourceError>> + Send>> {
+            Box::pin(async move {
+                // Backpressure guarantees the sink has closed before this source
+                // reports success; no sleeps or scheduler timing assumptions.
+                for _ in 0..8 {
+                    if sender.send_data(vec![b'A'; MAX_CHUNK_BYTES]).await.is_err() {
+                        return Ok(());
+                    }
+                }
+                Err(SourceError::TestFailure)
+            })
+        }
+    }
+    let root = scratch("sink-rejection-before-complete");
+    let mut entry = catalog_entry(&root, b"A", PAYLOAD_SHA256);
+    entry.expected_bytes = 1;
+    let error = acquire_with_source(
+        &entry,
+        &limits(),
+        Box::new(FinishAfterRejection),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            AcquisitionError::Sink(ArtifactError::LengthMismatch { .. })
+        ),
+        "{error:?}"
+    );
+    assert!(!root.join("model.bin").exists());
+}
+
+#[tokio::test]
 async fn timeout_keeps_partial_and_never_publishes() {
     let root = scratch("timeout");
     let payload = vec![b'A'; PAYLOAD_LEN];

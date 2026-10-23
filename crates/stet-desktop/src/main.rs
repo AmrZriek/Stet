@@ -19,6 +19,7 @@ use stet_v2_core::{
     correction::{CorrectionError, CorrectionJob, Identity},
     protection::{ProtectionError, full_correction},
 };
+use stet_v2_desktop::runtime_events::{RuntimeEvents, engine_code};
 use stet_v2_desktop::{
     downloads, hardware, history_ui, hotkeys, models,
     profile_lease::ProfileLease,
@@ -29,6 +30,7 @@ use stet_v2_engine::{
     BackendConfig, BackendState, EngineError, LaunchRequest, OwnedBackend, Sampling, SamplingError,
 };
 use stet_v2_native::{Cancellation, CapturedTarget, NativeSession};
+use stet_v2_store::diagnostics::RoutineOutcome;
 use stet_v2_store::history::DeliveryState;
 use tauri::{Emitter, LogicalSize, Manager, State, WindowEvent};
 use tauri_utils::config::WindowConfig;
@@ -161,11 +163,28 @@ impl Drop for WorkerGuard {
             return;
         };
         if let Ok(mut state) = shared.lock() {
+            if let Some(host) = state.host.as_ref() {
+                let _ = host.events.record(
+                    "worker_stopped",
+                    RoutineOutcome::Stopped,
+                    Some(if std::thread::panicking() {
+                        "panic"
+                    } else {
+                        "worker_exit"
+                    }),
+                    Duration::ZERO,
+                );
+            }
             state.view["workerAlive"] = false.into();
             state.view["busy"] = false.into();
-            state.view["status"] =
-                "The operation worker stopped. The stale operation was dismissed; try again."
-                    .into();
+            state.view["eligible"] = false.into();
+            let message = "The operation worker stopped. Copy the original if needed, then restart Stet to continue.";
+            state.view["availability"] = "Error".into();
+            state.view["modelState"] = "Error".into();
+            state.view["availabilityReason"] = message.into();
+            state.view["modelStatus"] = message.into();
+            state.view["status"] = message.into();
+            state.view["hardware"] = Value::Null;
         }
     }
 }
@@ -178,6 +197,74 @@ struct Request {
 struct Controller {
     shared: Arc<Mutex<Shared>>,
     sender: mpsc::Sender<Request>,
+}
+
+fn record_event(
+    shared: &Arc<Mutex<Shared>>,
+    event: &str,
+    outcome: RoutineOutcome,
+    reason: Option<&str>,
+    elapsed: Duration,
+) {
+    let events: Option<RuntimeEvents> = shared
+        .lock()
+        .ok()
+        .and_then(|state| state.host.as_ref().map(|host| host.events.clone()));
+    if let Some(events) = events
+        && let Err(error) = events.record(event, outcome, reason, elapsed)
+    {
+        set(shared, |view| view["routineLogError"] = json!(error));
+    }
+}
+
+fn operation_code(name: &str) -> &'static str {
+    match name {
+        "load" | "load_on_capture" => "model_load",
+        "model_restart" => "model_restart",
+        "model_unload" => "model_unload",
+        "capture" | "retry_capture" => "capture",
+        "rerun" => "rerun",
+        "replace" => "replace",
+        "undo" => "undo",
+        "choose_model" | "choose_server" => "file_picker",
+        "download_start" => "download",
+        "chat_send" => "chat",
+        "edit" | "keep_all" => "review_edit",
+        "discard" => "discard",
+        _ => "other_operation",
+    }
+}
+
+fn reported_engine_reason(shared: &Arc<Mutex<Shared>>, event: &str, error: &EngineError) -> String {
+    record_event(
+        shared,
+        event,
+        if matches!(error, EngineError::Cancelled) {
+            RoutineOutcome::Stopped
+        } else {
+            RoutineOutcome::Failed
+        },
+        Some(engine_code(error)),
+        Duration::ZERO,
+    );
+    engine_reason(error)
+}
+
+fn observe_backend_state(shared: &Arc<Mutex<Shared>>, observed: BackendState) {
+    if let BackendState::Error(error) = observed
+        && shared
+            .lock()
+            .is_ok_and(|state| state.view["availability"] != "Error")
+    {
+        model_phase(shared, "Error", &engine_reason(&error));
+        record_event(
+            shared,
+            "backend_failed",
+            RoutineOutcome::Failed,
+            Some(engine_code(&error)),
+            Duration::ZERO,
+        );
+    }
 }
 
 fn set(shared: &Arc<Mutex<Shared>>, apply: impl FnOnce(&mut Value)) {
@@ -513,20 +600,18 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     // A dead worker latches "busy" forever, so every later trigger would be refused or turned
     // into a cancellation nobody can observe. Detect an explicitly dead worker and recover.
     if shared.view["workerAlive"] == false {
-        if shared.view["busy"] == true {
-            shared.view["busy"] = false.into();
-            shared.view["status"] =
-                "The operation worker is not running. Retrying on a fresh worker is required."
-                    .into();
-        }
-        if request.name == "cancel" {
-            shared.view["cancelled"] = false.into();
-            return Err(
-                "The operation worker stopped. Refresh the application to start a new one.".into(),
-            );
-        }
+        shared.view["busy"] = false.into();
+        shared.view["eligible"] = false.into();
+        shared.view["cancelled"] = false.into();
+        return Err("The operation worker stopped. Copy the original if needed, then restart Stet to continue.".into());
     }
     if request.name == "cancel" {
+        if matches!(
+            shared.view["operationName"].as_str(),
+            Some("choose_model" | "choose_server")
+        ) {
+            return Err("Close or cancel the file picker to continue.".into());
+        }
         if shared.view["busy"] != true {
             return Err("The operation has already settled.".into());
         }
@@ -540,6 +625,16 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
         shared.view["cancelled"] = true.into();
         shared.view["status"] =
             "Cancellation requested; waiting for the owned operation to settle.".into();
+        shared.view["modelStatus"] =
+            "Cancellation requested; waiting for the owned operation to settle.".into();
+        if let Some(host) = shared.host.as_ref() {
+            let _ = host.events.record(
+                "cancel_requested",
+                RoutineOutcome::Stopped,
+                None,
+                Duration::ZERO,
+            );
+        }
         shared.view["eligible"] = false.into();
         return Ok(());
     }
@@ -632,11 +727,19 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     shared.native_cancel = Cancellation::default();
     if matches!(
         request.name.as_str(),
-        "rerun" | "capture" | "retry_capture" | "discard" | "load_on_capture" | "download_start"
+        "rerun"
+            | "capture"
+            | "retry_capture"
+            | "discard"
+            | "load_on_capture"
+            | "load"
+            | "model_restart"
+            | "download_start"
     ) {
         shared.view["cancelled"] = false.into();
     }
     shared.view["busy"] = true.into();
+    shared.view["operationName"] = request.name.clone().into();
     shared.view["operation"] = (shared.view["operation"].as_u64().unwrap_or(0) + 1).into();
     shared.view["eligible"] = false.into();
     if controller.sender.send(request).is_err() {
@@ -646,7 +749,55 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     Ok(())
 }
 
+fn model_phase(shared: &Arc<Mutex<Shared>>, phase: &str, message: &str) {
+    if let Ok(mut state) = shared.lock() {
+        let Shared { view, host, .. } = &mut *state;
+        let reason = (phase == "Error").then_some(message);
+        if let Some(host) = host.as_mut() {
+            let event = match phase {
+                "Loading" => "model_loading",
+                "Ready" => "model_ready",
+                "Error" => "model_error",
+                "Stopping" => "model_stopping",
+                _ => "model_unloaded",
+            };
+            if let Err(error) = host.events.record(
+                event,
+                if phase == "Error" {
+                    RoutineOutcome::Failed
+                } else {
+                    RoutineOutcome::Completed
+                },
+                None,
+                Duration::ZERO,
+            ) {
+                view["routineLogError"] = json!(error);
+            }
+            if matches!(phase, "Error" | "Unloaded") {
+                host.hardware_launched = None;
+                host.hardware_observed = None;
+            }
+            host.sync(view, phase, reason);
+        } else {
+            view["availability"] = phase.into();
+            view["availabilityReason"] = reason.map(Value::from).unwrap_or(Value::Null);
+            view["modelState"] = models::model_state_alias(phase).into();
+        }
+        view["modelStatus"] = message.into();
+        view["status"] = message.into();
+    }
+}
+
 fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
+    // A failed start has no OwnedBackend to carry its error. Keep the explicit
+    // failure until a new load, file selection or unload changes the phase.
+    if backend.is_none()
+        && shared
+            .lock()
+            .is_ok_and(|state| state.view["availability"] == "Error")
+    {
+        return;
+    }
     let (server, model) = match shared.lock() {
         Ok(state) => state
             .host
@@ -677,6 +828,16 @@ fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
     if let Ok(mut state) = shared.lock() {
         let Shared { view, host, .. } = &mut *state;
         if let Some(host) = host.as_mut() {
+            if view["availability"] != availability {
+                view["modelStatus"] =
+                    json!(reason.as_deref().unwrap_or(match availability.as_str() {
+                        "Ready" => "Model ready.",
+                        "Unloaded" => "Model unloaded. Load the model to continue.",
+                        "Loading" => "Loading the selected local model…",
+                        "Stopping" => "Stopping the local model…",
+                        _ => "Choose an existing local server and GGUF model.",
+                    }));
+            }
             match backend {
                 Some(backend) => {
                     host.note_hardware(backend.launch_report(), backend.hardware_observation());
@@ -1078,9 +1239,12 @@ fn choose_update_archive() -> Option<String> {
 fn redacted_diagnostics(shared: &Arc<Mutex<Shared>>) -> Result<String, String> {
     let shared = shared.lock().map_err(|_| "Application state unavailable")?;
     let host = shared.host.as_ref().ok_or("Diagnostics are unavailable")?;
-    host.diagnostics
+    let mut report = host
+        .diagnostics
         .export_redacted()
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    report.push_str(&host.events.export_redacted()?);
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1573,11 +1737,29 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     let mut attempted = false;
     let mut last_history: Option<String> = None;
     publish(&shared, backend.as_ref());
-    while let Ok(request) = receiver.recv() {
+    loop {
+        let request = match receiver.recv_timeout(Duration::from_millis(250)) {
+            Ok(request) => request,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(backend) = backend.as_ref() {
+                    observe_backend_state(&shared, backend.state());
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
         if request.name == "shutdown" {
             guard.disarm();
             break;
         }
+        let operation_started = std::time::Instant::now();
+        record_event(
+            &shared,
+            "operation_started",
+            RoutineOutcome::Completed,
+            Some(operation_code(&request.name)),
+            Duration::ZERO,
+        );
         let (cancel, native_cancel) = match shared.lock() {
             Ok(state) => (state.cancel.clone(), state.native_cancel.clone()),
             Err(_) => break,
@@ -1598,6 +1780,17 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 old.stop();
             }
             let result = download_from_catalog(&shared, &runtime, &request.args);
+            record_event(
+                &shared,
+                "operation_finished",
+                if result.is_ok() {
+                    RoutineOutcome::Completed
+                } else {
+                    RoutineOutcome::Failed
+                },
+                Some("download"),
+                operation_started.elapsed(),
+            );
             set(&shared, |view| {
                 view["busy"] = false.into();
                 view["status"] = match &result {
@@ -1618,6 +1811,23 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 &mut backend,
                 &mut chat_backend,
                 &mut model_epoch,
+            );
+            let failed = shared.lock().is_ok_and(|state| {
+                state
+                    .host
+                    .as_ref()
+                    .is_some_and(|host| host.chat.error.is_some())
+            });
+            record_event(
+                &shared,
+                "operation_finished",
+                if failed {
+                    RoutineOutcome::Failed
+                } else {
+                    RoutineOutcome::Completed
+                },
+                Some("chat"),
+                operation_started.elapsed(),
             );
             publish(&shared, backend.as_ref());
             continue;
@@ -1661,7 +1871,12 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     if !silent {
                         show(&app);
                     }
-                    let selected = rfd::FileDialog::new()
+                    set(&shared, |view| {
+                        view["status"] =
+                            "Choose a file in the open picker; close or cancel it to continue."
+                                .into()
+                    });
+                    let dialog = rfd::FileDialog::new()
                         .set_title(if server {
                             "Choose llama-server.exe"
                         } else {
@@ -1670,8 +1885,12 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         .add_filter(
                             if server { "Server" } else { "GGUF model" },
                             &[if server { "exe" } else { "gguf" }],
-                        )
-                        .pick_file();
+                        );
+                    let selected = if let Some(parent) = app.get_webview_window(MAIN_WINDOW) {
+                        dialog.set_parent(&parent).pick_file()
+                    } else {
+                        dialog.pick_file()
+                    };
                     if let Some(path) = selected {
                         if let Some(mut old) = backend.take() {
                             old.stop();
@@ -1691,18 +1910,22 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             view["pathsRevision"] =
                                 (view["pathsRevision"].as_u64().unwrap_or(0) + 1).into();
                         });
+                        model_phase(
+                            &shared,
+                            "Unloaded",
+                            "File selected. Load the model to check compatibility.",
+                        );
+                    } else {
+                        set(&shared, |view| {
+                            view["status"] = "File selection cancelled.".into()
+                        });
                     }
                 }
                 "load" | "load_on_capture" => {
                     if job.is_some() {
                         return Err("Discard the current proof before changing the model".into());
                     }
-                    let (server, model) = if let Some(server) = request.args["server"].as_str() {
-                        (
-                            PathBuf::from(server),
-                            PathBuf::from(request.args["model"].as_str().unwrap_or_default()),
-                        )
-                    } else {
+                    let (server, model) = {
                         let state = shared.lock().map_err(|_| "Application state unavailable")?;
                         let host = state.host.as_ref().ok_or("Settings unavailable")?;
                         (
@@ -1719,11 +1942,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         old.stop();
                     }
                     model_epoch += 1;
-                    set(&shared, |view| {
-                        view["modelState"] = "Loading".into();
-                        view["status"] =
-                            "Loading the selected local model… Cancel is available.".into();
-                    });
+                    model_phase(
+                        &shared,
+                        "Loading",
+                        "Loading the selected local model… Cancel is available.",
+                    );
                     if operation == "load_on_capture" && !silent {
                         show_status_without_focus(&app);
                     }
@@ -1740,15 +1963,22 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             cancel.clone(),
                         ))
                         .map_err(|error| {
+                            record_event(
+                                &shared,
+                                "model_load_failed",
+                                RoutineOutcome::Failed,
+                                Some(engine_code(&error)),
+                                operation_started.elapsed(),
+                            );
                             note_hardware_error(&shared, &error);
                             format!("Model load failed: {}", engine_reason(&error))
                         })?;
                     backend = Some(loaded);
-                    set(&shared, |view| {
-                        view["modelState"] = "Ready".into();
-                        view["status"] =
-                            "Model ready. Select text in your editor and press F9.".into();
-                    });
+                    model_phase(
+                        &shared,
+                        "Ready",
+                        "Model ready. Select text in your editor and press your review shortcut.",
+                    );
                 }
                 "model_unload" => {
                     if let Some(mut old) = backend.take() {
@@ -1757,10 +1987,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     if let Some((_, mut old)) = chat_backend.take() {
                         old.stop();
                     }
-                    set(&shared, |view| {
-                        view["modelState"] = "Unloaded".into();
-                        view["status"] = "Model unloaded. Loading is available again.".into();
-                    });
+                    model_phase(
+                        &shared,
+                        "Unloaded",
+                        "Model unloaded. Loading is available again.",
+                    );
                 }
                 "model_restart" => {
                     if job.is_some() {
@@ -1784,10 +2015,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         old.stop();
                     }
                     model_epoch += 1;
-                    set(&shared, |view| {
-                        view["modelState"] = "Loading".into();
-                        view["status"] = "Restarting the local model… Cancel is available.".into();
-                    });
+                    model_phase(
+                        &shared,
+                        "Loading",
+                        "Restarting the local model… Cancel is available.",
+                    );
                     backend = Some(
                         runtime
                             .block_on(OwnedBackend::start_cancelable_request(
@@ -1802,14 +2034,22 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 cancel.clone(),
                             ))
                             .map_err(|error| {
+                                record_event(
+                                    &shared,
+                                    "model_load_failed",
+                                    RoutineOutcome::Failed,
+                                    Some(engine_code(&error)),
+                                    operation_started.elapsed(),
+                                );
                                 note_hardware_error(&shared, &error);
                                 format!("Model restart failed: {}", engine_reason(&error))
                             })?,
                     );
-                    set(&shared, |view| {
-                        view["modelState"] = "Ready".into();
-                        view["status"] = "Model ready. Select text and press F9.".into();
-                    });
+                    model_phase(
+                        &shared,
+                        "Ready",
+                        "Model ready. Select text and press your review shortcut.",
+                    );
                 }
                 "capture" => {
                     if job.is_some()
@@ -1910,27 +2150,18 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             request.args.get("strengthId").and_then(Value::as_str),
                         )?
                     };
-                    let original = job
-                        .as_ref()
-                        .ok_or("No captured selection")?
-                        .original()
-                        .to_owned();
-                    let mut identity = job.as_ref().ok_or("No captured selection")?.identity();
                     if backend
                         .as_ref()
                         .is_none_or(|backend| backend.state() != BackendState::Ready)
                     {
-                        return Err("Reload the model before rerunning.".into());
+                        return Err("Copy the original if needed, then discard this review and load the model before capturing again.".into());
                     }
                     next_job += 1;
-                    identity.job = next_job;
-                    let options = selection.options()?;
-                    job = Some(CorrectionJob::with_options(
-                        identity,
-                        full_correction(&original, &selection.terms)
-                            .map_err(|error| format!("Protection failed: {error:?}"))?,
-                        options,
-                    ));
+                    job =
+                        Some(selection.prepare_rerun(
+                            job.as_ref().ok_or("No captured selection")?,
+                            next_job,
+                        )?);
                     review = None;
                     attempted = false;
                     set(&shared, |view| {
@@ -2134,7 +2365,32 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         }
         drop(pass);
         let success = result.is_ok();
+        record_event(
+            &shared,
+            "operation_finished",
+            if success {
+                RoutineOutcome::Completed
+            } else {
+                RoutineOutcome::Failed
+            },
+            Some(operation_code(&operation)),
+            operation_started.elapsed(),
+        );
         if let Err(error) = result {
+            if matches!(
+                operation.as_str(),
+                "load" | "load_on_capture" | "model_restart"
+            ) {
+                if cancel.is_cancelled() {
+                    model_phase(
+                        &shared,
+                        "Unloaded",
+                        "Model loading cancelled. Load the model to try again.",
+                    );
+                } else {
+                    model_phase(&shared, "Error", &error);
+                }
+            }
             let error = if silent {
                 silent_reason(error, silent_label)
             } else {
@@ -2266,6 +2522,7 @@ fn settings_hardware(
 }
 
 fn start_chat_backend(
+    shared: &Arc<Mutex<Shared>>,
     runtime: &tokio::runtime::Runtime,
     server: &Path,
     model: &Path,
@@ -2285,7 +2542,12 @@ fn start_chat_backend(
             request,
             cancel,
         ))
-        .map_err(|error| format!("Chat model load failed: {}", engine_reason(&error)))
+        .map_err(|error| {
+            format!(
+                "Chat model load failed: {}",
+                reported_engine_reason(shared, "chat_load_failed", &error)
+            )
+        })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2356,6 +2618,7 @@ fn chat_turn(
         }
         if chat_backend.is_none() {
             match start_chat_backend(
+                shared,
                 runtime,
                 Path::new(&server),
                 Path::new(&path),
@@ -2384,6 +2647,7 @@ fn chat_turn(
                 return;
             };
             match start_chat_backend(
+                shared,
                 runtime,
                 Path::new(&server),
                 Path::new(&model),
@@ -2441,10 +2705,14 @@ fn converse(
             }
             Ok(report["raw_output"].as_str().unwrap_or_default().to_owned())
         }
-        Err(EngineError::Cancelled) => {
+        Err(error @ EngineError::Cancelled) => {
+            reported_engine_reason(shared, "chat_failed", &error);
             Err("Chat cancelled; the partial reply was discarded.".into())
         }
-        Err(error) => Err(format!("Chat stopped: {}", engine_reason(&error))),
+        Err(error) => Err(format!(
+            "Chat stopped: {}",
+            reported_engine_reason(shared, "chat_failed", &error)
+        )),
     }
 }
 
@@ -2659,7 +2927,7 @@ fn correct(
     result.map_err(|error| {
         format!(
             "Correction stopped: {} Original retained; no replacement attempted.",
-            engine_reason(&error)
+            reported_engine_reason(shared, "correction_failed", &error)
         )
     })?;
     *review = Some(review::Review::new(
@@ -2724,11 +2992,11 @@ fn build_identity() -> Value {
 
 fn initial_view(startup_view: &str) -> Value {
     json!({
-        "server": null, "model": null, "modelState": "Unloaded", "nativeReady": false, "nativeError": null,
-        "job": 0, "revision": 0, "operation": 0, "retryArmed": false, "pathsRevision": 0,
+        "server": null, "model": null, "modelState": "Unloaded", "modelStatus": "", "nativeReady": false, "nativeError": null,
+        "job": 0, "revision": 0, "operation": 0, "operationName": null, "retryArmed": false, "pathsRevision": 0,
         "segments": [], "original": "", "corrected": null, "stream": "",
         "delivery": null, "undoAvailable": false, "undoCopyOriginal": false, "undoExpiresAt": null,
-        "diagnostics": false, "diagnosticError": null, "eligible": false, "busy": false,
+        "diagnostics": false, "diagnosticError": null, "routineLogError": null, "eligible": false, "busy": false,
         "cancelled": false, "status": "Choose a local server and model, then Load model.",
         "hotkey": "Starting…",
         "availability": "Unloaded", "availabilityReason": null, "view": startup_view,
@@ -2776,6 +3044,22 @@ fn main() {
         }
     };
     let mut host = Host::open(root, startup_view.clone());
+    let events = host.events.clone();
+    if let Err(error) = events.record_build().and_then(|_| {
+        events.record(
+            "process_started",
+            RoutineOutcome::Completed,
+            None,
+            Duration::ZERO,
+        )
+    }) {
+        host.warning = Some(format!("Routine diagnostics could not start: {error}"));
+    }
+    let previous_panic = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        events.record_panic(info.location().map_or(0, |location| location.line()));
+        previous_panic(info);
+    }));
     host.startup = startup_status(&host);
     let start_in_tray = std::env::args_os()
         .skip(1)
@@ -3319,6 +3603,188 @@ mod operation_tests {
     use super::*;
     use stet_v2_engine::BackendDevice;
 
+    #[test]
+    fn a_fresh_load_after_cancel_has_a_fresh_cancellation_latch() {
+        for name in ["load", "model_restart"] {
+            let (controller, receiver) = fixture(initial_view("settings.models"));
+            let request = || Request {
+                name: name.into(),
+                job: 0,
+                args: json!({}),
+            };
+            enqueue(&controller, request()).unwrap();
+            receiver.recv().unwrap();
+            enqueue(
+                &controller,
+                Request {
+                    name: "cancel".into(),
+                    job: 0,
+                    args: json!({"operation": 1}),
+                },
+            )
+            .unwrap();
+            set(&controller.shared, |view| view["busy"] = false.into());
+            model_phase(&controller.shared, "Unloaded", "Cancelled");
+            enqueue(&controller, request()).unwrap();
+            model_phase(
+                &controller.shared,
+                "Loading",
+                "Loading; Cancel is available",
+            );
+            let state = controller.shared.lock().unwrap();
+            assert_eq!(state.view["cancelled"], false, "{name}");
+            assert!(!state.cancel.is_cancelled());
+        }
+    }
+
+    #[test]
+    fn worker_stop_during_load_settles_the_model_surfaces() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        model_phase(
+            &controller.shared,
+            "Loading",
+            "Loading; Cancel is available",
+        );
+        set(&controller.shared, |view| view["busy"] = true.into());
+        drop(WorkerGuard(Some(controller.shared.clone())));
+        publish(&controller.shared, None);
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["workerAlive"], false);
+        assert_eq!(state.view["busy"], false);
+        assert_eq!(state.view["availability"], "Error");
+        assert!(
+            state.view["modelStatus"]
+                .as_str()
+                .unwrap()
+                .contains("restart Stet")
+        );
+    }
+
+    #[test]
+    fn active_engine_failures_retain_typed_reasons_without_content_logging() {
+        let (controller, _) = fixture(initial_view("review"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-active-errors-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        controller.shared.lock().unwrap().host = Some(Host::open(root.clone(), None));
+        for (event, error) in [
+            ("correction_failed", EngineError::Protocol),
+            ("chat_failed", EngineError::Http),
+            ("chat_load_failed", EngineError::Exited(23)),
+        ] {
+            let reason = reported_engine_reason(&controller.shared, event, &error);
+            assert!(!reason.is_empty());
+        }
+        drop(controller);
+        let reopened = Host::open(root.clone(), None);
+        assert!(!reopened.diagnostics.is_enabled());
+        let log = std::fs::read_to_string(root.join("logs/events.jsonl"))
+            .expect("typed active failures must persist");
+        let events: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        for (event, reason) in [
+            ("correction_failed", "protocol"),
+            ("chat_failed", "http"),
+            ("chat_load_failed", "server_exited"),
+        ] {
+            assert!(
+                events
+                    .iter()
+                    .any(|entry| entry["event"] == event && entry["reason"] == reason)
+            );
+        }
+    }
+
+    #[test]
+    fn loading_is_canonical_before_the_blocking_engine_start() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        model_phase(&controller.shared, "Loading", "Loading selected model");
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["availability"], "Loading");
+        assert_eq!(state.view["modelState"], "Loading");
+        assert_eq!(state.view["modelStatus"], "Loading selected model");
+    }
+
+    #[test]
+    fn a_failed_model_start_stays_visible_without_an_owned_backend() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-load-error-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let mut host = Host::open(root, None);
+        let file = std::env::current_exe().unwrap();
+        host.settings.set_paths(&file, &file).unwrap();
+        controller.shared.lock().unwrap().host = Some(host);
+        model_phase(
+            &controller.shared,
+            "Error",
+            "Model load failed: selected server exited.",
+        );
+        publish(&controller.shared, None);
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["availability"], "Error");
+        assert_eq!(state.view["modelState"], "Error");
+        assert_eq!(
+            state.view["availabilityReason"],
+            "Model load failed: selected server exited."
+        );
+    }
+
+    #[test]
+    fn a_model_failure_survives_restart_without_content_diagnostics() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-routine-error-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        controller.shared.lock().unwrap().host = Some(Host::open(root.clone(), None));
+        model_phase(
+            &controller.shared,
+            "Error",
+            "private selected text and C:/private/model.gguf must not be logged",
+        );
+        let log = root.join("logs/events.jsonl");
+        assert!(
+            log.is_file(),
+            "a model failure needs a content-free persistent event"
+        );
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(!text.contains("private"));
+        let event: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(event["event"], "model_error");
+        assert_eq!(event["outcome"], "failed");
+        drop(controller);
+        let reopened = Host::open(root, None);
+        assert!(!reopened.diagnostics.is_enabled());
+        assert_eq!(std::fs::read_to_string(log).unwrap(), text);
+    }
+
+    #[test]
+    fn an_idle_backend_exit_revokes_readiness_and_survives_a_later_inspect() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        model_phase(&controller.shared, "Ready", "Model ready");
+        observe_backend_state(
+            &controller.shared,
+            BackendState::Error(EngineError::Exited(1)),
+        );
+        publish(&controller.shared, None);
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["availability"], "Error");
+        assert!(
+            state.view["availabilityReason"]
+                .as_str()
+                .unwrap()
+                .contains("exited")
+        );
+    }
+
     fn fixture(view: Value) -> (Controller, mpsc::Receiver<Request>) {
         let (sender, receiver) = mpsc::channel();
         (
@@ -3518,8 +3984,8 @@ mod operation_tests {
     #[test]
     fn a_dead_worker_cannot_latch_busy_forever() {
         // A worker that ended (panic or early return) must not make every later trigger look
-        // busy; the state has to say so and let a fresh attempt through.
-        let (controller, _receiver) = fixture(json!({
+        // busy; the state must explain that restarting Stet is required.
+        let (controller, receiver) = fixture(json!({
             "job":0,"revision":1,"operation":0,"busy":true,"eligible":false,
             "workerAlive":false
         }));
@@ -3536,7 +4002,7 @@ mod operation_tests {
         assert_eq!(view["busy"], false);
         assert_eq!(view["cancelled"], false);
 
-        // The next real trigger is admitted instead of being refused as busy.
+        // There is no replacement worker; admitting work would falsely promise recovery.
         let admitted = enqueue(
             &controller,
             Request {
@@ -3545,8 +4011,12 @@ mod operation_tests {
                 args: json!({"mode": "panel"}),
             },
         );
-        assert!(admitted.is_ok());
-        assert_eq!(controller.shared.lock().unwrap().view["busy"], true);
+        assert!(admitted.unwrap_err().contains("restart Stet"));
+        assert_eq!(controller.shared.lock().unwrap().view["busy"], false);
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
     }
 
     #[test]

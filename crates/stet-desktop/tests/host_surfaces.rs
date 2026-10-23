@@ -31,6 +31,21 @@ fn host(name: &str) -> (Host, Value) {
 }
 
 #[test]
+fn empty_custom_instructions_are_refused_before_creating_a_selectable_row() {
+    for action in ["strength_upsert", "template_upsert"] {
+        let (mut host, mut view) = host(action);
+        let original = host.settings.view();
+        let result = host.action(
+            &mut view,
+            action,
+            &json!({"name":"Empty instruction", "taskId":"full", "instructions":"   \n"}),
+        );
+        assert!(result.is_err(), "{action} must refuse an empty instruction");
+        assert_eq!(host.settings.view(), original);
+    }
+}
+
+#[test]
 fn the_inspect_document_carries_every_frozen_surface_key() {
     let (_host, view) = host("keys");
     for key in [
@@ -480,12 +495,17 @@ fn a_custom_strength_runs_through_the_same_protection_path() {
 #[test]
 fn an_empty_custom_body_is_refused_with_visible_text() {
     let (mut app, mut view) = host("empty-custom");
-    app.action(
-        &mut view,
-        "strength_upsert",
-        &json!({"id": "hollow", "name": "Hollow", "taskId": "full", "instructions": ""}),
-    )
-    .unwrap();
+    // An imported or older profile may retain an empty row even though the UI
+    // now refuses creating one. It stays visible, unavailable and unexecutable.
+    app.settings.set_tasks(vec![json!({"id": "hollow", "name": "Hollow", "task": "full", "prompt": "", "builtin_class":"custom"})]).unwrap();
+    let surfaces = models::surfaces(&app.settings);
+    let row = surfaces["strengths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "hollow")
+        .unwrap();
+    assert_eq!(row["available"], false);
     let error = app
         .action(&mut view, "strength_select", &json!({"id": "hollow"}))
         .unwrap_err();

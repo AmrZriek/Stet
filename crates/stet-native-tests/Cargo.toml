@@ -8,3 +8,5 @@ publish = false
 # Dev-only: a normal workspace/release build never enables fixture APIs.
 [dev-dependencies]
 stet-v2-native = { path = "../stet-native", features = ["test-support"] }
+stet-v2-core = { path = "../stet-core" }
+stet-v2-desktop = { path = "../stet-desktop" }

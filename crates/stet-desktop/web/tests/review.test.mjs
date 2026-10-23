@@ -68,9 +68,18 @@ test("rerun and discard require an active job", () => {
   const idle = reviewModel(inspect({ job: 0 }));
   assert.equal(idle.actions.rerun.available, false);
   assert.equal(idle.actions.discard.available, false);
-  const active = reviewModel(inspect({ job: 2, corrected: "x" }));
+  const active = reviewModel(inspect({ job: 2, corrected: "x", availability: "Ready", modelState: "Ready" }));
   assert.equal(active.actions.rerun.available, true);
   assert.equal(active.actions.discard.available, true);
+});
+
+test("a cancelled proof with an unloaded model offers an executable recovery sequence", () => {
+  const cancelled = reviewModel(inspect({job: 2, original: "saved original", corrected: null,
+    cancelled: true, modelState: "Unloaded", availability: "Unloaded"}));
+  assert.equal(cancelled.actions.rerun.available, false);
+  assert.equal(cancelled.actions.copyOriginal.available, true);
+  assert.equal(cancelled.actions.discard.available, true);
+  assert.match(cancelled.hint, /discard.*load/i);
 });
 
 test("streaming, incomplete and empty proofs are rendered honestly", () => {
