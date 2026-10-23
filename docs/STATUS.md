@@ -1,8 +1,19 @@
 # Stet V2 status
 
-Updated 2026-10-22. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
+Updated 2026-10-23. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
-**2026-10-22 owner-defect review (current).** The owner reported the shortcut not registering,
+**2026-10-23 independent Phase 4–9 audit (current).** Ten open code/integration findings,
+including a real Windows timer-ID defect in the latest shortcut retry, stale native capture
+identity after rerun, hidden/stale model-load feedback and missing routine failure logging.
+Default workspace tests pass (918 passed, 19 ignored) and all 188 frontend tests pass, but
+additional boundary checks reproduce failures. The selected model loads and corrects simple
+synthetic text; the broader engine smoke exits 1 on protected XML and also exposes task misses
+in admitted outputs. No recent matching Windows crash event/dump or current app failure log
+was found, so the owner's apparent exit remains undiagnosed. This was review only; no application
+code or owner profile changed. The prior October 22 completion claims are historical and are
+superseded where contradicted by the [audit and evidence](evidence/phase4-audit-2026-10-23.md).
+
+**2026-10-22 owner-defect review (historical repair claims; see the audit above).** The owner reported the shortcut not registering,
 "replace unavailable" appearing at random, Replace greyed out, a strength switch not applying, the
 shortcut not opening the app, all-green streaming text, unused blue, and 400 ms token lumps. Live
 data under `%LOCALAPPDATA%/Stet/V2` was read first (only `delivery:"failed"` and occasional

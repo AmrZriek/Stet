@@ -1,6 +1,6 @@
 # Stet V2 task list
 
-Updated 2026-10-20. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
+Updated 2026-10-23. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
 cards it was given for Packages 4–9; its per-card record is the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
 The board now carries 20 done cards, but the 2026-10-18 release correction (tab strip, tray, capture evidence,
 these docs) has no card of its own — its record is the [p6 report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
@@ -9,6 +9,24 @@ final verification/artifact identity is recorded there and in the [journey evide
 The earlier read-back-floor and replay-root-cause explanations were incorrect;
 the G1–G5 evidence claims have been replaced with checks that reach their named paths.
 Full product/release acceptance remains separate from these repairs.
+
+## Independent review — 2026-10-23
+
+Record: [Phase 4–9 audit](evidence/phase4-audit-2026-10-23.md) and its committed result JSON.
+Review completed; application repairs below remain open. Earlier check-offs are retained as
+historical claims, not reconfirmed by this audit.
+
+- [ ] Repair audit findings 1–4 first: real Windows shortcut retry timer, rerun/native identity,
+      canonical visible model-load/error/cancel state, and content-free routine failure logging.
+- [ ] Repair audit findings 5–10: cancellation recovery, idle backend-exit reporting, no-job
+      template selection, strength display after refusal, loaded-versus-saved file identity,
+      and empty custom-instruction availability.
+- [ ] Retest the affected cross-boundary journeys; the existing 918 workspace and 188 frontend
+      tests pass while the additional audit checks still fail.
+- [ ] Resolve/requalify the selected model's observed XML, Dictation and Notes task failures.
+      A protected-marker refusal is a safe failure and must not be removed to pass the smoke.
+- [ ] Diagnose the owner's apparent application exit when reproducible; current records do not
+      establish a process crash, a worker failure or a backend exit as its cause.
 
 ## Owner-defect review — 2026-10-22
 
