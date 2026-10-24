@@ -1,0 +1,3 @@
+Keep the flag `--dry-run` in the command, even though the wrapper alredy defaults to it.
+
+The release notes call the operation idempotent; the term is deliberate, and the plan was comitted last week.

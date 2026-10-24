@@ -1,0 +1,42 @@
+# Continuation handoff — read first in a new session
+
+**Snapshot:** 2026-09-27. **Implementation cwd:** `D:/Projects/Software/Stet v2/`. **Binding planning authority:** `D:/Projects/Software/Stet/std v2/`. **Historical audit and HTML UI study:** `D:/Projects/Software/Stet/rewrite/`. This snapshot never supersedes the live files or a later explicit owner instruction.
+
+## Immediate answer to “where did we stop?”
+
+Package **1**, isolated P0 UI/hotkey fixture, remains **UNACCEPTED**; package 2 and packages 3–9 are **BLOCKED / NOT STARTED**. The owner reports first-drag stalling and DPI-scale flicker across displays, wheel scrolling stopping under the pointer over the preview, a too-short menu and misplaced bottom `Change #1/#2` controls, beyond the already measured secondary-display Maximize overflow. On 2026-09-27 a source repair removed the button row and moved the popup to a window-sized layer; Rust formatting/check/**26 tests**/build passed. The rebuilt initial window visibly has no bottom row, but attempted synthetic in-app input did not change state, so **inline click, menu reachability, double-click/drag selection and preview wheel remain physically unverified**. Do not infer a UI pass from unit tests or the initial frame. Owner chose **keep the multi-monitor gate blocked**, not waive Maximize or authorize an unsafe native hook. Owner offered to check tray/IME/200%/cross-app Escape; no results yet.
+
+**Implementation-root decision recorded:** The owner explicitly selected **“Keep Stet v2”** when shown the conflict with the original `Stet/std v2/` location. Continue the sole working spike under `D:/Projects/Software/Stet v2/`; use `Stet/std v2/` for binding decisions, order and gates. This changes **path only**. No file relocation, V1 edit, native probe or criterion waiver was authorized. Owner has since chosen context-dependent wheel routing: review text under the preview pointer, popup actions under the popup pointer. Next actionable work: obtain an owner-performed P0-02/03 physical check of the rebuilt UI ([TODO](TODO.md#next-decision--investigation)), then fix only evidenced failures. Diagnose mixed-DPI drag/Maximize separately (P0-04). Do not spawn more computer-use subagents; the owner explicitly ruled them out as wasteful.
+
+## Fresh-agent start sequence (no blind re-planning)
+
+1. Read [README](README.md) for root/authority map; [STATUS](STATUS.md) for facts, evidence and user reports; [DECISIONS](DECISIONS.md) for owner choices versus unresolved contradictions; [TODO](TODO.md) for exactly the next task; [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) for sequencing. These five live together here.
+2. Read the relevant official [std v2 planning README](../../Stet/std%20v2/README.md), [DECISION-BRIEF](../../Stet/std%20v2/DECISION-BRIEF.md), [HANDOFF](../../Stet/std%20v2/HANDOFF.md), [IMPLEMENTATION-PLAN](../../Stet/std%20v2/IMPLEMENTATION-PLAN.md), [IMPLEMENTATION-SESSION-PROMPT](../../Stet/std%20v2/IMPLEMENTATION-SESSION-PROMPT.md), and [MODEL-ROUTING](../../Stet/std%20v2/MODEL-ROUTING.md). Old `rewrite/README.md` contains superseded in-place/V1-deletion claims; its [INDEX header](../../Stet/rewrite/INDEX.md#L1-L3) redirects to `std v2`. Keep the [HTML draft](../../Stet/rewrite/design/ui-draft-proof-workbench.html#L62-L84) as visual/interaction evidence, not authority for prohibited clean-view or native behavior.
+3. Inspect actual source paths and working-tree changes before any edits. In `Stet v2`, source is [spikes/p0-ui-hotkey/src/main.rs](../spikes/p0-ui-hotkey/src/main.rs), [proof.rs](../spikes/p0-ui-hotkey/src/proof.rs), [hotkeys.rs](../spikes/p0-ui-hotkey/src/hotkeys.rs); tests include [tests/proof_state.rs](../spikes/p0-ui-hotkey/tests/proof_state.rs), evidence is [spikes/p0-ui-hotkey/evidence](../spikes/p0-ui-hotkey/evidence/). Do not modify original `Stet/` V1 source/profile or independently evolving HTML/logo.
+4. Use the recorded [P0-01 location choice](DECISIONS.md#owner-decision-during-2026-09-27-p0-review) and inspect [P0-02/03/04](TODO.md#next-decision--investigation); do not move, copy or modify files in `Stet/std v2/` as a side effect. Review the exact current source and tests before implementing one bounded fix.
+5. Then execute only authorized [P0-B through P0-D](IMPLEMENTATION-PLAN.md#package-1--current-not-accepted): inline click/menu and wheel, separate DPI drag/Maximize diagnosis, owner physical gates, followed by focused regression tests and **real** UI smoke. Do not rerun the owner's observations just to challenge them; tests prove a fix, not whether the report happened.
+6. Review all [P0 acceptance](TODO.md#p0-acceptance-checkpoint). If P0 is still unaccepted, keep packages 2–9 blocked. If accepted with evidence, issue a separate native probe allowlist and read full [approved plan row 2](../../Stet/std%20v2/IMPLEMENTATION-PLAN.md#L13) before a disposable probe. No real user selection/OS clipboard operation in the UI fixture.
+
+## Commands and previous evidence
+
+At the *chosen authorized* fixture root, the previous worker ran:
+
+```text
+cargo fmt --all -- --check
+cargo check --locked
+cargo test --locked
+cargo build --locked
+```
+
+All four returned success with 16 tests and no warnings as of the last code mutation on 2026-09-27. [Fixture README](../spikes/p0-ui-hotkey/README.md) records versions and earlier observations. [Controlled desktop report](../spikes/p0-ui-hotkey/evidence/desktop-proof-2026-09-27.md) links screenshots 12–30, including 100k/copy/hotkey and the Maximize failure. Source edits invalidate that compiled-binary proof until rebuild and live smoke. No process-running claim survives across sessions.
+
+## Boundaries and provider reliability
+
+- No permanent deletion, V1 cutover, OS setting/config changes, moving outside the current workspace, real clipboard/selection probe or deployment without its required authorization. Treat unrelated changes as user-owned. Do not silently waive a failed empirical gate.
+- Lead owns safety/architecture/integration and reviews every worker result; callsites, tests, docs and screenshots must agree before declaring a behavior fixed. Fix root causes, not clipped symptoms. Do not treat worker text as an observed desktop pass.
+- Earlier Cline free worker violated a no-deletion instruction on *its own scratch files* (sent to Recycle Bin); Cline later returned billing 402. OpenCode Go returned subscription 403; Antigravity later returned an individual-quota 429 while attempting cross-app Escape, so no Escape result exists. Do not retry exhausted routes repeatedly, adjust provider config, or infer payment access. Model routing is a preference, not proof of available service.
+- Model/agent preference recorded 2026-09-27: **do not spawn subagents for computer-use/desktop automation**. Prefer general **DeepSeek V4.1** or **GLM 5.3 Flash** over Muse Spark when available. Owner requests **MiMo V2.6 Pro** for complex delegated work *if exposed*; this session's agent list offers only **MiMo V2.6 Flash**, which may be used cautiously for cheap bounded work, not mislabeled as Pro. Track agent failures and promptly resume recoverable work; Cline 402 with an unchanged negative credit balance, OpenCode Go 403 and Antigravity 429 are provider blockers, not retry loops. GLM was retried once at the owner's express request and returned the same 402. Two earlier Muse workers finished and were independently checked; DeepSeek handled the source repair while coordinator performed checks.
+
+## Session-close protocol — keep this folder current
+
+For every changed behavior or material investigation, update the smallest matching section in [STATUS](STATUS.md) with date, exact files/commands/real outcomes and evidence links; leave failures visible. Change task checkboxes in [TODO](TODO.md) only when their stated acceptance evidence exists, and add new user-reported issues as separate tasks. Add decisions and rationale only after an actual owner/lead choice in [DECISIONS](DECISIONS.md), with supersession marked rather than erased. Adjust [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) when an approved gate or path changes, never to rationalize a broken check. Update this handoff's **Immediate answer** and **Next actionable work** so a new agent can act from the top. Keep root [CODEX-HANDOFF](../CODEX-HANDOFF.md) and [IMPLEMENTATION-STATUS](../IMPLEMENTATION-STATUS.md) as historical entries with pointers to this folder; do not lose their prior records.

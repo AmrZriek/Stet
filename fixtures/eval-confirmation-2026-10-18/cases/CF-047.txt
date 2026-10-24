@@ -1,0 +1,109 @@
+---
+title: Radio station handover
+owner: Rania
+tags: [radio, handover]
+---
+# Radio station handover
+
+> [!warning] Studio B closed
+> Studio B stays closed until the transmitter test passes.
+
+- [ ] Confirm the Friday interview with Basil
+- [x] File the music licence as [[Ops/Licences|licence record]]
+
+The broadcast schedule is at https://example.org/schedule and the local copy keeps `slot_id` unchanged.
+
+| Slot | Host | State |
+|---|---|---|
+| 07:00 | Rania | confirmed |
+| 09:00 | Basil | pending |
+
+See [[Ops/Studio Rota|studio rota]] for cover arrangements.
+
+## Handover
+
+This note is the handover record for the radio station. It keeps the broadcast schedule, the Studio B closure, the transmitter visit, the licence position and the open volunteer cover in one place. Nothing here is a commitment beyond the dates written below.
+
+## Broadcast schedule
+
+Weekday breakfast runs from 07:00 to 09:00 with Rania. Midmorning runs from 09:00 to 11:00; Basil is listed as pending until he confirms the slot in writing. The afternoon show runs from 14:00 to 16:00 with Lubna. Evening cover is still open.
+
+## Studio B closure
+
+Studio B stays closed until the transmitter test passes. The test is booked for 6 March at 10:00. No live music is scheduled in Studio B before the test, and no exception can be approved by a volunteer.
+
+## Transmitter maintenance
+
+The engineer visits on 4 March. The replacement part arrives on 3 March. The station will stay on the backup transmitter during the visit. No change to the transmission power or frequency was approved.
+
+## Music licence
+
+The music licence was filed on 2 March. It covers broadcast and the online archive. The licence expires on 31 December. No new licence fee was approved, and the renewal date stays unchanged.
+
+## Volunteer roster
+
+Rania covers breakfast, Lubna covers the afternoon, and Basil is pending for midmorning. Evening cover is open. Leen will confirm the evening volunteer by 9 March. No volunteer is listed publicly until the roster is confirmed in writing.
+
+## Interview booking
+
+Basil will confirm the Friday 10:00 interview with Dana by 5 March. The recording consent form must be signed before the interview starts. The interview is recorded, not live, and no phone-in segment is planned.
+
+## Archive
+
+Recordings are kept for 90 days. News recordings are kept for one year. The archive index is at [[Ops/Archive|archive index]]. No recording is deleted without the station manager's written approval.
+
+## Equipment
+
+Microphone 3 is faulty and a replacement was ordered on 1 March. Studio A is unaffected. The replacement cost stays inside the existing equipment line; no budget change was approved.
+
+## Weather contingency
+
+If a storm warning is issued, the station uses the pre-recorded backup and cancels remote broadcasts. The decision is made by the duty editor. No remote broadcast is authorized without a written risk check.
+
+## Training
+
+New volunteers attend induction on 8 March at 14:00. The induction covers the mixing desk, the emergency exit, the transmitter log and the complaints procedure. No volunteer operates the desk alone before completing the induction.
+
+## Complaints log
+
+Two complaints about volume were received in February. The level was adjusted on 24 February. The complaints log stays open until both complainants receive a written reply. No fine or formal sanction was issued.
+
+## Sponsorship
+
+The spring sponsor is confirmed. No new sponsor was approved, and no advertising copy was approved for broadcast. Sponsor mentions must use the wording in the signed agreement.
+
+## Schedule changes
+
+No schedule change takes effect before 15 March. The board meets on 12 March to review the transmitter test, the licence renewal and the evening cover. The board has approved no new programme slot.
+
+## Decisions
+
+The station approved the 6 March transmitter test, the 4 March engineer visit, the 8 March induction and the pre-recorded weather backup. The station approved no new budget, no new sponsor and no schedule change before 15 March.
+
+## Open items
+
+The Studio B test, the Basil interview, the evening cover and the microphone replacement remain open. Each item has an owner and a date. Nothing on this list is a commitment beyond the dates written above.
+
+## Studio A
+
+Studio A remains available for live interviews and pre-recorded sessions. The mixing desk was serviced on 28 February and the headphone set was replaced. No equipment is moved between studios without the duty editor's written approval.
+
+## News bulletins
+
+The morning bulletin runs at 08:00 and the afternoon bulletin at 15:00. The news team files copy 30 minutes before each bulletin. A bulletin can be shortened for a breaking story only with the duty editor's approval.
+
+## Outside broadcast
+
+The next outside broadcast is planned for the spring fair on 18 April. It needs a risk assessment, a backup link and a written agreement from the venue. None of those documents is in place yet, and no broadcast date is confirmed.
+
+## Accessibility
+
+The station provides a transcript for each pre-recorded interview on request. The transcript is stored with the recording. Live programmes carry a verbal station identification at the start and after each advertising break.
+
+## Complaints reply
+
+Both February complaints received a written reply on 1 March. The replies are filed with the complaints log. The log remains open until the complainants confirm receipt, and no further action is planned unless they reply.
+
+^radio-handover
+
+Revision: 2026-03-02. Owner: Rania. Next review: 9 March.

@@ -1,0 +1,29 @@
+{
+  "appLayouts": [
+    {
+      "width": 620,
+      "height": 540,
+      "contentHeight": 128,
+      "lineHeight": 32.3,
+      "pageOverflow": false,
+      "mainScrolls": true
+    },
+    {
+      "width": 960,
+      "height": 740,
+      "contentHeight": 196,
+      "lineHeight": 32.3,
+      "pageOverflow": false,
+      "mainScrolls": false
+    },
+    {
+      "width": 620,
+      "height": 540,
+      "contentHeight": 128,
+      "lineHeight": 32.3,
+      "pageOverflow": false,
+      "mainScrolls": true
+    }
+  ],
+  "scope": "Static HTML/CSS geometry only; native runtime untested"
+}

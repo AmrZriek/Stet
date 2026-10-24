@@ -1,0 +1,1 @@
+The rollout is late. We think the vendor underestimated the setup, and we cannot promise a date until the network test passes.

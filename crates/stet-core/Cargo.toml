@@ -1,20 +1,17 @@
 [package]
-name = "stet-core"
-version = "1.5.0"
-edition = "2021"
-authors = ["Stet"]
+name = "stet-v2-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Nondefault development-evaluation capability: exact archived candidate bodies.
+# Never enabled by a shipping product build.
+evaluation = []
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror = "2"
-uuid = { version = "1", features = ["v4", "serde"] }
-sha2 = "0.10"
-hmac = "0.12"
-base64 = "0.22"
-
-[target.'cfg(windows)'.dependencies]
-stet-win32 = { path = "../stet-win32" }
-stet-uia-broker = { path = "../stet-uia-broker" }
-
-[dev-dependencies]
+stet-v2-wire = { path = "../stet-wire" }
+regex.workspace = true
+quick-xml.workspace = true
+pulldown-cmark.workspace = true

@@ -1,0 +1,4964 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The state document is one nested object literal; raise the macro expansion limit.
+#![recursion_limit = "512"]
+
+mod osd;
+mod tray;
+
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
+use stet_v2_core::{
+    correction::{CorrectionError, CorrectionJob, Identity},
+    protection::{ProtectionError, full_correction},
+};
+use stet_v2_desktop::runtime_events::{RuntimeEvents, engine_code};
+use stet_v2_desktop::{
+    downloads, hardware, history_ui, hotkeys, models,
+    profile_lease::ProfileLease,
+    review, settings_store, shortcuts, startup,
+    state::{Deferred, Host},
+};
+use stet_v2_engine::{
+    BackendConfig, BackendState, EngineError, LaunchRequest, OwnedBackend, Sampling, SamplingError,
+};
+use stet_v2_native::{Cancellation, CapturedTarget, NativeSession};
+use stet_v2_store::diagnostics::RoutineOutcome;
+use stet_v2_store::history::DeliveryState;
+use tauri::{Emitter, LogicalSize, Manager, State, WindowEvent};
+use tauri_utils::config::WindowConfig;
+use tokio_util::sync::CancellationToken;
+
+const MAIN_WINDOW: &str = "main";
+
+fn startup_command() -> Result<startup::LaunchCommand, String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    startup::resolve_command(&executable)
+}
+
+fn startup_status(host: &Host) -> Value {
+    use startup::Registry;
+    let command = startup_command();
+    startup::status(
+        host.settings.boolean("general.startup_requested"),
+        command.as_ref().map_err(String::as_str),
+        startup::SystemRegistry.read(),
+    )
+}
+
+fn apply_startup(host: &mut Host, enabled: bool) -> Result<(), String> {
+    host.set_startup(&startup::SystemRegistry, &startup_command()?, enabled)
+}
+
+fn dispatch_surface_action(
+    host: &mut Host,
+    view: &mut Value,
+    name: &str,
+    args: &Value,
+    startup: impl FnOnce(&mut Host, bool) -> Result<(), String>,
+) -> Result<Option<Deferred>, String> {
+    if name == "settings_set" && args["path"] == "general.startup_requested" {
+        let enabled = args["value"]
+            .as_bool()
+            .ok_or("Startup must be true or false.")?;
+        startup(host, enabled)?;
+        Ok(None)
+    } else {
+        host.action(view, name, args)
+    }
+}
+const CHAT_SYSTEM: &str = "You are Stet's local chat assistant. Answer the user's question in the same language. This is conversation only: you cannot edit the user's document, and nothing you write is pasted or copied automatically.";
+
+fn fit_to_work_area(desired: (f64, f64), min: (f64, f64), work: (f64, f64)) -> (f64, f64) {
+    fn axis(desired: f64, min: f64, work: f64) -> f64 {
+        if !work.is_finite() || work <= 0.0 {
+            return min;
+        }
+        desired.min(work).max(min.min(work))
+    }
+    (
+        axis(desired.0, min.0, work.0),
+        axis(desired.1, min.1, work.1),
+    )
+}
+
+fn usable_work_area(work: (f64, f64), frame: (f64, f64)) -> (f64, f64) {
+    ((work.0 - frame.0).max(1.0), (work.1 - frame.1).max(1.0))
+}
+
+fn fit_window(window: &tauri::WebviewWindow, config: &WindowConfig) {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let frame = window
+        .outer_size()
+        .ok()
+        .zip(window.inner_size().ok())
+        .map_or((0.0, 0.0), |(outer, inner)| {
+            (
+                f64::from(outer.width.saturating_sub(inner.width)) / scale,
+                f64::from(outer.height.saturating_sub(inner.height)) / scale,
+            )
+        });
+    let work_area = monitor.work_area().size;
+    let (width, height) = fit_to_work_area(
+        (config.width, config.height),
+        (
+            config.min_width.unwrap_or(config.width),
+            config.min_height.unwrap_or(config.height),
+        ),
+        usable_work_area(
+            (
+                f64::from(work_area.width) / scale,
+                f64::from(work_area.height) / scale,
+            ),
+            frame,
+        ),
+    );
+    let _ = window.set_min_size(Some(LogicalSize::new(
+        width.min(config.min_width.unwrap_or(0.0)),
+        height.min(config.min_height.unwrap_or(0.0)),
+    )));
+    let _ = window.set_size(LogicalSize::new(width, height));
+    let _ = window.center();
+}
+
+struct Shared {
+    view: Value,
+    cancel: CancellationToken,
+    native_cancel: Cancellation,
+    native_epochs: Option<Arc<stet_v2_native::NativeEpochs>>,
+    host: Option<Host>,
+    undo_clear_requested: bool,
+}
+
+/// Marks the operation worker as dead when its thread ends, including by panic. Without this a
+/// worker that ended leaves "busy" latched forever, and every later trigger is either refused or
+/// turned into a cancellation of an operation that no longer exists.
+struct WorkerGuard(Option<Arc<Mutex<Shared>>>);
+
+impl WorkerGuard {
+    /// A planned shutdown is not a crash: leave the published state alone.
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        let Some(shared) = self.0.take() else {
+            return;
+        };
+        if let Ok(mut state) = shared.lock() {
+            if let Some(host) = state.host.as_ref() {
+                let _ = host.events.record(
+                    "worker_stopped",
+                    RoutineOutcome::Stopped,
+                    Some(if std::thread::panicking() {
+                        "panic"
+                    } else {
+                        "worker_exit"
+                    }),
+                    Duration::ZERO,
+                );
+            }
+            state.view["workerAlive"] = false.into();
+            state.view["workerStopped"] = true.into();
+            state.view["busy"] = false.into();
+            state.view["eligible"] = false.into();
+            let message = "The operation worker stopped. Copy the original if needed, then restart Stet to continue.";
+            state.view["availability"] = "Error".into();
+            state.view["modelState"] = "Error".into();
+            state.view["availabilityReason"] = message.into();
+            state.view["modelStatus"] = message.into();
+            state.view["status"] = message.into();
+            state.view["hardware"] = Value::Null;
+        }
+    }
+}
+
+struct Request {
+    name: String,
+    job: u64,
+    args: Value,
+}
+struct Controller {
+    shared: Arc<Mutex<Shared>>,
+    sender: mpsc::Sender<Request>,
+}
+
+fn record_event(
+    shared: &Arc<Mutex<Shared>>,
+    event: &str,
+    outcome: RoutineOutcome,
+    reason: Option<&str>,
+    elapsed: Duration,
+) {
+    let events: Option<RuntimeEvents> = shared
+        .lock()
+        .ok()
+        .and_then(|state| state.host.as_ref().map(|host| host.events.clone()));
+    if let Some(events) = events
+        && let Err(error) = events.record(event, outcome, reason, elapsed)
+    {
+        set(shared, |view| view["routineLogError"] = json!(error));
+    }
+}
+
+fn operation_code(name: &str) -> &'static str {
+    match name {
+        "load" | "load_on_capture" => "model_load",
+        "model_restart" => "model_restart",
+        "model_unload" => "model_unload",
+        "capture" | "retry_capture" => "capture",
+        "rerun" => "rerun",
+        "replace" => "replace",
+        "undo" => "undo",
+        "choose_model" | "choose_server" => "file_picker",
+        "download_start" => "download",
+        "chat_send" => "chat",
+        "edit" | "keep_all" => "review_edit",
+        "discard" => "discard",
+        _ => "other_operation",
+    }
+}
+
+/// The plain-language phase of the operation actually running. The webview and the tray
+/// both read this one string, so the surface never has to guess what "busy" means.
+fn operation_phase(name: &str) -> &'static str {
+    match name {
+        "load" | "load_on_capture" => "Loading model",
+        "model_restart" => "Restarting model",
+        "model_unload" => "Unloading model",
+        "capture" => "Capturing selection",
+        "retry_capture" => "Rechecking selection",
+        "rerun" => "Correcting",
+        "replace" => "Replacing selection",
+        "undo" => "Undoing replacement",
+        "discard" => "Closing review",
+        "download_start" => "Downloading",
+        "choose_server" | "choose_model" => "Choosing a file",
+        "chat_send" => "Asking the model",
+        "edit" | "keep_all" => "Updating review",
+        "clipboard_restore" => "Restoring clipboard",
+        "clipboard_keep" => "Keeping clipboard",
+        "shutdown" => "Closing Stet",
+        _ => "Working",
+    }
+}
+
+/// One short line for the on-screen status card; the full reason belongs on the review surface.
+fn panel_failure_notice(operation: &str) -> &'static str {
+    if matches!(operation, "capture" | "retry_capture" | "load_on_capture") {
+        "Capture failed — nothing replaced."
+    } else {
+        "Correction refused — nothing replaced."
+    }
+}
+
+/// Publish a failed operation so every surface can explain it: the status line, the reusable
+/// failure record for Models/Welcome, and a factual model sentence instead of a stale action.
+fn settle_failure(
+    shared: &Arc<Mutex<Shared>>,
+    operation: &str,
+    error: String,
+    cancelled_model_load: bool,
+) {
+    let failure_operation = operation_code(operation);
+    set(shared, |view| {
+        view["eligible"] = false.into();
+        if cancelled_model_load && matches!(failure_operation, "model_load" | "model_restart") {
+            let reason = "Model loading cancelled. Load the model to try again.";
+            view["status"] = reason.into();
+            view["modelStatus"] = reason.into();
+            view["lastFailure"] = Value::Null;
+            return;
+        }
+        view["status"] = error.clone().into();
+        view["lastFailure"] = json!({
+            "operation": failure_operation,
+            "reason": error,
+        });
+        if view["availability"] == "Ready" {
+            view["modelStatus"] = "Model ready.".into();
+        }
+    });
+}
+
+fn reported_engine_reason(shared: &Arc<Mutex<Shared>>, event: &str, error: &EngineError) -> String {
+    record_event(
+        shared,
+        event,
+        if matches!(error, EngineError::Cancelled) {
+            RoutineOutcome::Stopped
+        } else {
+            RoutineOutcome::Failed
+        },
+        Some(engine_code(error)),
+        Duration::ZERO,
+    );
+    engine_reason(error)
+}
+
+fn observe_backend_state(shared: &Arc<Mutex<Shared>>, observed: BackendState) {
+    if let BackendState::Error(error) = observed
+        && shared
+            .lock()
+            .is_ok_and(|state| state.view["availability"] != "Error")
+    {
+        model_phase(shared, "Error", &engine_reason(&error));
+        record_event(
+            shared,
+            "backend_failed",
+            RoutineOutcome::Failed,
+            Some(engine_code(&error)),
+            Duration::ZERO,
+        );
+    }
+}
+
+fn set(shared: &Arc<Mutex<Shared>>, apply: impl FnOnce(&mut Value)) {
+    if let Ok(mut state) = shared.lock() {
+        apply(&mut state.view);
+    }
+}
+
+fn engine_reason(error: &EngineError) -> String {
+    match error {
+        EngineError::TemplateMismatch => "The server's chat template differs from the selected GGUF. Choose a matching server and model; capture remains disabled.".into(),
+        EngineError::UnsupportedTemplate => "This model has no usable chat template for Stet's task messages. Choose a compatible GGUF.".into(),
+        EngineError::ModelMetadata => "The selected GGUF metadata could not be read. Check the file and choose a valid model.".into(),
+        // A stored sampler value outside its accepted range is refused before any request
+        // is sent: it is never clamped and never silently replaced.
+        EngineError::Sampling(error) => match error {
+            SamplingError::Temperature => "The stored sampling temperature is outside 0.0–2.0. Set a valid value in Settings · Writing or Chat; the correction was refused before anything was sent.".into(),
+            SamplingError::TopK => "The stored sampling top_k is outside 1–65536. Set a valid value in Settings · Writing or Chat; the correction was refused before anything was sent.".into(),
+            SamplingError::TopP => "The stored sampling top_p is outside 0.0–1.0. Set a valid value in Settings · Writing or Chat; the correction was refused before anything was sent.".into(),
+            SamplingError::MinP => "The stored sampling min_p is outside 0.0–1.0. Set a valid value in Settings · Writing or Chat; the correction was refused before anything was sent.".into(),
+        },
+        EngineError::Admission(error) => format!(
+            "The model's output was rejected: {}. Nothing was replaced and your original is retained. Rerun from the original, or choose a different strength or model.",
+            admission_phrase(error)
+        ),
+        EngineError::ContextOverflow => "The selection and task exceed this model's context capacity. Copy the original if needed, then discard this review and select less text; nothing was truncated.".into(),
+        EngineError::Protocol => "The local server returned an incomplete or unsupported response. Load the model again before retrying.".into(),
+        EngineError::ResponseTooLarge => "The local server's response exceeded the supported transport size. No result will be applied.".into(),
+        EngineError::LoadingDeadline => "The model did not become ready within the loading deadline. Check the selected local server and model, then load again.".into(),
+        EngineError::Configuration => "Stet has no usable local server and model configuration. Choose the local server file and the GGUF model, then load the model.".into(),
+        EngineError::Spawn => "The selected local server could not be started. Check its executable and the files beside it.".into(),
+        EngineError::Exited(code) => format!("The local server exited with code {code}. Load the model again before retrying."),
+        EngineError::Http => "The request to the local server failed or timed out. Load the model again before retrying.".into(),
+        EngineError::BackendStatus { endpoint, status } => format!("The local server rejected {endpoint} (HTTP {status}). This server build may not support that request."),
+        EngineError::UnsupportedHardware => "The selected local server does not report the launch options Stet needs. Choose a server build that supports them.".into(),
+        EngineError::DeviceUnavailable => "CUDA was requested, but the local server reported no usable CUDA device. Choose Auto or CPU, or use a server with a working CUDA device.".into(),
+        EngineError::HardwareConflict => "CUDA cannot be combined with 0 GPU layers. Choose Auto or CPU, or raise the GPU-layer request.".into(),
+        EngineError::Cancelled => "The operation was cancelled before any replacement. Your original is retained; rerun from the original if you still want the correction.".into(),
+    }
+}
+
+/// One lowercase clause for an admission refusal; the routine log carries the code, the
+/// status line carries this sentence, and no Rust enum ever reaches the owner.
+fn admission_phrase(error: &CorrectionError) -> &'static str {
+    match error {
+        CorrectionError::Protection(ProtectionError::MarkerMismatch) => {
+            "it changed text that must stay exactly as written (protected markers or the document's layout)"
+        }
+        CorrectionError::Protection(ProtectionError::EmptyOutput) => "it returned no text",
+        CorrectionError::Protection(ProtectionError::EmptySelection) => {
+            "there was no editable selection"
+        }
+        CorrectionError::Protection(ProtectionError::TooLarge) => "the selection is too large",
+        CorrectionError::Protection(ProtectionError::InvalidSpan) => {
+            "the selection bounds were not valid"
+        }
+        CorrectionError::Protection(ProtectionError::InvalidTerms) => {
+            "a protected term was not valid"
+        }
+        CorrectionError::Protection(ProtectionError::AmbiguousEdit) => "the edit was ambiguous",
+        CorrectionError::Protection(ProtectionError::UnsupportedSyntax) => {
+            "the protected syntax is not supported"
+        }
+        CorrectionError::IncompleteOutput => "it stopped before finishing a complete correction",
+        CorrectionError::ProtocolFailure => {
+            "its reply was not a usable correction (it may have echoed the boundaries instead of correcting)"
+        }
+        CorrectionError::StaleResult => "the result belonged to an earlier request",
+        CorrectionError::Cancelled => "the correction was cancelled",
+        CorrectionError::AlreadyAttempted => {
+            "this correction already had its one replacement attempt"
+        }
+        CorrectionError::NotComplete => "no complete correction was available",
+    }
+}
+
+fn protection_phrase(error: ProtectionError) -> &'static str {
+    match error {
+        ProtectionError::EmptySelection => "no editable selection",
+        ProtectionError::TooLarge => "the selection is too large",
+        ProtectionError::InvalidSpan => "the selection bounds are not valid",
+        ProtectionError::InvalidTerms => "a protected term is not valid",
+        ProtectionError::MarkerMismatch => "the protected structure changed",
+        ProtectionError::EmptyOutput => "the text is empty",
+        ProtectionError::AmbiguousEdit => "the edit is ambiguous",
+        ProtectionError::UnsupportedSyntax => "the protected syntax is not supported",
+    }
+}
+
+fn capture_reason(error: String) -> String {
+    if error.starts_with("refused(unsupported)") {
+        format!(
+            "Stet could not read a text selection from the focused control. Select the text in your editor, then press F9. If Stet itself is focused, click back into the editor first; Stet cannot capture from its own window. {error}"
+        )
+    } else {
+        error
+    }
+}
+
+fn delivery_reason(outcome: &str) -> &'static str {
+    if outcome.starts_with("refused(target_mismatch)") {
+        "Stet could not verify the original text control. Nothing was replaced. Choose Retry replacement, then reselect the original in your editor and press F9."
+    } else if outcome.starts_with("refused(unsupported)") {
+        "The editor's selection could not be read again. Nothing was replaced. Copy corrected remains available."
+    } else if outcome.starts_with("refused(") {
+        "Replacement was refused before any paste. Copy corrected remains available for recovery."
+    } else if outcome == "verified" {
+        "Replacement verified."
+    } else {
+        "Check the result in your editor before starting another replacement. Copy corrected remains available for recovery."
+    }
+}
+
+fn undo_reason(outcome: &str) -> &'static str {
+    if outcome == "verified" {
+        "Undo verified. The original text is back."
+    } else if outcome.starts_with("refused(undo_stale_original)") {
+        "The original range changed since the replacement. Copy original to recover it."
+    } else if outcome.starts_with("refused(undo_not_minted)") {
+        "No live undo token. Copy original to recover the text."
+    } else if outcome.starts_with("refused(") {
+        "Undo was refused. Copy original remains available for recovery."
+    } else {
+        "Check the result in your editor. Copy original remains available for recovery."
+    }
+}
+
+/// The explicit clipboard path shared by the Copy command and silent mode: the whole admitted
+/// text or a refusal. Text is never truncated or silently coerced.
+fn clipboard_text(text: &str) -> Result<&str, String> {
+    if text.is_empty() {
+        return Ok(text);
+    }
+    if text.contains('\0') || text.chars().count() > 100_000 {
+        return Err("Clipboard text is unsupported".into());
+    }
+    Ok(text)
+}
+
+fn publish_clipboard_text(text: &str) -> Result<usize, String> {
+    let text = clipboard_text(text)?;
+    if text.is_empty() {
+        return Ok(0);
+    }
+    stet_v2_native::copy_to_clipboard(text).map_err(|error| format!("Copy failed: {error}"))?;
+    Ok(text.chars().count())
+}
+
+/// Silent mode's verification gate. It copies only the same complete, eligible, uncancelled
+/// proof that Review would let the owner copy explicitly; silent mode never replaces text, so
+/// "verified" here is the admission/eligibility verdict, never a paste receipt.
+fn silent_admitted_text(view: &Value) -> Result<String, String> {
+    if view["cancelled"] == true {
+        return Err("the capture was cancelled".into());
+    }
+    if view["taskChanged"] == true {
+        return Err(
+            "the task, template or strength selection changed after the capture, so this result was not verified for copying"
+                .into(),
+        );
+    }
+    if view["eligible"] != true {
+        return Err("the correction did not pass the result gates".into());
+    }
+    match view["corrected"].as_str() {
+        Some(text) if !text.is_empty() => Ok(text.to_owned()),
+        Some(_) => Err("the admitted correction is empty".into()),
+        None => Err("no complete correction is available".into()),
+    }
+}
+
+fn silent_copied_notice(characters: usize) -> String {
+    format!(
+        "Silent mode copied {characters} characters to the clipboard. Nothing was replaced or pasted. Silent mode is not semantic screening: it can still reword text, so check the clipboard before pasting."
+    )
+}
+
+fn silent_copy_failed_notice(reason: &str) -> String {
+    format!(
+        "Silent mode could not copy the corrected text: {reason}. Nothing was replaced or pasted; the correction stays in Review so Copy corrected can be retried."
+    )
+}
+
+fn silent_nothing_notice(reason: &str) -> String {
+    format!("Silent mode copied nothing: {reason}. Nothing was replaced or pasted.")
+}
+
+fn silent_osd_summary(notice: &str) -> &str {
+    if notice.starts_with("Silent mode copied nothing") {
+        "Nothing copied. Open Stet for details."
+    } else if notice.starts_with("Silent mode copied ") {
+        "Corrected text copied."
+    } else if notice.starts_with("Silent mode could not copy") {
+        "Could not copy corrected text. Open Stet for details."
+    } else {
+        notice
+    }
+}
+
+fn show_silent_status(app: &tauri::AppHandle, notice: &str, kind: osd::OsdKind) {
+    let fallback_app = app.clone();
+    let fallback_notice = notice.to_owned();
+    if osd::show(app, silent_osd_summary(notice), kind, move || {
+        show_status_without_focus(&fallback_app);
+        let _ = fallback_app.emit("stet://notice", json!({"text": fallback_notice}));
+    })
+    .is_err()
+    {
+        show_status_without_focus(app);
+        let _ = app.emit("stet://notice", json!({"text": notice}));
+    }
+}
+
+/// Capture guidance in the native refusal names the review key. A silent invocation names its
+/// own configured binding instead, so the reason it shows is truthful for the key the owner
+/// pressed.
+fn silent_reason(error: String, binding: &str) -> String {
+    let error = error
+        .replace("press F9 there", &format!("press {binding} there"))
+        .replace("pressing F9", &format!("pressing {binding}"));
+    format!("Silent mode: {error}")
+}
+
+/// A copied silent proof is finished: release it exactly like Discard so the retained-proof
+/// gate does not block the next silent press. It never minted undo authority (the capture
+/// cleared any previous grant and silent mode never calls replace), and this does not consume
+/// one either.
+fn release_silent_proof(view: &mut Value, status: &str) {
+    view["job"] = 0.into();
+    view["original"] = "".into();
+    view["corrected"] = Value::Null;
+    view["segments"] = json!([]);
+    view["stream"] = "".into();
+    view["delivery"] = Value::Null;
+    view["undoAvailable"] = false.into();
+    view["undoCopyOriginal"] = false.into();
+    view["undoExpiresAt"] = Value::Null;
+    view["taskChanged"] = false.into();
+    view["capturedTask"] = Value::Null;
+    view["eligible"] = false.into();
+    view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
+    view["status"] = status.into();
+}
+
+/// A silent copy is a clipboard delivery, not a replaced document: history labels it "copied"
+/// and never "verified" (the record cannot become undo authority).
+fn mark_history_copied(shared: &Arc<Mutex<Shared>>, id: &Option<String>) {
+    let (Some(id), Ok(mut state)) = (id, shared.lock()) else {
+        return;
+    };
+    if let Some(host) = state.host.as_mut() {
+        host.history.transition(id, DeliveryState::Copied);
+    }
+}
+
+/// Silent mode's entire behaviour once its capture settled. Returns the notice to surface.
+/// A verified correction is copied exactly once through `copy` and its proof released;
+/// anything else copies nothing and leaves the review state untouched.
+fn silent_finish(
+    shared: &Arc<Mutex<Shared>>,
+    success: bool,
+    job: &mut Option<CorrectionJob>,
+    captured: &mut Option<CapturedTarget>,
+    review: &mut Option<review::Review>,
+    last_history: &Option<String>,
+) -> String {
+    silent_finish_with(
+        shared,
+        success,
+        job,
+        captured,
+        review,
+        last_history,
+        publish_clipboard_text,
+    )
+}
+
+fn silent_finish_with(
+    shared: &Arc<Mutex<Shared>>,
+    success: bool,
+    job: &mut Option<CorrectionJob>,
+    captured: &mut Option<CapturedTarget>,
+    review: &mut Option<review::Review>,
+    last_history: &Option<String>,
+    copy: impl FnOnce(&str) -> Result<usize, String>,
+) -> String {
+    if !success {
+        return shared
+            .lock()
+            .ok()
+            .and_then(|state| state.view["status"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| {
+                "Silent mode: the correction did not complete. Nothing was copied or replaced."
+                    .into()
+            });
+    }
+    let admitted = shared
+        .lock()
+        .ok()
+        .map(|state| silent_admitted_text(&state.view))
+        .unwrap_or_else(|| Err("the review state is unavailable".into()));
+    let text = match admitted {
+        Ok(text) => text,
+        Err(reason) => {
+            let notice = silent_nothing_notice(&reason);
+            set(shared, |view| view["status"] = notice.clone().into());
+            return notice;
+        }
+    };
+    match copy(&text) {
+        Ok(characters) => {
+            *job = None;
+            *captured = None;
+            *review = None;
+            mark_history_copied(shared, last_history);
+            let notice = silent_copied_notice(characters);
+            set(shared, |view| release_silent_proof(view, &notice));
+            notice
+        }
+        Err(reason) => {
+            let notice = silent_copy_failed_notice(&reason);
+            set(shared, |view| view["status"] = notice.clone().into());
+            notice
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
+        .unwrap_or(0)
+}
+
+fn expire_undo(view: &mut Value, now: u64) {
+    if view["undoAvailable"] == true
+        && view["undoExpiresAt"]
+            .as_u64()
+            .is_some_and(|expires| now > expires)
+    {
+        view["undoAvailable"] = false.into();
+        view["undoCopyOriginal"] = true.into();
+    }
+}
+
+/// Publish a review mutation only after the core accepts its complete text.
+/// A refused edit still revokes engine eligibility, as required by the core.
+fn revise_review(
+    proof: &mut CorrectionJob,
+    current: &mut review::Review,
+    id: Option<usize>,
+    replacement: Option<String>,
+) -> Result<(), String> {
+    let mut candidate = current.clone();
+    if let Some(id) = id {
+        candidate.change(id, replacement)?;
+    } else {
+        candidate.keep_all_original();
+    }
+    let admitted = if id.is_none() {
+        proof.restore_original_proof(proof.identity())
+    } else {
+        proof.edit_proof(proof.identity(), &candidate.text())
+    };
+    admitted.map_err(|error| {
+        format!(
+            "This edit cannot be accepted: {}. The reviewed correction is unchanged; rerun from the original to recover.",
+            admission_phrase(&error)
+        )
+    })?;
+    *current = candidate;
+    Ok(())
+}
+
+fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> {
+    let mut shared = controller
+        .shared
+        .lock()
+        .map_err(|_| "Application state unavailable")?;
+    expire_undo(&mut shared.view, now_ms());
+    // A dead worker latches "busy" forever, so every later trigger would be refused or turned
+    // into a cancellation nobody can observe. Detect an explicitly dead worker and recover.
+    if shared.view["workerAlive"] == false {
+        shared.view["busy"] = false.into();
+        shared.view["eligible"] = false.into();
+        shared.view["cancelled"] = false.into();
+        return Err("The operation worker stopped. Copy the original if needed, then restart Stet to continue.".into());
+    }
+    if request.name == "cancel" {
+        if matches!(
+            shared.view["operationName"].as_str(),
+            Some("choose_model" | "choose_server")
+        ) {
+            return Err("Close or cancel the file picker to continue.".into());
+        }
+        if shared.view["busy"] != true {
+            return Err("The operation has already settled.".into());
+        }
+        if request.job != shared.view["job"].as_u64().unwrap_or(0)
+            || request.args["operation"] != shared.view["operation"]
+        {
+            return Err("This cancellation belongs to an older operation.".into());
+        }
+        shared.cancel.cancel();
+        shared.native_cancel.cancel();
+        shared.view["cancelled"] = true.into();
+        shared.view["status"] =
+            "Cancellation requested; waiting for the owned operation to settle.".into();
+        shared.view["modelStatus"] =
+            "Cancellation requested; waiting for the owned operation to settle.".into();
+        if let Some(host) = shared.host.as_ref() {
+            let _ = host.events.record(
+                "cancel_requested",
+                RoutineOutcome::Stopped,
+                None,
+                Duration::ZERO,
+            );
+        }
+        shared.view["eligible"] = false.into();
+        return Ok(());
+    }
+    if shared.view["busy"].as_bool() == Some(true) {
+        return Err("Busy. The next selection is not queued.".into());
+    }
+    if shared.host.as_ref().is_some_and(|host| host.chat.busy) {
+        return Err("Chat is running. Wait for it to finish or cancel it before starting another operation.".into());
+    }
+    if request.job != shared.view["job"].as_u64().unwrap_or(0) {
+        return Err("This review is stale. Refresh the current job.".into());
+    }
+    if matches!(
+        request.name.as_str(),
+        "edit" | "keep_all" | "replace" | "undo"
+    ) && request.args["revision"] != shared.view["revision"]
+    {
+        return Err("The proof changed. Review the current result before acting.".into());
+    }
+    if matches!(request.name.as_str(), "edit" | "keep_all" | "replace")
+        && shared.view["eligible"] != true
+    {
+        return Err("No eligible correction. Rerun from the original to recover.".into());
+    }
+    if matches!(request.name.as_str(), "edit" | "keep_all" | "replace")
+        && shared.view["taskChanged"] == true
+    {
+        return Err(
+            "The task selection changed after this capture. Rerun from the captured original before replacing text."
+                .into(),
+        );
+    }
+    if request.name == "undo" && shared.view["undoAvailable"] != true {
+        return Err("No live undo. Copy original remains available for recovery.".into());
+    }
+    if matches!(
+        request.name.as_str(),
+        "capture" | "load" | "choose_server" | "choose_model" | "model_restart" | "download_start"
+    ) && shared.view["job"].as_u64().unwrap_or(0) != 0
+        && !(request.name == "capture" && shared.view["delivery"]["outcome"] == "verified")
+    {
+        return Err("Discard the current review before capturing or changing the model.".into());
+    }
+    if matches!(
+        request.name.as_str(),
+        "download_start" | "choose_server" | "choose_model"
+    ) && matches!(
+        shared.view["availability"].as_str(),
+        Some("Ready" | "Loading" | "Stopping")
+    ) {
+        return Err("Unload the model before selecting another file.".into());
+    }
+    if request.name == "download_start" {
+        if let Some(reason) = shared
+            .host
+            .as_ref()
+            .and_then(|host| host.settings.write_blocked_reason())
+        {
+            return Err(format!(
+                "Settings are read-only; a download cannot be selected: {reason}"
+            ));
+        }
+        downloads::DownloadChoice::from_id(
+            request.args["kind"].as_str().unwrap_or(""),
+            request.args["id"].as_str().unwrap_or(""),
+        )?;
+    }
+    if request.name == "capture" && shared.view["modelState"] == "Unloaded" {
+        let (server, model) = shared
+            .host
+            .as_ref()
+            .map(|host| {
+                (
+                    host.settings.backend_executable(),
+                    host.settings.correction_path(),
+                )
+            })
+            .unwrap_or((None, None));
+        let task = request.args.get("taskId").cloned().unwrap_or(Value::Null);
+        let trigger = request.args.get("trigger").cloned().unwrap_or(Value::Null);
+        let mode = request.args.get("mode").cloned().unwrap_or(Value::Null);
+        let binding = request.args.get("binding").cloned().unwrap_or(Value::Null);
+        request.name = "load_on_capture".into();
+        // Loading on capture keeps the invocation's identity: a silent press must not become
+        // a panel capture just because the model had to load first.
+        request.args = json!({"server": server, "model": model, "taskId": task,
+            "trigger": trigger, "mode": mode, "binding": binding});
+    }
+    shared.cancel = CancellationToken::new();
+    shared.native_cancel = Cancellation::default();
+    if matches!(
+        request.name.as_str(),
+        "rerun"
+            | "capture"
+            | "retry_capture"
+            | "discard"
+            | "load_on_capture"
+            | "load"
+            | "model_restart"
+            | "download_start"
+    ) {
+        shared.view["cancelled"] = false.into();
+    }
+    shared.view["busy"] = true.into();
+    shared.view["operationName"] = request.name.clone().into();
+    // The phase and its start instant are what let every surface say what is happening and
+    // for how long, using measured elapsed time instead of a guessed percentage.
+    shared.view["operationPhase"] = operation_phase(&request.name).into();
+    shared.view["operationStartedAt"] = now_ms().into();
+    shared.view["lastFailure"] = Value::Null;
+    shared.view["operation"] = (shared.view["operation"].as_u64().unwrap_or(0) + 1).into();
+    shared.view["eligible"] = false.into();
+    if controller.sender.send(request).is_err() {
+        shared.view["busy"] = false.into();
+        return Err("Operation worker stopped".into());
+    }
+    Ok(())
+}
+
+fn model_phase(shared: &Arc<Mutex<Shared>>, phase: &str, message: &str) {
+    if let Ok(mut state) = shared.lock() {
+        let Shared { view, host, .. } = &mut *state;
+        let reason = (phase == "Error").then_some(message);
+        if let Some(host) = host.as_mut() {
+            let event = match phase {
+                "Loading" => "model_loading",
+                "Ready" => "model_ready",
+                "Error" => "model_error",
+                "Stopping" => "model_stopping",
+                _ => "model_unloaded",
+            };
+            if let Err(error) = host.events.record(
+                event,
+                if phase == "Error" {
+                    RoutineOutcome::Failed
+                } else {
+                    RoutineOutcome::Completed
+                },
+                None,
+                Duration::ZERO,
+            ) {
+                view["routineLogError"] = json!(error);
+            }
+            if matches!(phase, "Error" | "Unloaded") {
+                host.hardware_launched = None;
+                host.hardware_observed = None;
+            }
+            host.sync(view, phase, reason);
+        } else {
+            view["availability"] = phase.into();
+            view["availabilityReason"] = reason.map(Value::from).unwrap_or(Value::Null);
+            view["modelState"] = models::model_state_alias(phase).into();
+        }
+        view["modelStatus"] = message.into();
+        view["status"] = message.into();
+    }
+}
+
+fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
+    // A failed start has no OwnedBackend to carry its error. Keep the explicit
+    // failure until a new load, file selection or unload changes the phase.
+    if backend.is_none()
+        && shared
+            .lock()
+            .is_ok_and(|state| state.view["availability"] == "Error")
+    {
+        return;
+    }
+    let (server, model) = match shared.lock() {
+        Ok(state) => state
+            .host
+            .as_ref()
+            .map(|host| {
+                (
+                    host.settings.backend_executable(),
+                    host.settings.correction_path(),
+                )
+            })
+            .unwrap_or((None, None)),
+        Err(_) => return,
+    };
+    let (name, error) = match backend.map(OwnedBackend::state) {
+        None => ("Unloaded", None),
+        Some(BackendState::Ready) => ("Ready", None),
+        Some(BackendState::Loading) => ("Loading", None),
+        Some(BackendState::Stopping) => ("Stopping", None),
+        Some(BackendState::Unloaded) => ("Unloaded", None),
+        Some(BackendState::Missing) => {
+            ("Missing", Some("the selected files are absent".to_owned()))
+        }
+        Some(BackendState::Error(error)) => ("Error", Some(engine_reason(&error))),
+    };
+    let (availability, reason) =
+        models::derive_availability(server.as_deref(), model.as_deref(), Some(name));
+    let reason = reason.or(error);
+    if let Ok(mut state) = shared.lock() {
+        let Shared { view, host, .. } = &mut *state;
+        if let Some(host) = host.as_mut() {
+            if view["availability"] != availability {
+                view["modelStatus"] =
+                    json!(reason.as_deref().unwrap_or(match availability.as_str() {
+                        "Ready" => "Model ready.",
+                        "Unloaded" => "Model unloaded. Load the model to continue.",
+                        "Loading" => "Loading the selected local model…",
+                        "Stopping" => "Stopping the local model…",
+                        _ => "Choose an existing local server and GGUF model.",
+                    }));
+            }
+            match backend {
+                Some(backend) => {
+                    host.note_hardware(backend.launch_report(), backend.hardware_observation());
+                }
+                None => {
+                    host.hardware_launched = None;
+                    host.hardware_observed = None;
+                }
+            }
+            host.sync(view, &availability, reason.as_deref());
+        }
+    }
+}
+
+fn note_hardware_error(shared: &Arc<Mutex<Shared>>, error: &EngineError) {
+    if matches!(
+        error,
+        EngineError::UnsupportedHardware
+            | EngineError::DeviceUnavailable
+            | EngineError::HardwareConflict
+    ) && let Ok(mut state) = shared.lock()
+        && let Some(host) = state.host.as_mut()
+    {
+        host.note_hardware_error(engine_reason(error));
+    }
+}
+
+/// The sampling the settings document asks for, mapped to only the non-default leaves.
+fn host_sampling(shared: &Arc<Mutex<Shared>>, scope: &str) -> Sampling {
+    shared
+        .lock()
+        .ok()
+        .and_then(|state| {
+            state
+                .host
+                .as_ref()
+                .map(|host| stet_v2_desktop::state::sampling_for(&host.settings, scope))
+        })
+        .unwrap_or_default()
+}
+
+/// The stream poll is much faster than any tray change; keep native menu writes bounded while
+/// still reflecting a transition within a fifth of a second.
+static LAST_TRAY_SYNC: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+fn tray_sync_due() -> bool {
+    const MIN_INTERVAL: Duration = Duration::from_millis(200);
+    let Ok(mut last) = LAST_TRAY_SYNC.lock() else {
+        return true;
+    };
+    let now = std::time::Instant::now();
+    if last.is_some_and(|previous| now.duration_since(previous) < MIN_INTERVAL) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+fn take_pending(shared: &Arc<Mutex<Shared>>) -> (Option<String>, Option<String>) {
+    if let Ok(mut state) = shared.lock()
+        && let Some(host) = state.host.as_mut()
+    {
+        return (host.pending_navigate.take(), host.pending_notice.take());
+    }
+    (None, None)
+}
+
+#[tauri::command]
+async fn inspect(app: tauri::AppHandle, state: State<'_, Controller>) -> Result<Value, String> {
+    let shared = state.shared.clone();
+    tauri::async_runtime::spawn_blocking(move || inspect_snapshot(app, &shared))
+        .await
+        .map_err(|_| "Application inspection stopped unexpectedly".to_owned())?
+}
+
+fn inspect_snapshot(app: tauri::AppHandle, state: &Arc<Mutex<Shared>>) -> Result<Value, String> {
+    use startup::Registry;
+    let command = startup_command();
+    let registration = startup::SystemRegistry.read();
+    let mut shared = state.lock().map_err(|_| "Application state unavailable")?;
+    expire_undo(&mut shared.view, now_ms());
+    if let Some(host) = shared.host.as_mut() {
+        host.startup = startup::status(
+            host.settings.boolean("general.startup_requested"),
+            command.as_ref().map_err(String::as_str),
+            registration,
+        );
+        let startup = host.startup.clone();
+        let download = host.download.view();
+        shared.view["startup"] = startup;
+        shared.view["download"] = download;
+    }
+    // The pump retries a binding that failed at launch, so its outcome has to be read back
+    // instead of frozen at startup; otherwise Settings keeps reporting a conflict that a later
+    // retry already cleared and the shortcut stays listed as unusable.
+    if let Some(controller) = app.try_state::<hotkeys::HotkeyController>() {
+        let (status, reported) = controller.registration();
+        let statuses: Vec<shortcuts::BindingStatus> = reported
+            .iter()
+            .map(|status| shortcuts::BindingStatus {
+                id: status.id.clone(),
+                binding: status.binding.clone(),
+                conflict: status.conflict.clone(),
+            })
+            .collect();
+        let stale = shared.view["hotkey"].as_str() != Some(status.as_str())
+            || shared
+                .host
+                .as_ref()
+                .is_none_or(|host| host.shortcut_status != statuses);
+        if stale {
+            shared.view["hotkey"] = status.into();
+            if let Some(host) = shared.host.as_mut() {
+                host.shortcut_status = statuses;
+            }
+        }
+    }
+    shared.view["clipboardRecovery"] = stet_v2_native::clipboard_recovery_available().into();
+    let mut snapshot = shared.view.clone();
+    drop(shared);
+    if snapshot["busy"] == true
+        && snapshot["corrected"].is_null()
+        && snapshot["job"].as_u64().is_some_and(|id| id != 0)
+    {
+        snapshot["streamSegments"] = review::streaming_snapshot(
+            snapshot["original"].as_str().unwrap_or(""),
+            snapshot["stream"].as_str().unwrap_or(""),
+        );
+    }
+    // The tray is a projection of this same state document (contract §7): refresh it only after
+    // the shared lock is released so the menu code never runs under the application mutex.
+    // The stream poll runs at ~20 Hz while text arrives, but the tray only changes on a state
+    // transition, so writing every menu item on every frame is pure waste (and native calls).
+    if tray_sync_due() {
+        tray::sync(&app, &snapshot);
+    }
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn set_diagnostics(state: State<Controller>, enabled: bool) -> Result<(), String> {
+    let mut shared = state
+        .shared
+        .lock()
+        .map_err(|_| "Application state unavailable")?;
+    if let Some(host) = shared.host.as_mut() {
+        if enabled {
+            host.diagnostics.enable();
+        } else {
+            host.diagnostics.disable();
+        }
+    }
+    shared.view["diagnostics"] = enabled.into();
+    shared.view["diagnosticError"] = Value::Null;
+    Ok(())
+}
+
+#[tauri::command]
+fn action(
+    app: tauri::AppHandle,
+    state: State<Controller>,
+    name: String,
+    job: u64,
+    args: Value,
+) -> Result<(), String> {
+    if name == "chat_cancel" {
+        let mut shared = state
+            .shared
+            .lock()
+            .map_err(|_| "Application state unavailable")?;
+        if let Some(host) = shared.host.as_mut() {
+            host.chat_cancel.cancel();
+        }
+        return Ok(());
+    }
+    if Host::is_surface_action(&name) {
+        let deferred = {
+            let mut shared = state
+                .shared
+                .lock()
+                .map_err(|_| "Application state unavailable")?;
+            let Shared { view, host, .. } = &mut *shared;
+            let host = host.as_mut().ok_or("Host surfaces are unavailable")?;
+            let rebinding = matches!(name.as_str(), "shortcut_set" | "shortcut_reset")
+                || (name == "settings_reset" && args["section"] == "shortcuts");
+            let result = if rebinding {
+                let pump = app.try_state::<hotkeys::HotkeyController>();
+                host.shortcut_update(&name, &args, |requests| {
+                    pump.as_ref()
+                        .ok_or("Global shortcut registration is not ready")?
+                        .reconfigure(requests)
+                })
+                .map(|_| None)
+            } else {
+                dispatch_surface_action(host, view, &name, &args, apply_startup)
+            };
+            // A late importer error can follow committed config/history writes.
+            // Reconcile the reloaded persisted table even on that error path.
+            if name == "import_run" {
+                let requests = shortcuts::from_entries(&host.settings.bindings())
+                    .into_iter()
+                    .map(|binding| hotkeys::BindingRequest {
+                        id: binding.id,
+                        binding: binding.binding,
+                    })
+                    .collect();
+                let registration = app.try_state::<hotkeys::HotkeyController>()
+                    .ok_or_else(|| "Global shortcuts are not available; restart to register the imported bindings.".to_owned())
+                    .and_then(|pump| pump.reconfigure(requests));
+                match registration {
+                    Ok(update) => {
+                        host.note_shortcut_registration(&update);
+                        view["hotkey"] = update.status.into();
+                        if let Some(error) = update.error {
+                            host.warning = Some(error);
+                        }
+                    }
+                    Err(error) => {
+                        host.shortcut_status.clear();
+                        host.warning = Some(error);
+                    }
+                }
+            }
+            let availability = view["availability"]
+                .as_str()
+                .unwrap_or("Unloaded")
+                .to_owned();
+            let reason = view["availabilityReason"].as_str().map(str::to_owned);
+            host.sync(view, &availability, reason.as_deref());
+            result
+        };
+        let deferred = deferred?;
+        let (navigate, notice) = take_pending(&state.shared);
+        if let Some(view) = navigate {
+            let _ = app.emit("stet://navigate", json!({"view": view}));
+        }
+        if let Some(text) = notice {
+            let _ = app.emit("stet://notice", json!({"text": text}));
+            set(&state.shared, |view| view["status"] = text.into());
+        }
+        return match deferred {
+            Some(Deferred::Rerun) => enqueue(
+                &state,
+                Request {
+                    name: "rerun".into(),
+                    job,
+                    args: Value::Null,
+                },
+            ),
+            Some(Deferred::Load) => {
+                let (server, model) = {
+                    let shared = state
+                        .shared
+                        .lock()
+                        .map_err(|_| "Application state unavailable")?;
+                    let host = shared.host.as_ref().ok_or("Settings unavailable")?;
+                    (
+                        host.settings.backend_executable(),
+                        host.settings.correction_path(),
+                    )
+                };
+                enqueue(
+                    &state,
+                    Request {
+                        name: "load".into(),
+                        job,
+                        args: json!({"server": server, "model": model}),
+                    },
+                )
+            }
+            Some(Deferred::Unload) => enqueue(
+                &state,
+                Request {
+                    name: "model_unload".into(),
+                    job,
+                    args: Value::Null,
+                },
+            ),
+            Some(Deferred::Restart) => enqueue(
+                &state,
+                Request {
+                    name: "model_restart".into(),
+                    job,
+                    args: Value::Null,
+                },
+            ),
+            Some(Deferred::Quit) => {
+                app.exit(0);
+                Ok(())
+            }
+            Some(Deferred::ChatSend) => {
+                if state
+                    .sender
+                    .send(Request {
+                        name: "chat_send".into(),
+                        job: 0,
+                        args: Value::Null,
+                    })
+                    .is_err()
+                {
+                    finish_chat(&state.shared, Err("The worker is not running.".into()));
+                    return Err("The worker is not running.".into());
+                }
+                Ok(())
+            }
+            Some(Deferred::ClearUndo) => {
+                if let Ok(mut shared) = state.shared.lock() {
+                    shared.undo_clear_requested = true;
+                }
+                Ok(())
+            }
+            Some(Deferred::ChatCancel) | None => Ok(()),
+        };
+    }
+    if !matches!(
+        name.as_str(),
+        "choose_server"
+            | "choose_model"
+            | "load"
+            | "capture"
+            | "rerun"
+            | "edit"
+            | "keep_all"
+            | "replace"
+            | "retry"
+            | "retry_capture"
+            | "discard"
+            | "cancel"
+            | "undo"
+            | "clipboard_restore"
+            | "clipboard_keep"
+    ) {
+        return Err("Unknown action".into());
+    }
+    enqueue(&state, Request { name, job, args })
+}
+
+#[tauri::command]
+fn clipboard_copy(
+    state: State<Controller>,
+    job: u64,
+    revision: u64,
+    source: String,
+    selection: Option<String>,
+    history_id: Option<String>,
+) -> Result<usize, String> {
+    let shared = state
+        .shared
+        .lock()
+        .map_err(|_| "Application state unavailable")?;
+    if shared.view["busy"] == true {
+        return Err("An operation is running. Wait before copying text.".into());
+    }
+    if shared.view["job"].as_u64() != Some(job)
+        || shared.view["revision"].as_u64() != Some(revision)
+    {
+        return Err("Application state changed. Refresh before copying text.".into());
+    }
+    if matches!(source.as_str(), "history-original" | "history-corrected") {
+        let id = history_id
+            .as_deref()
+            .ok_or("Missing history record identity")?;
+        let text = shared
+            .host
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .history
+            .copy_text(id, &source)?;
+        return publish_clipboard_text(&text);
+    }
+    let admitted = match source.as_str() {
+        "corrected" => shared.view["corrected"]
+            .as_str()
+            .ok_or("No complete correction to copy")?,
+        "original" => shared.view["original"]
+            .as_str()
+            .ok_or("No captured original to copy")?,
+        _ => return Err("Unknown copy source".into()),
+    };
+    let text = selection.as_deref().unwrap_or(admitted);
+    publish_clipboard_text(text)
+}
+
+#[tauri::command]
+fn choose_import_source() -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title("Choose the V1 profile folder")
+        .pick_folder()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn choose_update_archive() -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title("Choose a Stet update archive")
+        .add_filter("Update archive", &["zip"])
+        .pick_file()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+/// The redacted report both the About surface's save dialog and the tray's "Copy debug info"
+/// use, so the two can never disclose different text.
+fn redacted_diagnostics(shared: &Arc<Mutex<Shared>>) -> Result<String, String> {
+    let shared = shared.lock().map_err(|_| "Application state unavailable")?;
+    let host = shared.host.as_ref().ok_or("Diagnostics are unavailable")?;
+    let mut report = host
+        .diagnostics
+        .export_redacted()
+        .map_err(|error| error.to_string())?;
+    report.push_str(&host.events.export_redacted()?);
+    Ok(report)
+}
+
+#[tauri::command]
+fn export_diagnostics(state: State<Controller>) -> Result<String, String> {
+    let text = redacted_diagnostics(&state.shared)?;
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("Save redacted diagnostics")
+        .set_file_name("stet-diagnostics-redacted.txt")
+        .add_filter("Text", &["txt"])
+        .save_file()
+    else {
+        return Ok(String::new());
+    };
+    std::fs::write(&path, text).map_err(|error| error.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Open the logs directory in Explorer, creating it first. Shared by the inspector command and
+/// the tray's "Open log folder" item so both have exactly the same behaviour.
+fn open_log_folder(shared: &Arc<Mutex<Shared>>) -> Result<(), String> {
+    let root = {
+        let shared = shared.lock().map_err(|_| "Application state unavailable")?;
+        shared
+            .host
+            .as_ref()
+            .map(|host| host.root.join("logs"))
+            .ok_or("Logs are unavailable")?
+    };
+    std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    std::process::Command::new("explorer.exe")
+        .arg(&root)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn open_logs(state: State<Controller>) -> Result<(), String> {
+    open_log_folder(&state.shared)
+}
+
+/// Copy the redacted diagnostics report, the same text the About surface exports, without a file
+/// dialog and without any network access (contract §7).
+fn copy_debug_info(app: &tauri::AppHandle, controller: &Controller) {
+    let result = redacted_diagnostics(&controller.shared)
+        .and_then(|text| stet_v2_native::copy_to_clipboard(&text));
+    match result {
+        Ok(()) => tray_notice(app, controller, "Redacted diagnostics copied.".into()),
+        Err(error) => tray_notice(app, controller, error),
+    }
+}
+
+fn show(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        // show() is a no-op on a minimized window; tray navigation must bring it back.
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn show_status_without_focus(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(hwnd) = window.hwnd() {
+                unsafe {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        HWND_TOP, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                        SWP_SHOWWINDOW, SetWindowPos, ShowWindow,
+                    };
+                    ShowWindow(hwnd.0 as _, SW_SHOWNOACTIVATE);
+                    // ShowWindow alone does nothing to an already-visible window, so a status
+                    // that must be seen while the editor keeps focus has to be raised explicitly.
+                    // Without this the window can stay behind the editor and the press reads as
+                    // "the shortcut did nothing" even though a status was published.
+                    SetWindowPos(
+                        hwnd.0 as _,
+                        HWND_TOP as _,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
+            }
+        });
+    }
+}
+
+fn proof_view(
+    shared: &Arc<Mutex<Shared>>,
+    job: &CorrectionJob,
+    review: &Option<review::Review>,
+    eligible: bool,
+) {
+    set(shared, |view| {
+        let corrected = job.corrected().map(Value::from).unwrap_or(Value::Null);
+        let segments = review
+            .as_ref()
+            .map(|review| review.snapshot())
+            .unwrap_or_else(|| json!([]));
+        let changed = view["job"] != job.identity().job
+            || view["original"] != job.original()
+            || view["corrected"] != corrected
+            || view["segments"] != segments;
+        view["job"] = job.identity().job.into();
+        view["original"] = job.original().into();
+        view["corrected"] = corrected;
+        view["segments"] = segments;
+        view["eligible"] = (eligible && view["cancelled"] != true).into();
+        if changed {
+            view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
+        }
+    });
+}
+
+/// The provisional text a refused correction produced. Display state only: no admission,
+/// no eligibility, no clipboard authority. It exists so the refusal can be explained instead
+/// of looking like the app reset itself after streaming output.
+fn record_rejected(shared: &Arc<Mutex<Shared>>, job: u64, code: &str, reason: &str, text: &str) {
+    set(shared, |view| {
+        view["rejected"] = json!({
+            "job": job,
+            "code": code,
+            "reason": reason,
+            "text": text,
+        });
+        // A rejected output can never leave the proof eligible, whatever the caller does next.
+        view["eligible"] = false.into();
+    });
+}
+
+fn clear_rejected(shared: &Arc<Mutex<Shared>>) {
+    set(shared, |view| {
+        view["rejected"] = Value::Null;
+        view["eligible"] = false.into();
+    });
+}
+
+fn tray_click(app: &tauri::AppHandle, id: &str) {
+    let Some(controller) = app.try_state::<Controller>() else {
+        return;
+    };
+    let (job, revision, undo_available, corrected) = {
+        let Ok(shared) = controller.shared.lock() else {
+            return;
+        };
+        (
+            shared.view["job"].as_u64().unwrap_or(0),
+            shared.view["revision"].as_u64().unwrap_or(0),
+            shared.view["undoAvailable"] == true,
+            shared.view["corrected"].as_str().map(str::to_owned),
+        )
+    };
+    let navigate = |view: &str| {
+        // inspect.view is the host's last-requested view (contract §3), so keep it in step with
+        // the tray request; otherwise a later host.sync would publish the previous surface.
+        if let Ok(mut shared) = controller.shared.lock()
+            && let Some(host) = shared.host.as_mut()
+        {
+            host.view = view.to_owned();
+        }
+        let _ = app.emit("stet://navigate", json!({"view": view}));
+        set(&controller.shared, |state| state["view"] = json!(view));
+    };
+    // A Correct Text item selects through the same surface action Review uses, then captures
+    // without a task override so custom strengths and templates behave exactly as in Review.
+    if let Some((action, selection)) = tray::selection_for_menu_id(id) {
+        match surface_result(app, &controller, action, json!({"id": selection})) {
+            Ok(()) => capture_from_tray(app, &controller, job),
+            Err(error) => tray_notice(app, &controller, error),
+        }
+        return;
+    }
+    // Every navigation item shows and focuses the main window before asking for its view. The
+    // window can be hidden (e.g. after a verified Replace), and a navigation that changes an
+    // unobserved view is a lie; the design's tray is the quick control point.
+    if let Some(view) = tray::navigation_for_menu_id(id) {
+        show(app);
+        navigate(view);
+        return;
+    }
+    match id {
+        tray::id::BROWSE => enqueue_from_tray(
+            app,
+            &controller,
+            Request {
+                name: "choose_model".into(),
+                job,
+                args: Value::Null,
+            },
+        ),
+        tray::id::LOAD => {
+            let (server, model) = {
+                let Ok(shared) = controller.shared.lock() else {
+                    return;
+                };
+                let Some(host) = shared.host.as_ref() else {
+                    return;
+                };
+                (
+                    host.settings.backend_executable(),
+                    host.settings.correction_path(),
+                )
+            };
+            enqueue_from_tray(
+                app,
+                &controller,
+                Request {
+                    name: "load".into(),
+                    job,
+                    args: json!({"server": server, "model": model}),
+                },
+            );
+        }
+        tray::id::UNLOAD => enqueue_from_tray(
+            app,
+            &controller,
+            Request {
+                name: "model_unload".into(),
+                job,
+                args: Value::Null,
+            },
+        ),
+        tray::id::COPY_LAST => {
+            // The menu item is the in-app Copy corrected path: a captured original is not a
+            // correction and the item is disabled without one.
+            if let Some(text) = corrected {
+                let _ = stet_v2_native::copy_to_clipboard(&text);
+            }
+        }
+        id if id.starts_with(tray::id::RECENT_PREFIX) => {
+            // Selecting a recent row adopts that path through the same action the UI uses.
+            let Ok(index) = id
+                .trim_start_matches(tray::id::RECENT_PREFIX)
+                .parse::<usize>()
+            else {
+                return;
+            };
+            let (path, unavailable) = {
+                let Ok(shared) = controller.shared.lock() else {
+                    return;
+                };
+                let Some(host) = shared.host.as_ref() else {
+                    return;
+                };
+                let Some(entry) = host.settings.recents().get(index).cloned() else {
+                    return;
+                };
+                (
+                    entry["path"].as_str().map(str::to_owned),
+                    entry["unavailable"].as_bool().unwrap_or(true),
+                )
+            };
+            match path {
+                Some(path) if !unavailable => surface(
+                    app,
+                    &controller,
+                    "recents_use",
+                    json!({"path": path, "kind": "correction"}),
+                ),
+                _ => tray_notice(
+                    app,
+                    &controller,
+                    "That recent model file is no longer present.".into(),
+                ),
+            }
+        }
+        tray::id::UNDO => {
+            if undo_available {
+                enqueue_from_tray(
+                    app,
+                    &controller,
+                    Request {
+                        name: "undo".into(),
+                        job,
+                        args: json!({"revision": revision}),
+                    },
+                );
+            } else {
+                tray_notice(
+                    app,
+                    &controller,
+                    "No live undo. Copy original remains available for recovery.".into(),
+                );
+            }
+        }
+        tray::id::OPEN_LOGS => {
+            if let Err(error) = open_log_folder(&controller.shared) {
+                tray_notice(app, &controller, error);
+            }
+        }
+        tray::id::COPY_DEBUG => copy_debug_info(app, &controller),
+        tray::id::CHECK_UPDATES => surface(app, &controller, "update_check", json!({})),
+        tray::id::STAGE_UPDATE => {
+            if let Some(path) = choose_update_archive() {
+                surface(app, &controller, "update_stage", json!({"archive": path}));
+            }
+        }
+        tray::id::STARTUP => {
+            let enabled = {
+                let Ok(shared) = controller.shared.lock() else {
+                    return;
+                };
+                shared
+                    .host
+                    .as_ref()
+                    .and_then(|host| startup_status(host)["effective"].as_bool())
+                    .unwrap_or(false)
+            };
+            surface(
+                app,
+                &controller,
+                "settings_set",
+                json!({"path": "general.startup_requested", "value": !enabled}),
+            );
+        }
+        tray::id::QUIT => app.exit(0),
+        _ => {}
+    }
+}
+
+/// Tell the user what a tray item did, or why it refused, in the persistent status line and as
+/// a transient notice: a tray click must never fail silently while the window is hidden.
+fn tray_notice(app: &tauri::AppHandle, controller: &Controller, text: String) {
+    set(&controller.shared, |view| {
+        view["status"] = text.clone().into()
+    });
+    let _ = app.emit("stet://notice", json!({"text": text}));
+}
+
+/// Queue one tray request and report a refusal instead of clicking into silence.
+fn enqueue_from_tray(app: &tauri::AppHandle, controller: &Controller, request: Request) {
+    if let Err(error) = enqueue(controller, request) {
+        tray_notice(app, controller, error);
+    }
+}
+
+fn capture_from_tray(app: &tauri::AppHandle, controller: &Controller, job: u64) {
+    enqueue_from_tray(
+        app,
+        controller,
+        Request {
+            name: "capture".into(),
+            job,
+            args: capture_args(),
+        },
+    );
+}
+
+/// The tray always captures with the selection the previous action just persisted: taskId null
+/// makes the worker resolve the current strength/template exactly as Review does.
+fn capture_args() -> Value {
+    json!({"trigger": 0x78, "taskId": Value::Null})
+}
+
+fn surface_result(
+    app: &tauri::AppHandle,
+    controller: &Controller,
+    name: &str,
+    args: Value,
+) -> Result<(), String> {
+    let result = (|| -> Result<(), String> {
+        let mut shared = controller
+            .shared
+            .lock()
+            .map_err(|_| "Application state unavailable")?;
+        let Shared { view, host, .. } = &mut *shared;
+        let host = host.as_mut().ok_or("Host surfaces are unavailable")?;
+        let result = dispatch_surface_action(host, view, name, &args, apply_startup);
+        let availability = view["availability"]
+            .as_str()
+            .unwrap_or("Unloaded")
+            .to_owned();
+        let reason = view["availabilityReason"].as_str().map(str::to_owned);
+        host.sync(view, &availability, reason.as_deref());
+        result.map(|_| ())
+    })();
+    let (navigate, notice) = take_pending(&controller.shared);
+    if let Some(view) = navigate {
+        let _ = app.emit("stet://navigate", json!({"view": view}));
+    }
+    if let Some(text) = notice {
+        let _ = app.emit("stet://notice", json!({"text": text}));
+    }
+    result
+}
+
+fn surface(app: &tauri::AppHandle, controller: &Controller, name: &str, args: Value) {
+    if let Err(error) = surface_result(app, controller, name, args) {
+        tray_notice(app, controller, error);
+    }
+}
+
+fn download_from_catalog(
+    shared: &Arc<Mutex<Shared>>,
+    runtime: &tokio::runtime::Runtime,
+    args: &Value,
+) -> Result<(), String> {
+    let choice = downloads::DownloadChoice::from_id(
+        args["kind"].as_str().unwrap_or(""),
+        args["id"].as_str().unwrap_or(""),
+    )?;
+    let (root, cancel) = {
+        let mut state = shared.lock().map_err(|_| "Application state unavailable")?;
+        state.host.as_mut().ok_or("Settings unavailable")?.download = downloads::DownloadState {
+            status: "starting",
+            name: args["id"].as_str().unwrap_or("").into(),
+            ..Default::default()
+        };
+        (
+            state
+                .host
+                .as_ref()
+                .ok_or("Settings unavailable")?
+                .root
+                .clone(),
+            state.cancel.clone(),
+        )
+    };
+    let selected = runtime.block_on(downloads::download(
+        &root,
+        choice,
+        cancel.clone(),
+        |progress| {
+            if let Ok(mut state) = shared.lock()
+                && let Some(host) = state.host.as_mut()
+            {
+                host.download = progress;
+            }
+        },
+    ));
+    let mut state = shared.lock().map_err(|_| "Application state unavailable")?;
+    let host = state.host.as_mut().ok_or("Settings unavailable")?;
+    // Cancellation and selection share the same lock as the cancel command.
+    let result = selected.and_then(|path| save_download_selection(host, choice, &path, &cancel));
+    host.download.status = if result.is_ok() {
+        "complete"
+    } else if cancel.is_cancelled() {
+        "cancelled"
+    } else {
+        "error"
+    };
+    host.download.error = result.as_ref().err().cloned();
+    if result.is_ok() {
+        state.view["pathsRevision"] =
+            (state.view["pathsRevision"].as_u64().unwrap_or(0) + 1).into();
+    }
+    result
+}
+
+fn save_download_selection(
+    host: &mut Host,
+    choice: downloads::DownloadChoice,
+    path: &Path,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    if cancel.is_cancelled() {
+        return Err("Setup cancelled. Files were retained but not selected.".into());
+    }
+    if choice.is_model() {
+        host.settings.set_correction_path(path)
+    } else {
+        host.settings.set_backend_path(path)
+    }
+    .map_err(|error| {
+        format!("Files were verified, but their selection could not be saved: {error}")
+    })
+}
+
+fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Receiver<Request>) {
+    // Held for the whole thread: if any operation panics, the guard clears the latched busy
+    // state so the next trigger can recover instead of being refused forever.
+    if let Ok(mut state) = shared.lock() {
+        state.view["workerAlive"] = true.into();
+    }
+    let mut guard = WorkerGuard(Some(shared.clone()));
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            set(&shared, |view| {
+                view["status"] = format!("Runtime unavailable: {error}").into();
+                view["busy"] = false.into();
+            });
+            return;
+        }
+    };
+    let sidecar = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|path| path.join("stet-v2-uia.exe")));
+    let native_result = sidecar
+        .ok_or_else(|| "Cannot locate the native helper beside this executable".to_owned())
+        .and_then(NativeSession::start);
+    let (mut native, native_error) = match native_result {
+        Ok(session) => (Some(session), None),
+        Err(error) => (None, Some(error)),
+    };
+    if let Ok(mut state) = shared.lock() {
+        state.native_epochs = native.as_ref().map(NativeSession::epoch_recorder);
+    }
+    set(&shared, |view| {
+        view["nativeReady"] = native.is_some().into();
+        view["nativeError"] = native_error.clone().map(Value::from).unwrap_or(Value::Null);
+    });
+    let mut backend: Option<OwnedBackend> = None;
+    let mut chat_backend: Option<(ChatBackendKey, OwnedBackend)> = None;
+    let mut job: Option<CorrectionJob> = None;
+    let mut captured: Option<CapturedTarget> = None;
+    let mut review: Option<review::Review> = None;
+    let mut next_job = 0_u64;
+    let mut model_epoch = 0_u64;
+    let mut attempted = false;
+    let mut last_history: Option<String> = None;
+    publish(&shared, backend.as_ref());
+    loop {
+        let request = match receiver.recv_timeout(Duration::from_millis(250)) {
+            Ok(request) => request,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(backend) = backend.as_ref() {
+                    observe_backend_state(&shared, backend.state());
+                }
+                continue;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        if request.name == "shutdown" {
+            guard.disarm();
+            break;
+        }
+        let operation_started = std::time::Instant::now();
+        record_event(
+            &shared,
+            "operation_started",
+            RoutineOutcome::Completed,
+            Some(operation_code(&request.name)),
+            Duration::ZERO,
+        );
+        let (cancel, native_cancel) = match shared.lock() {
+            Ok(state) => (state.cancel.clone(), state.native_cancel.clone()),
+            Err(_) => break,
+        };
+        if shared.lock().is_ok_and(|state| state.undo_clear_requested) {
+            if let Some(session) = native.as_mut() {
+                session.clear_undo();
+            }
+            if let Ok(mut state) = shared.lock() {
+                state.undo_clear_requested = false;
+            }
+        }
+        if request.name == "download_start" {
+            if let Some(mut old) = backend.take() {
+                old.stop();
+            }
+            if let Some((_, mut old)) = chat_backend.take() {
+                old.stop();
+            }
+            let result = download_from_catalog(&shared, &runtime, &request.args);
+            record_event(
+                &shared,
+                "operation_finished",
+                if result.is_ok() {
+                    RoutineOutcome::Completed
+                } else {
+                    RoutineOutcome::Failed
+                },
+                Some("download"),
+                operation_started.elapsed(),
+            );
+            set(&shared, |view| {
+                view["busy"] = false.into();
+                view["status"] = match &result {
+                    Ok(()) => {
+                        "Download verified and selected. Load the model to check compatibility."
+                            .into()
+                    }
+                    Err(error) => error.clone().into(),
+                };
+            });
+            publish(&shared, None);
+            continue;
+        }
+        if request.name == "chat_send" {
+            chat_turn(
+                &shared,
+                &runtime,
+                &mut backend,
+                &mut chat_backend,
+                &mut model_epoch,
+            );
+            let failed = shared.lock().is_ok_and(|state| {
+                state
+                    .host
+                    .as_ref()
+                    .is_some_and(|host| host.chat.error.is_some())
+            });
+            record_event(
+                &shared,
+                "operation_finished",
+                if failed {
+                    RoutineOutcome::Failed
+                } else {
+                    RoutineOutcome::Completed
+                },
+                Some("chat"),
+                operation_started.elapsed(),
+            );
+            publish(&shared, backend.as_ref());
+            continue;
+        }
+        let silent = request.args["mode"].as_str() == Some("silent");
+        let silent_label = request.args["binding"]
+            .as_str()
+            .unwrap_or("the silent shortcut");
+        if silent {
+            let message = if request.name == "load_on_capture" {
+                "Loading model…"
+            } else {
+                "Correcting…"
+            };
+            show_silent_status(&app, message, osd::OsdKind::Loading);
+        }
+        let mut pass = |operation: &str| -> Result<(), String> {
+            match operation {
+                "clipboard_restore" => {
+                    let decision = stet_v2_native::restore_clipboard_recovery()?;
+                    set(&shared, |view| {
+                        view["status"] = match decision {
+                        stet_v2_native::RestoreDecision::Restore => "Prior clipboard restored.".into(),
+                        stet_v2_native::RestoreDecision::SkipNewerCopy => "A newer clipboard was preserved; the prior snapshot was released.".into(),
+                        stet_v2_native::RestoreDecision::DeferUnobserved => "Clipboard ownership could not be verified; the prior snapshot is still retained.".into(),
+                    }
+                    });
+                }
+                "clipboard_keep" => {
+                    stet_v2_native::keep_current_clipboard();
+                    set(&shared, |view| {
+                        view["status"] =
+                            "Current clipboard kept; prior recovery snapshot released.".into()
+                    });
+                }
+                "choose_server" | "choose_model" => {
+                    let server = operation == "choose_server";
+                    // The dialog is unowned and this thread holds busy: if it ends up behind the
+                    // editor every later trigger is refused as busy, which reads as a dead app.
+                    // Bring the window forward first so the dialog has a visible parent surface.
+                    if !silent {
+                        show(&app);
+                    }
+                    set(&shared, |view| {
+                        view["status"] =
+                            "Choose a file in the open picker; close or cancel it to continue."
+                                .into()
+                    });
+                    let dialog = rfd::FileDialog::new()
+                        .set_title(if server {
+                            "Choose llama-server.exe"
+                        } else {
+                            "Choose local GGUF model"
+                        })
+                        .add_filter(
+                            if server { "Server" } else { "GGUF model" },
+                            &[if server { "exe" } else { "gguf" }],
+                        );
+                    let selected = if let Some(parent) = app.get_webview_window(MAIN_WINDOW) {
+                        dialog.set_parent(&parent).pick_file()
+                    } else {
+                        dialog.pick_file()
+                    };
+                    if let Some(path) = selected {
+                        if let Some(mut old) = backend.take() {
+                            old.stop();
+                        }
+                        // The path leaves are dedicated-action leaves (contract §14 G3), so the
+                        // picker writes them through their own setters, never settings_set.
+                        if let Ok(mut state) = shared.lock()
+                            && let Some(host) = state.host.as_mut()
+                        {
+                            if server {
+                                host.settings.set_backend_path(&path)?;
+                            } else {
+                                host.settings.set_correction_path(&path)?;
+                            }
+                        }
+                        set(&shared, |view| {
+                            view["pathsRevision"] =
+                                (view["pathsRevision"].as_u64().unwrap_or(0) + 1).into();
+                        });
+                        model_phase(
+                            &shared,
+                            "Unloaded",
+                            "File selected. Load the model to check compatibility.",
+                        );
+                    } else {
+                        set(&shared, |view| {
+                            view["status"] = "File selection cancelled.".into()
+                        });
+                    }
+                }
+                "load" | "load_on_capture" => {
+                    if job.is_some() {
+                        return Err("Discard the current proof before changing the model".into());
+                    }
+                    let (server, model) = {
+                        let state = shared.lock().map_err(|_| "Application state unavailable")?;
+                        let host = state.host.as_ref().ok_or("Settings unavailable")?;
+                        (
+                            PathBuf::from(host.settings.backend_executable().unwrap_or_default()),
+                            PathBuf::from(host.settings.correction_path().unwrap_or_default()),
+                        )
+                    };
+                    if !server.is_file() || !model.is_file() {
+                        return Err(
+                            "Selected server or model is missing. Choose existing files.".into(),
+                        );
+                    }
+                    if let Some(mut old) = backend.take() {
+                        old.stop();
+                    }
+                    model_epoch += 1;
+                    model_phase(
+                        &shared,
+                        "Loading",
+                        "Loading the selected local model… Cancel is available.",
+                    );
+                    if operation == "load_on_capture" && !silent {
+                        show_status_without_focus(&app);
+                    }
+                    let loaded = runtime
+                        .block_on(OwnedBackend::start_cancelable_request(
+                            BackendConfig {
+                                executable: server,
+                                model,
+                                context: settings_context(&shared)?,
+                                loading_budget: Duration::from_secs(120),
+                                request_budget: Duration::from_secs(120),
+                            },
+                            settings_hardware(&shared, false)?,
+                            cancel.clone(),
+                        ))
+                        .map_err(|error| {
+                            record_event(
+                                &shared,
+                                "model_load_failed",
+                                RoutineOutcome::Failed,
+                                Some(engine_code(&error)),
+                                operation_started.elapsed(),
+                            );
+                            note_hardware_error(&shared, &error);
+                            format!("Model load failed: {}", engine_reason(&error))
+                        })?;
+                    backend = Some(loaded);
+                    // During load-on-capture the capture step runs immediately, so telling the
+                    // owner to "press your shortcut" there would ask for what just happened.
+                    model_phase(
+                        &shared,
+                        "Ready",
+                        if operation == "load_on_capture" {
+                            "Model ready."
+                        } else {
+                            "Model ready. Select text in your editor and press your review shortcut."
+                        },
+                    );
+                }
+                "model_unload" => {
+                    if let Some(mut old) = backend.take() {
+                        old.stop();
+                    }
+                    if let Some((_, mut old)) = chat_backend.take() {
+                        old.stop();
+                    }
+                    model_phase(
+                        &shared,
+                        "Unloaded",
+                        "Model unloaded. Loading is available again.",
+                    );
+                }
+                "model_restart" => {
+                    if job.is_some() {
+                        return Err("Discard the current proof before changing the model".into());
+                    }
+                    let (server, model) = {
+                        let state = shared.lock().map_err(|_| "Application state unavailable")?;
+                        let host = state.host.as_ref().ok_or("Settings unavailable")?;
+                        (
+                            PathBuf::from(host.settings.backend_executable().unwrap_or_default()),
+                            PathBuf::from(host.settings.correction_path().unwrap_or_default()),
+                        )
+                    };
+                    if !server.is_file() || !model.is_file() {
+                        return Err("Choose a server and model before restarting.".into());
+                    }
+                    if let Some(mut old) = backend.take() {
+                        old.stop();
+                    }
+                    if let Some((_, mut old)) = chat_backend.take() {
+                        old.stop();
+                    }
+                    model_epoch += 1;
+                    model_phase(
+                        &shared,
+                        "Loading",
+                        "Restarting the local model… Cancel is available.",
+                    );
+                    backend = Some(
+                        runtime
+                            .block_on(OwnedBackend::start_cancelable_request(
+                                BackendConfig {
+                                    executable: server,
+                                    model,
+                                    context: settings_context(&shared)?,
+                                    loading_budget: Duration::from_secs(120),
+                                    request_budget: Duration::from_secs(120),
+                                },
+                                settings_hardware(&shared, false)?,
+                                cancel.clone(),
+                            ))
+                            .map_err(|error| {
+                                record_event(
+                                    &shared,
+                                    "model_load_failed",
+                                    RoutineOutcome::Failed,
+                                    Some(engine_code(&error)),
+                                    operation_started.elapsed(),
+                                );
+                                note_hardware_error(&shared, &error);
+                                format!("Model restart failed: {}", engine_reason(&error))
+                            })?,
+                    );
+                    model_phase(
+                        &shared,
+                        "Ready",
+                        "Model ready. Select text and press your review shortcut.",
+                    );
+                }
+                "capture" => {
+                    if job.is_some()
+                        && shared
+                            .lock()
+                            .map_err(|_| "Application state unavailable")?
+                            .view["delivery"]["outcome"]
+                            != "verified"
+                    {
+                        return Err(
+                            "Discard the current review before capturing another selection".into(),
+                        );
+                    }
+                    if backend
+                        .as_ref()
+                        .is_none_or(|backend| backend.state() != BackendState::Ready)
+                    {
+                        return Err("Load a compatible local model before capturing text".into());
+                    }
+                    let selection = {
+                        let state = shared.lock().map_err(|_| "Application state unavailable")?;
+                        let host = state.host.as_ref().ok_or("Settings unavailable")?;
+                        host.run_selection(request.args["taskId"].as_str())?
+                    };
+                    let session = native.as_mut().ok_or(
+                        "Native helper unavailable. Build the complete workspace before launching.",
+                    )?;
+                    next_job += 1;
+                    let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
+                    let target = session.capture(next_job, trigger).map_err(capture_reason)?;
+                    if cancel.is_cancelled() {
+                        return Err("Capture cancelled; no replacement attempted".into());
+                    }
+                    let document = full_correction(target.original(), &selection.terms)
+                        .map_err(|error| {
+                            format!(
+                                "This selection cannot be protected safely ({}). Nothing was replaced; copy the original or select less text.",
+                                protection_phrase(error)
+                            )
+                        })?;
+                    let options = selection.options()?;
+                    job = Some(CorrectionJob::with_options(
+                        Identity {
+                            job: next_job,
+                            model: model_epoch,
+                            config: model_epoch,
+                        },
+                        document,
+                        options,
+                    ));
+                    captured = Some(target);
+                    review = None;
+                    attempted = false;
+                    set(&shared, |view| {
+                        view["job"] = next_job.into();
+                        view["delivery"] = Value::Null;
+                        view["retryArmed"] = false.into();
+                        view["undoAvailable"] = false.into();
+                        view["undoCopyOriginal"] = false.into();
+                        view["stream"] = "".into();
+                        view["capturedTask"] = json!(selection.task_id);
+                        view["capturedStrength"] = json!(selection.strength_id);
+                        view["capturedTemplate"] = json!(selection.template_id);
+                        view["taskChanged"] = false.into();
+                        view["status"] =
+                            "Correcting captured text… Partial output is display only.".into();
+                    });
+                    // The panel flow brings Review forward before correcting. Silent mode
+                    // must leave the editor focused; its notice appears after the copy.
+                    if !silent {
+                        show(&app);
+                    }
+                    correct(
+                        &runtime,
+                        &app,
+                        &shared,
+                        backend.as_mut().ok_or("Model unavailable")?,
+                        job.as_mut().ok_or("Capture unavailable")?,
+                        &mut review,
+                        host_sampling(&shared, "writing"),
+                        cancel.clone(),
+                    )?;
+                    remember_history(
+                        &shared,
+                        &job,
+                        &selection.task_id,
+                        next_job,
+                        &mut last_history,
+                    );
+                }
+                "rerun" => {
+                    if attempted {
+                        return Err("Replacement already attempted. Capture a fresh selection for another operation.".into());
+                    }
+                    let selection = {
+                        let state = shared.lock().map_err(|_| "Application state unavailable")?;
+                        let host = state.host.as_ref().ok_or("Settings unavailable")?;
+                        host.run_selection_with(
+                            request.args.get("taskId").and_then(Value::as_str),
+                            request.args.get("templateId").and_then(Value::as_str),
+                            request.args.get("strengthId").and_then(Value::as_str),
+                        )?
+                    };
+                    if backend
+                        .as_ref()
+                        .is_none_or(|backend| backend.state() != BackendState::Ready)
+                    {
+                        return Err("Copy the original if needed, then discard this review and load the model before capturing again.".into());
+                    }
+                    next_job += 1;
+                    job =
+                        Some(selection.prepare_rerun(
+                            job.as_ref().ok_or("No captured selection")?,
+                            next_job,
+                        )?);
+                    review = None;
+                    attempted = false;
+                    set(&shared, |view| {
+                        view["capturedTask"] = json!(selection.task_id);
+                        view["capturedStrength"] = json!(selection.strength_id);
+                        view["capturedTemplate"] = json!(selection.template_id);
+                        view["taskChanged"] = false.into();
+                    });
+                    correct(
+                        &runtime,
+                        &app,
+                        &shared,
+                        backend
+                            .as_mut()
+                            .ok_or("Reload the model before rerunning")?,
+                        job.as_mut().ok_or("No captured selection")?,
+                        &mut review,
+                        host_sampling(&shared, "writing"),
+                        cancel.clone(),
+                    )?;
+                    remember_history(
+                        &shared,
+                        &job,
+                        &selection.task_id,
+                        next_job,
+                        &mut last_history,
+                    );
+                }
+                "edit" | "keep_all" => {
+                    if attempted {
+                        return Err(
+                            "Replacement already attempted; the recovery text is read-only".into(),
+                        );
+                    }
+                    let proof = job.as_mut().ok_or("No completed correction")?;
+                    let id = if operation == "keep_all" {
+                        None
+                    } else {
+                        Some(request.args["id"].as_u64().ok_or("Missing change")? as usize)
+                    };
+                    let replacement = if id.is_none() || request.args["restore"] == true {
+                        None
+                    } else {
+                        Some(
+                            request.args["text"]
+                                .as_str()
+                                .ok_or("Missing replacement")?
+                                .to_owned(),
+                        )
+                    };
+                    revise_review(
+                        proof,
+                        review.as_mut().ok_or("No complete review")?,
+                        id,
+                        replacement,
+                    )?;
+                    proof_view(&shared, proof, &review, true);
+                    if let Some(id) = &last_history
+                        && let Some(corrected) = proof.corrected()
+                        && let Ok(mut state) = shared.lock()
+                        && let Some(host) = state.host.as_mut()
+                    {
+                        host.history.revise(id, corrected);
+                    }
+                    set(&shared, |view| {
+                        view["status"] = "Review updated. Protected text remains exact.".into()
+                    });
+                }
+                "replace" => {
+                    if attempted {
+                        return Err("Replacement already attempted".into());
+                    }
+                    let proof = job.as_mut().ok_or("No completed correction")?;
+                    let text = proof
+                        .take_replacement(proof.identity())
+                        .map_err(|error| {
+                            format!(
+                                "This correction cannot be replaced ({}). Copy the original if you need it, then capture again.",
+                                admission_phrase(&error)
+                            )
+                        })?;
+                    attempted = true;
+                    let session = native.as_mut().ok_or("Native helper unavailable")?;
+                    let target = captured.as_mut().ok_or("No native target authority")?;
+                    let delivery =
+                        session.replace(target, proof.identity().job, &text, &native_cancel);
+                    set(&shared, |view| {
+                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original});
+                        view["undoAvailable"] = delivery.undo_available.into();
+                        view["undoCopyOriginal"] = delivery.undo_copy_original.into();
+                        view["status"] = delivery_reason(&delivery.outcome).into();
+                    });
+                    set(&shared, |view| {
+                        view["undoExpiresAt"] = session
+                            .undo_expires_at_ms()
+                            .map(Value::from)
+                            .unwrap_or(Value::Null)
+                    });
+                    proof_view(&shared, proof, &review, false);
+                    transition_history(&shared, &last_history, &delivery.outcome);
+                }
+                "undo" => {
+                    if !attempted {
+                        return Err("No attempted replacement to undo".into());
+                    }
+                    let proof = job.as_mut().ok_or("No completed correction")?;
+                    let session = native.as_mut().ok_or("Native helper unavailable")?;
+                    let target = captured.as_mut().ok_or("No native target authority")?;
+                    let delivery = session.undo(target, &native_cancel);
+                    set(&shared, |view| {
+                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original});
+                        view["undoAvailable"] = delivery.undo_available.into();
+                        view["undoCopyOriginal"] = delivery.undo_copy_original.into();
+                        view["status"] = undo_reason(&delivery.outcome).into();
+                    });
+                    proof_view(&shared, proof, &review, false);
+                    if delivery.outcome == "verified"
+                        && let Some(id) = &last_history
+                        && let Ok(mut state) = shared.lock()
+                        && let Some(host) = state.host.as_mut()
+                    {
+                        host.history.mark_undone(id);
+                    }
+                }
+                "retry" => {
+                    if !attempted || job.as_ref().is_none_or(|job| job.corrected().is_none()) {
+                        return Err("No attempted replacement to retry".into());
+                    }
+                    set(&shared, |view| {
+                        view["retryArmed"] = true.into();
+                        view["status"] = "Reselect the saved original in your editor and press F9. Stet will compare it before enabling a new replacement.".into();
+                    });
+                }
+                "retry_capture" => {
+                    if !attempted {
+                        return Err("No attempted replacement to retry".into());
+                    }
+                    let proof = job.as_mut().ok_or("No saved review")?;
+                    let session = native.as_mut().ok_or("Native helper unavailable")?;
+                    next_job += 1;
+                    let target = session
+                        .capture(
+                            next_job,
+                            request.args["trigger"].as_u64().unwrap_or(0x78) as u32,
+                        )
+                        .map_err(capture_reason)?;
+                    if cancel.is_cancelled() || target.original() != proof.original() {
+                        return Err("Fresh selection does not match the saved original, or capture was cancelled. No replacement attempted.".into());
+                    }
+                    let identity = Identity {
+                        job: next_job,
+                        ..proof.identity()
+                    };
+                    proof
+                        .rebind_retry(identity)
+                        .map_err(|error| {
+                            format!(
+                                "This review cannot be retried ({}). Copy the original, then capture the selection again.",
+                                admission_phrase(&error)
+                            )
+                        })?;
+                    captured = Some(target);
+                    attempted = false;
+                    proof_view(&shared, proof, &review, true);
+                    set(&shared, |view| {
+                        view["retryArmed"] = false.into();
+                        view["delivery"] = Value::Null;
+                        view["status"] = "Original selection matched. Review the saved correction and choose Replace selection.".into();
+                    });
+                }
+                "discard" => {
+                    last_history = None;
+                    if let Some(session) = native.as_mut() {
+                        session.clear_undo();
+                    }
+                    set(&shared, |view| view["retryArmed"] = false.into());
+                    job = None;
+                    captured = None;
+                    review = None;
+                    attempted = false;
+                    set(&shared, |view| {
+                        view["job"] = 0.into();
+                        view["original"] = "".into();
+                        view["corrected"] = Value::Null;
+                        view["segments"] = json!([]);
+                        view["stream"] = "".into();
+                        view["rejected"] = Value::Null;
+                        view["delivery"] = Value::Null;
+                        view["undoAvailable"] = false.into();
+                        view["undoCopyOriginal"] = false.into();
+                        view["taskChanged"] = false.into();
+                        view["capturedTask"] = Value::Null;
+                        view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
+                        view["status"] =
+                            "Review discarded. Select a fresh target and press F9.".into();
+                    });
+                }
+                "cancel" => {
+                    set(&shared, |view| {
+                        view["status"] = "Cancellation settled. Nothing is in flight.".into();
+                    });
+                }
+                _ => return Err("Unknown operation".into()),
+            }
+            Ok(())
+        };
+        let mut operation = request.name.clone();
+        let mut result = pass(&operation);
+        if result.is_ok() && operation == "load_on_capture" {
+            operation = "capture".to_owned();
+            result = pass(&operation);
+        }
+        drop(pass);
+        let success = result.is_ok();
+        record_event(
+            &shared,
+            "operation_finished",
+            if success {
+                RoutineOutcome::Completed
+            } else {
+                RoutineOutcome::Failed
+            },
+            Some(operation_code(&operation)),
+            operation_started.elapsed(),
+        );
+        if let Err(error) = result {
+            let model_operation = matches!(
+                operation.as_str(),
+                "load" | "load_on_capture" | "model_restart"
+            );
+            // Freeze settlement before publishing the phase: a late Cancel must not erase
+            // an engine error that has already been reported as terminal.
+            let cancelled_model_load = model_operation && cancel.is_cancelled();
+            if model_operation {
+                if cancelled_model_load {
+                    model_phase(
+                        &shared,
+                        "Unloaded",
+                        "Model loading cancelled. Load the model to try again.",
+                    );
+                } else {
+                    model_phase(&shared, "Error", &error);
+                }
+            }
+            let error = if silent {
+                silent_reason(error, silent_label)
+            } else {
+                error
+            };
+            if let Some(proof) = &job {
+                proof_view(&shared, proof, &review, false);
+            }
+            // A refused panel capture keeps the editor focused by design, so the reason has to
+            // reach the owner some other way; otherwise the press looks like it did nothing.
+            // The on-screen card holds one short line: an ellipsised paragraph of diagnostics
+            // is unreadable there, and the full reason appears on the review surface anyway.
+            if !silent
+                && matches!(
+                    operation.as_str(),
+                    "capture" | "retry_capture" | "load_on_capture" | "rerun"
+                )
+            {
+                show_silent_status(
+                    &app,
+                    panel_failure_notice(&operation),
+                    osd::OsdKind::Warning,
+                );
+            }
+            settle_failure(&shared, &operation, error, cancelled_model_load);
+        }
+        if success {
+            let complete = job.as_ref().is_some_and(|job| job.corrected().is_some());
+            set(&shared, |view| {
+                settle_proof(view, complete, attempted);
+                view["lastFailure"] = Value::Null;
+            });
+        } else {
+            set(&shared, |view| view["busy"] = false.into());
+        }
+        set(&shared, |view| {
+            view["operationPhase"] = Value::Null;
+            view["operationStartedAt"] = Value::Null;
+        });
+        publish(&shared, backend.as_ref());
+        // Record what the correction request actually applied, including optional keys.
+        if let Some(report) = backend
+            .as_ref()
+            .and_then(|backend| backend.last_run.as_ref())
+            && let Ok(mut state) = shared.lock()
+            && let Some(host) = state.host.as_mut()
+            && !report["chat"].as_bool().unwrap_or(false)
+        {
+            let requested = &report["requested"];
+            let mut effective = json!({
+                "temperature": requested["temperature"].clone(),
+                "top_k": requested["top_k"].clone()
+            });
+            for optional in ["top_p", "min_p"] {
+                if !requested[optional].is_null() {
+                    effective[optional] = requested[optional].clone();
+                }
+            }
+            host.note_effective("writing", effective);
+        }
+        set(&shared, |view| {
+            view["chunks"] = match backend
+                .as_ref()
+                .and_then(|backend| backend.last_run.as_ref())
+            {
+                Some(report) => models::chunks(Some(report)),
+                None => json!({"count": 0, "reason": null}),
+            };
+        });
+        // Silent mode's whole delivery: copy only a verified (admitted, still-eligible)
+        // correction through the explicit clipboard path, release its proof, and surface an
+        // honest notice. It never replaces text, never injects input and never touches undo
+        // authority; any other outcome copies nothing and says why.
+        let silent_notice = if silent && matches!(operation.as_str(), "capture" | "load_on_capture")
+        {
+            Some(silent_finish(
+                &shared,
+                success,
+                &mut job,
+                &mut captured,
+                &mut review,
+                &last_history,
+            ))
+        } else {
+            None
+        };
+        let replacement_verified = success
+            && operation == "replace"
+            && shared
+                .lock()
+                .is_ok_and(|state| state.view["delivery"]["outcome"] == "verified");
+        if replacement_verified {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.hide();
+            }
+        } else if let Some(notice) = &silent_notice {
+            let kind = if cancel.is_cancelled() {
+                osd::OsdKind::Info
+            } else if success && job.is_none() {
+                osd::OsdKind::Success
+            } else {
+                osd::OsdKind::Warning
+            };
+            show_silent_status(&app, notice, kind);
+        } else if status_without_focus(&operation, success) {
+            show_status_without_focus(&app);
+        } else {
+            show(&app);
+        }
+    }
+    if let Some(mut backend) = backend {
+        backend.stop();
+    }
+    if let Some((_, mut backend)) = chat_backend {
+        backend.stop();
+    }
+    let _ = osd::hide(&app);
+}
+
+fn settings_context(shared: &Arc<Mutex<Shared>>) -> Result<usize, String> {
+    let state = shared.lock().map_err(|_| "Application state unavailable")?;
+    state
+        .host
+        .as_ref()
+        .ok_or("Settings unavailable")?
+        .settings
+        .context_size()
+}
+
+fn settings_hardware(
+    shared: &Arc<Mutex<Shared>>,
+    separate_chat: bool,
+) -> Result<LaunchRequest, String> {
+    let state = shared.lock().map_err(|_| "Application state unavailable")?;
+    hardware::requested(
+        &state.host.as_ref().ok_or("Settings unavailable")?.settings,
+        separate_chat,
+    )
+}
+
+fn start_chat_backend(
+    shared: &Arc<Mutex<Shared>>,
+    runtime: &tokio::runtime::Runtime,
+    server: &Path,
+    model: &Path,
+    context: usize,
+    request: LaunchRequest,
+    cancel: CancellationToken,
+) -> Result<OwnedBackend, String> {
+    runtime
+        .block_on(OwnedBackend::start_cancelable_request(
+            BackendConfig {
+                executable: server.to_owned(),
+                model: model.to_owned(),
+                context,
+                loading_budget: Duration::from_secs(120),
+                request_budget: Duration::from_secs(180),
+            },
+            request,
+            cancel,
+        ))
+        .map_err(|error| {
+            format!(
+                "Chat model load failed: {}",
+                reported_engine_reason(shared, "chat_load_failed", &error)
+            )
+        })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ChatBackendKey {
+    server: PathBuf,
+    model: PathBuf,
+    context: usize,
+    request: LaunchRequest,
+}
+
+fn chat_turn(
+    shared: &Arc<Mutex<Shared>>,
+    runtime: &tokio::runtime::Runtime,
+    backend: &mut Option<OwnedBackend>,
+    chat_backend: &mut Option<(ChatBackendKey, OwnedBackend)>,
+    model_epoch: &mut u64,
+) {
+    let (turns, sampling, server, correction_path, chat_path, cancel) = match shared.lock() {
+        Ok(state) => {
+            let Some(host) = state.host.as_ref() else {
+                return;
+            };
+            (
+                host.chat.turns(CHAT_SYSTEM),
+                stet_v2_desktop::state::sampling_for(&host.settings, "chat"),
+                host.settings.backend_executable(),
+                host.settings.correction_path(),
+                host.settings.chat_path(),
+                host.chat_cancel.clone(),
+            )
+        }
+        Err(_) => return,
+    };
+    let Some(server) = server else {
+        finish_chat(shared, Err("Choose a server before chatting.".into()));
+        return;
+    };
+    let context = match settings_context(shared) {
+        Ok(context) => context,
+        Err(error) => {
+            finish_chat(shared, Err(error));
+            return;
+        }
+    };
+    let separate = chat_path
+        .as_deref()
+        .is_some_and(|path| Some(path) != correction_path.as_deref());
+    let request = match settings_hardware(shared, separate) {
+        Ok(request) => request,
+        Err(error) => {
+            finish_chat(shared, Err(error));
+            return;
+        }
+    };
+    let result = if separate {
+        let path = chat_path.clone().unwrap_or_default();
+        let key = ChatBackendKey {
+            server: server.clone().into(),
+            model: path.clone().into(),
+            context,
+            request,
+        };
+        if chat_backend.as_ref().is_some_and(|(loaded, backend)| {
+            loaded != &key || backend.state() != BackendState::Ready
+        }) && let Some((_, mut old)) = chat_backend.take()
+        {
+            old.stop();
+        }
+        if chat_backend.is_none() {
+            match start_chat_backend(
+                shared,
+                runtime,
+                Path::new(&server),
+                Path::new(&path),
+                key.context,
+                key.request,
+                cancel.clone(),
+            ) {
+                Ok(loaded) => *chat_backend = Some((key, loaded)),
+                Err(error) => {
+                    finish_chat(shared, Err(error));
+                    return;
+                }
+            }
+        }
+        converse(
+            shared,
+            chat_backend.as_mut().map(|(_, backend)| backend),
+            &turns,
+            sampling,
+            cancel,
+        )
+    } else {
+        if backend.is_none() {
+            let Some(model) = correction_path else {
+                finish_chat(shared, Err("Load the correction model first.".into()));
+                return;
+            };
+            match start_chat_backend(
+                shared,
+                runtime,
+                Path::new(&server),
+                Path::new(&model),
+                context,
+                request,
+                cancel.clone(),
+            ) {
+                Ok(loaded) => {
+                    *backend = Some(loaded);
+                    *model_epoch += 1;
+                }
+                Err(error) => {
+                    finish_chat(shared, Err(error));
+                    return;
+                }
+            }
+        }
+        converse(shared, backend.as_mut(), &turns, sampling, cancel)
+    };
+    finish_chat(shared, result);
+}
+
+fn converse(
+    shared: &Arc<Mutex<Shared>>,
+    backend: Option<&mut OwnedBackend>,
+    turns: &Value,
+    sampling: Sampling,
+    cancel: CancellationToken,
+) -> Result<String, String> {
+    let backend = backend.ok_or("The chat model is unavailable.")?;
+    let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
+    let result = runtime.block_on(backend.converse_cancelable_sampled(
+        turns,
+        sampling,
+        cancel.clone(),
+        |chunk| {
+            if cancel.is_cancelled() {
+                return false;
+            }
+            if let Ok(mut state) = shared.lock()
+                && let Some(host) = state.host.as_mut()
+            {
+                host.chat.stream.push_str(chunk);
+                state.view["chat"]["stream"] = json!(host.chat.stream);
+            }
+            true
+        },
+    ));
+    match result {
+        Ok(report) => {
+            if let Ok(mut state) = shared.lock()
+                && let Some(host) = state.host.as_mut()
+            {
+                host.note_effective("chat", report["effective"].clone());
+            }
+            Ok(report["raw_output"].as_str().unwrap_or_default().to_owned())
+        }
+        Err(error @ EngineError::Cancelled) => {
+            reported_engine_reason(shared, "chat_failed", &error);
+            Err("Chat cancelled; the partial reply was discarded.".into())
+        }
+        Err(error) => Err(format!(
+            "Chat stopped: {}",
+            reported_engine_reason(shared, "chat_failed", &error)
+        )),
+    }
+}
+
+fn finish_chat(shared: &Arc<Mutex<Shared>>, result: Result<String, String>) {
+    if let Ok(mut state) = shared.lock() {
+        let Shared { view, host, .. } = &mut *state;
+        if let Some(host) = host.as_mut() {
+            host.chat.settle(result);
+            let availability = view["availability"]
+                .as_str()
+                .unwrap_or("Unloaded")
+                .to_owned();
+            let reason = view["availabilityReason"].as_str().map(str::to_owned);
+            host.sync(view, &availability, reason.as_deref());
+            view["chat"]["stream"] = "".into();
+        }
+    }
+}
+
+fn remember_history(
+    shared: &Arc<Mutex<Shared>>,
+    job: &Option<CorrectionJob>,
+    task_id: &str,
+    job_number: u64,
+    last_history: &mut Option<String>,
+) {
+    // A failed/disabled recording must never leave the previous job's identity
+    // available to later edits or delivery transitions.
+    *last_history = None;
+    let Some(proof) = job.as_ref() else {
+        return;
+    };
+    let Some(corrected) = proof.corrected() else {
+        return;
+    };
+    let id = format!("{job_number}-{}", now_ms());
+    if let Ok(mut state) = shared.lock()
+        && let Some(host) = state.host.as_mut()
+        && host
+            .history
+            .record(&id, task_id, proof.original(), corrected)
+            .is_ok()
+    {
+        *last_history = Some(id);
+    }
+}
+
+fn transition_history(shared: &Arc<Mutex<Shared>>, id: &Option<String>, outcome: &str) {
+    let (Some(id), Ok(mut state)) = (id, shared.lock()) else {
+        return;
+    };
+    if let Some(host) = state.host.as_mut() {
+        host.history
+            .transition(id, history_ui::delivery_from_outcome(outcome));
+    }
+}
+
+fn status_without_focus(operation: &str, success: bool) -> bool {
+    operation == "load_on_capture" || (!success && matches!(operation, "capture" | "retry_capture"))
+}
+
+/// What one settled operation publishes about the proof it leaves behind.
+///
+/// A correction is complete when the job holds an admitted output. A cancellation requested after
+/// that point cannot have stopped it, so it must not brand a whole proof unusable: that late-cancel
+/// race is what made "Replace unavailable" appear at random on proofs that were plainly complete.
+fn settle_proof(view: &mut Value, complete: bool, attempted: bool) {
+    view["busy"] = false.into();
+    if complete && view["cancelled"] == true {
+        view["cancelled"] = false.into();
+    }
+    view["eligible"] = (complete && !attempted && view["taskChanged"] != true).into();
+}
+
+/// What one global-hotkey press becomes. The silent binding keeps its cancellation gesture
+/// while the worker is busy; a panel press while busy brings the review window forward instead
+/// of being swallowed, so every press produces a visible result. Silent mode never sends the
+/// replacement-recovery `retry_capture` operation, and a capture request is never a replace.
+enum HotkeyAction {
+    Cancel { job: u64, operation: Value },
+    ShowBusy,
+    Capture(Request),
+}
+
+/// The binding's stored mode decides how it behaves (contract §3/§8: key, mode, task).
+fn silent_binding(binding: Option<&shortcuts::Binding>, event_id: &str) -> bool {
+    match binding {
+        Some(binding) => binding.mode == "silent",
+        // The three ids are frozen; an unreadable binding table still keeps the built-in
+        // silent id silent rather than turning it into a panel capture.
+        None => event_id == "silent",
+    }
+}
+
+fn hotkey_action(
+    job: u64,
+    busy: bool,
+    operation: Value,
+    retry: bool,
+    binding: Option<&shortcuts::Binding>,
+    event_id: &str,
+) -> HotkeyAction {
+    if busy {
+        // The silent binding is the documented cancel gesture (F10). A panel binding pressed
+        // during an operation must still surface the window: canceling the operation the owner
+        // is watching, or doing nothing at all, is how "the shortcut never opens the app" reads.
+        return if silent_binding(binding, event_id) {
+            HotkeyAction::Cancel { job, operation }
+        } else {
+            HotkeyAction::ShowBusy
+        };
+    }
+    let silent = silent_binding(binding, event_id);
+    // The trigger is the key actually bound, so the native helper waits for that key's
+    // release instead of a fixed guess.
+    let trigger = binding
+        .and_then(|binding| shortcuts::parse(&binding.binding).ok())
+        .map(|key| key.virtual_key)
+        .unwrap_or(0x78);
+    HotkeyAction::Capture(Request {
+        name: if retry && !silent {
+            "retry_capture"
+        } else {
+            "capture"
+        }
+        .into(),
+        job,
+        args: json!({
+            "trigger": trigger,
+            "taskId": binding.map(|binding| binding.task_id.clone()),
+            "mode": if silent { "silent" } else { "panel" },
+            "binding": binding.map(|binding| binding.binding.clone()),
+        }),
+    })
+}
+
+// This is the one place that owns the whole correction pass: engine runtime, the event sink and
+// the shared state are all genuinely needed together, and bundling them into a synthetic struct
+// would only hide which of them the streaming emit touches.
+#[allow(clippy::too_many_arguments)]
+fn correct(
+    runtime: &tokio::runtime::Runtime,
+    app: &tauri::AppHandle,
+    shared: &Arc<Mutex<Shared>>,
+    backend: &mut OwnedBackend,
+    job: &mut CorrectionJob,
+    review: &mut Option<review::Review>,
+    sampling: Sampling,
+    cancel: CancellationToken,
+) -> Result<(), String> {
+    let identity = job.identity();
+    let preview = job.stream_preview();
+    let raw_stream = std::cell::RefCell::new(String::new());
+    // Push each preview frame to the webview instead of waiting for its poll. Coalesced so a fast
+    // CPU/GPU model cannot flood the IPC channel; the preview text is small and plain.
+    let last_push = std::cell::Cell::new(None::<std::time::Instant>);
+    let push_stream = |text: &str, force: bool| {
+        let due = force
+            || last_push
+                .get()
+                .is_none_or(|last| last.elapsed() >= Duration::from_millis(32));
+        if !due {
+            return;
+        }
+        last_push.set(Some(std::time::Instant::now()));
+        let (job, revision) = shared.lock().map_or((0, 0), |state| {
+            (
+                state.view["job"].as_u64().unwrap_or(0),
+                state.view["revision"].as_u64().unwrap_or(0),
+            )
+        });
+        let _ = app.emit(
+            "stet://stream",
+            json!({"job": job, "revision": revision, "stream": text}),
+        );
+    };
+    set(shared, |view| {
+        view["stream"] = "".into();
+        view["corrected"] = Value::Null;
+        view["segments"] = json!([]);
+        view["rejected"] = Value::Null;
+        // A load_on_capture press becomes a correction inside one operation; the phase has to
+        // move with it so the surface never says "loading" while text is arriving.
+        view["operationPhase"] = "Correcting".into();
+        view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
+        view["status"] =
+            "Correcting… The text arriving now is provisional: it cannot be copied or replaced."
+                .into();
+    });
+    let result = runtime.block_on(backend.correct_cancelable_sampled_with_reset(
+        job,
+        identity,
+        sampling,
+        cancel.clone(),
+        |chunk| {
+            if cancel.is_cancelled() {
+                return false;
+            }
+            raw_stream.borrow_mut().push_str(chunk);
+            let text = preview.render(&raw_stream.borrow());
+            set(shared, |view| view["stream"] = text.clone().into());
+            push_stream(&text, false);
+            true
+        },
+        |prefix| {
+            if cancel.is_cancelled() { return false; }
+            *raw_stream.borrow_mut() = prefix.to_owned();
+            let text = preview.render(prefix);
+            set(shared, |view| {
+                view["stream"] = text.clone().into();
+                view["status"] = "Output limit reached. Regenerating with a larger budget; review actions remain unavailable.".into();
+            });
+            push_stream(&text, true);
+            true
+        },
+    ));
+    log_run(shared, backend, job, result.as_ref().map_err(engine_reason));
+    result.map_err(|error| {
+        let reason = reported_engine_reason(shared, "correction_failed", &error);
+        // Keep the provisional text beside the refusal so a rejected correction reads as a
+        // refusal with a cause and a next action instead of the surfaced text vanishing.
+        // This is display state only: it is never admitted, never eligible and never reaches
+        // the clipboard through a proof action.
+        let shown = preview.render(&raw_stream.borrow());
+        record_rejected(
+            shared,
+            job.identity().job,
+            engine_code(&error),
+            &reason,
+            &shown,
+        );
+        if matches!(error, EngineError::Admission(_)) {
+            reason
+        } else {
+            format!("Correction refused. {reason}")
+        }
+    })?;
+    clear_rejected(shared);
+    *review = Some(review::Review::new(
+        job.original(),
+        job.corrected().ok_or("No admitted complete output")?,
+    ));
+    proof_view(shared, job, review, true);
+    set(shared, |view| {
+        view["status"] =
+            "Correction complete. Review, copy or replace the captured selection once.".into()
+    });
+    Ok(())
+}
+
+fn log_run(
+    shared: &Arc<Mutex<Shared>>,
+    backend: &OwnedBackend,
+    job: &CorrectionJob,
+    outcome: Result<&Value, String>,
+) {
+    let entry = json!({
+        "ts": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0),
+        "build": build_identity(),
+        "original": job.original(),
+        "job": job.identity().job,
+        "outcome": if outcome.is_ok() { "admitted" } else { "rejected" },
+        "reason": match outcome {
+            Ok(_) => Value::Null,
+            Err(reason) => Value::from(reason),
+        },
+        "evidence": backend.last_run.clone().unwrap_or(Value::Null),
+    });
+    if let Ok(mut state) = shared.lock()
+        && let Some(host) = state.host.as_mut()
+        && host.diagnostics.is_enabled()
+        && let Err(error) = host.diagnostics.record(&entry)
+    {
+        state.view["diagnostics"] = false.into();
+        state.view["diagnosticError"] = json!(error.to_string());
+        if let Some(host) = state.host.as_mut() {
+            host.diagnostics.disable();
+        }
+    }
+}
+
+fn build_identity() -> Value {
+    let metadata = std::env::current_exe()
+        .ok()
+        .and_then(|path| std::fs::metadata(path).ok());
+    json!({
+        "exe_bytes": metadata.as_ref().map(std::fs::Metadata::len),
+        "exe_modified": metadata
+            .as_ref()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|age| age.as_secs()),
+    })
+}
+
+fn initial_view(startup_view: &str) -> Value {
+    json!({
+        "server": null, "model": null, "modelState": "Unloaded", "modelStatus": "", "nativeReady": false, "nativeError": null,
+        "job": 0, "revision": 0, "operation": 0, "operationName": null,
+        "operationPhase": null, "operationStartedAt": null, "lastFailure": null,
+        "retryArmed": false, "pathsRevision": 0, "workerStopped": false,
+        "segments": [], "original": "", "corrected": null, "stream": "", "rejected": null,
+        "delivery": null, "undoAvailable": false, "undoCopyOriginal": false, "undoExpiresAt": null,
+        "diagnostics": false, "diagnosticError": null, "routineLogError": null, "eligible": false, "busy": false,
+        "cancelled": false, "status": "Choose a local server and model, then Load model.",
+        "hotkey": "Starting…",
+        "availability": "Unloaded", "availabilityReason": null, "view": startup_view,
+        "settings": {}, "settingsPaths": [], "settingsReadonlyPaths": [],
+        "surfaces": {"tasks": [], "strengths": [], "templates": []},
+        "shortcuts": [],
+        "history": {"enabled": false, "count": 0, "cap": 200, "entries": [], "detail": null},
+        "chat": {"available": false, "disabledReason": "Load the local model before asking Stet.",
+                 "conversationMode": true, "modelPath": null, "messages": [], "busy": false,
+                 "modelState": "Unloaded", "stream": ""},
+        "import": {"sourcePath": null, "lastOutcome": null, "counts": null, "warnings": [], "busy": false},
+        "update": {"currentVersion": env!("CARGO_PKG_VERSION"), "availableVersion": null,
+                   "stagedVersion": null, "signatureStatus": "unsigned", "error": null, "busy": false},
+        "tray": {"available": false}, "chunks": {"count": 0, "reason": null},
+        "sampling": {"writing": {"requested": null, "effective": null, "note": "No correction run measured yet."},
+                     "chat": {"requested": null, "effective": null, "note": "No chat turn measured yet."}},
+        "capturedTask": null, "capturedStrength": null, "capturedTemplate": null,
+        "taskChanged": false, "hostWarning": null
+    })
+}
+
+fn main() {
+    let verify = std::env::var("STET_VERIFY").ok().as_deref() == Some("1");
+    let startup_view = std::env::var("STET_VERIFY_VIEW").ok();
+    if verify {
+        eprintln!(
+            "verification mode active: STET_VERIFY=1 STET_DATA_ROOT={} STET_VERIFY_VIEW={}",
+            std::env::var("STET_DATA_ROOT").unwrap_or_else(|_| "(default)".into()),
+            startup_view.clone().unwrap_or_else(|| "review".into())
+        );
+    }
+    let root = settings_store::data_root();
+    // Tauri's run exits the process directly. Keep ownership on this thread until
+    // then, including cancellation/teardown; no worker may outlive this lease.
+    let _profile_lease = match ProfileLease::acquire(&root) {
+        Ok(lease) => lease,
+        Err(error) => {
+            eprintln!("{error}");
+            rfd::MessageDialog::new()
+                .set_title("Stet could not open this profile")
+                .set_description(error.to_string())
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+            std::process::exit(1);
+        }
+    };
+    let mut host = Host::open(root, startup_view.clone());
+    let events = host.events.clone();
+    if let Err(error) = events.record_build().and_then(|_| {
+        events.record(
+            "process_started",
+            RoutineOutcome::Completed,
+            None,
+            Duration::ZERO,
+        )
+    }) {
+        host.warning = Some(format!("Routine diagnostics could not start: {error}"));
+    }
+    let previous_panic = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        events.record_panic(info.location().map_or(0, |location| location.line()));
+        previous_panic(info);
+    }));
+    host.startup = startup_status(&host);
+    let start_in_tray = std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == startup::START_IN_TRAY_ARG);
+    let startup = host.view.clone();
+    let mut view = initial_view(&startup);
+    if let Some(warning) = host.warning.clone() {
+        view["hostWarning"] = json!(warning);
+    }
+    {
+        let (server, model) = (
+            host.settings.backend_executable(),
+            host.settings.correction_path(),
+        );
+        let (availability, reason) =
+            models::derive_availability(server.as_deref(), model.as_deref(), None);
+        host.sync(&mut view, &availability, reason.as_deref());
+    }
+    let shared = Arc::new(Mutex::new(Shared {
+        view,
+        cancel: CancellationToken::new(),
+        native_cancel: Cancellation::default(),
+        native_epochs: None,
+        host: Some(host),
+        undo_clear_requested: false,
+    }));
+    let (sender, receiver) = mpsc::channel();
+    let running = Arc::new(AtomicBool::new(true));
+    let shutdown_shared = shared.clone();
+    let shutdown_sender = sender.clone();
+    let shutdown_running = running.clone();
+    let controller = Controller {
+        shared: shared.clone(),
+        sender: sender.clone(),
+    };
+    let verify_run = verify;
+    let mut context = tauri::generate_context!();
+    if start_in_tray {
+        for window in &mut context.config_mut().app.windows {
+            if window.label == MAIN_WINDOW {
+                window.visible = false;
+            }
+        }
+    }
+    let app = tauri::Builder::default()
+        .manage(controller)
+        .invoke_handler(tauri::generate_handler![
+            inspect,
+            action,
+            clipboard_copy,
+            set_diagnostics,
+            choose_import_source,
+            choose_update_archive,
+            export_diagnostics,
+            open_logs
+        ])
+        .setup(move |app| {
+            let main = app.get_webview_window(MAIN_WINDOW).zip(
+                app.config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|config| config.label == MAIN_WINDOW),
+            );
+            if let Some((window, config)) = main {
+                fit_window(&window, config);
+            }
+            // Closing the window is "keep running in the tray", not "destroy the only window".
+            // Without this, a tray Open finds no `main` webview and silently does nothing.
+            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                let window_for_event = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        if window_for_event
+                            .app_handle()
+                            .try_state::<tray::TrayHandles>()
+                            .is_some()
+                        {
+                            let _ = window_for_event.hide();
+                        }
+                    }
+                });
+            }
+            // Build the tray from the same already-synced state document the first paint uses;
+            // the first inspect only refreshes it in place. A tray that cannot be created is a
+            // visible degradation (About & Diagnostics), never a silently missing capability.
+            let tray_view = shared
+                .lock()
+                .ok()
+                .map(|state| state.view.clone())
+                .unwrap_or(Value::Null);
+            let tray_error = match tray::build(app.handle(), &tray_view) {
+                Ok(handles) => {
+                    app.manage(handles);
+                    None
+                }
+                Err(error) => Some(error.to_string()),
+            };
+            if start_in_tray
+                && tray_error.is_some()
+                && let Some(window) = app.get_webview_window(MAIN_WINDOW)
+            {
+                let _ = window.show();
+            }
+            if let Ok(mut state) = shared.lock() {
+                let Shared { view, host, .. } = &mut *state;
+                if let Some(host) = host.as_mut() {
+                    host.tray_available = tray_error.is_none();
+                    if let Some(error) = &tray_error {
+                        let notice = format!("The system tray could not be created: {error}.");
+                        host.warning = Some(match host.warning.take() {
+                            Some(warning) => format!("{warning} {notice}"),
+                            None => notice,
+                        });
+                    }
+                    view["hostWarning"] =
+                        host.warning.clone().map(Value::from).unwrap_or(Value::Null);
+                }
+                view["tray"] = json!({"available": tray_error.is_none()});
+            }
+            let handle = app.handle().clone();
+            let worker_shared = shared.clone();
+            std::thread::spawn(move || worker(handle, worker_shared, receiver));
+            let bindings = shared
+                .lock()
+                .ok()
+                .and_then(|state| {
+                    state.host.as_ref().map(|host| {
+                        stet_v2_desktop::shortcuts::from_entries(&host.settings.bindings())
+                    })
+                })
+                .unwrap_or_default();
+            let requests: Vec<hotkeys::BindingRequest> = bindings
+                .iter()
+                .map(|binding| hotkeys::BindingRequest {
+                    id: binding.id.clone(),
+                    binding: binding.binding.clone(),
+                })
+                .collect();
+            let hotkey_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let pump = hotkeys::start(requests);
+                hotkey_handle.manage(pump.controller());
+                set(&shared, |view| view["hotkey"] = pump.status.clone().into());
+                if let Ok(mut state) = shared.lock()
+                    && let Some(host) = state.host.as_mut()
+                {
+                    host.shortcut_status = pump
+                        .statuses
+                        .iter()
+                        .map(|status| stet_v2_desktop::shortcuts::BindingStatus {
+                            id: status.id.clone(),
+                            binding: status.binding.clone(),
+                            conflict: status.conflict.clone(),
+                        })
+                        .collect();
+                }
+                let controller = Controller {
+                    shared: shared.clone(),
+                    sender,
+                };
+                while running.load(Ordering::Relaxed) {
+                    if let Ok(event) = pump.receiver.recv_timeout(Duration::from_millis(100)) {
+                        if let Some(epochs) = shared
+                            .lock()
+                            .ok()
+                            .and_then(|state| state.native_epochs.clone())
+                        {
+                            epochs.activation();
+                        }
+                        let _received_at = event.received_at;
+                        // One consistent snapshot: reading job, busy, operation and the binding
+                        // table under separate locks let an operation settle in between, which is
+                        // how a press could be classified as a cancellation of an operation that
+                        // had already ended.
+                        let snapshot = shared.lock().ok().map(|state| {
+                            (
+                                state.view["job"].as_u64().unwrap_or(0),
+                                state.view["busy"] == true,
+                                state.view["retryArmed"] == true,
+                                state.view["operation"].clone(),
+                                state
+                                    .host
+                                    .as_ref()
+                                    .map(|host| shortcuts::from_entries(&host.settings.bindings()))
+                                    .unwrap_or_default(),
+                            )
+                        });
+                        let Some((job, busy, retry, operation, current_bindings)) = snapshot else {
+                            continue;
+                        };
+                        let binding = current_bindings.iter().find(|binding| {
+                            binding.id == event.id && binding.binding == event.binding
+                        });
+                        if binding.is_none() {
+                            continue;
+                        }
+                        // A press is never discarded silently: it either reaches the worker or
+                        // publishes why it could not, and a panel press always brings the window
+                        // forward so its result is actually visible.
+                        let capture = |request: Request| {
+                            let silent = request.args["mode"].as_str() == Some("silent");
+                            let label = binding
+                                .map(|binding| binding.binding.as_str())
+                                .unwrap_or("the silent shortcut");
+                            if let Err(error) = enqueue(&controller, request) {
+                                let error = if silent {
+                                    silent_reason(error, label)
+                                } else {
+                                    error
+                                };
+                                set(&shared, |view| view["status"] = error.clone().into());
+                                if silent {
+                                    show_silent_status(
+                                        &hotkey_handle,
+                                        &error,
+                                        osd::OsdKind::Warning,
+                                    );
+                                } else {
+                                    show_status_without_focus(&hotkey_handle);
+                                }
+                            }
+                        };
+                        match hotkey_action(job, busy, operation, retry, binding, &event.id) {
+                            HotkeyAction::Cancel { job, operation } => {
+                                let cancel = Request {
+                                    name: "cancel".into(),
+                                    job,
+                                    args: json!({"operation": operation}),
+                                };
+                                if enqueue(&controller, cancel).is_err() {
+                                    // The operation settled between the state read and the
+                                    // enqueue. That race used to swallow the press entirely;
+                                    // treat it as a fresh capture instead. The job must be
+                                    // re-read: the settled operation may have produced one, and
+                                    // a stale zero would be refused as "This review is stale".
+                                    let (fresh_job, fresh_retry) = shared
+                                        .lock()
+                                        .map(|state| {
+                                            (
+                                                state.view["job"].as_u64().unwrap_or(0),
+                                                state.view["retryArmed"] == true,
+                                            )
+                                        })
+                                        .unwrap_or((0, retry));
+                                    if let HotkeyAction::Capture(request) = hotkey_action(
+                                        fresh_job,
+                                        false,
+                                        Value::Null,
+                                        fresh_retry,
+                                        binding,
+                                        &event.id,
+                                    ) {
+                                        capture(request);
+                                    }
+                                }
+                            }
+                            HotkeyAction::ShowBusy => show(&hotkey_handle),
+                            HotkeyAction::Capture(request) => capture(request),
+                        }
+                    }
+                }
+            });
+            if verify_run {
+                let _ = app.emit("stet://navigate", json!({"view": startup_view}));
+            }
+            Ok(())
+        })
+        .build(context)
+        .expect("build Stet V2 desktop");
+    app.run(move |_app, event| {
+        if matches!(
+            event,
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+        ) {
+            shutdown_running.store(false, Ordering::Relaxed);
+            if let Ok(state) = shutdown_shared.lock() {
+                state.cancel.cancel();
+                state.native_cancel.cancel();
+                if let Some(host) = state.host.as_ref() {
+                    host.chat_cancel.cancel();
+                }
+            }
+            let _ = shutdown_sender.send(Request {
+                name: "shutdown".into(),
+                job: 0,
+                args: Value::Null,
+            });
+        }
+    });
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+
+    fn controller() -> (Controller, mpsc::Receiver<Request>) {
+        let root = std::env::temp_dir().join(format!(
+            "stet-download-host-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let host = Host::open(root, None);
+        let (sender, receiver) = mpsc::channel();
+        (
+            Controller {
+                sender,
+                shared: Arc::new(Mutex::new(Shared {
+                    view: initial_view("review"),
+                    host: Some(host),
+                    cancel: CancellationToken::new(),
+                    native_cancel: Cancellation::default(),
+                    native_epochs: None,
+                    undo_clear_requested: false,
+                })),
+            },
+            receiver,
+        )
+    }
+
+    fn request() -> Request {
+        Request {
+            name: "download_start".into(),
+            job: 0,
+            args: json!({"kind":"backend","id":stet_v2_desktop::artifact_catalog::BACKEND_CPU_ID}),
+        }
+    }
+
+    #[test]
+    fn download_admission_refuses_busy_loaded_stale_and_unknown_requests_before_queueing() {
+        for mode in [
+            "busy",
+            "loaded",
+            "proof",
+            "chat",
+            "unknown",
+            "future-schema",
+        ] {
+            let (controller, receiver) = controller();
+            let mut request = request();
+            {
+                let mut shared = controller.shared.lock().unwrap();
+                match mode {
+                    "busy" => shared.view["busy"] = true.into(),
+                    "loaded" => shared.view["availability"] = "Ready".into(),
+                    "proof" => {
+                        shared.view["job"] = 1.into();
+                        request.job = 1;
+                    }
+                    "chat" => shared.host.as_mut().unwrap().chat.busy = true,
+                    "future-schema" => {
+                        let root = shared.host.as_ref().unwrap().root.clone();
+                        std::fs::write(
+                            root.join(settings_store::DOCUMENT),
+                            b"{\"schema\":999,\"future\":true}",
+                        )
+                        .unwrap();
+                        shared.host = Some(Host::open(root, None));
+                    }
+                    _ => request.args["id"] = "not-in-catalog".into(),
+                }
+            }
+            assert!(enqueue(&controller, request).is_err(), "{mode}");
+            assert!(receiver.try_recv().is_err());
+            assert!(
+                !controller
+                    .shared
+                    .lock()
+                    .unwrap()
+                    .host
+                    .as_ref()
+                    .unwrap()
+                    .root
+                    .join("downloads")
+                    .exists()
+            );
+        }
+    }
+
+    #[test]
+    fn download_uses_the_current_operation_for_cancellation() {
+        let (controller, receiver) = controller();
+        enqueue(&controller, request()).unwrap();
+        assert_eq!(receiver.try_recv().unwrap().name, "download_start");
+        assert!(
+            enqueue(
+                &controller,
+                Request {
+                    name: "cancel".into(),
+                    job: 0,
+                    args: json!({"operation":0})
+                }
+            )
+            .is_err()
+        );
+        assert!(!controller.shared.lock().unwrap().cancel.is_cancelled());
+        enqueue(
+            &controller,
+            Request {
+                name: "cancel".into(),
+                job: 0,
+                args: json!({"operation":1}),
+            },
+        )
+        .unwrap();
+        assert!(controller.shared.lock().unwrap().cancel.is_cancelled());
+    }
+
+    #[test]
+    fn cancellation_preserves_the_old_model_and_successful_selection_survives_restart() {
+        let (controller, _) = controller();
+        let mut shared = controller.shared.lock().unwrap();
+        let host = shared.host.as_mut().unwrap();
+        let old = host.root.join("old.gguf");
+        let new = host.root.join("new.gguf");
+        std::fs::create_dir_all(&host.root).unwrap();
+        std::fs::write(&old, b"old-local-file").unwrap();
+        std::fs::write(&new, b"verified-file-fixture").unwrap();
+        host.settings.set_correction_path(&old).unwrap();
+        let choice = downloads::DownloadChoice::from_id(
+            "model",
+            stet_v2_desktop::artifact_catalog::QWEN2B_MODEL_ID,
+        )
+        .unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        assert!(save_download_selection(host, choice, &new, &cancel).is_err());
+        assert_eq!(host.settings.correction_path().as_deref(), old.to_str());
+        save_download_selection(host, choice, &new, &CancellationToken::new()).unwrap();
+        let reopened = Host::open(host.root.clone(), None);
+        assert_eq!(reopened.settings.correction_path().as_deref(), new.to_str());
+        assert_eq!(std::fs::read(old).unwrap(), b"old-local-file");
+    }
+}
+
+#[cfg(test)]
+mod startup_dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn settings_and_tray_dispatch_startup_through_the_verified_path() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let mut host = Host::open(
+            std::env::temp_dir().join(format!("stet-startup-dispatch-{stamp}")),
+            None,
+        );
+        let mut view = json!({});
+        for enabled in [true, false] {
+            let calls = std::cell::Cell::new(0);
+            dispatch_surface_action(
+                &mut host,
+                &mut view,
+                "settings_set",
+                &json!({"path":"general.startup_requested","value":enabled}),
+                |_, value| {
+                    assert_eq!(value, enabled);
+                    calls.set(calls.get() + 1);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(calls.get(), 1);
+        }
+        assert!(
+            dispatch_surface_action(
+                &mut host,
+                &mut view,
+                "settings_set",
+                &json!({"path":"general.startup_requested","value":"true"}),
+                |_, _| panic!("invalid value reached registry")
+            )
+            .is_err()
+        );
+        dispatch_surface_action(
+            &mut host,
+            &mut view,
+            "settings_set",
+            &json!({"path":"general.show_welcome","value":false}),
+            |_, _| panic!("ordinary setting reached registry"),
+        )
+        .unwrap();
+        assert_eq!(host.settings.boolean("general.show_welcome"), Some(false));
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::{fit_to_work_area, usable_work_area};
+
+    const DESIRED: (f64, f64) = (760.0, 560.0);
+    const MIN: (f64, f64) = (620.0, 480.0);
+
+    #[test]
+    fn a_work_area_that_fits_keeps_the_configured_window_size() {
+        assert_eq!(
+            fit_to_work_area(DESIRED, MIN, (2560.0, 1392.0)),
+            (760.0, 560.0)
+        );
+        assert_eq!(
+            fit_to_work_area(DESIRED, MIN, (1706.0, 912.0)),
+            (760.0, 560.0)
+        );
+    }
+
+    #[test]
+    fn a_shorter_work_area_shrinks_the_window_but_not_below_the_minimum() {
+        assert_eq!(
+            fit_to_work_area(DESIRED, MIN, (911.0, 480.0)),
+            (760.0, 480.0)
+        );
+    }
+
+    #[test]
+    fn a_work_area_below_the_minimum_wins_over_the_minimum() {
+        assert_eq!(
+            fit_to_work_area(DESIRED, MIN, (640.0, 400.0)),
+            (640.0, 400.0)
+        );
+    }
+
+    #[test]
+    fn an_unusable_work_area_reading_keeps_the_minimum_window() {
+        assert_eq!(fit_to_work_area(DESIRED, MIN, (0.0, f64::NAN)), MIN);
+    }
+
+    #[test]
+    fn the_decorated_frame_never_pushes_the_window_past_the_work_area() {
+        for work in [(911.0, 485.0), (1024.0, 560.0), (2560.0, 1392.0)] {
+            for frame in [(16.0, 39.0), (0.0, 0.0), (32.0, 78.0)] {
+                let (width, height) = fit_to_work_area(DESIRED, MIN, usable_work_area(work, frame));
+                assert!(width + frame.0 <= work.0 + f64::EPSILON);
+                assert!(height + frame.1 <= work.1 + f64::EPSILON);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod operation_tests {
+    use super::*;
+    use stet_v2_engine::BackendDevice;
+
+    #[test]
+    fn a_fresh_load_after_cancel_has_a_fresh_cancellation_latch() {
+        for name in ["load", "model_restart"] {
+            let (controller, receiver) = fixture(initial_view("settings.models"));
+            let request = || Request {
+                name: name.into(),
+                job: 0,
+                args: json!({}),
+            };
+            enqueue(&controller, request()).unwrap();
+            receiver.recv().unwrap();
+            enqueue(
+                &controller,
+                Request {
+                    name: "cancel".into(),
+                    job: 0,
+                    args: json!({"operation": 1}),
+                },
+            )
+            .unwrap();
+            set(&controller.shared, |view| view["busy"] = false.into());
+            model_phase(&controller.shared, "Unloaded", "Cancelled");
+            enqueue(&controller, request()).unwrap();
+            model_phase(
+                &controller.shared,
+                "Loading",
+                "Loading; Cancel is available",
+            );
+            let state = controller.shared.lock().unwrap();
+            assert_eq!(state.view["cancelled"], false, "{name}");
+            assert!(!state.cancel.is_cancelled());
+        }
+    }
+
+    #[test]
+    fn worker_stop_during_load_settles_the_model_surfaces() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        model_phase(
+            &controller.shared,
+            "Loading",
+            "Loading; Cancel is available",
+        );
+        set(&controller.shared, |view| view["busy"] = true.into());
+        drop(WorkerGuard(Some(controller.shared.clone())));
+        publish(&controller.shared, None);
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["workerAlive"], false);
+        assert_eq!(state.view["busy"], false);
+        assert_eq!(state.view["availability"], "Error");
+        assert!(
+            state.view["modelStatus"]
+                .as_str()
+                .unwrap()
+                .contains("restart Stet")
+        );
+    }
+
+    #[test]
+    fn active_engine_failures_retain_typed_reasons_without_content_logging() {
+        let (controller, _) = fixture(initial_view("review"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-active-errors-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        controller.shared.lock().unwrap().host = Some(Host::open(root.clone(), None));
+        for (event, error) in [
+            ("correction_failed", EngineError::Protocol),
+            ("chat_failed", EngineError::Http),
+            ("chat_load_failed", EngineError::Exited(23)),
+        ] {
+            let reason = reported_engine_reason(&controller.shared, event, &error);
+            assert!(!reason.is_empty());
+        }
+        drop(controller);
+        let reopened = Host::open(root.clone(), None);
+        assert!(!reopened.diagnostics.is_enabled());
+        let log = std::fs::read_to_string(root.join("logs/events.jsonl"))
+            .expect("typed active failures must persist");
+        let events: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        for (event, reason) in [
+            ("correction_failed", "protocol"),
+            ("chat_failed", "http"),
+            ("chat_load_failed", "server_exited"),
+        ] {
+            assert!(
+                events
+                    .iter()
+                    .any(|entry| entry["event"] == event && entry["reason"] == reason)
+            );
+        }
+    }
+
+    #[test]
+    fn an_admission_refusal_persists_its_typed_subtype() {
+        let (controller, _) = fixture(initial_view("review"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-admission-code-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        controller.shared.lock().unwrap().host = Some(Host::open(root.clone(), None));
+        let error =
+            EngineError::Admission(CorrectionError::Protection(ProtectionError::MarkerMismatch));
+        let reason = reported_engine_reason(&controller.shared, "correction_failed", &error);
+        assert!(!reason.is_empty());
+        drop(controller);
+        let log = std::fs::read_to_string(root.join("logs/events.jsonl"))
+            .expect("an admission refusal must persist a typed reason");
+        let events: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(
+            events
+                .iter()
+                .any(|entry| entry["event"] == "correction_failed"
+                    && entry["reason"] == "admission_marker_mismatch"),
+            "the routine log must distinguish the admission subtype, not just 'admission'"
+        );
+    }
+
+    #[test]
+    fn a_rejected_output_is_explained_but_never_eligible() {
+        let (controller, _) = fixture(initial_view("review"));
+        set(&controller.shared, |view| {
+            view["job"] = 7.into();
+            view["original"] = "Text the owner captured.".into();
+            view["eligible"] = true.into();
+        });
+        record_rejected(
+            &controller.shared,
+            7,
+            "admission_marker_mismatch",
+            "The model's output was rejected: it changed protected text.",
+            "Provisional text the model produced.",
+        );
+        {
+            let state = controller.shared.lock().unwrap();
+            let rejected = &state.view["rejected"];
+            assert_eq!(rejected["job"], 7);
+            assert_eq!(rejected["code"], "admission_marker_mismatch");
+            assert!(rejected["reason"].as_str().unwrap().contains("rejected"));
+            assert!(rejected["text"].as_str().unwrap().contains("Provisional"));
+            // Display only: the refusal restores the original state, not an admitted proof.
+            assert_eq!(state.view["corrected"], Value::Null);
+            assert_eq!(state.view["eligible"], false);
+        }
+        clear_rejected(&controller.shared);
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["rejected"], Value::Null);
+        assert_eq!(state.view["eligible"], false);
+    }
+
+    #[test]
+    fn admission_reasons_are_owner_readable_and_never_expose_internal_enums() {
+        let subtypes = [
+            CorrectionError::Protection(ProtectionError::MarkerMismatch),
+            CorrectionError::Protection(ProtectionError::EmptyOutput),
+            CorrectionError::Protection(ProtectionError::UnsupportedSyntax),
+            CorrectionError::IncompleteOutput,
+            CorrectionError::ProtocolFailure,
+            CorrectionError::StaleResult,
+            CorrectionError::Cancelled,
+            CorrectionError::AlreadyAttempted,
+            CorrectionError::NotComplete,
+        ];
+        for subtype in subtypes {
+            let reason = engine_reason(&EngineError::Admission(subtype.clone()));
+            assert!(!reason.contains("Admission("), "{reason}");
+            assert!(!reason.contains("Protection("), "{reason}");
+            assert!(reason.contains("original is retained"), "{reason}");
+            assert!(reason.contains("Rerun"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn cancelled_model_operations_publish_recovery_without_a_false_correction_failure() {
+        for operation in ["load", "load_on_capture", "model_restart"] {
+            let (controller, _) = fixture(initial_view("settings.models"));
+            set(&controller.shared, |view| {
+                view["cancelled"] = true.into();
+                view["availability"] = "Unloaded".into();
+                view["lastFailure"] = json!({"operation": "earlier", "reason": "stale"});
+            });
+            settle_failure(
+                &controller.shared,
+                operation,
+                "Model load failed: cancellation before replacement; rerun the original.".into(),
+                true,
+            );
+            let state = controller.shared.lock().unwrap();
+            assert_eq!(
+                state.view["status"], "Model loading cancelled. Load the model to try again.",
+                "{operation}"
+            );
+            assert_eq!(state.view["lastFailure"], Value::Null, "{operation}");
+            assert_eq!(state.view["modelStatus"], state.view["status"]);
+            assert_eq!(state.view["eligible"], false);
+        }
+    }
+
+    #[test]
+    fn a_real_load_error_survives_a_late_cancel_request() {
+        for cancelled in [false, true] {
+            let (controller, _) = fixture(initial_view("settings.models"));
+            set(&controller.shared, |view| {
+                view["availability"] = "Error".into();
+                view["modelState"] = "Error".into();
+                view["cancelled"] = cancelled.into();
+            });
+            settle_failure(
+                &controller.shared,
+                "load",
+                "The local server did not start.".into(),
+                false,
+            );
+            let state = controller.shared.lock().unwrap();
+            assert_eq!(
+                state.view["lastFailure"]["reason"], "The local server did not start.",
+                "cancelled={cancelled}"
+            );
+            assert_eq!(state.view["lastFailure"]["operation"], "model_load");
+        }
+    }
+
+    #[test]
+    fn a_failed_operation_publishes_one_explainable_record_for_every_surface() {
+        let (controller, _) = fixture(initial_view("review"));
+        set(&controller.shared, |view| {
+            view["availability"] = "Ready".into();
+            view["modelStatus"] =
+                "Model ready. Select text in your editor and press your review shortcut.".into();
+            view["busy"] = true.into();
+            view["operationPhase"] = "Correcting".into();
+        });
+        settle_failure(
+            &controller.shared,
+            "capture",
+            "The model's output was rejected: it changed protected text.".into(),
+            false,
+        );
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["lastFailure"]["operation"], "capture");
+        assert!(
+            state.view["lastFailure"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("rejected")
+        );
+        assert_eq!(state.view["status"], state.view["lastFailure"]["reason"]);
+        assert_eq!(state.view["eligible"], false);
+        // A model fact must not keep instructing the owner after the failure.
+        assert_eq!(state.view["modelStatus"], "Model ready.");
+    }
+
+    #[test]
+    fn the_panel_failure_notice_is_one_short_line() {
+        for operation in ["capture", "retry_capture", "load_on_capture", "rerun"] {
+            let notice = panel_failure_notice(operation);
+            assert!(notice.chars().count() <= 60, "{notice}");
+            assert!(!notice.contains('('), "{notice}");
+            assert!(!notice.contains("Admission"), "{notice}");
+        }
+    }
+
+    #[test]
+    fn every_operation_has_a_plain_language_phase() {
+        for (name, expected) in [
+            ("load_on_capture", "Loading model"),
+            ("capture", "Capturing selection"),
+            ("rerun", "Correcting"),
+            ("replace", "Replacing selection"),
+            ("discard", "Closing review"),
+            ("future-operation", "Working"),
+        ] {
+            assert_eq!(operation_phase(name), expected);
+        }
+    }
+
+    #[test]
+    fn enqueue_publishes_the_phase_and_clears_the_previous_failure() {
+        let (controller, receiver) = fixture(initial_view("review"));
+        set(&controller.shared, |view| {
+            view["lastFailure"] = json!({"operation": "capture", "reason": "older failure"});
+        });
+        enqueue(
+            &controller,
+            Request {
+                name: "load_on_capture".into(),
+                job: 0,
+                args: Value::Null,
+            },
+        )
+        .unwrap();
+        let _queued = receiver.recv().unwrap();
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["operationPhase"], "Loading model");
+        assert!(state.view["operationStartedAt"].as_u64().unwrap_or(0) > 0);
+        assert_eq!(state.view["lastFailure"], Value::Null);
+        assert_eq!(state.view["busy"], true);
+    }
+
+    #[test]
+    fn the_worker_stop_flag_is_published_for_the_banner() {
+        let (controller, _) = fixture(initial_view("review"));
+        set(&controller.shared, |view| view["busy"] = true.into());
+        drop(WorkerGuard(Some(controller.shared.clone())));
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["workerStopped"], true);
+        assert_eq!(state.view["availability"], "Error");
+        assert_eq!(state.view["busy"], false);
+    }
+
+    #[test]
+    fn loading_is_canonical_before_the_blocking_engine_start() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        model_phase(&controller.shared, "Loading", "Loading selected model");
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["availability"], "Loading");
+        assert_eq!(state.view["modelState"], "Loading");
+        assert_eq!(state.view["modelStatus"], "Loading selected model");
+    }
+
+    #[test]
+    fn a_failed_model_start_stays_visible_without_an_owned_backend() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-load-error-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let mut host = Host::open(root, None);
+        let file = std::env::current_exe().unwrap();
+        host.settings.set_paths(&file, &file).unwrap();
+        controller.shared.lock().unwrap().host = Some(host);
+        model_phase(
+            &controller.shared,
+            "Error",
+            "Model load failed: selected server exited.",
+        );
+        publish(&controller.shared, None);
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["availability"], "Error");
+        assert_eq!(state.view["modelState"], "Error");
+        assert_eq!(
+            state.view["availabilityReason"],
+            "Model load failed: selected server exited."
+        );
+    }
+
+    #[test]
+    fn a_model_failure_survives_restart_without_content_diagnostics() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-routine-error-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        controller.shared.lock().unwrap().host = Some(Host::open(root.clone(), None));
+        model_phase(
+            &controller.shared,
+            "Error",
+            "private selected text and C:/private/model.gguf must not be logged",
+        );
+        let log = root.join("logs/events.jsonl");
+        assert!(
+            log.is_file(),
+            "a model failure needs a content-free persistent event"
+        );
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(!text.contains("private"));
+        let event: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(event["event"], "model_error");
+        assert_eq!(event["outcome"], "failed");
+        drop(controller);
+        let reopened = Host::open(root, None);
+        assert!(!reopened.diagnostics.is_enabled());
+        assert_eq!(std::fs::read_to_string(log).unwrap(), text);
+    }
+
+    #[test]
+    fn an_idle_backend_exit_revokes_readiness_and_survives_a_later_inspect() {
+        let (controller, _) = fixture(initial_view("settings.models"));
+        model_phase(&controller.shared, "Ready", "Model ready");
+        observe_backend_state(
+            &controller.shared,
+            BackendState::Error(EngineError::Exited(1)),
+        );
+        publish(&controller.shared, None);
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["availability"], "Error");
+        assert!(
+            state.view["availabilityReason"]
+                .as_str()
+                .unwrap()
+                .contains("exited")
+        );
+    }
+
+    fn fixture(view: Value) -> (Controller, mpsc::Receiver<Request>) {
+        let (sender, receiver) = mpsc::channel();
+        (
+            Controller {
+                shared: Arc::new(Mutex::new(Shared {
+                    view,
+                    cancel: CancellationToken::new(),
+                    native_cancel: Cancellation::default(),
+                    native_epochs: None,
+                    host: None,
+                    undo_clear_requested: false,
+                })),
+                sender,
+            },
+            receiver,
+        )
+    }
+
+    #[test]
+    fn chat_backend_key_changes_with_the_shared_device() {
+        let key = |device| ChatBackendKey {
+            server: PathBuf::from("llama-server.exe"),
+            model: PathBuf::from("chat.gguf"),
+            context: 8192,
+            request: LaunchRequest {
+                hardware: Default::default(),
+                device,
+            },
+        };
+        assert_eq!(key(BackendDevice::Auto), key(BackendDevice::Auto));
+        assert_ne!(key(BackendDevice::Auto), key(BackendDevice::Cpu));
+        assert_ne!(key(BackendDevice::Cpu), key(BackendDevice::Cuda));
+    }
+
+    #[test]
+    fn failed_capture_status_never_requests_foreground() {
+        for operation in ["capture", "retry_capture"] {
+            assert!(status_without_focus(operation, false));
+            assert!(!status_without_focus(operation, true));
+        }
+        assert!(status_without_focus("load_on_capture", false));
+        for operation in ["replace", "edit", "load"] {
+            assert!(!status_without_focus(operation, false));
+            assert!(!status_without_focus(operation, true));
+        }
+    }
+
+    #[test]
+    fn busy_stale_and_ineligible_actions_never_reach_the_worker() {
+        let current = json!({"job":7,"revision":9,"operation":3,"busy":false,"eligible":true});
+        for (name, job, revision, busy, eligible) in [
+            ("replace", 7, 9, true, true),
+            ("edit", 6, 9, false, true),
+            ("replace", 7, 8, false, true),
+            ("edit", 7, 8, false, true),
+            ("replace", 7, 9, false, false),
+            ("edit", 7, 9, false, false),
+            ("keep_all", 6, 9, false, true),
+            ("keep_all", 7, 8, false, true),
+            ("keep_all", 7, 9, true, true),
+            ("keep_all", 7, 9, false, false),
+        ] {
+            let mut view = current.clone();
+            view["busy"] = busy.into();
+            view["eligible"] = eligible.into();
+            let expected = view.clone();
+            let (controller, receiver) = fixture(view);
+            assert!(
+                enqueue(
+                    &controller,
+                    Request {
+                        name: name.into(),
+                        job,
+                        args: json!({"revision":revision})
+                    }
+                )
+                .is_err()
+            );
+            assert!(matches!(
+                receiver.try_recv(),
+                Err(mpsc::TryRecvError::Empty)
+            ));
+            let shared = controller.shared.lock().unwrap();
+            assert_eq!(shared.view, expected);
+        }
+    }
+
+    #[test]
+    fn retained_review_blocks_new_capture_and_model_changes() {
+        for name in ["capture", "load", "choose_server", "choose_model"] {
+            let (controller, receiver) = fixture(json!({
+                "job":7,"revision":9,"operation":3,"busy":false,"eligible":true
+            }));
+            assert!(
+                enqueue(
+                    &controller,
+                    Request {
+                        name: name.into(),
+                        job: 7,
+                        args: Value::Null
+                    }
+                )
+                .is_err()
+            );
+            assert!(matches!(
+                receiver.try_recv(),
+                Err(mpsc::TryRecvError::Empty)
+            ));
+        }
+    }
+
+    #[test]
+    fn only_verified_delivery_allows_a_fresh_capture_without_discard() {
+        for outcome in ["verified", "refused(stale_original)", "unverified", ""] {
+            let (controller, receiver) = fixture(json!({
+                "job":7,"revision":9,"operation":3,"busy":false,"eligible":false,
+                "modelState":"Ready","delivery":{"outcome":outcome}
+            }));
+            let result = enqueue(
+                &controller,
+                Request {
+                    name: "capture".into(),
+                    job: 7,
+                    args: json!({"trigger":0x78}),
+                },
+            );
+            assert_eq!(result.is_ok(), outcome == "verified");
+            if outcome == "verified" {
+                assert_eq!(receiver.try_recv().unwrap().name, "capture");
+            } else {
+                assert!(receiver.try_recv().is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn undo_requires_a_live_token_and_a_current_revision() {
+        let (controller, receiver) = fixture(json!({
+            "job":7,"revision":9,"operation":3,"busy":false,"eligible":false,
+            "undoAvailable":false
+        }));
+        assert!(
+            enqueue(
+                &controller,
+                Request {
+                    name: "undo".into(),
+                    job: 7,
+                    args: json!({"revision":9}),
+                }
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn a_late_cancel_never_marks_a_complete_proof_unusable() {
+        // The owner pressed cancel after the model had already finished. The proof is whole, so
+        // Replace must stay available instead of flipping to "Replace unavailable" at random.
+        let mut view = json!({
+            "job": 7, "revision": 9, "busy": true, "eligible": false,
+            "cancelled": true, "taskChanged": false
+        });
+        settle_proof(&mut view, true, false);
+        assert_eq!(view["busy"], false);
+        assert_eq!(view["cancelled"], false);
+        assert_eq!(view["eligible"], true);
+    }
+
+    #[test]
+    fn a_settled_proof_closes_replace_when_it_is_incomplete_attempted_or_stale() {
+        let mut incomplete = json!({"busy": true, "eligible": false, "cancelled": false});
+        settle_proof(&mut incomplete, false, false);
+        assert_eq!(incomplete["busy"], false);
+        assert_eq!(incomplete["eligible"], false);
+
+        let mut attempted = json!({"busy": true, "eligible": false, "cancelled": false});
+        settle_proof(&mut attempted, true, true);
+        assert_eq!(attempted["eligible"], false);
+
+        let mut changed = json!({
+            "busy": true, "eligible": false, "cancelled": false, "taskChanged": true
+        });
+        settle_proof(&mut changed, true, false);
+        assert_eq!(changed["eligible"], false);
+
+        // An already-cancelled proof that was never shown to be complete stays cancelled.
+        let mut cancelled = json!({"busy": true, "eligible": false, "cancelled": true});
+        settle_proof(&mut cancelled, false, false);
+        assert_eq!(cancelled["cancelled"], true);
+        assert_eq!(cancelled["eligible"], false);
+    }
+
+    #[test]
+    fn a_dead_worker_cannot_latch_busy_forever() {
+        // A worker that ended (panic or early return) must not make every later trigger look
+        // busy; the state must explain that restarting Stet is required.
+        let (controller, receiver) = fixture(json!({
+            "job":0,"revision":1,"operation":0,"busy":true,"eligible":false,
+            "workerAlive":false
+        }));
+        let cancel = enqueue(
+            &controller,
+            Request {
+                name: "cancel".into(),
+                job: 0,
+                args: json!({"operation": 0}),
+            },
+        );
+        assert!(cancel.is_err());
+        let view = controller.shared.lock().unwrap().view.clone();
+        assert_eq!(view["busy"], false);
+        assert_eq!(view["cancelled"], false);
+
+        // There is no replacement worker; admitting work would falsely promise recovery.
+        let admitted = enqueue(
+            &controller,
+            Request {
+                name: "capture".into(),
+                job: 0,
+                args: json!({"mode": "panel"}),
+            },
+        );
+        assert!(admitted.unwrap_err().contains("restart Stet"));
+        assert_eq!(controller.shared.lock().unwrap().view["busy"], false);
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn proof_view_bumps_the_revision_only_when_the_proof_changed() {
+        let (controller, _receiver) = fixture(json!({
+            "job":7,"revision":9,"operation":3,"busy":false,"eligible":false,
+            "original":"","corrected":null,"segments":[],"cancelled":false
+        }));
+        let job = CorrectionJob::new(
+            Identity {
+                job: 7,
+                model: 1,
+                config: 1,
+            },
+            full_correction("alpha beta", &[]).unwrap(),
+        );
+        let review: Option<review::Review> = None;
+        proof_view(&controller.shared, &job, &review, false);
+        let settled = controller.shared.lock().unwrap().view["revision"]
+            .as_u64()
+            .unwrap();
+        proof_view(&controller.shared, &job, &review, false);
+        assert_eq!(controller.shared.lock().unwrap().view["revision"], settled);
+        assert!(settled > 9);
+    }
+
+    #[test]
+    fn review_edits_publish_only_after_admission_and_keep_all_restores_the_original() {
+        let identity = Identity {
+            job: 7,
+            model: 1,
+            config: 1,
+        };
+        let original = "Helo `one` and teh rest";
+        let document = full_correction(original, &[]).unwrap();
+        let response = document
+            .masked()
+            .replace("Helo", "Hello")
+            .replace("teh", "the");
+        let mut proof = CorrectionJob::new(identity, document);
+        proof.complete(identity, &response, "stop", false).unwrap();
+        let mut current = review::Review::new(original, proof.corrected().unwrap());
+        let before = current.snapshot();
+        let id = before
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|segment| segment["id"].as_u64())
+            .unwrap() as usize;
+        assert!(
+            revise_review(
+                &mut proof,
+                &mut current,
+                Some(id),
+                Some("Bad `changed`".into())
+            )
+            .is_err()
+        );
+        assert_eq!(
+            current.snapshot(),
+            before,
+            "failed edit must not publish any review mutation"
+        );
+        assert!(
+            proof.corrected().is_none(),
+            "core refusal still revokes eligibility"
+        );
+        proof.begin_generation(identity).unwrap();
+        proof.complete(identity, &response, "stop", false).unwrap();
+        revise_review(&mut proof, &mut current, None, None).unwrap();
+        assert_eq!(proof.corrected(), Some(original));
+        assert_eq!(current.text(), original);
+    }
+
+    #[test]
+    fn a_failed_history_record_cannot_reuse_the_previous_jobs_record_id() {
+        let root = std::env::temp_dir().join(format!("stet-history-worker-{}", now_ms()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut host = Host::open(root.clone(), Some("review".into()));
+        host.history.set_enabled(true).unwrap();
+        host.history
+            .record("previous", "full", "old", "Old")
+            .unwrap();
+        // Preserve the journal and force a real write/read failure using a
+        // directory at its path, entirely within this synthetic profile.
+        std::fs::rename(
+            root.join("history.v2.jsonl"),
+            root.join("history-kept.jsonl"),
+        )
+        .unwrap();
+        std::fs::create_dir(root.join("history.v2.jsonl")).unwrap();
+        let (controller, _receiver) = fixture(initial_view("review"));
+        controller.shared.lock().unwrap().host = Some(host);
+        let identity = Identity {
+            job: 8,
+            model: 1,
+            config: 1,
+        };
+        let mut proof = CorrectionJob::new(identity, full_correction("new", &[]).unwrap());
+        proof.complete(identity, "New", "stop", false).unwrap();
+        let mut last_history = Some("previous".to_owned());
+        remember_history(
+            &controller.shared,
+            &Some(proof),
+            "full",
+            8,
+            &mut last_history,
+        );
+        assert!(last_history.is_none());
+        let state = controller.shared.lock().unwrap();
+        let host = state.host.as_ref().unwrap();
+        assert!(host.history.warning().is_some());
+        assert_eq!(host.history.view()["entries"][0]["preview"], "Old");
+    }
+
+    #[test]
+    fn a_new_session_starts_without_content_logging_and_publishes_every_contract_key() {
+        let initial = initial_view("review");
+        assert_eq!(initial["diagnostics"], false);
+        assert!(initial["diagnosticError"].is_null());
+        assert_eq!(initial["availability"], "Unloaded");
+        assert_eq!(initial["modelState"], "Unloaded");
+        for key in [
+            "availability",
+            "availabilityReason",
+            "view",
+            "settings",
+            "surfaces",
+            "shortcuts",
+            "history",
+            "chat",
+            "import",
+            "update",
+            "tray",
+            "chunks",
+            "settingsPaths",
+            "settingsReadonlyPaths",
+        ] {
+            assert!(initial.get(key).is_some(), "{key} must exist by contract");
+        }
+    }
+
+    #[test]
+    fn a_tray_capture_never_overrides_the_persisted_selection() {
+        // The preceding Correct Text action has already persisted the choice, so the capture the
+        // tray queues must carry no task override; the worker resolves the selection as Review
+        // does, which is what makes custom strengths and templates behave identically.
+        let args = capture_args();
+        assert_eq!(args["trigger"].as_u64(), Some(0x78));
+        assert!(
+            args["taskId"].is_null(),
+            "a tray capture must serialize taskId as null"
+        );
+    }
+}
+
+#[cfg(test)]
+mod silent_tests {
+    use super::*;
+
+    fn fixture(view: Value) -> (Controller, mpsc::Receiver<Request>) {
+        let (sender, receiver) = mpsc::channel();
+        (
+            Controller {
+                shared: Arc::new(Mutex::new(Shared {
+                    view,
+                    cancel: CancellationToken::new(),
+                    native_cancel: Cancellation::default(),
+                    native_epochs: None,
+                    host: None,
+                    undo_clear_requested: false,
+                })),
+                sender,
+            },
+            receiver,
+        )
+    }
+
+    fn binding(id: &str) -> shortcuts::Binding {
+        shortcuts::from_entries(&shortcuts::default_entries())
+            .into_iter()
+            .find(|binding| binding.id == id)
+            .unwrap_or_else(|| panic!("{id} is a built-in binding"))
+    }
+
+    fn shared(view: Value) -> Arc<Mutex<Shared>> {
+        Arc::new(Mutex::new(Shared {
+            view,
+            cancel: CancellationToken::new(),
+            native_cancel: Cancellation::default(),
+            native_epochs: None,
+            host: None,
+            undo_clear_requested: false,
+        }))
+    }
+
+    fn verified_view() -> Value {
+        json!({
+            "job": 7, "revision": 9, "operation": 3, "busy": false, "eligible": true,
+            "cancelled": false, "taskChanged": false,
+            "original": "teh corrected text.", "corrected": "The corrected text.",
+            "segments": [], "stream": "", "delivery": null,
+            "undoAvailable": false, "undoCopyOriginal": false, "undoExpiresAt": null,
+            "capturedTask": "spelling", "status": "Correction complete."
+        })
+    }
+
+    #[test]
+    fn a_silent_binding_dispatches_a_capture_never_a_replacement_retry() {
+        let silent = binding("silent");
+        let request = match hotkey_action(4, false, Value::Null, true, Some(&silent), "silent") {
+            HotkeyAction::Capture(request) => request,
+            _ => panic!("an idle press is a capture, not a cancellation"),
+        };
+        assert_eq!(request.name, "capture");
+        assert_eq!(request.job, 4);
+        assert_eq!(request.args["mode"].as_str(), Some("silent"));
+        assert_eq!(request.args["taskId"].as_str(), Some("spelling"));
+        assert_eq!(request.args["binding"].as_str(), Some("F10"));
+        assert_eq!(request.args["trigger"].as_u64(), Some(0x79));
+
+        let review = binding("review");
+        let panel = match hotkey_action(0, false, Value::Null, true, Some(&review), "review") {
+            HotkeyAction::Capture(request) => request,
+            _ => panic!("an idle panel press is a capture"),
+        };
+        assert_eq!(panel.name, "retry_capture");
+        assert_eq!(panel.args["mode"].as_str(), Some("panel"));
+        assert_eq!(panel.args["trigger"].as_u64(), Some(0x78));
+    }
+
+    #[test]
+    fn a_bound_custom_target_id_is_dispatched_verbatim() {
+        let custom = shortcuts::Binding {
+            id: "silent".into(),
+            binding: "F10".into(),
+            mode: "silent".into(),
+            task_id: "typos".into(),
+        };
+        let request = match hotkey_action(0, false, Value::Null, true, Some(&custom), "silent") {
+            HotkeyAction::Capture(request) => request,
+            _ => panic!("an idle press is a capture"),
+        };
+        assert_eq!(request.name, "capture");
+        assert_eq!(request.args["taskId"].as_str(), Some("typos"));
+        assert_eq!(request.args["mode"].as_str(), Some("silent"));
+    }
+
+    #[test]
+    fn a_hotkey_press_while_busy_cancels_on_silent_and_surfaces_the_window_on_panel() {
+        // The silent binding is the documented cancel gesture while an operation runs.
+        let silent = binding("silent");
+        match hotkey_action(9, true, json!(3), false, Some(&silent), "silent") {
+            HotkeyAction::Cancel { job, operation } => {
+                assert_eq!(job, 9);
+                assert_eq!(operation, json!(3));
+            }
+            _ => panic!("a busy silent press cancels instead of queueing"),
+        }
+        // A panel press must never cancel unnoticed nor vanish: it brings the window forward.
+        let review = binding("review");
+        assert!(matches!(
+            hotkey_action(9, true, json!(3), false, Some(&review), "review"),
+            HotkeyAction::ShowBusy
+        ));
+        // An unreadable binding table still falls back to the built-in id behaviour.
+        assert!(matches!(
+            hotkey_action(9, true, json!(3), false, None, "review"),
+            HotkeyAction::ShowBusy
+        ));
+        assert!(matches!(
+            hotkey_action(9, true, json!(3), false, None, "silent"),
+            HotkeyAction::Cancel { .. }
+        ));
+    }
+
+    #[test]
+    fn a_verified_silent_result_is_copied_exactly_once_and_never_replaced() {
+        let shared = shared(verified_view());
+        let (mut job, mut captured, mut review) = (None, None, None);
+        let copies = std::cell::Cell::new(0);
+        let notice = silent_finish_with(
+            &shared,
+            true,
+            &mut job,
+            &mut captured,
+            &mut review,
+            &None,
+            |text| {
+                copies.set(copies.get() + 1);
+                assert_eq!(text, "The corrected text.");
+                Ok(text.chars().count())
+            },
+        );
+        assert_eq!(copies.get(), 1, "silent delivery copies exactly once");
+        assert_eq!(notice, silent_copied_notice(19));
+        assert!(notice.contains("Nothing was replaced or pasted"));
+        assert!(notice.contains("not semantic screening"));
+        let view = shared.lock().unwrap().view.clone();
+        assert_eq!(
+            view["job"].as_u64(),
+            Some(0),
+            "the copied proof is released"
+        );
+        assert_eq!(view["revision"].as_u64(), Some(10));
+        assert!(view["corrected"].is_null());
+        assert!(
+            view["delivery"].is_null(),
+            "nothing was replaced, so no delivery verdict exists"
+        );
+        assert!(view["undoExpiresAt"].is_null());
+        assert_eq!(view["undoAvailable"], false);
+        assert_eq!(view["undoCopyOriginal"], false);
+        assert_eq!(view["eligible"], false);
+        assert_eq!(view["status"].as_str(), Some(notice.as_str()));
+        assert!(job.is_none() && captured.is_none() && review.is_none());
+    }
+
+    #[test]
+    fn a_non_verified_silent_outcome_copies_nothing_and_reports_the_reason() {
+        let cases = [
+            ("result gates", {
+                let mut view = verified_view();
+                view["eligible"] = false.into();
+                view
+            }),
+            ("cancelled", {
+                let mut view = verified_view();
+                view["cancelled"] = true.into();
+                view
+            }),
+            ("selection changed", {
+                let mut view = verified_view();
+                view["taskChanged"] = true.into();
+                view
+            }),
+            ("no complete correction", {
+                let mut view = verified_view();
+                view["corrected"] = Value::Null;
+                view
+            }),
+        ];
+        for (reason, view) in cases {
+            let shared = shared(view);
+            let (mut job, mut captured, mut review) = (None, None, None);
+            let copies = std::cell::Cell::new(0);
+            let notice = silent_finish_with(
+                &shared,
+                true,
+                &mut job,
+                &mut captured,
+                &mut review,
+                &None,
+                |_| -> Result<usize, String> {
+                    copies.set(copies.get() + 1);
+                    Ok(0)
+                },
+            );
+            assert_eq!(copies.get(), 0, "nothing is copied on {reason}");
+            assert!(
+                notice.contains(reason),
+                "the notice names the real reason: {notice}"
+            );
+            assert!(notice.contains("Nothing was replaced or pasted"));
+            let state = shared.lock().unwrap();
+            assert_eq!(
+                state.view["job"].as_u64(),
+                Some(7),
+                "the review state is unchanged"
+            );
+            assert_eq!(state.view["status"].as_str(), Some(notice.as_str()));
+        }
+    }
+
+    #[test]
+    fn a_failed_silent_copy_reports_the_reason_and_keeps_the_proof_for_recovery() {
+        let shared = shared(verified_view());
+        let (mut job, mut captured, mut review) = (None, None, None);
+        let notice = silent_finish_with(
+            &shared,
+            true,
+            &mut job,
+            &mut captured,
+            &mut review,
+            &None,
+            |_| Err("clipboard unavailable".into()),
+        );
+        assert!(notice.contains("could not copy the corrected text"));
+        assert!(notice.contains("clipboard unavailable"));
+        assert!(notice.contains("Nothing was replaced or pasted"));
+        assert!(!notice.contains("copied 19 characters"));
+        let view = shared.lock().unwrap().view.clone();
+        assert_eq!(
+            view["job"].as_u64(),
+            Some(7),
+            "the proof stays for an explicit Copy"
+        );
+        assert_eq!(view["corrected"].as_str(), Some("The corrected text."));
+    }
+
+    #[test]
+    fn the_explicit_copy_path_takes_the_whole_text_or_refuses_it() {
+        assert_eq!(clipboard_text("hello").unwrap(), "hello");
+        assert_eq!(clipboard_text("").unwrap(), "");
+        assert!(
+            clipboard_text("a\0b").is_err(),
+            "NUL text is refused, never stripped"
+        );
+        assert!(clipboard_text(&"é".repeat(100_000)).is_ok());
+        assert!(
+            clipboard_text(&"é".repeat(100_001)).is_err(),
+            "clipboard text is never truncated"
+        );
+    }
+
+    #[test]
+    fn a_silent_failure_names_the_configured_binding_not_the_review_key() {
+        let unsupported = silent_reason(
+            "Stet could not read a selection from the focused control. Click inside the editor and select text before pressing F9. refused(unsupported)".into(),
+            "F10",
+        );
+        assert!(unsupported.starts_with("Silent mode: "));
+        assert!(unsupported.contains("pressing F10"));
+        assert!(!unsupported.contains("pressing F9"));
+        let own_window = silent_reason(
+            "refused(own_window): Select text in your editor and press F9 there.".into(),
+            "Ctrl+Alt+F8",
+        );
+        assert!(own_window.contains("press Ctrl+Alt+F8 there"));
+        assert!(!own_window.contains("press F9 there"));
+    }
+
+    #[test]
+    fn a_silent_capture_obeys_the_same_busy_and_retained_proof_gates() {
+        let request = || Request {
+            name: "capture".into(),
+            job: 7,
+            args: json!({"trigger": 0x79, "taskId": "spelling", "mode": "silent", "binding": "F10"}),
+        };
+        let retained = json!({"job":7,"revision":9,"operation":3,"busy":false,
+            "eligible":false,"modelState":"Ready",
+            "delivery":{"outcome":"refused(stale_original)"}});
+        let (controller, receiver) = fixture(retained);
+        assert!(enqueue(&controller, request()).is_err());
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+
+        let verified = json!({"job":7,"revision":9,"operation":3,"busy":false,
+            "eligible":false,"modelState":"Ready","delivery":{"outcome":"verified"}});
+        let (controller, receiver) = fixture(verified);
+        assert!(enqueue(&controller, request()).is_ok());
+        let queued = receiver.try_recv().unwrap();
+        assert_eq!(queued.name, "capture");
+        assert_eq!(queued.args["mode"].as_str(), Some("silent"));
+
+        let busy = json!({"job":0,"revision":0,"operation":0,"busy":true,"modelState":"Ready"});
+        let (controller, receiver) = fixture(busy);
+        let mut idle = request();
+        idle.job = 0;
+        assert!(enqueue(&controller, idle).is_err());
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn silent_mode_survives_the_load_on_capture_rewrite() {
+        let (controller, receiver) = fixture(json!({
+            "job":0,"revision":0,"operation":0,"busy":false,"modelState":"Unloaded"
+        }));
+        enqueue(
+            &controller,
+            Request {
+                name: "capture".into(),
+                job: 0,
+                args: json!({"trigger":0x79,"taskId":"spelling","mode":"silent","binding":"F10"}),
+            },
+        )
+        .unwrap();
+        let queued = receiver.try_recv().unwrap();
+        assert_eq!(queued.name, "load_on_capture");
+        assert_eq!(queued.args["mode"].as_str(), Some("silent"));
+        assert_eq!(queued.args["binding"].as_str(), Some("F10"));
+        assert_eq!(queued.args["trigger"].as_u64(), Some(0x79));
+        assert_eq!(queued.args["taskId"].as_str(), Some("spelling"));
+    }
+
+    #[test]
+    fn a_silent_copy_is_recorded_as_copied_never_verified() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("stet-silent-history-{stamp}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut host = Host::open(root, None);
+        host.history.set_enabled(true).unwrap();
+        host.history
+            .record("job-1", "spelling", "teh text", "the text")
+            .unwrap();
+        let shared = Arc::new(Mutex::new(Shared {
+            view: json!({}),
+            cancel: CancellationToken::new(),
+            native_cancel: Cancellation::default(),
+            native_epochs: None,
+            host: Some(host),
+            undo_clear_requested: false,
+        }));
+        mark_history_copied(&shared, &Some("job-1".to_owned()));
+        let state = shared.lock().unwrap();
+        let entry = &state.host.as_ref().unwrap().history.view()["entries"][0];
+        assert_eq!(entry["delivery"], "copied");
+        assert_eq!(entry["undoAuthority"], false);
+    }
+}

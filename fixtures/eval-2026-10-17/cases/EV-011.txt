@@ -1,0 +1,43 @@
+The delivery review opened with the two open questions from the previous week. The first concerned the pallet count on the manifest, which still disagreed with the delivery note by two units. The second concerned the seal samples, which arrived in a different batch than the one named on the purchase order. Both questions stayed open pending written confirmation from the vendor, and nobody proposed moving the acceptance date before that confirmation arrived.
+
+Mira walked through the revised schedule. The seal check moves to Wednesday morning because the courier cannot reach the depot before then, and the inspection team needs a full shift to verify the taped edges. She asked whether the warehouse can hold the second pallet overnight, and nobody objected as long as the cold chain stays unbroken.
+
+Tarek reported that the replacement labels will print on the same stock as before. He said the colour proof was accepted, that the barcode prefix is unchanged, and that the printer will run the batch on Thursday afternoon. He also asked for a signed note before the run so that the print house can bill the correct cost centre.
+
+The finance line in the report still carries last quarter's rate. Mira flagged it and said the corrected figure will come from the vendor's invoice rather than from the estimate sheet, because the estimate sheet was never reconciled after the freight surcharge changed. She will send the invoice scan once it clears.
+
+On the shop floor the new rack layout reduced the walk between the receiving bay and the packing table. The team measured the change on two shifts and saw no drop in throughtput, though both shifts were short-staffed. Nobody wants to publish the measurement until the layout has run for a full week.
+
+The audit team asked for a short note on how the seal evidence is stored. The answer is that each seal is photographed at the point of inspection, the image is filed against the batch number, and the file is copied to the shared archive the same day. The team keeps no paper copies.
+
+One open risk is the shared loading dock. Two carriers are booked for the same hour on Friday, and the dock can only take one vehicle at a time. Mira will ask the second carrier to arrive an hour later, and she will confirm the change in writing so that the delivery window is not read as a commitment.
+
+The status report still lists the old escalation path. Tarek said the path changed in September, when the regional desk took over the first call, and that the old number now routes to a message box that nobody moniters. The report needs an edit before it goes to the client.
+
+Everyone agreed that the pilot was too short to support a decision. Two people used the tool, both asked for a larger font, and neither ran a full correction on a real document. The next step is a longer pilot with three volunteers, and the result will be recorded whether it is good or bad.
+
+The handoff note closes with the usual list of unresloved items: the pallet count, the seal samples, the invoice scan, and the dock booking. Each item names an owner and a date, and each stays open until the owner confirms it in writing. Nothing on the list is a decision, and nothing on the list blocks the current schedule.
+
+Mira also asked whether the travel line in the budget should be adjusted for the extra depot visits. The cost centre owner said to leave the line as agreed and to track the visits in the notes instead, because the rate changes at the end of the quarter and an early adjustment would only have to be reversed.
+
+The report closes with the observation that the team has kept the same acceptance criteria for three months, that no criterion has been waived, and that the two open questions are the only items without a written answer. The reviewer asked for that sentence to stay exactly as it is, because it is the part the client reads first.
+
+The dock supervisor asked for the arrival window to be written on the gate sheet rather than passed by phone. He said the gate sheet is the only record the night shift reads, and that a verbal change is routinely lost between shifts. Mira agreed to add the window and to initial the sheet herself.
+
+Two of the seal samples were photographed under the wrong lighting. Tarek said the images are still usable because the seal number is legible, but the inspection team asked for the batch to be re-shot on the light table so that the tape edges can be compared against the reference set.
+
+The client asked whether the report can be shortened to one page. The reviewer said the facts can be compressed but the four open items have to keep their owners and dates, because the client uses that list to chase each item separately. Nothing else in the report was marked for removal.
+
+A note on the archive folder: the shared drive keeps the last three months of evidence, and older batches move to the cold archive on the first working day of the quarter. Anyone who needs an old batch has to request it, and the request has to name the batch number and the reason for the retrieval.
+
+The training pass for the new packing step was moved to the week after next. Nobody objected, because the current packing step is still within tolerance and the trainer is on leave until then. The team will keep the old instruction card on the bench until the new one is printed.
+
+Mira asked whether the courier can hold the pallet at the depot over the weekend. The answer depends on the depot's storage fee, which nobody had quoted in writing, so the question went back to the vendor with a request for the exact rate and the cut-off time for collection.
+
+The status meeting spent most of its time on the invoice scan. The scan had not reached the shared inbox, the finance clerk could not confirm whether it had been received, and the vendor's account manager did not reply to either message. The item therefore stays open with no owner change.
+
+Tarek offered to run the next pilot himself. He said he has three volunteers in the packing team, that each volunteer can spend about twenty minutes on a real document, and that he will record the result in the same template used for the first pilot so the two runs can be compared.
+
+The reviewer asked for the acceptance criteria to be copied into the handoff note, word for word, rather than summarized. The team agreed, because a summary was what caused the confusion in September, when an abbreviated list dropped the clause about the sealed pallet and the client read the omission as a waiver.
+
+One more item on the bench: the labels for the second batch arrive in two rolls instead of one. The print house said the split is a stock decision and not a defect, and that each roll carries the same barcode prefix. Tarek will check both rolls against the proof before the run starts.

@@ -1,0 +1,11 @@
+---
+title: Delivery handoff
+status: open
+tags: [ops]
+---
+# Handoff
+
+- [ ] Confirm the pallet count with Mira
+- [x] File the signed note as [[Vault/Orders|orders log]]
+
+The courier was late becuase of the bridge closure. Tracking lives at https://example.test/track/4471 and the runbook is `ops/handoff.md`.

@@ -1,0 +1,11 @@
+[package]
+name = "stet-v2-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+stet-v2-store = { path = "../stet-store" }

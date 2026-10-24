@@ -1,0 +1,7 @@
+The validator rejects the payload when the atribute is missing.
+
+```xml
+<item id="teh-id">recieved</item>
+```
+
+That behavior is intentional.

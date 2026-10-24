@@ -1,0 +1,1 @@
+Turn the prose into Markdown notes. Use headings and bullets when useful. Keep every fact, uncertainty, action, owner, deadline and technical detail. Keep the source language. Add no tasks, conclusions or missing information. Copy every __STET_ marker exactly once, in order. Output only the notes.

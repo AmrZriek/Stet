@@ -1,0 +1,1 @@
+<doc xmlns:ops='urn:ops'><!-- keep: don't edit --><text>teh pallet seal is intact</text><data><![CDATA[raw &amp; literal]]></data></doc>

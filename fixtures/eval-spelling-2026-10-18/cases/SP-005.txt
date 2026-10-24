@@ -1,0 +1,1 @@
+The build server returned <status code="17">queued</status> at 09:40, so the 3 retries will run agian after lunch. Tarek will confirm when the queue clears.

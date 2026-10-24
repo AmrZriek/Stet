@@ -1,0 +1,349 @@
+{
+  "config": {
+    "path": "D:\\Projects\\Software\\Stet\\config.json",
+    "exists": true,
+    "sha256": "95233e467328801567087d56b3df29533f9892e66fb17ecfea4213ad216e78a4",
+    "bytes": 9234,
+    "top_level_key_count": 96,
+    "keys": [
+      "backend_mode",
+      "batch_size",
+      "cache_prompt",
+      "chat_batch_size",
+      "chat_context_size",
+      "chat_context_size_auto",
+      "chat_flash_attn",
+      "chat_frequency_penalty",
+      "chat_gpu_layers",
+      "chat_idle_timeout_seconds",
+      "chat_keep_loaded",
+      "chat_kv_cache_type_k",
+      "chat_kv_cache_type_v",
+      "chat_min_p",
+      "chat_mirostat",
+      "chat_mirostat_eta",
+      "chat_mirostat_tau",
+      "chat_mode",
+      "chat_model_path",
+      "chat_mtp_enabled",
+      "chat_mtp_max_draft",
+      "chat_mtp_min_draft",
+      "chat_mtp_p_min",
+      "chat_parallel",
+      "chat_presence_penalty",
+      "chat_repeat_penalty",
+      "chat_rope_freq_base",
+      "chat_rope_freq_scale",
+      "chat_seed",
+      "chat_temperature",
+      "chat_tfs_z",
+      "chat_thinking_enabled",
+      "chat_threads",
+      "chat_threads_batch",
+      "chat_top_k",
+      "chat_top_p",
+      "chat_typical_p",
+      "chat_ubatch_size",
+      "chat_use_separate_model",
+      "context_size",
+      "context_size_auto",
+      "correction_method",
+      "correction_min_p",
+      "correction_modes",
+      "correction_temperature",
+      "correction_top_k",
+      "correction_top_p",
+      "custom_templates",
+      "flash_attn",
+      "frequency_penalty",
+      "gpu_layers",
+      "has_shown_tray_osd",
+      "history_consent_granted",
+      "history_enabled",
+      "history_limit",
+      "hotkey_host",
+      "hotkeys",
+      "idle_timeout_seconds",
+      "keep_model_loaded",
+      "kv_cache_type_k",
+      "kv_cache_type_v",
+      "large_doc_warning_words",
+      "llama_server_path",
+      "min_p",
+      "mirostat",
+      "mirostat_eta",
+      "mirostat_tau",
+      "model_path",
+      "mtp_enabled",
+      "mtp_max_draft",
+      "mtp_min_draft",
+      "mtp_p_min",
+      "parallel",
+      "patch_chunk_size",
+      "presence_penalty",
+      "protected_terms",
+      "recent_models",
+      "repeat_penalty",
+      "rope_freq_base",
+      "rope_freq_scale",
+      "seed",
+      "server_host",
+      "server_port",
+      "show_welcome_on_startup",
+      "startup_on_login",
+      "streaming_strength",
+      "system_prompt",
+      "temperature",
+      "tfs_z",
+      "threads",
+      "threads_batch",
+      "top_k",
+      "top_p",
+      "typical_p",
+      "ubatch_size",
+      "use_native_daemon"
+    ],
+    "key_types": {
+      "backend_mode": "str",
+      "batch_size": "number",
+      "cache_prompt": "bool",
+      "chat_batch_size": "number",
+      "chat_context_size": "number",
+      "chat_context_size_auto": "bool",
+      "chat_flash_attn": "bool",
+      "chat_frequency_penalty": "number",
+      "chat_gpu_layers": "number",
+      "chat_idle_timeout_seconds": "number",
+      "chat_keep_loaded": "bool",
+      "chat_kv_cache_type_k": "str",
+      "chat_kv_cache_type_v": "str",
+      "chat_min_p": "number",
+      "chat_mirostat": "number",
+      "chat_mirostat_eta": "number",
+      "chat_mirostat_tau": "number",
+      "chat_mode": "str",
+      "chat_model_path": "str",
+      "chat_mtp_enabled": "bool",
+      "chat_mtp_max_draft": "number",
+      "chat_mtp_min_draft": "number",
+      "chat_mtp_p_min": "number",
+      "chat_parallel": "number",
+      "chat_presence_penalty": "number",
+      "chat_repeat_penalty": "number",
+      "chat_rope_freq_base": "number",
+      "chat_rope_freq_scale": "number",
+      "chat_seed": "number",
+      "chat_temperature": "number",
+      "chat_tfs_z": "number",
+      "chat_thinking_enabled": "bool",
+      "chat_threads": "number",
+      "chat_threads_batch": "number",
+      "chat_top_k": "number",
+      "chat_top_p": "number",
+      "chat_typical_p": "number",
+      "chat_ubatch_size": "number",
+      "chat_use_separate_model": "bool",
+      "context_size": "number",
+      "context_size_auto": "bool",
+      "correction_method": "str",
+      "correction_min_p": "number",
+      "correction_modes": "list",
+      "correction_temperature": "number",
+      "correction_top_k": "number",
+      "correction_top_p": "number",
+      "custom_templates": "list",
+      "flash_attn": "bool",
+      "frequency_penalty": "number",
+      "gpu_layers": "number",
+      "has_shown_tray_osd": "bool",
+      "history_consent_granted": "bool",
+      "history_enabled": "bool",
+      "history_limit": "number",
+      "hotkey_host": "str",
+      "hotkeys": "list",
+      "idle_timeout_seconds": "number",
+      "keep_model_loaded": "bool",
+      "kv_cache_type_k": "str",
+      "kv_cache_type_v": "str",
+      "large_doc_warning_words": "number",
+      "llama_server_path": "str",
+      "min_p": "number",
+      "mirostat": "number",
+      "mirostat_eta": "number",
+      "mirostat_tau": "number",
+      "model_path": "str",
+      "mtp_enabled": "bool",
+      "mtp_max_draft": "number",
+      "mtp_min_draft": "number",
+      "mtp_p_min": "number",
+      "parallel": "number",
+      "patch_chunk_size": "number",
+      "presence_penalty": "number",
+      "protected_terms": "list",
+      "recent_models": "list",
+      "repeat_penalty": "number",
+      "rope_freq_base": "number",
+      "rope_freq_scale": "number",
+      "seed": "number",
+      "server_host": "str",
+      "server_port": "number",
+      "show_welcome_on_startup": "bool",
+      "startup_on_login": "bool",
+      "streaming_strength": "str",
+      "system_prompt": "str",
+      "temperature": "number",
+      "tfs_z": "number",
+      "threads": "number",
+      "threads_batch": "number",
+      "top_k": "number",
+      "top_p": "number",
+      "typical_p": "number",
+      "ubatch_size": "number",
+      "use_native_daemon": "bool"
+    },
+    "shape_hotkeys": {
+      "kind": "list",
+      "len": 4,
+      "item_types": [
+        "dict"
+      ]
+    },
+    "shape_correction_modes": {
+      "kind": "list",
+      "len": 4,
+      "item_types": [
+        "dict"
+      ]
+    },
+    "shape_custom_templates": {
+      "kind": "list",
+      "len": 4,
+      "item_types": [
+        "dict"
+      ]
+    },
+    "shape_recent_models": {
+      "kind": "list",
+      "len": 10,
+      "item_types": [
+        "str"
+      ]
+    },
+    "shape_protected_terms": {
+      "kind": "list",
+      "len": 1,
+      "item_types": [
+        "str"
+      ]
+    },
+    "hotkey_field_sets": [
+      [
+        "mode",
+        "shortcut",
+        "strength"
+      ],
+      [
+        "mode",
+        "shortcut",
+        "strength"
+      ],
+      [
+        "mode",
+        "shortcut",
+        "strength"
+      ],
+      [
+        "mode",
+        "shortcut",
+        "strength"
+      ]
+    ],
+    "mode_field_sets": [
+      [
+        "builtin",
+        "hallucination_threshold",
+        "name",
+        "prompt"
+      ],
+      [
+        "builtin",
+        "hallucination_threshold",
+        "name",
+        "prompt"
+      ],
+      [
+        "builtin",
+        "hallucination_threshold",
+        "name",
+        "prompt"
+      ],
+      [
+        "builtin",
+        "enabled",
+        "hallucination_threshold",
+        "name",
+        "prompt"
+      ]
+    ],
+    "mode_names": [
+      "Spelling Only",
+      "Full Correction",
+      "Rewrite & Polish",
+      "Custom Patch"
+    ],
+    "mode_builtin_flags": [
+      true,
+      true,
+      true,
+      false
+    ],
+    "template_names": [
+      "Clean Up Dictation",
+      "Professional Tone",
+      "Academic & Scholarly",
+      "Notes Assistant"
+    ],
+    "template_field_sets": [
+      [
+        "name",
+        "prompt"
+      ],
+      [
+        "name",
+        "prompt"
+      ],
+      [
+        "name",
+        "prompt"
+      ],
+      [
+        "name",
+        "prompt"
+      ]
+    ]
+  },
+  "history": {
+    "path": "D:\\Projects\\Software\\Stet\\history.jsonl",
+    "exists": true,
+    "sha256": "e85c1587ea74e73c7f5dc505ebb8c4fe769cdfbb35a44de482493b29291705bf",
+    "bytes": 70740,
+    "line_count": 67,
+    "valid_records": 67,
+    "corrupt_lines": 0,
+    "record_field_sets": [
+      [
+        "corrected",
+        "id",
+        "mode",
+        "original",
+        "strength",
+        "target_app",
+        "ts",
+        "undone"
+      ]
+    ],
+    "record_field_set_counts": {
+      "['corrected', 'id', 'mode', 'original', 'strength', 'target_app', 'ts', 'undone']": 67
+    }
+  }
+}

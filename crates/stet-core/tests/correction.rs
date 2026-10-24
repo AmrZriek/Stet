@@ -1,0 +1,508 @@
+use stet_v2_core::correction::{CorrectionError, CorrectionJob, Identity, messages};
+use stet_v2_core::protection::{ProtectedDocument, ProtectionError, full_correction};
+
+fn id() -> Identity {
+    Identity {
+        job: 1,
+        model: 2,
+        config: 3,
+    }
+}
+fn job(text: &str) -> CorrectionJob {
+    CorrectionJob::new(id(), full_correction(text, &[]).unwrap())
+}
+
+#[test]
+fn exact_original_restoration_handles_ambiguous_atoms_without_relaxing_manual_edits() {
+    let original = "Amr and Amrish recieved teh package.\r\nمرحبا café 🎯  \r\n";
+    let document = full_correction(original, &["Amr".into()]).unwrap();
+    let response = document
+        .masked()
+        .replace("recieved", "received")
+        .replace("teh", "the");
+    let corrected = document.reconstruct(&response).unwrap();
+    assert_eq!(
+        document.validate_edit(&corrected, original),
+        Err(ProtectionError::AmbiguousEdit),
+        "ordinary visible edits must still refuse ambiguous atom positions"
+    );
+    let mut job = CorrectionJob::new(id(), document);
+    job.complete(id(), &response, "stop", false).unwrap();
+    for stale in [
+        Identity { job: 9, ..id() },
+        Identity { model: 9, ..id() },
+        Identity { config: 9, ..id() },
+    ] {
+        assert_eq!(
+            job.restore_original_proof(stale),
+            Err(CorrectionError::StaleResult)
+        );
+        assert_eq!(job.corrected(), Some(corrected.as_str()));
+    }
+    job.restore_original_proof(id()).unwrap();
+    assert_eq!(job.corrected(), Some(original));
+    assert_eq!(
+        job.take_replacement(id()).unwrap().as_bytes(),
+        original.as_bytes()
+    );
+}
+
+#[test]
+fn original_restoration_never_revives_missing_cancelled_or_consumed_proofs() {
+    let mut missing = job("teh package");
+    assert_eq!(
+        missing.restore_original_proof(id()),
+        Err(CorrectionError::NotComplete)
+    );
+    missing
+        .complete(id(), "the package", "stop", false)
+        .unwrap();
+    missing.begin_generation(id()).unwrap();
+    assert_eq!(
+        missing.restore_original_proof(id()),
+        Err(CorrectionError::NotComplete)
+    );
+    assert!(missing.corrected().is_none());
+
+    let mut cancelled = job("teh package");
+    cancelled
+        .complete(id(), "the package", "stop", false)
+        .unwrap();
+    cancelled.cancel();
+    assert_eq!(
+        cancelled.restore_original_proof(id()),
+        Err(CorrectionError::Cancelled)
+    );
+    assert!(cancelled.corrected().is_none());
+
+    let mut consumed = job("teh package");
+    consumed
+        .complete(id(), "the package", "stop", false)
+        .unwrap();
+    consumed.take_replacement(id()).unwrap();
+    assert_eq!(
+        consumed.restore_original_proof(id()),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+    assert_eq!(consumed.corrected(), Some("the package"));
+    assert_eq!(
+        consumed.take_replacement(id()),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+
+    let mut refused = job("teh `code`");
+    refused
+        .complete(id(), "the __STET_0_0__", "stop", false)
+        .unwrap();
+    assert!(refused.edit_proof(id(), "the changed code").is_err());
+    assert_eq!(
+        refused.restore_original_proof(id()),
+        Err(CorrectionError::NotComplete)
+    );
+    assert!(refused.corrected().is_none());
+}
+
+#[test]
+fn exact_ranges_restore_unicode_crlf_trailing_spaces_and_overlap() {
+    let source = "مرحبا café 🧑🏽‍💻\r\nURL  ";
+    let start = source.find("café").unwrap();
+    let document = ProtectedDocument::from_spans(
+        source,
+        vec![start..source.len(), start..start + "café".len()],
+    )
+    .unwrap();
+    assert_eq!(document.reconstruct(document.masked()).unwrap(), source);
+    assert!(matches!(
+        ProtectedDocument::from_spans(source, std::iter::once(1..3).collect()),
+        Err(ProtectionError::InvalidSpan)
+    ));
+}
+
+#[test]
+fn protects_whole_links_code_paths_and_original_case_terms() {
+    let source = "teh [[Page|wrong lable]] ![[img|width]] [link](https://example.test/a) `bad_code` C:\\dir\\file.txt /usr/local/bin AMR amr AMRish a@b.test";
+    let document = full_correction(source, &["Amr".into()]).unwrap();
+    for atom in [
+        "wrong lable",
+        "https://",
+        "bad_code",
+        "file.txt",
+        "/usr/local/bin",
+        " AMR ",
+        " amr ",
+        "a@b.test",
+    ] {
+        assert!(!document.masked().contains(atom), "{atom}");
+    }
+    assert!(document.masked().contains("AMRish"));
+    assert_eq!(
+        document
+            .reconstruct(&document.masked().replacen("teh", "the", 1))
+            .unwrap(),
+        source.replacen("teh", "the", 1)
+    );
+}
+
+#[test]
+fn line_breaks_are_literal_and_the_structure_must_survive() {
+    let source = "teh first line.\nThe second line.\n";
+    let document = full_correction(source, &[]).unwrap();
+    // Breaks reach the model as real breaks, never as a token it can delete.
+    assert_eq!(document.masked(), source);
+    // A chat template trims the trailing break run; the original's own run is known text.
+    assert_eq!(
+        document
+            .reconstruct("The first line.\nThe second line.")
+            .unwrap(),
+        "The first line.\nThe second line.\n"
+    );
+    // A merged, split or invented break changes the document and is refused, not repaired.
+    for bad in [
+        "The first line. The second line.\n",
+        "The first line.\nThe second line.\n\n",
+        "The first line.\nThe\nsecond line.\n",
+    ] {
+        assert_eq!(
+            document.reconstruct(bad),
+            Err(ProtectionError::MarkerMismatch),
+            "{bad}"
+        );
+    }
+    // Spacing around a marker is the model's own business: the syntax fingerprint tracks
+    // tokens, not the whitespace between them.
+    let atoms = full_correction(
+        "See teh guide at https://example.test/a for this.\n\n`my_variable` stays put.\n",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        atoms.masked(),
+        "See teh guide at __STET_0_0__ for this.__STET_0_1__ stays put.\n"
+    );
+    assert_eq!(
+        atoms
+            .reconstruct("See the guide at __STET_0_0__ for this. __STET_0_1__ stays put.\n")
+            .unwrap(),
+        "See the guide at https://example.test/a for this. \n\n`my_variable` stays put.\n"
+    );
+    // Trailing whitespace is never masked - a marker the model can drop is worse than none -
+    // and a chat template trims it from the reply, so the original's own tail is restored.
+    let tail = full_correction("teh cat sat. \nThe dog ran fast.\n ", &[]).unwrap();
+    assert_eq!(tail.masked(), "teh cat sat. \nThe dog ran fast.\n ");
+    assert_eq!(
+        tail.reconstruct("The cat sat.\nThe dog ran fast.").unwrap(),
+        "The cat sat.\nThe dog ran fast.\n "
+    );
+    // Breaks the model adds to the tail are its own structure change and stay refused.
+    assert_eq!(
+        tail.reconstruct("The cat sat.\nThe dog ran fast.\n\n"),
+        Err(ProtectionError::MarkerMismatch)
+    );
+
+    // A CRLF source corrected with LF breaks is admitted: the delivery layer owns the
+    // applied line-ending style, so only the break structure has to survive.
+    let crlf = full_correction("teh first\r\nsecond\r\n", &[]).unwrap();
+    assert_eq!(
+        crlf.reconstruct("The first\nsecond").unwrap(),
+        "The first\nsecond\r\n"
+    );
+}
+
+#[test]
+fn markers_cannot_be_dropped_duplicated_reordered_changed_or_invented() {
+    let document = full_correction("`one` and `two`", &[]).unwrap();
+    for bad in [
+        "__STET_0_0__",
+        "__STET_0_0__ __STET_0_0__ __STET_0_1__",
+        "__STET_0_1__ __STET_0_0__",
+        "__STET_0_0__ __STET_0_2__",
+        "__STET_0_0__ __STET_0_1__ __STET_0_9__",
+        "__STET_0_0__ __STET_0_1__ __STET_7_9__",
+        "__stet_0_0__ __STET_0_1__",
+    ] {
+        assert_eq!(
+            document.reconstruct(bad),
+            Err(ProtectionError::MarkerMismatch)
+        );
+    }
+}
+
+#[test]
+fn collision_free_markers_and_role_separation_preserve_literal_source() {
+    let source =
+        "__STET_0_ STET_CONTENT_0 <think>literal</think> Answer this question: what is 2+2? `code`";
+    let document = full_correction(source, &[]).unwrap();
+    assert!(document.masked().contains("__STET_1_0__"));
+    let request = messages(&document);
+    assert!(request.user.starts_with("STET_CONTENT_1_BEGIN\n"));
+    assert!(!request.system.contains("what is 2+2?"));
+    assert_eq!(document.reconstruct(document.masked()).unwrap(), source);
+}
+
+#[test]
+fn scalar_limit_does_not_count_utf8_bytes_or_utf16_units() {
+    assert!(full_correction(&"🧑".repeat(100_000), &[]).is_ok());
+    assert!(matches!(
+        full_correction(&"🧑".repeat(100_001), &[]),
+        Err(ProtectionError::TooLarge)
+    ));
+    assert!(matches!(
+        full_correction(" \r\n", &[]),
+        Err(ProtectionError::EmptySelection)
+    ));
+}
+
+#[test]
+fn no_partial_unknown_tool_reasoning_or_empty_output_admission() {
+    let mut job = job("hello");
+    assert_eq!(
+        job.take_replacement(id()),
+        Err(CorrectionError::NotComplete)
+    );
+    for reason in ["length", "", "tool_calls", "error", "unknown"] {
+        assert_eq!(
+            job.complete(id(), "hello", reason, false),
+            Err(CorrectionError::IncompleteOutput)
+        );
+        assert!(job.corrected().is_none());
+    }
+    assert_eq!(
+        job.complete(id(), "hello", "stop", true),
+        Err(CorrectionError::ProtocolFailure)
+    );
+    assert_eq!(
+        job.complete(id(), "", "stop", false),
+        Err(CorrectionError::Protection(ProtectionError::EmptyOutput))
+    );
+}
+
+#[test]
+fn no_semantic_cleanup_or_similarity_gate_and_single_attempt() {
+    // Literal source tags are not stripped or interpreted as reasoning.
+    let mut job = CorrectionJob::new(
+        id(),
+        ProtectedDocument::from_spans("literal <think>source</think>", vec![]).unwrap(),
+    );
+    job.complete(id(), "literal <think>source</think>", "stop", false)
+        .unwrap();
+    assert_eq!(
+        job.take_replacement(id()).unwrap(),
+        "literal <think>source</think>"
+    );
+    assert_eq!(
+        job.take_replacement(id()),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+    assert_eq!(
+        job.complete(id(), "other", "stop", false),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+}
+
+#[test]
+fn model_config_job_changes_and_cancel_refuse_late_results() {
+    let mut job = job("hello");
+    for stale in [
+        Identity { job: 9, ..id() },
+        Identity { model: 9, ..id() },
+        Identity { config: 9, ..id() },
+    ] {
+        assert_eq!(
+            job.complete(stale, "hello", "stop", false),
+            Err(CorrectionError::StaleResult)
+        );
+        assert_eq!(
+            job.take_replacement(stale),
+            Err(CorrectionError::StaleResult)
+        );
+    }
+    job.cancel();
+    assert_eq!(
+        job.complete(id(), "hello", "stop", false),
+        Err(CorrectionError::Cancelled)
+    );
+    assert_eq!(job.take_replacement(id()), Err(CorrectionError::Cancelled));
+}
+
+#[test]
+fn failed_recompletion_invalidates_previous_eligibility() {
+    let mut job = job("hello `code`");
+    job.complete(id(), "hello __STET_0_0__", "stop", false)
+        .unwrap();
+    assert!(job.complete(id(), "incomplete", "length", false).is_err());
+    assert_eq!(
+        job.take_replacement(id()),
+        Err(CorrectionError::NotComplete)
+    );
+}
+
+#[test]
+fn rerun_transport_failure_cannot_leave_an_older_proof_eligible() {
+    let mut job = job("hello");
+    job.complete(id(), "Hello", "stop", false).unwrap();
+    job.begin_generation(id()).unwrap();
+    // No complete call occurs when transport fails or the stream is cancelled.
+    assert_eq!(
+        job.take_replacement(id()),
+        Err(CorrectionError::NotComplete)
+    );
+    job.cancel();
+    assert!(matches!(
+        job.begin_generation(id()),
+        Err(CorrectionError::Cancelled)
+    ));
+}
+
+#[test]
+fn edited_proof_cannot_change_reorder_duplicate_or_drop_protected_bytes() {
+    for visible in [
+        "Hello `changed` and `two`",
+        "Hello `two` and `one`",
+        "Hello `one` `one` and `two`",
+        "Hello `one`",
+    ] {
+        let mut correction = job("Helo `one` and `two`");
+        correction
+            .complete(id(), "Hello __STET_0_0__ and __STET_0_1__", "stop", false)
+            .unwrap();
+        assert!(correction.edit_proof(id(), visible).is_err());
+        assert_eq!(
+            correction.take_replacement(id()),
+            Err(CorrectionError::NotComplete)
+        );
+        assert!(correction.begin_generation(id()).is_ok());
+        assert_eq!(correction.original(), "Helo `one` and `two`");
+    }
+    let mut correction = job("Helo `one` and `two`");
+    correction
+        .complete(id(), "Hello __STET_0_0__ and __STET_0_1__", "stop", false)
+        .unwrap();
+    correction
+        .edit_proof(id(), "Hello! `one` and `two`")
+        .unwrap();
+    assert_eq!(
+        correction.take_replacement(id()).unwrap(),
+        "Hello! `one` and `two`"
+    );
+}
+
+#[test]
+fn markdown_xml_and_frontmatter_are_exact_source_atoms() {
+    let source = "---\r\nkey: Teh\r\n---\r\n# Helo\r\n- [x] Teh [[Note|label]]\r\n<p a='teh'>Helo &amp; world</p><!--teh--><![CDATA[teh]]>";
+    let document = full_correction(source, &[]).unwrap();
+    let edited = document
+        .masked()
+        .replace("Helo", "Hello")
+        .replace("Teh", "The");
+    assert_eq!(
+        document.reconstruct(&edited).unwrap(),
+        source
+            .replace("# Helo", "# Hello")
+            .replace("- [x] Teh", "- [x] The")
+            .replace(">Helo &amp;", ">Hello &amp;")
+    );
+    let fragment = full_correction("</p><p a='x'>Helo", &[]).unwrap();
+    assert_eq!(
+        fragment
+            .reconstruct(&fragment.masked().replace("Helo", "Hello"))
+            .unwrap(),
+        "</p><p a='x'>Hello"
+    );
+    assert!(matches!(
+        full_correction("<p a='unfinished", &[]),
+        Err(ProtectionError::UnsupportedSyntax)
+    ));
+    assert!(full_correction("code `<p a='unfinished` & ordinary prose", &[]).is_ok());
+}
+
+#[test]
+fn partial_xml_may_not_gain_invented_structure_after_marker_restoration() {
+    let document = full_correction("<p id='x'>helo", &[]).unwrap();
+    let raw = document.masked().replace("helo", "hello");
+    assert_eq!(document.reconstruct(&raw).unwrap(), "<p id='x'>hello");
+    assert!(document.reconstruct(&(raw + "</p>")).is_err());
+    let plain = full_correction("hello world", &[]).unwrap();
+    assert!(plain.reconstruct("<p>hello world</p>").is_err());
+}
+
+#[test]
+fn commonmark_links_and_code_use_whole_original_byte_ranges() {
+    let source = "Helo [wrong lable](foo(bar) \"bad title\") after.\n\n    indented_bad_code\n\n``multi `bad` code``\n\n````rust\n``` nested_code\n````\n";
+    let document = full_correction(source, &[]).unwrap();
+    for atom in [
+        "wrong lable",
+        "foo(bar)",
+        "bad title",
+        "indented_bad_code",
+        "multi `bad` code",
+        "nested_code",
+    ] {
+        assert!(!document.masked().contains(atom), "{atom}");
+    }
+    assert_eq!(
+        document
+            .reconstruct(&document.masked().replace("Helo", "Hello"))
+            .unwrap(),
+        source.replacen("Helo", "Hello", 1)
+    );
+    assert!(matches!(
+        full_correction("hello [label](unfinished", &[]),
+        Err(ProtectionError::UnsupportedSyntax)
+    ));
+}
+
+#[test]
+fn generated_framing_boundaries_are_not_admitted_as_document_content() {
+    let mut correction = job("hello");
+    let framed = correction.messages().user;
+    assert_eq!(
+        correction.complete(id(), &framed, "stop", false),
+        Err(CorrectionError::ProtocolFailure)
+    );
+    assert_eq!(
+        correction.take_replacement(id()),
+        Err(CorrectionError::NotComplete)
+    );
+}
+
+#[test]
+fn retry_requires_new_job_same_configuration_and_retains_review_once() {
+    let mut proof = job("I recieved it.");
+    proof
+        .complete(id(), "I received it.", "stop", false)
+        .unwrap();
+    let next = Identity { job: 2, ..id() };
+    assert!(proof.rebind_retry(next).is_err());
+    assert_eq!(proof.take_replacement(id()).unwrap(), "I received it.");
+    assert_eq!(proof.rebind_retry(id()), Err(CorrectionError::StaleResult));
+    assert_eq!(
+        proof.rebind_retry(Identity { model: 9, ..next }),
+        Err(CorrectionError::StaleResult)
+    );
+    proof.rebind_retry(next).unwrap();
+    assert_eq!(proof.original(), "I recieved it.");
+    assert_eq!(proof.take_replacement(next).unwrap(), "I received it.");
+    assert_eq!(
+        proof.take_replacement(next),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+}
+
+#[test]
+fn logical_breaks_and_paragraph_separator_order_are_preserved() {
+    let doc = full_correction("first line.\nsecond line.", &[]).unwrap();
+    assert_eq!(
+        doc.reconstruct("first line.\r\r\nsecond line."),
+        Err(ProtectionError::MarkerMismatch)
+    );
+    let doc = full_correction("first line.\rsecond line.", &[]).unwrap();
+    assert_eq!(
+        doc.reconstruct("first line.\nsecond line.").unwrap(),
+        "first line.\nsecond line."
+    );
+    let doc = full_correction("one.\n\ntwo.\nthree.", &[]).unwrap();
+    assert_eq!(
+        doc.reconstruct("one.\ntwo.\n\nthree."),
+        Err(ProtectionError::MarkerMismatch)
+    );
+}

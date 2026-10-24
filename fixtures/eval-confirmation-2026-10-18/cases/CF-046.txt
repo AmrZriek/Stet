@@ -1,0 +1,6 @@
+---
+title: Seed labels
+tags: [garden]
+---
+
+- [ ] Prnt 12 seed labels for [[Garden/Seed Bank|seed bank]]

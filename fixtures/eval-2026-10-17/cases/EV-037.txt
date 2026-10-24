@@ -1,0 +1,4 @@
+# ملاحظات التسليم
+
+العميل وافق على العينة، ونحتاج نشوف [[Vault/Specs/blue|مواصفات الأزرق]] قبل الشحن.
+Keep the `batch_id` value unchanged in the export table.

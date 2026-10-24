@@ -1,0 +1,72 @@
+# dist/ — the runnable build
+
+This directory holds the one build you should run. Nothing else in the repository is a
+current runnable release.
+
+## Run it
+
+Read `current.json`, then launch the desktop executable from the build directory it names,
+from inside that directory:
+
+```bat
+dist\current.json                          :: tells you the current build id
+dist\build-<sha>-<stamp>\stet-v2-desktop.exe
+```
+
+The desktop requires three helper executables beside it and does not search for them
+elsewhere, so launch it from inside its own build directory.
+
+| File | Role |
+|---|---|
+| `stet-v2-desktop.exe` | the application |
+| `stet-v2-uia.exe` | UI Automation capture broker — required beside the desktop exe |
+| `stet-v2-clipboard.exe` | owned-clipboard materialisation helper — required beside the desktop exe |
+| `stet-v2-update.exe` | updater relaunch helper — required beside the desktop exe |
+| `MANIFEST.json` | commit, build time, per-file SHA-256, profile paths, verification state |
+| `current.json` | which build id is current |
+
+The model backend (`llama`) is **not** shipped here. The application resolves it from its
+artifact catalog into the profile runtime directory at first load, and a development
+instance may point at a separately installed llama build.
+
+## Data and profiles
+
+| Use | Location | How it is selected |
+|---|---|---|
+| Production | `%LOCALAPPDATA%/Stet/V2` | default |
+| Verification | a scratch directory you own | `STET_VERIFY=1` **and** `STET_DATA_ROOT=<dir>` |
+| Development | `.runtime/profiles/p3-desktop` | development builds only |
+
+Do not point a verification run at the production profile, and never run a verification
+root without `STET_VERIFY=1`. `STET_DATA_ROOT` only takes effect together with that flag.
+
+## The rule: a build directory is never rebuilt in place
+
+1. Build the workspace into a scratch target directory.
+2. Publish it:
+
+```bat
+pwsh -NoProfile -File tools/release/publish-build.ps1 ^
+  -BuiltDir .runtime\scratch\build-release ^
+  -Commit <sha> -BuiltAt <iso-8601-with-offset> -ApprovedBy <name>
+```
+
+3. The script copies byte-identically, re-hashes every file, writes `MANIFEST.json`, and
+   flips `current.json` atomically onto a **new** directory. It refuses to overwrite an
+   existing build directory.
+
+This is deliberate. Rebuilding `target/release` in place had already invalidated two
+committed SHA-256 claims, because an artifact identity cannot live at a path that gets
+rewritten.
+
+The build directories are **generated and git-ignored** (executables, `MANIFEST.json`, staging
+leftovers); `dist/README.md` is the only tracked file here. The identity of the build this
+repository's evidence verified is the digest recorded in the committed report, and the artifact
+travels with its own `MANIFEST.json`. Publishing therefore never leaves uncommitted source
+behind, and `current.json` stays the one pointer to read.
+
+## Verification state
+
+`MANIFEST.json` records `verified` exactly as the publisher set it; nothing is inferred.
+"Tray startup only" is not physical UI acceptance. A build published from a dirty tree
+records `source.dirty` and `source.dirty_paths` and cannot be attributed to a clean commit.

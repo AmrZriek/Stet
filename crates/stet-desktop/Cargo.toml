@@ -1,0 +1,32 @@
+[package]
+name = "stet-v2-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.6.3"
+# Match the qualified shell graph: newer caret-compatible internals fail with 2.11.5.
+tauri-codegen = "=2.6.3"
+
+[dependencies]
+tauri = { version = "=2.11.5", features = ["custom-protocol", "tray-icon"] }
+tauri-macros = "=2.6.3"
+tauri-runtime = "=2.11.3"
+tauri-runtime-wry = "=2.11.4"
+tauri-utils = "=2.9.3"
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+stet-v2-core = { path = "../stet-core" }
+stet-v2-engine = { path = "../stet-engine" }
+stet-v2-native = { path = "../stet-native" }
+stet-v2-store = { path = "../stet-store" }
+stet-v2-import = { path = "../stet-import" }
+stet-v2-update = { path = "../stet-update" }
+similar = { version = "=3.2.0", features = ["unicode"] }
+reqwest = { workspace = true, features = ["native-tls"] }
+rfd = "=0.16.0"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_Registry"] }

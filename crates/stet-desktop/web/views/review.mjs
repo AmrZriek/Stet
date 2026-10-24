@@ -1,0 +1,248 @@
+// Review render model: everything the review surface shows and which native actions
+// are live. Pure; the caller only applies DOM. Terminology: "correction" is the text,
+// "review" is this surface; "proof" is an internal word and never reaches a string.
+import { clipLabel, plural, operationLine, isLoadPhase, deliveryProse } from "./format.mjs";
+// Operation codes that produce (or re-produce) the correction currently in review.
+var CORRECTION_OPERATIONS = [
+  "capture", "retry_capture", "rerun", "edit", "keep_all", "replace",
+];
+
+function countChanges(state) {
+  return Array.isArray(state && state.segments)
+    ? state.segments.filter(function (segment) { return segment && segment.id && !segment.restored; }).length
+    : 0;
+}
+
+function textOr(value, fallback) {
+  if (typeof value === "string") return value;
+  return fallback === undefined ? "" : fallback;
+}
+
+function action(available, reason, visible) {
+  return { visible: visible === undefined ? true : visible, available: available, reason: available ? "" : reason };
+}
+
+function object(value) {
+  return value && typeof value === "object" ? value : null;
+}
+
+// Measured phase line: phase plus the time since the host started the operation.
+// A load also states its own fixed budget (120 s); nothing is estimated as a share.
+export function phaseLine(state, now) {
+  var data = state && typeof state === "object" ? state : {};
+  return operationLine(textOr(data.operationPhase, ""), data.operationStartedAt, now);
+}
+
+function rejectedOf(state, job) {
+  var rejected = object(state && state.rejected);
+  if (!rejected) return null;
+  if (Number(rejected.job) !== job) return null;
+  if (typeof rejected.text !== "string") return null;
+  return rejected;
+}
+
+// A failure only belongs on this review when it happened to this correction. A
+// failed load or download must not repaint a retained correction as refused.
+function failureForReview(lastFailure) {
+  var failure = object(lastFailure);
+  if (!failure || typeof failure.reason !== "string" || failure.reason === "") return null;
+  if (CORRECTION_OPERATIONS.indexOf(textOr(failure.operation, "")) === -1) return null;
+  return failure.reason;
+}
+
+export function reviewModel(state, now) {
+  var data = state && typeof state === "object" ? state : {};
+  var busy = data.busy === true;
+  var job = Number.isFinite(Number(data.job)) ? Number(data.job) : 0;
+  var corrected = typeof data.corrected === "string" ? data.corrected : null;
+  var original = textOr(data.original);
+  var delivery = object(data.delivery);
+  var eligible = data.eligible === true;
+  var undoAvailable = data.undoAvailable === true;
+  var chat = object(data.chat) || {};
+  var changes = countChanges(data);
+  var modelState = textOr(data.modelState, "Unloaded");
+  var availability = textOr(data.availability, modelState);
+  var availabilityReason = textOr(data.availabilityReason, "");
+  var cancelled = data.cancelled === true;
+  var workerStopped = data.workerStopped === true;
+  var operation = textOr(data.operationName, "");
+  var phase = textOr(data.operationPhase, "");
+  var rejected = rejectedOf(data, job);
+  var rejectedText = rejected ? rejected.text : "";
+  var failure = failureForReview(data.lastFailure);
+  var livePhase = busy ? (phase || "Working") : "";
+
+  var busyReason = livePhase
+    ? "Wait for " + livePhase + " to finish, or cancel it."
+    : "Wait for the current operation to finish, or cancel it.";
+
+  var documentKind = "empty";
+  var documentText = "No correction yet.";
+  var documentLabel = "Selected text";
+  var documentPreview = "";
+  if (corrected !== null) {
+    documentKind = "diff";
+    documentText = "";
+    documentLabel = "Correction";
+  } else if (job === 0) {
+    documentKind = "empty";
+    documentText = "No correction yet.";
+    documentLabel = "Selected text";
+  } else if (busy) {
+    documentKind = "streaming";
+    documentText = textOr(data.stream, "Waiting for the model\u2026");
+    documentLabel = "Model output \u2014 provisional, not accepted";
+  } else if (cancelled) {
+    documentKind = "cancelled";
+    documentText = "You cancelled this correction. Nothing was applied; your original is unchanged.";
+    documentLabel = "Model output \u2014 stopped, not applied";
+    documentPreview = rejectedText;
+  } else if (rejected !== null) {
+    documentKind = "rejected";
+    documentText = "The model's output was refused, so nothing was applied. Your original is unchanged.";
+    documentLabel = "Model output \u2014 refused";
+    documentPreview = rejectedText;
+  } else {
+    documentKind = "incomplete";
+    documentText = "Nothing was applied. Your original is unchanged.";
+    documentLabel = "Model output \u2014 not accepted";
+  }
+
+  var refusal = null;
+  if (!busy && corrected === null && job !== 0) {
+    if (cancelled) {
+      refusal = {
+        kind: "cancelled",
+        reason: "You cancelled this correction. Nothing was applied and your original is unchanged.",
+      };
+    } else {
+      refusal = {
+        kind: "refused",
+        reason: failure || (rejected && typeof rejected.reason === "string" && rejected.reason !== "" ? rejected.reason : "")
+          || "The model's output was not accepted. Nothing was applied and your original is unchanged.",
+      };
+    }
+  }
+
+  var hint;
+  if (workerStopped) hint = "Stet's operation worker stopped, so no action can run. Copy the original if you need it, then restart Stet.";
+  else if (data.retryArmed === true) hint = "Reselect the original text in your editor, then press F9 to retry.";
+  else if (delivery && delivery.outcome === "verified") hint = "Replacement verified. Select new text in your editor and press F9.";
+  else if (busy && (availability === "Loading" || modelState === "Loading" || isLoadPhase(phase))) {
+    hint = "Loading the model, then correcting your selection. Keep the text selected; cancel is available.";
+  } else if (busy) hint = (phase ? phase + "\u2026 " : "Working\u2026 ") + "The text shown now is provisional and cannot be copied or replaced.";
+  else if (job !== 0 && corrected !== null) hint = "Review the correction, then Replace selection. Discard review to capture new text.";
+  else if (job !== 0 && availability !== "Ready") {
+    hint = "The model is not ready" + (availabilityReason ? ": " + availabilityReason : "")
+      + ". Copy the original if needed, then discard this review and load the model before capturing again.";
+  } else if (job !== 0) hint = "Nothing was applied. Rerun from original, or discard to capture new text.";
+  else hint = availability === "Ready" ? "Select text in an editor, then press F9." : "Choose a local server and a GGUF model, then press Load model.";
+
+  var chunkCount = Number(data.chunks && data.chunks.count) || 1;
+  var chunkReason = data.chunks && data.chunks.reason ? " \u00b7 " + data.chunks.reason : "";
+
+  var statusLine;
+  if (busy) statusLine = phaseLine(data, now);
+  else if (workerStopped) statusLine = "Operation worker stopped";
+  else if (job !== 0) statusLine = corrected !== null ? "Reviewing correction" : (cancelled ? "Cancelled" : "Not accepted");
+  else statusLine = delivery ? "Delivered" : "No correction yet";
+
+  var modelHint = "";
+  if (job === 0 && availability !== "Ready") {
+    modelHint = availability === "Missing"
+      ? "Choose a local server and a GGUF model, then press Load model."
+      : "The model is not ready" + (availabilityReason ? ": " + availabilityReason : "") + ". Open Model settings.";
+  }
+
+  return {
+    operation: operation,
+    phase: phase,
+    changes: changes,
+    headline: corrected === null
+      ? (job === 0 ? "" : (busy ? "Provisional \u2014 not accepted yet" : (cancelled ? "Cancelled \u2014 nothing applied" : "Not accepted \u2014 nothing applied")))
+      : changes + " " + plural(changes, "change", "changes"),
+    documentKind: documentKind,
+    documentLabel: documentLabel,
+    documentText: documentText,
+    documentPreview: documentPreview,
+    statusLine: statusLine,
+    refusal: refusal,
+    hint: hint,
+    delivery: delivery ? deliveryProse(delivery.outcome, delivery.clipboard) : "",
+    chunkNote: job === 0 ? "" : "Chunking: " + chunkCount + " " + plural(chunkCount, "chunk", "chunks") + chunkReason,
+    modelHint: modelHint,
+    actions: {
+      replace: action(
+        !busy && eligible && corrected !== null,
+        busy ? busyReason : corrected === null
+          ? (job === 0 ? "No correction yet to replace." : "No complete correction is available to replace.")
+          : "This correction is not eligible for replacement.",
+      ),
+      copyCorrected: action(
+        !busy && corrected !== null,
+        busy ? busyReason : "No complete correction to copy.",
+      ),
+      copyOriginal: action(
+        !busy && original.length > 0,
+        busy ? busyReason : "No captured original to copy.",
+      ),
+      retry: (function () {
+        var visible = delivery !== null && delivery.outcome !== "verified" && corrected !== null;
+        return action(!busy && visible, busy ? busyReason : "No failed delivery to retry.", visible);
+      })(),
+      undo: (function () {
+        var visible = delivery !== null && undoAvailable;
+        return action(!busy && visible, busy ? busyReason : "No live undo token; Copy original is the recovery path.", visible);
+      })(),
+      rerun: action(!busy && job !== 0 && delivery === null && availability === "Ready", busy ? busyReason : availability !== "Ready"
+        ? "Copy the original if needed, then discard this review and load the model before capturing again."
+        : "No active review to rerun."),
+      discard: action(!busy && job !== 0, busy ? busyReason : "There is no review to discard."),
+      cancel: action(busy, "There is no operation to cancel.", busy),
+      ask: (function () {
+        var available = chat.available === true;
+        return action(
+          available && corrected !== null,
+          available ? "No complete correction to ask about." : textOr(chat.disabledReason, "Chat is unavailable."),
+        );
+      })(),
+    },
+  };
+}
+
+export function reviewSegments(state) {
+  var list = Array.isArray(state && state.segments) ? state.segments : [];
+  var out = [];
+  for (var index = 0; index < list.length; index += 1) {
+    var segment = list[index];
+    if (!segment || typeof segment !== "object") continue;
+    var text = textOr(segment.text);
+    if (!segment.id || segment.restored) {
+      out.push({ kind: "text", text: text });
+      continue;
+    }
+    var original = textOr(segment.original);
+    // A change the user replaced by hand is still a change, but it is their own
+    // correction rather than the model's, so the surface must say which it is.
+    var edited = segment.edited === true;
+    out.push({
+      kind: "change",
+      id: segment.id,
+      original: original,
+      text: text,
+      edited: edited,
+      ariaLabel: clipLabel(original + " changed to " + text + (edited ? ", manually edited" : ""), 220),
+    });
+  }
+  return out;
+}
+
+// Contextual protection is deliberately narrower than the full settings list:
+// a whole phrase, deletion of punctuation or blank insertion is not one term.
+export function protectableTerm(original) {
+  if (typeof original !== "string") return null;
+  const term = original.trim();
+  if ([...term].length > 60 || !/^[\p{L}\p{N}][\p{L}\p{N}\p{M}'\u2019_-]*$/u.test(term)) return null;
+  return term;
+}

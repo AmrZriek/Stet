@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<!-- Scratch fixture only - Stet P2 feasibility probe. Never use for production or user documents. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stet P2 Browser scratch fixture (scratch only)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; line-height: 1.5; }
+  #ta { width: 100%; height: 180px; box-sizing: border-box; font-family: monospace; font-size: 14px; }
+  #ce { border: 1px solid #999; min-height: 140px; padding: 8px; margin-top: 4px; }
+  h2 { font-size: 14px; margin: 16px 0 6px; }
+  .note { color: #555; font-size: 12px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<h1>Stet P2 browser scratch target</h1>
+<p class="note">Disposable scratch document for B2 browser selection testing (Edge / Chromium).</p>
+
+<h2>textarea</h2>
+<textarea id="ta" placeholder="Scratch textarea placeholder">Scratch textarea selection target for native probe.
+Second line with mixed content: مرحبا بالعالم - Welcome world in Arabic and English 12345.
+Third line: hello world plain ascii text for single-range selection.
+Fourth line to test multiline boundaries.</textarea>
+
+<h2>contenteditable</h2>
+<div id="ce" contenteditable="true">
+<p>Scratch contenteditable region for native selection probe.</p>
+<p>مرحبا بالعالم — Arabic and English mixed line with numbers 67890.</p>
+<p>Single-range selection target paragraph for verify readback testing.</p>
+</div>
+</body>
+</html>

@@ -1,0 +1,10 @@
+---
+title: Loan log
+owner: Lubna
+tags: [library, loans]
+
+# Loan log
+
+The signed loan card is filed after each pickup.
+
+- [ ] Check the overdue list with [[Ops/Loans|loan record]]

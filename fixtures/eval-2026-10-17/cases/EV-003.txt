@@ -1,0 +1,1 @@
+Our decision to defer the migration until the audit closes protects the release schedule, because a failed rollback would cost more than the delay; the team accepts that tradeoff.
