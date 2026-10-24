@@ -24,7 +24,6 @@ stet-v2-core = { path = "../stet-core" }
 stet-v2-engine = { path = "../stet-engine" }
 stet-v2-native = { path = "../stet-native" }
 stet-v2-store = { path = "../stet-store" }
-stet-v2-import = { path = "../stet-import" }
 stet-v2-update = { path = "../stet-update" }
 similar = { version = "=3.2.0", features = ["unicode"] }
 reqwest = { workspace = true, features = ["native-tls"] }

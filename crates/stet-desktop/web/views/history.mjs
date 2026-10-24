@@ -149,7 +149,7 @@ export function historyModel(state, selection) {
     emptyTitle: enabled ? "Nothing recorded yet" : "History is off",
     canClear: count > 0 || totalRaw > 0,
     clearNote: "Clearing removes the stored records and the in-memory undo; the history file is kept.",
-    undoAuthorityNote: "History is read-only. Imported and earlier entries never carry undo authority.",
+    undoAuthorityNote: "History is read-only. Earlier entries never carry undo authority.",
   };
 }
 

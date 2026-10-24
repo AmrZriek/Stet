@@ -1,17 +1,17 @@
 :root {
     color-scheme: dark;
-    --surface: #121315;
-    --border: #28292c;
-    --label: #3a3b3e;
-    --text: #ededee;
-    --dot: #38bdf8;
+    --surface: #181b20;
+    --border: #383e46;
+    --label: #a6a8a6;
+    --text: #f0efeb;
+    --dot: #a7c7e8;
     --mono: "IBM Plex Mono", "Consolas", ui-monospace, monospace;
   }
 
-  body[data-kind="loading"] { --dot: #fbbf24; }
-  body[data-kind="success"] { --dot: #4ade80; }
-  body[data-kind="warning"] { --dot: #f87171; }
-  body[data-kind="info"] { --dot: #38bdf8; }
+  body[data-kind="loading"] { --dot: #f0ca86; }
+  body[data-kind="success"] { --dot: #a8d5a2; }
+  body[data-kind="warning"] { --dot: #ee9b91; }
+  body[data-kind="info"] { --dot: #a7c7e8; }
 
   * { box-sizing: border-box; }
 

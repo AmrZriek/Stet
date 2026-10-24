@@ -36,5 +36,5 @@ const server = createServer(async (request, response) => {
 
 server.listen(port, "127.0.0.1", () => {
   console.log("Stet dev harness: http://127.0.0.1:" + port + "/dev.html");
-  console.log("Views: ?view=review|history|settings|chat|about|welcome  +  &page=writing  +  &scenario=busy|error|conflict|update|import|chat-messages|history-off");
+  console.log("Views: ?view=review|history|settings|chat|about|welcome  +  &page=writing  +  &scenario=busy|error|conflict|update|chat-messages|history-off");
 });

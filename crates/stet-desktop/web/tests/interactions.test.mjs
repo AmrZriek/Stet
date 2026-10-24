@@ -92,7 +92,7 @@ function harness(invoke = async () => {}) {
   return { api: context.testApi, node, calls, documentHandlers };
 }
 
-test("the mast lamp follows backend availability on every review render", () => {
+test("the app-bar lamp follows backend availability on every review render", () => {
   const { api, node } = harness();
   for (const [phase, level] of [["Ready", "ok"], ["Error", "bad"], ["Unloaded", "warn"], ["Loading", "info"]]) {
     api.renderReview(inspect({ modelState: phase, availability: phase, busy: phase === "Loading" }));
@@ -150,6 +150,16 @@ test("a refused strength change restores the actual captured strength", async ()
   api.renderReview(state);
   assert.equal(select.value, "full");
   assert.equal(calls.length, 0);
+});
+
+test("an idle Models page states availability once and hides the empty operation line", () => {
+  const { api, node } = harness();
+  const ready = inspect({ availability: "Ready", availabilityReason: null, modelState: "Ready", busy: false,
+    operationPhase: null, modelStatus: "Model ready." });
+  api.setState(ready);
+  api.renderSettings(ready);
+  assert.equal(node("model-availability-text").textContent, "Model ready");
+  assert.equal(node("model-operation-status").hidden, true);
 });
 
 test("Models shows the current load operation with measured time and offers cancellation", () => {
@@ -402,17 +412,6 @@ test("edit submission keeps the job identity from when the editor opened", async
   assert.equal(calls[0].payload.job, 7);
 });
 
-test("import uses the consent controls beside the clicked button", () => {
-  const { api, node, calls } = harness();
-  const mount = { querySelector(selector) {
-    return { checked: selector !== '[data-role="import-carry"]' };
-  } };
-  api.click["import-run"]({ closest() { return mount; } });
-  assert.equal(calls[0].payload.args.consent, true);
-  assert.equal(calls[0].payload.args.replaceSettings, true);
-  assert.equal(calls[0].payload.args.carryHistory, false);
-});
-
 test("an accepted chat send clears only the submitted draft and blocks duplicate sends", async () => {
   let resolve;
   const { api, node, calls } = harness(() => new Promise((done) => { resolve = done; }));
@@ -521,19 +520,6 @@ test("Keep all dispatches with the current job and proof revision", () => {
   assert.equal(calls[0].payload.name, "keep_all");
   assert.equal(calls[0].payload.job, 7);
   assert.equal(calls[0].payload.args.revision, 9);
-});
-
-test("changing import source resets consent, replacement and history choices", () => {
-  const { api, node } = harness();
-  const mount = node("mount");
-  const controls = ["import-consent", "import-carry", "import-replace"];
-  mount.queries = Object.fromEntries(controls.map((role) => ['[data-role="' + role + '"]', node(role)]));
-  api.renderAboutMount(mount, inspect({ import: { sourcePath: "C:/profile-a" } }));
-  for (const role of controls) node(role).checked = true;
-  api.renderAboutMount(mount, inspect({ import: { sourcePath: "C:/profile-a" } }));
-  assert.equal(node("import-consent").checked, true);
-  api.renderAboutMount(mount, inspect({ import: { sourcePath: "C:/profile-b" } }));
-  for (const role of controls) assert.equal(node(role).checked, false);
 });
 
 test("a rejected protected-term save preserves its draft", async () => {

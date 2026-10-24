@@ -10,7 +10,7 @@ Phases 0–2 are closed at demonstrated probe scope; Phase 3 implementation is u
 
 The [P2 checkpoint](P2-CORRECTNESS-CHECKPOINT.md) preserves detailed historical repair evidence. Its current closure section supersedes the older compaction pause and remaining-manual-matrix gate. Resume from STATUS and the next applicable product task.
 
-The first useful internal milestone is Package 3's Full Correction journey. Complete safety for that supported journey now; expand feature breadth in later packages. No approved final feature, migration value or release gate is removed by staging the internal milestone.
+The first useful internal milestone is Package 3's Full Correction journey. Complete safety for that supported journey now; expand feature breadth in later packages. No approved final feature or release gate is removed by staging the internal milestone.
 
 ## Completed: phases 0–2 with reuse
 
@@ -44,11 +44,11 @@ Missing/loading/incompatible model, cancellation, stale jobs, structural/protoco
 | 4 | Expand native coverage | Adversarial focus, process lifetime, formats/races, permissions and provider behavior without weakening Package 3 |
 | 5 | Expand engine/protection/context coverage | Lifecycle, tasks, exact reconstruction, template/tokenizer, overflow and stream completeness |
 | 6 | Product UI and storage | All approved strengths/templates/settings/chat/tray/history, streamed red/green review and effective/capability states |
-| 7 | Read-only V1 import and rollback | Exhaustive value mapping, custom content, history choice, interruption/idempotence and unchanged V1 |
+| 7 | Read-only V1 import and rollback — retired 2026-10-24 | No import path ships; the historical mapping remains evidence only |
 | 8 | Frozen prompt/model qualification | Prescribed development and held-out evidence; no invented winner or model self-judge release |
 | 9 | Packaging and release proposal | Install/update/rollback, provenance, Windows support and complete release gates; separate publishing/cutover authorization |
 
-Package order remains. Packages 4/5 broaden a safe slice; they are not permission to postpone its safety. Detailed feature/migration/release contracts still apply through the task-specific references below. No estimate of percent complete follows from package number.
+Package order remains. Packages 4/5 broaden a safe slice; they are not permission to postpone its safety. Detailed feature and release contracts still apply through the task-specific references below. No estimate of percent complete follows from package number.
 
 Run the prescribed eight-case engine integration smoke as soon as the actual product message path exists, before building every product surface or tuning prompts. Test real backend/template/output/protection behavior; retain archived prompt bodies as baselines. Broader comparative evaluation remains Package 8. Structural integrity is runtime policy; semantic fidelity/voice/repair require evaluation and honest silent-mode expectations.
 
@@ -82,19 +82,19 @@ Numbers are delivery packages, not the older rewrite tree's P0–P7 phases. Use 
 
 ### 6 — Product surfaces and storage
 
-**Inputs:** stable task/transaction contracts, [brief §§3,17–22](contracts/DECISION-BRIEF.md), [migration/settings map](contracts/MIGRATION-MAP.md) before schema/UI design, and the chosen visual direction. Design importable storage now; Package 7 qualifies the importer.
+**Inputs:** stable task/transaction contracts, [brief §§3,17–22](contracts/DECISION-BRIEF.md), [settings map](contracts/MIGRATION-MAP.md) before schema/UI design, and the chosen visual direction. The settings document is designed for its own V2 profile; there is no import path.
 
 **Deliver:** three strengths; Dictation Cleanup, Notes and Professional Tone templates; preserved custom content/My Style; General, Shortcuts, Writing, Models, Chat, About & Diagnostics. Retain editable per-binding action/task and rollback on conflicts, effective/inactive capability states, onboarding/download failures, model controls, all tray actions, history and diagnostics. Implement token-by-token red/green review with complete-result-only actions; stable change IDs and task reruns from captured original. Chat owns composer Enter and never auto-pastes; silent obeys the same gates and explains its limits.
 
 **Exit:** advanced/everyday/novice/keyboard journeys, right-click/Shift+F10/edit/save/cancel/copy, scroll affordance/pointer routing, real IME/RTL/graphemes, large text and tray action results. Fresh profiles default history off; enabled history cap 200; delivery states truthful and history never edit authority. Disabling retains records visibly; explicit clear-history clears RAM undo too. Routine logs omit content/prompts/tokens/user paths/reversible content digests; 2 MiB rotation/three files; content diagnostics opt-in per session with local redacted preview/export. Test atomic/recoverable versioned writes, full disk/read-only/corrupt/future schema. Do not expose unsupported controls as effective.
 
-### 7 — Read-only import and rollback
+### 7 — Read-only import and rollback — retired 2026-10-24
 
-**Inputs:** stable schema and UI destinations from Package 6; [complete migration map](contracts/MIGRATION-MAP.md). Before implementing, compare relevant defaults/consumer keys against a read-only V1 source revision; historical counts are not a substitute for that check.
-
-**Deliver:** explicit source-profile selection, preview/report, consented separate V2 import, idempotence and recoverable staging. Preserve custom prompts/strengths/templates/grammar/schema/My Style/protected terms, sampling precedence and distinct chat overrides. Identify built-ins by known exact body/version rather than display name. Preserve unknown/unsupported values privately and visibly; do not execute them. Model references are preserved, weights are not copied; history text is not copied when declined.
-
-**Exit:** every source key mapped with per-value transforms/precedence, corrupt/interrupted/write-failure/future-schema cases, missing/custom model paths, repeated import and V1→V2→V1→V2 rehearsal. V1 source profiles remain hash-identical. V2 edits win later re-import unless explicitly replaced; imported history has legacy/unknown delivery and no undo authority. Store startup preference without transferring registration; visible hotkey conflicts, no killing V1. Test crafted profiles first; owner data requires the prescribed consent.
+The V1 import feature, its crate, fixtures and UI entry point were removed. No import, preview,
+consent or migration path ships. The historical key mapping in
+[the migration map](contracts/MIGRATION-MAP.md) remains evidence for values already stored in
+`config.v2.json`; it is not a delivery requirement. Rollback remains part of Package 9's update
+policy.
 
 ### 8 — Prompt/model qualification
 
@@ -122,11 +122,11 @@ The first release owns its loopback backend; no arbitrary external-server attach
 
 At most one classified transient inference retry may occur before any streamed output. A healthy-server request timeout is not automatically permission to kill it. The existing larger-output-budget completeness retry remains separately bounded by capacity; no partial native commit and no paste retry.
 
-Development data is this root's .runtime unless explicitly selected. Production Windows data/install paths and Mac paths follow MIGRATION-MAP. No personal profile discovery/import as a side effect of tests. Headless tests never inject live input or modify an interactive clipboard.
+Development data is this root's .runtime unless explicitly selected. Production Windows data/install paths and Mac paths follow MIGRATION-MAP. No personal profile discovery as a side effect of tests. Headless tests never inject live input or modify an interactive clipboard.
 
 Once production integration warrants it, required Rust gates are cargo fmt --all -- --check, cargo check --workspace --all-targets --locked, cargo test --workspace --locked, cargo clippy --workspace --all-targets --locked -- -D warnings, and cargo build --release --workspace --locked. Select actual platform packages/features deliberately; never use --all-features to enable desktop tests. If a web frontend is selected, add its actual locked dependency/type/build and behavioral checks at shell choice; do not invent commands for an unselected stack.
 
-The final report links invariant/public-path tests; native/browser/Electron disposable workflows with exact document/clipboard outcomes; complete advanced/everyday/novice/keyboard journeys; model/template/evaluation; migration/unchanged V1 rollback; clean-machine/adversarial update evidence; artifact hashes/licenses/signing/unsupported capabilities. A limitation label cannot excuse a required ordinary automatic workflow. Package number is not percent complete.
+The final report links invariant/public-path tests; native/browser/Electron disposable workflows with exact document/clipboard outcomes; complete advanced/everyday/novice/keyboard journeys; model/template/evaluation; clean-machine/adversarial update evidence; artifact hashes/licenses/signing/unsupported capabilities. A limitation label cannot excuse a required ordinary automatic workflow. Package number is not percent complete.
 
 ## Reuse and production composition
 
@@ -152,4 +152,4 @@ STATUS contains latest known observations and the next action; TODO tracks compl
 
 [continuation rules](README.md#continue-implementation-across-gates) governs implementation continuation across passed gates. This planning revision is documentation/research work and does not start application packages or certify in-progress fixes. Implementation resumes the existing Package 2 work before expansion.
 
-No final feature deletion, weaker native/structural outcome, unsupported-app success, speculative dependency stack, V1 mutation or new model winner is authorized. Preserve user-created data independently of staged UI breadth. Keep the native/browser/Electron ordinary workflow, keyboard/accessibility limits, migration, evaluation and release contracts honest. Publishing, cutover, system changes and deletion retain their separate authorization requirements.
+No final feature deletion, weaker native/structural outcome, unsupported-app success, speculative dependency stack, V1 mutation or new model winner is authorized. Preserve user-created data independently of staged UI breadth. Keep the native/browser/Electron ordinary workflow, keyboard/accessibility limits, evaluation and release contracts honest. Publishing, cutover, system changes and deletion retain their separate authorization requirements.

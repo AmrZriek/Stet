@@ -306,8 +306,8 @@ review. When they are authorized, the safe order is:
 
 1. Keep V1 installed and its profile beside its own runtime root. Do not rename, move or
    edit anything under the V1 install or support folder.
-2. Install V2 per-user (owner step 2) and import a profile only through the in-app
-   read-only import, after previewing it. V2 data stays under `%LOCALAPPDATA%\Stet\V2`.
+2. Install V2 per-user (owner step 2) and start it on a fresh profile; this build has no
+   import or migration path. V2 data stays under `%LOCALAPPDATA%\Stet\V2`.
 3. Run both apps side by side long enough to finish the checklist, including one update
    and one rollback on the machine that will keep V2.
 4. Only after the checklist passes, switch the Windows startup registration to V2.

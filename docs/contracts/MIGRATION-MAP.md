@@ -1,5 +1,11 @@
 # Migration and settings map
 
+> **Superseded for import, 2026-10-24.** The V1 import feature, its crate, its fixtures and its
+> UI entry point were removed. This document remains as the historical key-mapping evidence for
+> values already stored in `config.v2.json`; nothing here describes a shipped import, preview or
+> migration path. The settings document is still the persisted V2 shape described below, and its
+> `migration` section remains as stored provenance only.
+
 Status: adopted planning contract, 2026-09-26. Authority: DECISION-BRIEF.md decisions 17-20 and clarifications. This replaces the incomplete old KEEP/DROP counts. Generated from the actual DEFAULT_CONFIG AST without importing V1 or printing private values: **94 defaults plus 2 live-only keys**, each classified below. Source baseline and consumers: `stet/constants.py:221-407`, `stet/llm/model_manager.py:362-369,673-836,2194-2224,2440-2457`, `stet/ui/settings.py:972-1054,1147-1149`, `stet/core/config.py:136-220`.
 
 KEEP means valid value preservation. TRANSFORM means the stated rule; tests assert that rule, not blanket equality. DROP runtime means inactive in V2, with original preserved in the V1 files and migration archive. No import operation mutates or renames V1 files. Invalid/unsupported values are preserved in the archive, reported, and never executed silently. Config schema is versioned and parsed without launching models or registering hotkeys.

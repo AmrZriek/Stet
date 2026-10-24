@@ -9,7 +9,7 @@ import {
   availabilityModel, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
   additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, modelOperationModel, MODEL_CONTROL_ACTIONS, readonlyRows,
-  isSettable, generalModel, chatSettingsModel, importModel, updateModel, downloadModel, downloadSize,
+  isSettable, generalModel, chatSettingsModel, updateModel, downloadModel, downloadSize,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
 import { chatModel, shouldSendOnEnter } from "./views/chat.mjs";
@@ -77,7 +77,6 @@ let strengthEditing = null;
 let templateEditing = null;
 let chatSubmitting = false;
 const signatures = {};
-const aboutMounts = [];
 
 function signature(key, value) {
   const next = JSON.stringify(value);
@@ -157,6 +156,15 @@ function activeViewId(target) {
   return target.settingsPage ? "settings." + target.settingsPage : target.view;
 }
 
+const VIEW_TITLES = {
+  review: "Review",
+  history: "History",
+  settings: "Settings",
+  chat: "Chat",
+  about: "About & Diagnostics",
+  welcome: "Welcome",
+};
+
 function showView(view, page, options) {
   const dispatch = !options || options.dispatch !== false;
   const target = view === "settings"
@@ -169,6 +177,8 @@ function showView(view, page, options) {
     section.classList.toggle("active", section.id === "view-" + target.view);
   });
   if (target.view === "settings") selectSettingsPage(settingsPage);
+  setText("app-view-label", VIEW_TITLES[target.view] || "Stet");
+  setHidden("app-back", target.view === "review" || target.view === "welcome");
   if (dispatch && data) send("open_view", { view: activeViewId(target) }, { quiet: true });
 }
 
@@ -289,27 +299,29 @@ function streamPendingTail(state) {
 function renderReview(state) {
   const model = reviewModel(state, Date.now());
   const availability = availabilityModel(state);
-  const header = availability.reason ? availability.text + " \u00b7 " + availability.reason : availability.text;
+  // The app bar carries one fact: the measured phase while busy, otherwise the model.
+  const header = state.busy
+    ? model.statusLine
+    : availability.reason ? availability.text + " \u00b7 " + availability.reason : availability.text;
   setText("model-state-text", header);
   const modelLamp = byId("model-lamp");
-  if (modelLamp) modelLamp.className = "lamp lamp-" + availability.level;
+  if (modelLamp) modelLamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
   setText("document-label", model.documentLabel);
-  setText("review-state", model.statusLine);
-  const lamp = byId("review-lamp");
-  if (lamp) lamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
 
   setText("changes", model.headline);
-  setText("capture-help", model.hint);
   setText("chunk-note", model.chunkNote);
   setText("delivery", model.delivery);
   setText("hotkey", shortcutFooter(state) || state.hotkey || "");
   setText("size", state.original ? [...String(state.original)].length.toLocaleString() + " characters" : "");
-  setText("model-hint", model.modelHint);
-  const statusText = localStatus && localStatus.serverStatus === state.status ? localStatus.text : (state.status || "");
-  const idleNeutral = !state.busy && Number(state.job) === 0 && !state.delivery && !state.diagnosticError;
-  const duplicateInstruction = idleNeutral && /press f9/i.test(statusText) && /press f9/i.test(model.hint);
-  setText("status", duplicateInstruction ? "" : statusText);
-  setHidden("status", duplicateInstruction || statusText === "");
+  // One guidance line under the card: a local notice wins, an idle review says what
+  // to do next, and otherwise the host's own status is the truth.
+  const local = localStatus && localStatus.serverStatus === state.status ? localStatus.text : "";
+  const hostStatus = state.status || "";
+  const failure = state.lastFailure && state.lastFailure.reason;
+  const hint = !state.busy && Number(state.job) === 0 && !failure ? model.hint : "";
+  const statusText = local || hint || hostStatus;
+  setText("status", statusText);
+  setHidden("status", statusText === "");
   setHidden("native-state", state.nativeReady !== false);
   setText("native-state", state.nativeReady === false ? "Capture unavailable: " + (state.nativeError || "starting") : "");
   setHidden("diagnostic-error", !state.diagnosticError);
@@ -567,7 +579,6 @@ function renderHistory(state) {
       const detailMeta = [model.detail.taskName];
       if (model.detail.strengthName !== "-") detailMeta.push(model.detail.strengthName);
       detailMeta.push(model.detail.deliveryText);
-      if (model.detail.imported) detailMeta.push("imported");
       if (model.detail.undone) detailMeta.push("undone");
       holder.append(el("p", "meta", detailMeta.join(" \u00b7 ")));
       const actions = el("div", "btn-row");
@@ -911,7 +922,12 @@ function renderSettings(state) {
   // The host publishes operationPhase and operationStartedAt; this line adds measured
   // elapsed time so a slow load reads as progress instead of a silent window.
   const operation = modelOperationModel(state, Date.now());
-  setText("model-operation-status", operation.status || state.modelStatus || availability.reason || "");
+  // The badge above already states availability. Keep this line for a live operation
+  // or a recovery message, and hide it when it would only repeat the badge.
+  const operationStatus = operation.status || state.modelStatus || "";
+  const repeatsBadge = operationStatus.replace(/\.$/, "").trim().toLowerCase() === availability.text.toLowerCase();
+  setText("model-operation-status", operationStatus);
+  setHidden("model-operation-status", operationStatus === "" || repeatsBadge);
   setHidden("model-operation-failure", !operation.failure);
   setText("model-operation-failure", operation.failure || "");
   setHidden("model-operation-cancel", !operation.cancellable);
@@ -1102,47 +1118,6 @@ function buildAboutMount(mount) {
   diagnosticActions.append(logs, exported);
   diagnostics.append(diagnosticActions);
 
-  const importer = section("Import from Stet V1");
-  importer.append(el("p", "about-note", "Reads the V1 profile you choose. Existing V2 settings stay unless you explicitly replace them. V1 is never modified."));
-  const sourceRow = el("p", "about-row");
-  sourceRow.append(el("span", "rule-label", "Source"), el("span", "about-value"));
-  sourceRow.lastChild.dataset.role = "import-source";
-  importer.append(sourceRow);
-  const importActions = el("div", "btn-row");
-  const pick = el("button", "btn compact", "Choose V1 profile folder\u2026");
-  pick.type = "button";
-  pick.dataset.action = "import-pick";
-  const preview = el("button", "btn compact", "Preview import");
-  preview.type = "button";
-  preview.dataset.action = "import-preview";
-  importActions.append(pick, preview);
-  importer.append(importActions);
-  const consentLabel = el("label", "toggle-line");
-  const consent = el("input");
-  consent.type = "checkbox";
-  consent.dataset.role = "import-consent";
-  consentLabel.append(consent, el("span", null, "Import the selected V1 settings into V2."));
-  importer.append(consentLabel);
-  const carryLabel = el("label", "toggle-line");
-  const carry = el("input");
-  carry.type = "checkbox";
-  carry.dataset.role = "import-carry";
-  carryLabel.append(carry, el("span", null, "Include V1 history records"));
-  importer.append(carryLabel);
-  const replaceLabel = el("label", "toggle-line");
-  const replace = el("input");
-  replace.type = "checkbox";
-  replace.dataset.role = "import-replace";
-  replaceLabel.append(replace, el("span", null, "Replace existing V2 settings with the selected V1 settings."));
-  importer.append(replaceLabel);
-  const run = el("button", "btn compact primary", "Run import");
-  run.type = "button";
-  run.dataset.action = "import-run";
-  importer.append(run);
-  const report = el("div", "import-report");
-  report.dataset.role = "import-report";
-  importer.append(report);
-
   const support = section("Support");
   const supportNote = el("p", "about-note");
   supportNote.dataset.role = "support";
@@ -1192,40 +1167,6 @@ function renderAboutMount(mount, state) {
     diagnosticsError.hidden = !diagnostics.error;
     diagnosticsError.textContent = diagnostics.error || "";
   }
-  const imported = importModel(state);
-  const sourceKey = imported.sourcePath || "";
-  if (mount.dataset.importSource !== sourceKey) {
-    mount.dataset.importSource = sourceKey;
-    for (const role of ["import-consent", "import-carry", "import-replace"]) {
-      const input = mount.querySelector('[data-role="' + role + '"]');
-      if (input) input.checked = false;
-    }
-  }
-  const source = mount.querySelector('[data-role="import-source"]');
-  if (source) source.textContent = imported.sourcePath || "No V1 profile chosen";
-  const consent = mount.querySelector('[data-role="import-consent"]');
-  const run = mount.querySelector('[data-action="import-run"]');
-  if (run && consent) run.disabled = !consent.checked || imported.busy || !imported.sourcePath;
-  const report = mount.querySelector('[data-role="import-report"]');
-  if (report) {
-    report.replaceChildren();
-    if (imported.busy) report.append(el("p", "about-note", "Import running\u2026"));
-    if (imported.lastOutcome) {
-      report.append(el("p", "about-note", imported.summary));
-      if (imported.countLines.length) {
-        const counts = el("ul", "count-list");
-        for (const lineText of imported.countLines) counts.append(el("li", null, lineText));
-        report.append(counts);
-      }
-      if (imported.warnings.length) {
-        const warnings = el("ul", "warning-list");
-        for (const warning of imported.warnings) warnings.append(el("li", null, warning));
-        report.append(warnings);
-      }
-    } else {
-      report.append(el("p", "about-note", imported.summary));
-    }
-  }
   const support = mount.querySelector('[data-role="support"]');
   if (support) support.textContent = about.support;
   const limitations = mount.querySelector('[data-role="limitations"]');
@@ -1241,8 +1182,6 @@ function renderChat(state) {
   const input = byId("chat-input");
   const model = chatModel(state, input ? input.value : "");
   setText("chat-state", model.busy ? "Waiting for the model\u2026" : (model.error || model.modelState));
-  const lamp = byId("chat-lamp");
-  if (lamp) lamp.className = "lamp lamp-" + (model.available ? (model.busy ? "info" : "ok") : "bad");
   setText("chat-mode", model.modeLabel);
   setText("chat-help", model.copyAction === null ? "Enter sends while the message field is focused. Chat never pastes into another app." : "");
   setText("chat-model", model.modelLine);
@@ -1305,12 +1244,8 @@ function buildWelcomeSample() {
 
 function renderWelcome(state) {
   const model = welcomeModel(state);
-  const availability = availabilityModel(state);
-  const welcomeLamp = byId("welcome-lamp");
-  if (welcomeLamp) welcomeLamp.className = "lamp lamp-" + availability.level;
-  setText("welcome-state", availability.text + (availability.reason ? " \u00b7 " + availability.reason : ""));
   const operation = modelOperationModel(state, Date.now());
-  setText("welcome-model-status", operation.status || state.modelStatus || availability.reason || "");
+  setText("welcome-model-status", operation.status || state.modelStatus || availabilityModel(state).reason || "");
   setHidden("welcome-model-failure", !operation.failure);
   setText("welcome-model-failure", operation.failure || "");
   setHidden("welcome-model-cancel", !operation.cancellable);
@@ -1378,15 +1313,13 @@ function render(state) {
   renderSettings(state);
   renderChat(state);
   renderWelcome(state);
-  for (const id of ["about-mount", "settings-about-mount"]) {
-    const mount = byId(id);
-    if (!mount) continue;
-    if (mount.dataset.built !== "1") {
-      buildAboutMount(mount);
-      mount.dataset.built = "1";
-      aboutMounts.push(mount);
+  const aboutMount = byId("about-mount");
+  if (aboutMount) {
+    if (aboutMount.dataset.built !== "1") {
+      buildAboutMount(aboutMount);
+      aboutMount.dataset.built = "1";
     }
-    renderAboutMount(mount, state);
+    renderAboutMount(aboutMount, state);
   }
   const aboutVersion = byId("about-version");
   if (aboutVersion) aboutVersion.textContent = "Version " + aboutModel(state).version;
@@ -1743,18 +1676,6 @@ const CLICK_ACTIONS = {
   "diagnostics-toggle": function (control) { setDiagnostics(!control.checked); },
   "open-logs": function () { command("open_logs"); },
   "export-diagnostics": function () { command("export_diagnostics"); },
-  "import-pick": async function () {
-    const path = await command("choose_import_source");
-    if (typeof path === "string" && path) send("import_pick", { path: path });
-  },
-  "import-preview": function () { send("import_preview", {}); },
-  "import-run": function (control) {
-    const mount = control.closest(".about-mount");
-    const carry = mount && mount.querySelector('[data-role="import-carry"]');
-    const replace = mount && mount.querySelector('[data-role="import-replace"]');
-    const consent = mount && mount.querySelector('[data-role="import-consent"]');
-    send("import_run", { consent: Boolean(consent && consent.checked), carryHistory: Boolean(carry && carry.checked), replaceSettings: Boolean(replace && replace.checked) });
-  },
 };
 
 async function setDiagnostics(enabled) {
@@ -1921,11 +1842,6 @@ document.addEventListener("change", async function (event) {
     setDiagnostics(target.checked);
     return;
   }
-  if (target.matches('[data-role="import-consent"]')) {
-    const mount = target.closest(".about-mount");
-    renderAboutMount(mount, data);
-    return;
-  }
 });
 
 document.getElementById("chat-input").addEventListener("keydown", function (event) {
@@ -2059,6 +1975,28 @@ document.addEventListener("copy", function (event) {
     text += node.textContent.slice(range.startContainer === node ? range.startOffset : 0, range.endContainer === node ? range.endOffset : node.length);
   }
   copy("corrected", text);
+});
+
+/* ------------------------------------------------------- window controls */
+
+function appWindow() {
+  try {
+    const api = native.window;
+    return api && typeof api.getCurrentWindow === "function" ? api.getCurrentWindow() : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+byId("app-minimize").addEventListener("click", function () {
+  const win = appWindow();
+  if (win) win.minimize();
+});
+
+// The host turns a close request into hide-to-tray (main.rs CloseRequested).
+byId("app-close").addEventListener("click", function () {
+  const win = appWindow();
+  if (win) win.close();
 });
 
 /* ------------------------------------------------------------------- boot */

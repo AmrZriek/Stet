@@ -52,20 +52,15 @@ test("unknown settings pages fall back to general", () => {
   assert.deepEqual(resolveHostView("settings.privacy"), { view: "settings", settingsPage: "general" });
 });
 
-test("each secondary view closes back to Review without discarding a proof", () => {
-  const cases = [
-    ["history", "close-history", "Close History and return to review"],
-    ["settings", "close-settings", "Close Settings and return to review"],
-    ["chat", "close-chat", "Close Chat and return to review"],
-    ["about", "close-about", "Close About &amp; Diagnostics and return to review"],
-  ];
-  for (const [view, id, label] of cases) {
-    const markup = viewMarkup(view);
-    assert.ok(markup.includes('id="' + id + '"'), view + " needs its close control");
-    assert.match(markup, new RegExp('id="' + id + '"[^>]*data-view-target="review"'), view + " close control must target review");
-    assert.ok(markup.includes('aria-label="' + label + '"'), view + " close control needs its accessible name");
-    assert.ok(markup.includes('title="Close"'), view + " close control needs its title");
-    assert.ok(!new RegExp('id="' + id + '"[^>]*data-action=').test(html), id + " must not dispatch an action that could discard a proof");
+test("one app-bar control returns every secondary view to Review", () => {
+  assert.ok(html.includes('id="app-back"'), "the app bar needs a back control");
+  assert.match(html, /id="app-back"[^>]*data-view-target="review"/, "the back control must target review");
+  assert.ok(html.includes('aria-label="Back to review"'), "the back control needs its accessible name");
+  assert.ok(html.includes('title="Back to review"'), "the back control needs its title");
+  assert.ok(!/id="app-back"[^>]*data-action=/.test(html), "the back control must not dispatch an action that could discard a proof");
+  assert.match(app, /setHidden\("app-back", target\.view === "review" \|\| target\.view === "welcome"\)/, "Review and Welcome must hide the back control");
+  for (const view of ["history", "settings", "chat", "about"]) {
+    assert.ok(!viewMarkup(view).includes('id="close-' + view + '"'), view + " must not repeat a per-view close control");
   }
 });
 
@@ -75,7 +70,9 @@ test("product surfaces stay reachable through contextual controls", () => {
   assert.match(review, /id="ask-about-text"[^>]*data-action="ask"/, "Review must carry the Ask control");
   assert.ok(app.includes('"ask": function () { showView("chat"'), "the Ask control must open Chat");
   assert.match(viewMarkup("settings"), /data-view-target="history"[^>]*>Open History</, "Settings - General must open History");
-  assert.match(viewMarkup("chat"), /data-view-target="review"[^>]*>Back to review</, "Chat must carry Back to review");
+  assert.match(viewMarkup("chat"), /id="chat-model"/, "Chat must keep its model line");
+  assert.ok(!viewMarkup("chat").includes('data-view-target="review"'), "Chat must not repeat the app-bar back control");
+  assert.ok(!html.includes("Back to proof"), "Chat returns to the review, not to proof");
   assert.ok(app.includes("viewTarget.dataset.viewTarget"), "the data-view-target handler must read its own dataset key");
   assert.ok(!app.includes("viewTarget.dataset.view,"), "the data-view-target handler must not read a missing dataset key");
 });

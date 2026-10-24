@@ -5,7 +5,7 @@ These five documents retain the approved 2026-09-26 baseline with explicitly dat
 | Open when | Contract |
 |---|---|
 | Implementing a product/native/backend requirement | [DECISION-BRIEF](DECISION-BRIEF.md), relevant numbered decisions |
-| Designing storage/UI coverage or importing V1 | [MIGRATION-MAP](MIGRATION-MAP.md) |
+| Designing storage/UI coverage or tracing a historical mapping | [MIGRATION-MAP](MIGRATION-MAP.md) |
 | Preparing integration smoke or model/prompt qualification | [EVALUATION-PLAN](EVALUATION-PLAN.md) |
 | Constructing task messages or prompt fixtures | [PROMPT-ENGINEERING-REVIEW](PROMPT-ENGINEERING-REVIEW.md) |
 | Considering a specific V1 Rust module | [REUSE-MAP](REUSE-MAP.md), then actual source and current reuse policy |

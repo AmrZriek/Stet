@@ -59,7 +59,6 @@ fn the_inspect_document_carries_every_frozen_surface_key() {
         "shortcuts",
         "history",
         "chat",
-        "import",
         "update",
         "tray",
         "sampling",
@@ -318,44 +317,6 @@ fn editing_imported_instructions_keeps_constraints_and_never_executes_them_impli
             .is_err()
         );
     }
-}
-
-#[test]
-fn consented_import_reloads_actual_profile_destinations_and_live_chat_mode() {
-    let (mut host, mut view) = host("import-consumer");
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/v1-profiles/06-legacy-profile");
-    let source_before = std::fs::read(source.join("config.json")).unwrap();
-    host.action(
-        &mut view,
-        "import_pick",
-        &json!({"path":source.to_string_lossy()}),
-    )
-    .unwrap();
-    host.action(&mut view, "import_preview", &json!({}))
-        .unwrap();
-    let destination_before = host.settings.body().clone();
-    assert!(
-        host.action(
-            &mut view,
-            "import_run",
-            &json!({"carryHistory":false,"replaceSettings":true})
-        )
-        .is_err()
-    );
-    assert_eq!(host.settings.body(), &destination_before);
-    host.action(
-        &mut view,
-        "import_run",
-        &json!({"consent":true,"carryHistory":false,"replaceSettings":true}),
-    )
-    .unwrap();
-    assert_eq!(host.settings.string("chat.session_mode"), Some("single"));
-    assert!(!host.chat.conversation);
-    assert_eq!(
-        std::fs::read(source.join("config.json")).unwrap(),
-        source_before
-    );
 }
 
 #[test]

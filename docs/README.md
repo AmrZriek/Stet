@@ -41,9 +41,9 @@ paths and retired artifacts.
 | [REUSE-STRATEGY](REUSE-STRATEGY.md) | Component selection, provenance, compatibility and adoption |
 | [P2-SCOPE](P2-SCOPE.md), [repair plan](P2-CORRECTNESS-PLAN.md), [checkpoint](P2-CORRECTNESS-CHECKPOINT.md) | Technical resumption, correctness design and bounded native fixture contract |
 | [CODEX-COMPUTER-USE-HANDOFF](CODEX-COMPUTER-USE-HANDOFF.md) | Completed GPT-6 Luna GUI-testing assignment and its dispatch receipt; do not rerun by default |
-| [Detailed contracts](contracts/README.md) | Product requirements, migration table, prompts/evaluation and V1 reuse; read by task |
+| [Detailed contracts](contracts/README.md) | Product requirements, settings map, prompts/evaluation and V1 reuse; read by task |
 | [Design HTML](design/ui-draft-proof-workbench.html) | Owner-liked visual direction; approved behavior overrides draft-only controls |
-| [Logo exploration](design/logo-exploration-2026-10-09/README.md) | Current selected mark, palette, web/app variants and identity usage notes |
+| [Logo reference](../logo.svg) and [design draft](design/ui-draft-proof-workbench.html) | Selected mark and approved warm palette; earlier logo exploration was retired |
 | [Workspace archive](../archive/README.md), [document archive](archive/README.md) and dated evidence | V1/reference files, superseded documents or a specific prior result; never a competing task list |
 | [Document map §7](DOCUMENT-MAP.md#7-archive--docsarchive) | File-by-file index of all three archive collections, including the original rewrite plan |
 
@@ -88,6 +88,6 @@ artifact. New local output belongs under `.runtime/scratch/<task>/`.
 
 ## Completion and external prerequisites
 
-Done means all mandatory Windows gates pass: product journeys, native safety/compatibility, engine/model/prompt qualification, migration/rollback, installation/update/rollback and provenance. Missing mandatory evidence means incomplete. Publishing/cutover/system changes require separate authorization; Mac release has its hardware gate.
+Done means all mandatory Windows gates pass: product journeys, native safety/compatibility, engine/model/prompt qualification, installation/update/rollback and provenance. Missing mandatory evidence means incomplete. Publishing/cutover/system changes require separate authorization; Mac release has its hardware gate.
 
-Transfer does not bundle V1 source, personal profiles, backend/model artifacts or the build/desktop environment. Obtain read-only V1 source for reuse, consented profiles for migration, identified backend/GGUF artifacts for engine tests, and real Windows/display/IME setup for desktop gates. Mac requires hardware. Maps/screenshots do not replace these inputs.
+Transfer does not bundle V1 source, personal profiles, backend/model artifacts or the build/desktop environment. Obtain read-only V1 source for reuse, identified backend/GGUF artifacts for engine tests, and real Windows/display/IME setup for desktop gates. Maps/screenshots do not replace these inputs. Mac requires hardware.

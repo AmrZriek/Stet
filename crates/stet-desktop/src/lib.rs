@@ -12,7 +12,6 @@ pub mod downloads;
 pub mod hardware;
 pub mod history_ui;
 pub mod hotkeys;
-pub mod import_ui;
 pub mod models;
 pub mod profile_lease;
 pub mod review;

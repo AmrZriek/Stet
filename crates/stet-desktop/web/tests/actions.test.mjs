@@ -28,8 +28,6 @@ const SAMPLES = {
   chat_mode_set: { conversation: true },
   history_enable: { enabled: false },
   history_open: { id: "a" },
-  import_pick: { path: "C:/v1" },
-  import_run: { carryHistory: false, consent: true, replaceSettings: false },
   update_stage: { archive: "C:/u.zip" },
   open_view: { view: "review" },
 };
@@ -142,12 +140,9 @@ test("chat payloads never carry a native authority argument", () => {
   assert.deepEqual(actionRequest("chat_clear", state, {}).args, {});
 });
 
-test("history, import and update payloads match the contract", () => {
+test("history and update payloads match the contract", () => {
   assert.deepEqual(actionRequest("history_enable", state, { enabled: true }).args, { enabled: true });
   assert.deepEqual(actionRequest("history_clear", state, {}).args, {});
-  assert.deepEqual(actionRequest("import_pick", state, { path: "C:/v1" }).args, { path: "C:/v1" });
-  assert.deepEqual(actionRequest("import_run", state, { carryHistory: true, consent: true, replaceSettings: true }).args, { carryHistory: true, consent: true, replaceSettings: true });
-  assert.throws(() => actionRequest("import_run", state, { carryHistory: false }), /consent/i);
   assert.deepEqual(actionRequest("update_stage", state, { archive: "C:/stet.zip" }).args, { archive: "C:/stet.zip" });
   assert.deepEqual(actionRequest("open_view", state, { view: "settings.writing" }).args, { view: "settings.writing" });
 });
