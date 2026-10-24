@@ -1,5 +1,13 @@
 # Owner verification — remaining manual checks
 
+2026-10-25 review: this is a historical inventory of acceptance requirements,
+not a current count of untested features. The [current UI and journey review](evidence/ui-review-2026-10-25.md)
+records sampled live observations and remaining gaps. Old test totals and retired
+screenshot sets below do not qualify the current binary. Startup and update steps
+that describe earlier implementation stages must be reconciled with the installed
+layout and current host behavior before use; no OS startup or installation change
+was performed in this review.
+
 Workspace update, 2026-10-24: the active root is `D:/Projects/Software/Stet`; V1
 reference/profile files are under `archive/stet-v1`. Old raw screenshot, tray and
 runtime evidence sets referenced below were retired during cleanup. Their dated
@@ -13,11 +21,11 @@ and [TODO](TODO.md). Earlier artifact hashes/screenshot grades do not apply to t
 repaired source. Use the final review build receipt for new qualification; no
 existing checkbox is automatically accepted by a successful rebuild.
 
-Status: **living document, compiled by the Lead from every lane's manual-checklist fragment. Nothing on
-this list has been performed, and nothing on it is claimed as passed.** Every item is a check only a human
-at this machine can perform: an observation of the real window, a real external application, real
-hardware, or a judgement call. Automated evidence is cited where it exists so you can see what is already
-proven and only needs your eyes on the product.
+Status: **living acceptance inventory, compiled from the original lane checklists.**
+Current dated reports distinguish automated tests, automation-assisted real-window
+observations and owner acceptance. Neither a green suite nor one observed editor
+journey accepts every item below. Native automation can inspect real windows and
+external editor output; hardware coverage and owner judgment remain separate.
 
 2026-10-19 reconciliation: the Notes checks now reflect the owner's 2026-10-18 structured-generation
 decision, and the silent checks name the chosen direct on-screen overlay rather than a Windows
@@ -196,17 +204,17 @@ Only you can observe: what clipping looks like on your real display.
 Steps:
 1. Launch and read the window from the top: a title/brand row, then the surface card. There is no row of
    view tabs on any surface.
-2. From Review use "Model settings" to reach Settings · Models, then close Settings with its title-bar
-   close control.
-3. In Settings · General use "Open History", then close History the same way.
-4. In Review use "Ask about this text"; return with "Back to proof" and with the title-bar close control.
-5. Open About & Diagnostics from the Review "?" control and from the tray, then close it.
+2. From Review use "Model settings" to reach Settings · Models, then use the app bar's Back control.
+3. In Settings · General use "Open History", then use Back to return to Review.
+4. In Review use "Ask about this text"; return with the app bar's Back control.
+5. Open About & Diagnostics from the "?" control and from the tray, then use Back.
 6. From a hidden window and again from a visible one, use the tray: Open Stet, Correction History,
    Settings, and Help & Diagnostics → About & Diagnostics.
 
-Pass: no tab strip is visible on any surface; every surface opens and has a visible way back to Review;
-closing a secondary view never discards a proof in progress; the tray route works from both window
-states, so no view is a dead end.
+Pass: no tab strip is visible on any surface; every secondary surface has a visible
+way back to Review. Back preserves the proof. The app bar's Close hides the entire
+window to the tray; reopening through the tray preserves the proof and opens the
+requested view. The tray route works from both visible and hidden window states.
 Automated evidence: `web/tests/navigation.test.mjs:33` (the navigation model carries no tab strip),
 `web/tests/structural.test.mjs:33` (no tab strip exists in the shell) and `web/tests/navigation.test.mjs:55`
 (each secondary view closes back to Review without discarding a proof), plus verify screenshots of each view
@@ -1466,18 +1474,18 @@ checks, and the owner is not being asked to perform them; the lanes report them 
 The owner-facing part of those claims is only the observation that the rendered product does not contradict
 them; the mechanical proof belongs to the automated gates. §21 below lists only what no agent can do.
 
-## 21. What an agent cannot verify, at all
+## 21. What automation does not automatically accept
 
-Stated once, so nobody has to guess why these items are here:
+An observed native window is useful evidence, including when an agent operates it.
+It closes only the exact target, build, input and hardware case recorded:
 
-- **What another application renders.** A browser, Notepad, Word or Electron app drawing the replaced text is
-  an observation of a real document; no test asserts it.
-- **Real focus, IME, keyboard layout and pointer behaviour.** Composition, dead keys, modifier ownership and
-  hit-testing on your machine.
-- **Hardware faults and OS security boundaries.** Elevation/UIPI, protected fields, a real process kill, real
-  clipboard formats produced by other applications.
-- **Displays.** DPI scaling, multi-monitor placement, the 150 % laptop, font rendering.
-- **What is in the logs and the export.** Content-level privacy can only be confirmed by reading them.
+- **Other applications.** One observed Notepad result does not qualify browsers,
+  Word or every Electron editor.
+- **Input methods and OS boundaries.** IME, dead keys, modifier ownership,
+  elevation, protected fields, faults and external clipboard formats need their
+  own deliberately exercised cases.
+- **Displays.** One monitor/scale does not qualify 150 % scaling or mixed-DPI movement.
+- **Logs and exports.** Content-level privacy needs actual readback, beyond schema tests.
 - **Whether the wording is honest.** Consent text, limitation lists, disabled reasons and silent-mode
   explanations are judgement calls.
 - **Output quality.** Whether a correction is good, whether a prompt/model wins, whether a critical case

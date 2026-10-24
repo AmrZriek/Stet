@@ -151,3 +151,10 @@ test("hint text reflects the host state", () => {
   assert.match(reviewModel({ ...complete, delivery: { outcome: "verified", clipboard: true } }).hint, /Replacement verified/);
   assert.match(reviewModel(inspect({ retryArmed: true })).hint, /Reselect the original text/);
 });
+
+test("a verified Undo is labelled Undo in both review messages", () => {
+  const model = reviewModel({ ...complete, operationName: "undo", eligible: false,
+    delivery: { outcome: "verified", clipboard: "restored" } });
+  assert.match(model.hint, /^Undo verified\./);
+  assert.match(model.delivery, /^Undo verified\./);
+});

@@ -1,6 +1,6 @@
 # Stet V2 task list
 
-Updated 2026-10-24. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
+Updated 2026-10-25. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
 cards it was given for Packages 4–9; its per-card record is the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
 The board now carries 20 done cards, but the 2026-10-18 release correction (tab strip, tray, capture evidence,
 these docs) has no card of its own — its record is the [p6 report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
@@ -9,6 +9,20 @@ final verification/artifact identity is recorded there and in the [journey evide
 The earlier read-back-floor and replay-root-cause explanations were incorrect;
 the G1–G5 evidence claims have been replaced with checks that reach their named paths.
 Full product/release acceptance remains separate from these repairs.
+
+## UI and real-editor review — 2026-10-25
+
+Record: [current UI review](evidence/ui-review-2026-10-25.md).
+
+- [x] Panel capture switches both host and visible UI to Review; silent capture keeps its view.
+- [x] Use the native monotonic clock for Undo expiry in inspection and action admission;
+      verify one cold F9, visible correction, Enter replacement and native Undo on the rebuilt candidate.
+      Undo's button handler was invoked through CDP after the window hid; physical tray access is separate.
+- [x] Wrap the narrow Settings navigation label and label Undo correctly in Review.
+- [ ] Resolve/requalify the native 604 x 471 minimum observed at scale 1 versus the
+      documented 620 x 480 client minimum; complete large-content and mixed-DPI reachability.
+- [ ] Complete the remaining UI/native/editor, reliability, model-quality and release
+      matrix in the current review. No whole-checklist or product acceptance is claimed.
 
 ## Independent review — 2026-10-23
 
