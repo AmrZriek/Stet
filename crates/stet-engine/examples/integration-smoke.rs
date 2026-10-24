@@ -1,5 +1,8 @@
-//! Prescribed eight-case framing smoke through the actual public engine.
+//! Prescribed nine-case framing smoke through the actual public engine.
 //! Provisional task routes do not establish semantic quality or a model winner.
+//! An `Admission(...)` refusal is a safe protective outcome, not an engine failure: the
+//! original is retained, nothing is replaced and the backend stays Ready. It still fails a
+//! case here because every case expects a complete correction.
 use std::{path::PathBuf, time::Duration};
 use stet_v2_core::{
     correction::{CorrectionJob, Identity, Task},
@@ -35,6 +38,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_vec_pretty(&backend.properties)?,
     )?;
     let mut failed = false;
+    let mut admitted = 0_usize;
+    let mut refused = 0_usize;
     let mut model_epoch = 1;
     for (index,(name,task,input,invariants)) in [
         ("01-typo",Task::FullCorrection,"I recieved teh package.","Repair recieved/teh; retain package fact."),
@@ -63,13 +68,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "model_epoch":model_epoch,
             "error":error,"milliseconds":started.elapsed().as_millis(),"semantic_adjudication":"pending human review"});
         std::fs::write(evidence.join(format!("{name}.json")),serde_json::to_vec_pretty(&report)?)?;
-        println!("{name}: {}",if result.is_ok(){"complete reconstruction; semantic review pending"}else{"FAILED admission/transport"});
+        println!(
+            "{name}: {}",
+            if result.is_ok() {
+                admitted += 1;
+                "complete reconstruction; semantic review pending"
+            } else {
+                refused += 1;
+                "no admitted correction; inspect saved raw evidence"
+            }
+        );
         if result.is_err() {
             failed = true;
         }
     }
+    println!("{admitted} admitted, {refused} not admitted; task invariants await human review");
     if failed {
-        return Err("smoke blocked by critical engine failure; inspect saved raw evidence".into());
+        return Err(format!(
+            "{refused} case(s) produced no admitted correction; inspect saved raw evidence"
+        )
+        .into());
     }
     Ok(())
 }

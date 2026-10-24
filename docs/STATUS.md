@@ -2,6 +2,21 @@
 
 Updated 2026-10-25. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
+**2026-10-25 Ling nine-case reproduction.** The selected Ling model was re-run through the
+prescribed public-engine smoke three times (greedy outputs byte-identical) with Qwen4B as a
+same-pipeline control. The recorded state is unchanged: **8/9 admitted**, partial XML refused safely
+with `Admission(Protection(MarkerMismatch))`, Dictation kept the abandoned `twelve`/`Thursday`,
+Existing Notes left `recieved` uncorrected, and Notes from prose returned the input unchanged.
+Qwen4B structured the Notes case and repaired `recieved` through the same protection and message
+path, which places those two misses in the selected model rather than the pipeline; Dictation and XML
+marker retention fail on both models. **No prompt body, wrapper, default, sampler, protection rule or
+admission check changed, and the XML refusal was not weakened.** The smoke example now counts
+admitted/refused cases and no longer reports a safe refusal as an engine failure. Checks pass:
+**934 Rust tests / 19 ignored**, **210 frontend tests**, strict Clippy and formatting; the whole-tree
+`git diff --check` remains non-zero only for the pre-existing CRLF modification in
+`crates/stet-core/prompts/base-v1-full.txt`. Model qualification, human semantic adjudication and
+release/physical gates remain open. See [the reproduction](evidence/handoff-followup-2026-10-23.md#13-ling-nine-case-smoke-reproduction--2026-10-25).
+
 **2026-10-25 UI and real-editor review.** The broader live pass found and repaired
 panel captures leaving Settings visible and Undo expiring immediately because the
 host mixed Unix time with native uptime. It also fixed the narrow Settings label

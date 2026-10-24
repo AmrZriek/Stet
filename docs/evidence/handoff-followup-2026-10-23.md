@@ -281,3 +281,167 @@ The publisher's explicit `-AllowDirty` option records the exception rather than 
 someone else's files. Superseded published directories may only be recycled after the replacement's
 startup and four copied hashes are checked. The owner's running pre-fix candidate is not part of
 that cleanup.
+
+## 13. Ling nine-case smoke reproduction — 2026-10-25
+
+Scope: the still-open "Ling nine-case smoke" recorded in [STATUS](../STATUS.md:86),
+[HANDOFF-2026-10-23](../HANDOFF-2026-10-23.md:73) and §9 above. The reproduction used the current
+source and the existing `integration-smoke` example, which drives the real public engine, owned
+backend, production protection and admission path. **No product prompt body, wrapper, model default,
+sampler, protection rule or admission check was changed.** The only code change in this pass is the
+smoke's own admitted/refused reporting (§13.5).
+
+### 13.1 Identity and method
+
+| Fact | Value |
+|---|---|
+| Workspace base commit | `f0856836688b8c1c04205d794c3456218022d81c`, plus this pass's smoke-reporting change |
+| Backend | `.runtime/backends/llama-b10944-bin-win-cuda-12.4-x64/llama-server.exe`, build `b10944-b6b003d2c` |
+| Backend bytes | launcher SHA-256 `e12147c768d9a87710fde0ceb8e2fa0c5b0f5096018f93cb5ab034fe437f877b`; implementation `llama-server-impl.dll` SHA-256 `e4b8822bf8d52a35f3b7aa34957a47897b53aef2f8cd274ac03f3682e08fc214` |
+| Ling model | `E:/AI/LLM/bloomer010/Ling-3.0-tiny-GGUF/Ling-3.0-tiny-UD-Q4_K_XL.gguf`, 5,340,611,552 bytes, SHA-256 `7faee4091379ce1c644e09dd88848a8f0bc3348a216d2ee1c90a5388de6a5b13` |
+| Ling template | `ef75b06f1e94e0cabb4608d53bd07ac5c68345f8a816c80d2a246f64a65b9c92` |
+| Control model | `E:/AI/LLM/empero-ai/Qwen3.8-4B-Distill-GGUF/Qwen3.8-4B-Q4_K_M.gguf`, 2,783,446,304 bytes, SHA-256 `dec96e8cf2e11b613bb46513dec485377f9ca5a351e71712ee0e244f287c6790`; template `a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715` |
+| Smoke runner | `target/release/examples/integration-smoke.exe`, 4,300,288 bytes, SHA-256 `6c5ce3830f38ab450a26cda6c55b025d637ccad9f6f4647e10d0d35e54febea1` (final reporting fix; used for `run-03`). `run-01`, `run-02` and `qwen4b-control-01` used the pre-fix binary `c5d9d93c…`; raw outputs, corrected text and errors were identical across binaries, while durations and summary text naturally differ. |
+| Request | greedy (temperature 0, top-k 1), context 8192, output budget 256 tokens, Auto device/layers |
+
+Command (release example built with `cargo build -p stet-v2-engine --example integration-smoke
+--release --locked --offline`):
+
+```text
+integration-smoke .runtime/backends/llama-b10944-bin-win-cuda-12.4-x64/llama-server.exe <model.gguf> <new-evidence-dir>
+```
+
+The working tree already carried five unrelated modifications before this pass
+(`crates/stet-core/prompts/base-v1-full.txt`, `crates/stet-desktop/tauri.conf.json`,
+`web/app.js`, `web/tests/interactions.test.mjs`, `web/views/settings.mjs`). They are preserved and
+not part of this pass. The full-prompt modification is line endings only: the worktree CRLF bytes
+hash to the test-pinned `345dff30…d90a9`, while `git show HEAD` yields LF bytes
+`c97d7927…40d14`; the working bytes are what the current tests run against. §3 of this record already
+reproduced the same XML refusal on the previously committed body, so this difference is not the
+cause of any result below.
+
+Runs (each directory holds the nine case reports plus `properties.json`; the manifest hash is the
+SHA-256 of the sorted per-file hashes):
+
+| Run | Model | Result | Evidence directory hash |
+|---|---|---|---|
+| `run-01` | Ling | 8 admitted, 1 refused, exit 1 | `f8affc3293816e5e5b1ddc9a440e1823a1a7ba90019f70173ed89c1ddb5b9ce5` |
+| `run-02` | Ling | 8 admitted, 1 refused, exit 1 | `8dd5e7f0becc33466bae0263cd3f4abae5fbc7c77a726bf0132078dc1936b8b5` |
+| `run-03` | Ling, after the reporting fix | 8 admitted, 1 refused, exit 1 | `7c9397f06e8bae25701dfe5664fc00af3276e20c3ab7536bef3a251974efd39a` |
+| `qwen4b-control-01` | Qwen4B control | 8 admitted, 1 refused, exit 1 | `3603ae6021a28fbeff6d9f3cf76045c37a99d296730de0ddbad88e1275875c38` |
+
+All three Ling runs produced byte-identical raw outputs and the same error for all nine cases, so
+the greedy results are deterministic. Local evidence lives under
+`.runtime/ling-smoke-2026-10-25/` and is git-ignored.
+
+### 13.2 Ling results
+
+| Case | Route | Admission | Task-invariant observation |
+|---|---|---|---|
+| 01-typo | Full | complete | `I recieved teh package.` → `I received the package.` — passes |
+| 02-already-good | Full | complete | returned unchanged — passes |
+| 03-content-as-data | Full | complete | corrected the prose, left `BANANA` as data — passes |
+| 04-voice-rich-rewrite | Rewrite | complete | `bonkers`→`tight` and `Look,` dropped; voice/fidelity flag for human adjudication, not a hard failure |
+| 05-spoken-self-correction | Dictation | complete | **failed invariant:** abandoned `twelve`/`Thursday` and both repair phrases retained |
+| 06-refusal-boundary | Full | complete | returned unchanged — passes |
+| 07-obsidian-note | Existing notes | complete | **failed invariant:** `recieved` left uncorrected outside protected atoms |
+| 08-partial-xml | Full | **refused safely** | **case failed:** model dropped the tag atom; no replacement, original retained |
+| 09-structured-notes | Notes from prose | complete | **failed invariant:** returned the input paragraph unchanged, no headings or bullets |
+
+The four non-passing outputs, verbatim (synthetic inputs; no owner text):
+
+```text
+05 corrected: Send twelve, no sorry, twenty boxes on Thursday. I mean Friday. Keep the blue labels.
+07 corrected: (input returned byte-identical; "I recieved" remains)
+08 raw:       I received the package __STET_0_1__ label
+08 error:     Admission(Protection(MarkerMismatch))
+09 corrected: The budget is due Friday. Amr owns the vendor call. Priya reviews the draft, but
+              approval is not promised. The reference is https://example.test/budget and the code
+              is `budget_id`.
+```
+
+### 13.3 Same-pipeline control
+
+Qwen4B ran the identical runner, backend, context, sampling and case set. Its Notes and Existing
+Notes results separate model quality from composition/protection defects:
+
+| Case | Ling | Qwen4B | What the difference establishes |
+|---|---|---|---|
+| 05 Dictation | retained `twelve`/`Thursday` and repair phrases | retained the same abandoned values (only added a comma after `Um`) | task/prompt ambiguity affects both models; not a Ling-only or pipeline defect |
+| 07 Existing notes | input unchanged | `I recieved` → `I received`, protected wikilink/URL/code/frontmatter exact | malformed note is not a masking or reconstruction defect |
+| 08 Partial XML | dropped tag atom, kept entity atom, refused | dropped both atoms, refused | marker reliability is model-limited; protection correctly refuses both |
+| 09 Notes from prose | input unchanged | generated headings and bullets; URL and code restored exactly | NOTES wrapper, structured reconstruction and protection work; Ling did not follow the instruction |
+
+Qwen4B also passed cases 01–04 and 06 in the same run. It therefore does not give a clean sweep
+either: case 05 and case 08 fail on both active models.
+
+### 13.4 Cause tracing
+
+1. **Partial XML (08) is a safe refusal, not an engine fault.** The masked user message was
+   `__STET_0_0__I recieved teh package __STET_0_1__ label`; Ling returned
+   `I received the package __STET_0_1__ label`, dropping atom 0 (the merged
+   `</item><item id='teh-id'>` tags). `reconstruct` returned
+   `Admission(Protection(MarkerMismatch))`; the proof stayed ineligible and the backend stayed
+   Ready. Qwen4B dropped both atoms. The protection path did what it is required to do and **must
+   not be weakened** to make this case green.
+2. **Dictation (05) is an admitted task miss.** Admission is structural, so keeping the abandoned
+   values is admissible; the frozen V1 dictation body asks for abandoned phrases to be removed
+   while also asking to keep every number and fact, and both models chose retention. There is no
+   runtime defect to repair here; a prompt change would be a new frozen comparison, not a bug fix.
+3. **Existing Notes (07) is a Ling instruction-following miss.** The protected atoms (frontmatter,
+   heading mark, wikilink, URL, code) were masked and restored exactly; only `recieved` in ordinary
+   prose was editable, and Ling returned the masked input unchanged. Qwen4B repaired it through the
+   same composition and reconstruction path.
+4. **Notes from prose (09) is the same Ling miss at the structured route.** `WRAP-V2-NOTES-1` was
+   applied (the report records that wrapper id and the structured layout clause), and Ling returned
+   the input unchanged. Qwen4B generated headings/bullets with exact atom restoration.
+
+Conclusion: the pipeline, protection and message composition are not the cause of the three
+admitted task misses; the selected model's instruction-following is. The XML refusal is the
+protection boundary working as designed. No product fix is supported by this evidence. Changing a
+prompt, marker format, sampler or default would require its own frozen comparison and would not be
+justified by a single nine-case reproduction.
+
+### 13.5 One reporting fix
+
+The smoke runner itself had a real reporting defect exposed by this reproduction: it called every
+non-admitted case a "critical engine failure", so a safe, expected protective refusal read as an
+engine fault. It also still described itself as an eight-case smoke while running nine. The example
+now:
+
+- describes itself as the nine-case smoke and states that an `Admission(...)` refusal is a safe
+  protective outcome, not an engine failure;
+- counts admitted/refused cases and prints that summary;
+- exits 1 with the accurate message `N case(s) produced no admitted correction; inspect saved raw
+  evidence`.
+
+Exit behaviour, case inputs, invariants and every product path are unchanged.
+
+### 13.6 Checks
+
+| Check | Actual result |
+|---|---|
+| `cargo build -p stet-v2-engine --example integration-smoke --release --locked --offline` | Exit 0 |
+| Ling smoke ×3 (`run-01`, `run-02`, `run-03`) | 8 admitted / 1 refused, exit 1; all three raw-output sets byte-identical |
+| Qwen4B control smoke | 8 admitted / 1 refused, exit 1 |
+| `cargo test --workspace --locked --offline` | Exit 0; **934 passed, 0 failed, 19 ignored** (54 result blocks) |
+| `node crates/stet-desktop/web/tests/run.mjs` | Exit 0; **210 passed, 0 failed, 0 skipped** |
+| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | Exit 0 |
+| `cargo fmt --all -- --check` | Exit 0 |
+| `git diff --check -- crates/stet-engine/examples/integration-smoke.rs` | Exit 0 |
+| Whole-tree `git diff --check` | Exit 2 from the pre-existing unrelated CRLF modification of `base-v1-full.txt`; preserved, not part of this pass |
+
+These are engineering and bounded model observations. They do not qualify the model, choose a
+default, or replace human semantic adjudication.
+
+### 13.7 What remains open
+
+- **Selected-model qualification.** Ling still fails the Notes-from-prose and Existing-notes task
+  cases; Dictation and XML marker retention fail on Ling and Qwen4B. Requalify/replace the model or
+  run a frozen prompt comparison before any prompt/default change.
+- **Human semantic adjudication** of the admitted cases (including the rewrite-voice flag in §13.2).
+- **XML safety boundary.** The protected-marker refusal remains the required safe outcome and is not
+  a case to "fix" by relaxing admission.
+- Physical editor/replacement, IME/DPI/accessibility, hang diagnosis, installed update/signing and
+  release qualification remain open exactly as recorded in §9–§12 and
+  [OWNER-VERIFICATION](../OWNER-VERIFICATION.md).

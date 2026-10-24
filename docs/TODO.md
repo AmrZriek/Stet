@@ -24,6 +24,19 @@ Record: [current UI review](evidence/ui-review-2026-10-25.md).
 - [ ] Complete the remaining UI/native/editor, reliability, model-quality and release
       matrix in the current review. No whole-checklist or product acceptance is claimed.
 
+## Ling nine-case smoke reproduction — 2026-10-25
+
+Record: [follow-up §13](evidence/handoff-followup-2026-10-23.md#13-ling-nine-case-smoke-reproduction--2026-10-25).
+
+- [x] Reproduce the nine-case smoke on the selected Ling model three times through the current public
+      engine; all greedy raw outputs byte-identical.
+- [x] Run Qwen4B as a same-pipeline control to separate model quality from composition/protection.
+- [x] Fix the smoke's own reporting: count admitted/refused cases and stop calling a safe protective
+      refusal a "critical engine failure".
+- [ ] Requalify or replace the selected model, or run a frozen prompt comparison for Dictation and
+      marker reliability. No prompt body, marker format, sampler or default may change before that.
+- [ ] Human semantic adjudication of the admitted cases, including the rewrite voice flag.
+
 ## Independent review — 2026-10-23
 
 Record: [Phase 4–9 audit](evidence/phase4-audit-2026-10-23.md) and its committed result JSON.
