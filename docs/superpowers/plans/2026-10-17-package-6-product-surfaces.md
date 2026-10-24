@@ -1,5 +1,9 @@
 # Package 6 product surfaces — Implementation Plan
 
+> **Superseded in part, 2026-10-24:** the V1 importer (`stet-import`), its actions and its surfaces
+> were removed; Stet ships no import or migration path. Importer steps and constraints below are
+> kept as the record of that build only. See `docs/contracts/MIGRATION-MAP.md` and the contract §3–§6.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Turn the Package 3 single-screen host into the approved Package 6 product — six settings destinations, History, Chat, Welcome, tray, settings persisted through `stet-store`, task routes in `stet-core` — and leave only a documented manual-verification list for the owner.

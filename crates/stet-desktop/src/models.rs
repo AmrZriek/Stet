@@ -112,17 +112,15 @@ pub fn effective_task(settings: &SettingsDocument) -> (String, Option<String>) {
     (task, reason)
 }
 
-/// Imported instructions cannot silently lose their enabled state or structured output
+/// Stored instructions cannot silently lose their enabled state or structured output
 /// constraints. The host must enforce this same reason before preparing a stored row.
 pub fn entry_unavailable_reason(entry: &Value) -> Option<String> {
     if entry["enabled"] == false || entry["row_extras"]["enabled"] == false {
-        return Some(
-            "This imported instruction is disabled. Its content has been preserved.".into(),
-        );
+        return Some("This stored instruction is disabled. Its content has been preserved.".into());
     }
     let control = &entry["generation_control"];
     if control["conflict"] == true {
-        return Some("The imported grammar and JSON schema conflict. Both have been preserved; this instruction cannot run.".into());
+        return Some("The stored grammar and JSON schema conflict. Both have been preserved; this instruction cannot run.".into());
     }
     if ["grammar", "json_schema"]
         .iter()

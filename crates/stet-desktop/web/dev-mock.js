@@ -198,13 +198,6 @@
         busy: false,
         modelState: "Ready"
       },
-      import: {
-        sourcePath: scenario === "import" ? "C:/Users/Amr/AppData/Roaming/Stet" : null,
-        lastOutcome: scenario === "import" ? "imported" : null,
-        counts: scenario === "import" ? { settings: 42, modes: 3, templates: 2, history: 118 } : null,
-        warnings: scenario === "import" ? ["protected_terms: 14 terms stored; V1 applied only the first 12"] : [],
-        busy: false
-      },
       update: {
         phase: scenario === "update" ? "staged" : "idle",
         currentVersion: "0.1.0",
@@ -359,18 +352,6 @@
     history_clear: function () { state.history.entries = []; state.history.count = 0; state.history.detail = null; },
     history_open: function (args) { state.history.detail = detailFor(args.id); },
     history_close: function () { state.history.detail = null; },
-    import_pick: function (args) { state.import.sourcePath = args.path; state.import.lastOutcome = null; },
-    import_preview: function () {
-      state.import.lastOutcome = "preview";
-      state.import.counts = { settings: 42, modes: 3, templates: 2, history: 118 };
-      state.import.warnings = ["Preview only: nothing was written."];
-    },
-    import_run: function (args) {
-      state.import.lastOutcome = "imported";
-      state.import.counts = { settings: 42, modes: 3, templates: 2, history: args.carryHistory ? 118 : 0 };
-      state.import.warnings = [];
-      emitNotice("Mock import completed. A real import writes a fresh V2 profile.");
-    },
     update_check: function () { state.update.availableVersion = "0.2.0"; state.update.stagedVersion = null; state.update.phase = "idle"; },
     update_stage: function (args) { state.update.stagedVersion = "0.2.0"; state.update.phase = "staged"; emitNotice("Mock archive staged: " + args.archive); },
     update_install: function () { state.update.stagedVersion = null; state.update.phase = "restart-required"; state.update.restartRequired = true; emitNotice("Mock update published; restart required."); },
@@ -420,7 +401,6 @@
       return text ? [...text].length : 0;
     }
     if (command === "set_diagnostics") { state.diagnostics = payload.enabled === true; return null; }
-    if (command === "choose_import_source") return "C:/mock/v1-profile";
     if (command === "choose_update_archive") return "C:/mock/stet-v2-0.2.0.zip";
     if (command === "export_diagnostics") { emitNotice("Mock redacted report written by a native save dialog."); return null; }
     if (command === "open_logs") { emitNotice("Mock: the native app would open the log folder."); return null; }

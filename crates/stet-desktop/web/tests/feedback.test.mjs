@@ -152,6 +152,7 @@ test("the markup carries the setup sentence, refusal block and retry", () => {
   }
   assert.ok(html.includes('data-action="boot-retry"'), "a failed read must offer a retry");
   assert.ok(html.includes("Restart local server"), "the restart control names the local server");
-  assert.ok(html.includes("Back to review"), "Chat returns to the review, not to proof");
+  assert.ok(html.includes('aria-label="Back to review"'), "Chat returns to the review, not to proof");
+  assert.ok(!html.includes("Back to proof"), "no surface may call the destination proof");
   assert.ok(!/\bthis pass\b/.test(html), "no surface may say \"this pass\"");
 });

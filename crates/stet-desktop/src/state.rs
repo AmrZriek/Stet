@@ -1,7 +1,6 @@
 //! Host surface state and the action vocabulary that does not need the correction worker.
 use crate::chat::ChatState;
 use crate::history_ui::HistoryUi;
-use crate::import_ui::ImportState;
 use crate::models;
 use crate::settings_store::SettingsDocument;
 use crate::shortcuts::{self, BindingStatus};
@@ -118,7 +117,6 @@ pub struct Host {
     pub settings: SettingsDocument,
     pub history: HistoryUi,
     pub chat: ChatState,
-    pub import: ImportState,
     pub update: UpdateState,
     pub diagnostics: ContentDiagnostics,
     pub events: crate::runtime_events::RuntimeEvents,
@@ -283,7 +281,6 @@ impl Host {
             settings,
             history,
             chat,
-            import: ImportState::default(),
             update,
             diagnostics,
             events,
@@ -525,7 +522,6 @@ impl Host {
         view["chat"] = self
             .chat
             .view(chat_disabled.is_none(), chat_disabled, chat_path.as_deref());
-        view["import"] = self.import.view();
         view["update"] = self.update.view();
         view["tray"] = json!({"available": self.tray_available});
         view["startup"] = self.startup.clone();
@@ -617,9 +613,6 @@ impl Host {
                 | "history_clear"
                 | "history_open"
                 | "history_close"
-                | "import_pick"
-                | "import_preview"
-                | "import_run"
                 | "update_check"
                 | "update_stage"
                 | "update_install"
@@ -660,7 +653,7 @@ impl Host {
         if self.chat.busy
             && matches!(
                 name,
-                "chat_send" | "chat_clear" | "chat_mode_set" | "chat_model_set" | "import_run"
+                "chat_send" | "chat_clear" | "chat_mode_set" | "chat_model_set"
             )
         {
             return Err("A chat reply is running. Cancel it or wait for it to finish.".into());
@@ -676,13 +669,11 @@ impl Host {
             if matches!(view["availability"].as_str(), Some("Loading" | "Stopping")) {
                 return Err("Wait for the model to finish loading or stopping.".into());
             }
-        } else if matches!(
-            name,
-            "paths_set" | "recents_use" | "hardware_set" | "import_run"
-        ) && (view["busy"] == true
-            || self.chat.busy
-            || view["job"].as_u64().unwrap_or(0) != 0
-            || view["availability"] == "Ready")
+        } else if matches!(name, "paths_set" | "recents_use" | "hardware_set")
+            && (view["busy"] == true
+                || self.chat.busy
+                || view["job"].as_u64().unwrap_or(0) != 0
+                || view["availability"] == "Ready")
         {
             return Err("Discard the current proof and unload the model before changing the backend configuration.".into());
         }
@@ -1176,43 +1167,6 @@ impl Host {
                 self.history.close_detail();
                 Ok(None)
             }
-            "import_pick" => {
-                let path = args["path"].as_str().ok_or("Missing profile path")?;
-                self.import.pick(path)?;
-                Ok(None)
-            }
-            "import_preview" => {
-                self.import.preview()?;
-                Ok(None)
-            }
-            "import_run" => {
-                if args["consent"] != true {
-                    return Err("Confirm the import scope before running it.".into());
-                }
-                let carry = args["carryHistory"].as_bool().unwrap_or(false);
-                let replace = args["replaceSettings"].as_bool().unwrap_or(false);
-                let root = self.root.clone();
-                let previous_settings = self.settings.body().clone();
-                let previous_bindings = self.settings.bindings();
-                let result = self.import.run(&root, carry, replace);
-                // Configuration is committed before the report/completion marker,
-                // and history may be written before configuration. A later error
-                // must still expose the actual persisted state.
-                self.settings = SettingsDocument::open(&root);
-                self.history = HistoryUi::open(&root);
-                if self.settings.body() != &previous_settings {
-                    self.chat.clear();
-                    self.chat
-                        .set_mode(self.settings.string("chat.session_mode") != Some("single"));
-                }
-                if self.settings.bindings() != previous_bindings {
-                    // The entry point reconciles actual OS registrations after
-                    // reload, including imports with a late completion error.
-                    self.shortcut_status.clear();
-                }
-                result?;
-                Ok(None)
-            }
             "update_check" => {
                 self.update.check()?;
                 Ok(None)
@@ -1462,53 +1416,6 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("History could not be read")
-        );
-    }
-
-    #[test]
-    fn import_completion_failure_reloads_settings_that_already_committed() {
-        let mut host = temporary_host("partial-import");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/v1-profiles/06-legacy-profile");
-        let profile = stet_v2_import::SourceProfile::select(&source).unwrap();
-        let plan = stet_v2_import::preview(&profile).unwrap();
-        let completion = host
-            .root
-            .join("migration")
-            .join(plan.import_id)
-            .join(stet_v2_import::COMPLETE_MARKER);
-        // A directory at the final marker path fails its atomic publication,
-        // after configuration was committed. All artifacts are synthetic.
-        std::fs::create_dir_all(&completion).unwrap();
-        host.import.pick(source.to_str().unwrap()).unwrap();
-        host.import.preview().unwrap();
-        host.chat.push_user("Previous conversation").unwrap();
-        let mut view = json!({"job":0,"busy":false,"availability":"Unloaded"});
-        let error = host
-            .action(
-                &mut view,
-                "import_run",
-                &json!({
-                    "consent":true,"carryHistory":false,"replaceSettings":true
-                }),
-            )
-            .unwrap_err();
-        assert!(
-            error.contains(
-                "Some V2 settings, history or recovery files may already have been written"
-            ),
-            "{error}"
-        );
-        let disk = SettingsDocument::open(&host.root);
-        assert_eq!(host.settings.body(), disk.body());
-        assert_eq!(host.settings.string("chat.session_mode"), Some("single"));
-        assert!(!host.chat.conversation);
-        assert!(host.chat.messages.is_empty());
-        assert!(
-            host.import.view()["lastOutcome"]
-                .as_str()
-                .unwrap()
-                .contains("did not complete")
         );
     }
 }

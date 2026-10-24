@@ -25,13 +25,18 @@ review · history · settings · chat · about; welcome is the first-run view on
 settings sub-views: General · Shortcuts · Writing · Models · Chat · About & Diagnostics
 ```
 
+The window carries one 40 px app-owned title row (`#app-bar`, `decorations:false`) instead of the
+OS title bar and any in-page masthead: Stet lockup, current view name, model status, then Help,
+Minimize and Close on the right, drawn by the app. Close hides the window to the tray exactly as
+the OS close button does; Help opens About & Diagnostics. The row is the only drag region.
+
 There is **no persistent tab strip** (the prototype strip is prototype screen navigation, §12).
 A surface is reached from the tray (§7), from `stet://navigate`, or from a contextual control
 in another surface: Review → Settings · Models ("Model settings"), Review → Chat ("Ask about
 this text"), Settings · General → History ("Open History"), Chat → Review ("Back to proof").
-Each secondary view (history, settings, chat, about) carries a close control that returns to
-Review without discarding a proof. The same view ids are used by the tray protocol (§7) and by
-`inspect` state.
+Every secondary view (history, settings, chat, about) shows a back control in the title row that
+returns to Review without discarding a proof; the control is hidden on Review and Welcome. The
+same view ids are used by the tray protocol (§7) and by `inspect` state.
 
 ## 2. Where data lives
 
@@ -39,22 +44,21 @@ Review without discarding a proof. The same view ids are used by the tray protoc
 |---|---|---|
 | Settings document | `<workspace>/.runtime/p3-desktop/config.v2.json` | `%LOCALAPPDATA%\Stet\V2\config.v2.json` |
 | History | `<workspace>/.runtime/p3-desktop/history.v2.jsonl` | `%LOCALAPPDATA%\Stet\V2\history.v2.jsonl` |
-| Migration archives | `.runtime/p3-desktop/migration/<id>/` | `%LOCALAPPDATA%\Stet\V2\migration/<id>/` |
 | Diagnostics logs | `.runtime/p3-desktop/logs/` | `%LOCALAPPDATA%\Stet\V2\logs/` |
 | WebView data | `.runtime/p3-desktop/webview` (unchanged) | deployment implementation is a later owner step |
 
 Production selection is by build configuration, not by user setting. **Do not invent a
 portable-profile UI in this pass.** On first run in development, if `config.v2.json` does not
-exist and the old `settings.json` does, the host imports the old paths once (server + model)
+exist and the old `settings.json` does, the host copies the old paths once (server + model)
 and writes `config.v2.json`; it never deletes `settings.json`.
 
-The settings document is exactly the importer's `config.v2.json` shape
-(`crates/stet-import/src/plan.rs`, `MIGRATION-MAP` destinations): top-level `general`,
-`shortcuts`, `writing`, `models`, `chat`, `backend`, `history`, `migration`. Schema version
-lives in the document under `"schema"` = 1 and is written through `stet-store`
-(`Store::save`/`load`, `DocumentSpec`). **The host does not invent new top-level sections**;
-unknown/unsupported imported values live where the importer put them and are never executed.
-A later schema change must arrive as a `stet-store` `MigrationStep` from 1.
+The settings document is the persisted `config.v2.json` shape: top-level `general`, `shortcuts`,
+`writing`, `models`, `chat`, `backend`, `history`, `migration`. Schema version lives in the
+document under `"schema"` = 1 and is written through `stet-store` (`Store::save`/`load`,
+`DocumentSpec`). **The host does not invent new top-level sections**; unknown/unsupported
+values are preserved where they were stored and are never executed. `migration` records
+provenance from the retired V1 import and has no surface or action; it stays because existing
+documents contain it. A later schema change must arrive as a `stet-store` `MigrationStep` from 1.
 
 ## 3. `inspect` payload (the state document)
 
@@ -119,7 +123,6 @@ New keys:
            "modelPath":null,       // null = inherit the correction model
            "messages":[{"role":"user"|"assistant","text":"..."}],"busy":false,
            "modelState":"Ready"},   // modelState here is a derived alias of availability
-  "import": {"sourcePath":null,"lastOutcome":null,"counts":null,"warnings":[],"busy":false},
   "update": {"currentVersion":"0.1.0","availableVersion":null,"stagedVersion":null,
              "signatureStatus":"unsigned","error":null,"busy":false},
   "tray":   {"available":true},
@@ -166,7 +169,7 @@ Frozen field details:
   so an edit action starts from the real body and can never blank a user's instructions.
 - `chat.modelPath` replaces the old `usesSeparateModel` idea: `null` means inherit the correction
   model, a string means that path.
-- Path shapes follow the importer exactly: `backend.executable` is an object
+- Path shapes follow the persisted document exactly: `backend.executable` is an object
   `{"path":string|null,"unavailable":bool,"remapped_from_bundled_old_path"?:bool}`;
   `models.correction.path`, `models.chat.path` and `chat.modelPath` are plain strings or null with a
   sibling `unavailable` boolean; `models.recents[]` entries are `{"path","unavailable"}`. `paths_set`
@@ -220,9 +223,6 @@ New actions (names frozen; host returns `Result<(), String>`):
 | `history_enable` | `{enabled:boolean}` | consent-gated; disabling stops recording and retains records |
 | `history_clear` | `{}` | explicit clear: removes records and RAM undo, keeps files |
 | `history_open` / `history_close` | `{id}` / `{}` | fills/clears `history.detail` with that record's original+corrected text (read-only view; the text exists in the webview only while open) |
-| `import_pick` | `{path}` | validate a selected V1 profile directory; stores it in `import.sourcePath` |
-| `import_preview` | `{}` | dry-run report into `import`; writes nothing |
-| `import_run` | `{carryHistory:boolean}` | consented import into a fresh V2 destination; report into `import` |
 | `update_check` | `{}` | reports the pointer/running version and an explicit unavailable state; no network and no feed |
 | `update_stage` | `{archive}` | stage + verify a local update archive under the release policy; incomplete payloads, unsigned payloads without a pinned key, and non-newer versions are refused |
 | `update_install` | `{}` | publish a verified staged update only when no correction, proof, chat or download is active; pointer moves only after `switch` verifies again |
@@ -255,7 +255,6 @@ pickers. Additive commands, only if an action cannot carry the data:
 
 | command | purpose |
 |---|---|
-| `choose_import_source` | native folder picker; returns the path |
 | `choose_update_archive` | native file picker for an update archive |
 | `export_diagnostics` | opens its own native save dialog (rfd) and writes a redacted preview/export to the chosen path; no path is accepted from the webview |
 | `open_logs` | opens the logs directory in Explorer (no deletion) |
@@ -268,7 +267,7 @@ new event bus. Two events are allowed because they must cross the native boundar
 | event | payload | emitter |
 |---|---|---|
 | `stet://navigate` | `{"view":"history"}` | host (tray, startup, hotkey) → frontend switches view |
-| `stet://notice` | `{"text":"..."}` | host → frontend shows a transient notice (conflict, import finished) |
+| `stet://notice` | `{"text":"..."}` | host → frontend shows a transient notice (conflict, save failure) |
 
 ## 7. Tray model
 
@@ -301,7 +300,7 @@ template item selects it through the same action the Review controls use (`stren
 they do from Review. The strength/template list and Recent models are rebuilt when they change.
 `Copy debug info` copies the same redacted report the About surface exports, with no file
 dialog. `Run at Startup` uses the same verified explicit toggle as General settings;
-import/inspection never transfer registration. Any submenu not listed
+inspection never transfers registration. Any submenu not listed
 is not part of this pass.
 
 ## 8. Surface inventory (what each view must expose)
@@ -332,9 +331,8 @@ The controls below are the minimum. Labels are free; the data they read/write is
 - **Settings · Chat** — conversation vs single-response, separate model paths (or inherit),
   distinct sampling, explanation that chat never pastes, disabled reason when unavailable.
 - **Settings · About & Diagnostics** — version, update check/stage with unsigned status,
-  diagnostics opt-in (off every launch) + logs folder + redacted export, Support text, V1
-  import entry point (pick → preview → consent → run with report), and the limitations list
-  (deferred screen reader, unsigned builds, dev WebView path).
+  diagnostics opt-in (off every launch) + logs folder + redacted export, Support text, and the
+  limitations list (deferred screen reader, unsigned builds, dev WebView path).
 - **Chat** — reading surface + single-line composer; Enter sends only while the composer owns
   focus; messages list; cancel; mode; "return to proof" affordance; never auto-pastes.
 
@@ -353,7 +351,6 @@ fonts, no external assets, CSP unchanged.
   unless the explicit session opt-in is on.
 - No new dependency without messaging the Lead. No network access in this pass except the
   existing loopback backend.
-- The user's real V1 tree is read-only; the importer is the only V1 reader.
 
 ## 10. Ownership matrix (this pass)
 
@@ -430,7 +427,7 @@ things. They are part of the contract.
 4. **G4 — one persisted strength, template overrides.** The persisted V2 selections are
    `writing.default_strength` (a strength id string) and `writing.default_template` (a template id
    string or null); `strength_select`/`template_select` write them and the *next* capture uses them.
-   `writing.default_task` is the importer's provenance leaf (V1 `streaming_strength`, stored as a
+   `writing.default_task` is the historical provenance leaf (V1 `streaming_strength`, stored as a
    `{v1_value,resolved}` object): it is **read-only**, never written by a selection action, and the
    host may derive the initial `default_strength` from it once when the document has no V2 selection.
    The next capture's task is the template's task when `default_template` is non-null, else the
@@ -438,7 +435,7 @@ things. They are part of the contract.
    capture invalidates commit intent and requires a rerun from the captured original. A hotkey
    binding's `taskId` overrides both for that invocation only.
 5. **G5 — advanced keys render read-only.** Displayed with a short reason, never settable this
-   pass, listed in `settingsReadonlyPaths` using the importer's exact leaf names:
+   pass, listed in `settingsReadonlyPaths` using the exact persisted leaf names:
    `models.shared_hardware.{threads,batch_size,ubatch_size,threads_batch,parallel,kv_cache_type_k,
    kv_cache_type_v,mtp_enabled,mtp_max_draft,mtp_min_draft,mtp_p_min,rope_freq_base,rope_freq_scale}`,
    `models.chat.hardware_overrides.*`, `history.limit`, `writing.large_selection_warning_words`,
@@ -476,7 +473,7 @@ things. They are part of the contract.
     layout contract; a custom instruction cannot authorize structure. The earlier 2026-10-17
     “unavailable” ruling is superseded and retained only as history. Availability is not model,
     task or human quality acceptance.
-13. **G13 — path leaves have one shape** (see §3 field details): importer-compatible objects/strings;
+13. **G13 — path leaves have one shape** (see §3 field details): persisted document objects/strings;
     the host recomputes `unavailable` on every set and never persists a bare string in place of an
     object. A settings document that disagrees is refused as invalid rather than silently coerced.
 14. **G14 — reset is deliberately narrow.** `settings_reset` supports only `general` and
@@ -496,7 +493,7 @@ things. They are part of the contract.
 18. **G18 — the prototype tab strip and the legacy tray menu are corrected.** The shipped build
     carried the prototype tab strip, which §12 excludes, and a tray menu that did not match the
     approved design. Product navigation is §1: the tray, `stet://navigate`, contextual controls,
-    and a close control on every secondary view; there is no persistent tab bar. The tray is the
+    and the title row's back control on every secondary view; there is no persistent tab bar. The tray is the
     §7 menu with its header, enabled states, startup check, strength/template list and recents
     derived from the same `inspect` state as the UI, rebuilt when those lists change. This is a
     correction of the shipped build, not a new feature.
@@ -530,14 +527,10 @@ These corrections retain the approved product and native policy:
   token through loading/inference and clears old turns when source changes.
   Chat never gains document/clipboard authority.
 - Shortcut changes register before saving and roll back OS registration when
-  persistence fails. Imported shortcuts also reach the pump. `conflict` reflects
+  persistence fails. Stored historical shortcuts also reach the pump. `conflict` reflects
   the actual registered binding, not merely the stored ID. Pending/unregistered
   keys must never be presented as active.
-- `import_run` includes explicit `consent: true`, `carryHistory: boolean` and
-  `replaceSettings: boolean` (default false). Preview is required. Existing V2
-  settings win unless replacement is explicitly selected. The outcome states
-  whether settings were applied or only source data preserved.
-- Imported default selection is resolved before default merging, with exact row
+- Stored default selection is resolved before default merging, with exact row
   IDs/bodies preserved. Disabled or unsupported grammar/schema rows retain their
   data and publish an unavailable reason; preparation/selection enforces it.
 - Config fallback after unreadable/unknown shapes is read-only. Failed settings
@@ -566,10 +559,6 @@ the remaining release gates.
   drafts and cannot claim success. Cancelled confirmations cannot reuse an old
   acceptance result. Chat dispatch waits for host acceptance before clearing its
   submitted draft and blocks duplicate pending submissions.
-- Import executes only the source snapshot that was previewed. Changed source
-  bytes require a fresh preview; changing source clears frontend consent choices.
-  A late import failure reloads actual persisted settings/history and reconciles
-  shortcuts instead of claiming that no destination writes occurred.
 
 ### Remaining implementation — 2026-10-18
 
@@ -593,13 +582,13 @@ the remaining release gates.
   display/focus acceptance.
 - GPU layers accepts `null` for Auto or an unsigned 32-bit number; flash attention
   accepts `"auto"`, `true` (On), or `false` (Off). Dedicated hardware actions require
-  an unloaded backend and no active proof or chat operation. Imported V1 sentinel
+  an unloaded backend and no active proof or chat operation. Stored V1 sentinel
   values retain their provenance and resolve through the documented V2 launch
   policy. Engine diagnostics identify requested flags, not measured GPU usage.
 - `startup` adds `requested`, nullable `effective`, `status` and `reason` to
   inspection. Effective means a matching registration with a usable launcher;
   Windows policy and actual login behavior remain physical acceptance. Read,
-  import, launch and General reset never register startup. General reset retains
+  launch and General reset never register startup. General reset retains
   the existing startup preference. Explicit `settings_set` of
   `general.startup_requested` reconciles only the V2 Run value, verifies readback,
   then saves settings. Failures attempt guarded rollback and report uncertainty;
@@ -607,4 +596,4 @@ the remaining release gates.
 - Installed startup commands follow `current` through the updater, forwarding
   only `--start-in-tray`. The main window begins hidden for that flag; tray
   creation failure shows it. Settings and tray project registration rather than
-  treating an imported request as registration. Normal launches stay visible.
+  treating a stored request as registration. Normal launches stay visible.

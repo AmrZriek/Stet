@@ -12,7 +12,6 @@ export const CONTRACT_ACTIONS = Object.freeze([
   "download_start", "sampling_preset",
   "chat_send", "chat_cancel", "chat_mode_set", "chat_clear",
   "history_enable", "history_clear", "history_open", "history_close",
-  "import_pick", "import_preview", "import_run",
   "update_check", "update_stage", "update_install", "update_restart", "update_rollback", "update_recover",
   "welcome_dismiss", "open_view",
   "clipboard_restore", "clipboard_keep",
@@ -21,7 +20,7 @@ export const CONTRACT_ACTIONS = Object.freeze([
 
 export const COMMANDS = Object.freeze([
   "inspect", "clipboard_copy", "set_diagnostics",
-  "choose_import_source", "choose_update_archive", "export_diagnostics", "open_logs",
+  "choose_update_archive", "export_diagnostics", "open_logs",
 ]);
 
 const SAMPLING_KEYS = ["temperature", "top_k", "top_p", "min_p"];
@@ -135,11 +134,6 @@ function payload(name, args) {
       if ((typeof id !== "string" && typeof id !== "number") || String(id).trim() === "") throw new Error("history id is required");
       return { id: id };
     }
-    case "import_pick": return { path: requiredText(input, "path", "path") };
-    case "import_run":
-      if (typeof input.carryHistory !== "boolean") throw new Error("carryHistory must be true or false");
-      if (input.consent !== true) throw new Error("Import consent is required");
-      return { carryHistory: input.carryHistory, consent: true, replaceSettings: input.replaceSettings === true };
     case "update_stage": return { archive: requiredText(input, "archive", "archive") };
     case "open_view": return { view: requiredText(input, "view", "view") };
     default:

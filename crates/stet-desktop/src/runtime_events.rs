@@ -71,6 +71,37 @@ impl RuntimeEvents {
         }
     }
 
+    /// A native capture refusal: the code as the reason plus the numeric UIA facts that are
+    /// too noisy for the panel but decide the diagnosis.
+    pub fn record_capture_refusal(
+        &self,
+        code: &str,
+        control_type: Option<u64>,
+        hresult: Option<u32>,
+    ) -> Result<(), String> {
+        let mut record = Self::record_value(
+            "capture_refused",
+            RoutineOutcome::Failed,
+            Some(code),
+            Duration::ZERO,
+        )?;
+        if let Some(control_type) = control_type {
+            record = record
+                .count("uia_control_type", control_type)
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(hresult) = hresult {
+            record = record
+                .count("hresult", u64::from(hresult))
+                .map_err(|e| e.to_string())?;
+        }
+        let log = self
+            .0
+            .lock()
+            .map_err(|_| "Routine logging stopped after a worker failure.")?;
+        Self::append(&log, &record)
+    }
+
     pub fn record_build(&self) -> Result<(), String> {
         let mut file = std::fs::File::open(
             std::env::current_exe().map_err(|_| "Build identity unavailable.")?,

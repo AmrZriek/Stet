@@ -71,7 +71,7 @@ test("the minimum controls per surface exist (contract section 8)", () => {
     "choose-server", "choose-model", "paths-save", "load", "model-unload", "model-restart",
     "chat-send", "chat-cancel", "chat-clear", "welcome-dismiss",
     "update-check", "update-stage", "update-install", "update-restart", "update-rollback", "update-recover", "open-logs", "export-diagnostics",
-    "import-pick", "import-preview", "import-run", "open-help",
+    "open-help",
   ];
   for (const name of required) assert.ok(app.includes('"' + name + '"'), "missing control " + name);
 });

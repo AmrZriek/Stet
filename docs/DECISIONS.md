@@ -1,6 +1,6 @@
 # Current decisions and amendments
 
-Updated 2026-10-17. The [approved baseline](contracts/DECISION-BRIEF.md) retains the detailed product/native/engine/data contracts. Amendments below supersede conflicting clauses. The [current plan](IMPLEMENTATION-PLAN.md) owns execution. Earlier engineering attempts/provider stories are preserved in the [pre-edit ledger](archive/2026-09-30-consolidation/pre-edit/docs/DECISIONS.md); they are not current implementation instructions.
+Updated 2026-10-24. The [approved baseline](contracts/DECISION-BRIEF.md) retains the detailed product/native/engine/data contracts. Amendments below supersede conflicting clauses. The [current plan](IMPLEMENTATION-PLAN.md) owns execution. Earlier engineering attempts/provider stories are preserved in the [pre-edit ledger](archive/2026-09-30-consolidation/pre-edit/docs/DECISIONS.md); they are not current implementation instructions.
 
 ## DeepSeek takeover amendments, 2026-10-20
 
@@ -10,11 +10,23 @@ Updated 2026-10-17. The [approved baseline](contracts/DECISION-BRIEF.md) retains
 - The laptop was plugged in on 2026-10-20. Local builds/tests and CPU-only inference are authorized; GPU-vs-CPU tuning is low priority.
 - These amendments supersede conflicting historical Gemma/Swift/model-matrix statements below; historical receipts keep their original scope.
 
+## V1 import removed, 2026-10-24
+
+- The V1 import feature was removed end-to-end: `crates/stet-import`, the `fixtures/v1-profiles`
+  corpus and generator, the desktop `import_ui` module, the `import_pick`/`import_preview`/
+  `import_run` actions, `choose_import_source`, the state key, the UI and the manual checks.
+  No import, preview, consent or migration path ships; a fresh V2 profile is the only start.
+- `docs/contracts/MIGRATION-MAP.md` stays as historical key-mapping evidence with a superseded
+  banner. The store's `imported` history flag and the hidden settings `migration` bucket stay
+  because they describe values already persisted by earlier builds, not a live feature.
+- This supersedes DECISION-BRIEF decision 17's import, archive and rehearsal requirements. Its
+  V2 data-path, atomic-write, unknown-value-preservation and startup/hotkey rules still apply.
+
 ## Binding scope
 
 Independent V2 workspace, Windows first, later Mac hardware release. Rust owns native/application policy; frontend language is neutral. Preserve V1 source/profiles and all user-authored prompts, custom strengths/templates and saved My Style data. Retain three strengths and three task templates, automatic capture/replacement, silent mode, selectable inline review and explicit recovery.
 
-Exact structural/protocol failures cannot commit; semantic guards remain removed and quality is evaluated offline. Delivery and clipboard settlement are separate. One attempt, no replay, verified-only live undo. Read-only migration, opt-in history, local privacy and separately authorized publishing/cutover remain binding.
+Exact structural/protocol failures cannot commit; semantic guards remain removed and quality is evaluated offline. Delivery and clipboard settlement are separate. One attempt, no replay, verified-only live undo. There is no V1 import or migration path; V2 starts from its own profile. Opt-in history, local privacy and separately authorized publishing/cutover remain binding.
 
 ## Owner decisions recorded 2026-09-27
 
@@ -66,7 +78,7 @@ The owner requested an audit of the working Python correction and delivery workf
 
 ## Still open
 
-Production Full Correction journey; selected-shell mixed-DPI/IME behavior; broader clipboard/native compatibility; model/template runtime and evaluation; storage/import **product surfaces** (the automated boundaries now exist — see the 2026-10-17 rulings); installer/update/rollback and release evidence.
+Production Full Correction journey; selected-shell mixed-DPI/IME behavior; broader clipboard/native compatibility; model/template runtime and evaluation; storage **product surfaces** (the automated boundaries now exist — see the 2026-10-17 rulings); installer/update/rollback and release evidence.
 
 ## Owner workflow amendment, 2026-10-10
 
@@ -103,11 +115,12 @@ here reopens or claims an owner-physical gate in TODO.
 6. **Packaging keeps release policy as the default.** An unsigned payload is refused by
    `VerificationPolicy::release`; a development acceptance needs an explicit, report-visible flag and
    never claims a signature. No version folder is deleted by update, rollback or recovery.
-7. **Import consent is a type with two scopes.** History is a separate scope; carrying it enables
-   writes under owner consent, records the entries as imported/legacy_unknown with no undo authority,
-   then restores the prior disabled state — carrying history is not opting into recording. A
-   destination must be proven fresh (only V2 artefacts, one source per destination), and the
-   configuration document is the commit point with a resumable pending marker.
+7. **Import consent is a type with two scopes.** *Retired 2026-10-24: no import path ships; this
+   ruling and its consent type are historical.* It read: History is a separate scope; carrying it
+   enables writes under owner consent, records the entries as imported/legacy_unknown with no undo
+   authority, then restores the prior disabled state — carrying history is not opting into
+   recording. A destination must be proven fresh (only V2 artefacts, one source per destination),
+   and the configuration document is the commit point with a resumable pending marker.
 8. **History clarity.** Clear-history removes records and any in-RAM undo grants but does not withdraw
    consent; disabling is the separate action that stops recording and retains records. Provenance is
    the consent record: a journal without it is not enabled and its records are imported/legacy_unknown.
@@ -134,11 +147,15 @@ that contract.
 | Custom instructions + sampling runnable; sampling refused not clamped | Controls must not be decorative; silently adjusting a user value would hide a stored error |
 | History read-only, `strengthId` null where unrecorded | Never fabricate a verdict or an undo authority |
 | Chat has no native authority | Chat answers text; it may never edit the owner's document |
-| Import targets the live profile with per-choice consent | The imported config is what the app reads; an already-configured profile is refused honestly |
+| Import targets the live profile with per-choice consent | *Retired 2026-10-24; no import path ships.* The imported config was what the app read; an already-configured profile was refused honestly |
 | Update staging is verification-only | Switching/signing are owner steps, not an app-side side effect |
 | Support is local (no URLs, no network) | The build makes no network request this pass |
 | Verification overrides gated by `STET_VERIFY=1` | Evidence tooling must not become a portable-profile bypass |
 | Custom strengths/templates cannot authorize structure | A custom instruction is text, not permission |
+
+Rows describing the settings document and its path leaves still describe the live `config.v2.json`
+shape that persisted V1-era data retains; the importer that produced them is gone (see the top of
+this document), and nothing in the app reads or writes a V1 profile.
 
 Open product decision recorded rather than assumed: **Notes-from-prose** (accept correction-only, or
 approve a generation admission mode) and **silent-mode UX** are in `docs/TODO.md`.

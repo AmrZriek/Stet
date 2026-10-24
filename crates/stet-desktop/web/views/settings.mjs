@@ -116,7 +116,7 @@ function nameMaps(state) {
 }
 
 // writing.default_strength is the persisted selection (UI-CONTRACT section 14 G4);
-// writing.default_task is importer provenance and must never drive this.
+// writing.default_task is provenance from an older profile and must never drive this.
 export function currentStrengthId(state) {
   return idOf(get(state?.settings, "writing.default_strength"));
 }
@@ -441,13 +441,13 @@ export function hardwareRows(state) {
       : "Sent on the next model load. Actual GPU execution has not been measured.";
     if (unwrapped.source === "v1_value") {
       if (field.key === "gpu_layers" && (value === 99 || value === 999)) {
-        note = "Imported " + value + " is preserved; V2 requests Auto on the next load.";
+        note = "Stored V1 value " + value + " is preserved; V2 requests Auto on the next load.";
         value = null;
       } else if (field.key === "flash_attn" && value === true) {
-        note = "Imported true is preserved; V1 requested Auto, so V2 requests Auto on the next load.";
+        note = "Stored V1 true is preserved; V1 requested Auto, so V2 requests Auto on the next load.";
         value = "auto";
       } else {
-        note = "Imported value preserved. " + note;
+        note = "Stored V1 value preserved. " + note;
       }
     }
     if (device.requested === "cpu" && (field.key === "gpu_layers" || field.key === "flash_attn")) {
@@ -568,8 +568,8 @@ export function generalModel(state) {
     startupReason: typeof startup.reason === "string" ? startup.reason : "Windows startup has not been checked.",
     historyEnabled: history.enabled === true,
     historySummary: history.enabled === true
-      ? formatCount(count) + " of " + formatCount(cap) + " corrections stored locally"
-      : "Recording is off; " + formatCount(count) + " of " + formatCount(cap) + " records retained locally.",
+      ? formatCount(count) + " of " + formatCount(cap) + " stored locally"
+      : "Recording is off; " + formatCount(count) + " of " + formatCount(cap) + " retained locally.",
     welcomeSettable: isSettable(state, "general.show_welcome"),
     startupSettable: isSettable(state, "general.startup_requested") && ["enabled", "disabled"].includes(startup.status),
   };
@@ -590,25 +590,6 @@ export function chatSettingsModel(state) {
     modelText: modelPath === null ? "Uses the correction model (inherit)" : "Chat model: " + modelPath,
     sampling: samplingRows(state, "chat"),
     pastingNote: "Chat never pastes or replaces text in another app; Copy is the only way its answer leaves this window.",
-  };
-}
-
-export function importModel(state) {
-  var data = object(state?.import);
-  var counts = data.counts && typeof data.counts === "object" ? data.counts : null;
-  var countLines = counts
-    ? Object.keys(counts).map(function (key) { return key + ": " + String(counts[key]); })
-    : [];
-  return {
-    sourcePath: typeof data.sourcePath === "string" && data.sourcePath !== "" ? data.sourcePath : null,
-    lastOutcome: typeof data.lastOutcome === "string" ? data.lastOutcome : null,
-    busy: data.busy === true,
-    counts: counts,
-    countLines: countLines,
-    warnings: array(data.warnings).filter(function (warning) { return typeof warning === "string"; }),
-    summary: data.lastOutcome
-      ? "Last import: " + data.lastOutcome + (countLines.length ? " \u00b7 " + countLines.join(" \u00b7 ") : "")
-      : "No import has run in this session.",
   };
 }
 

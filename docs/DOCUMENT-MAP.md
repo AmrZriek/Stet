@@ -95,7 +95,7 @@ superseded clauses.
 |---|---|---|
 | [contracts/README.md](contracts/README.md) | Contract index and interpretation rules | Before reading any contract |
 | [contracts/DECISION-BRIEF.md](contracts/DECISION-BRIEF.md) | The approved product, native, engine and data baseline | Implementing any numbered decision |
-| [contracts/MIGRATION-MAP.md](contracts/MIGRATION-MAP.md) | Settings/storage coverage and V1 import mapping | Designing storage/UI, or importing V1 |
+| [contracts/MIGRATION-MAP.md](contracts/MIGRATION-MAP.md) | Settings/storage coverage and the historical V1 key mapping (import retired 2026-10-24) | Designing storage/UI, or tracing a historical mapping decision |
 | [contracts/EVALUATION-PLAN.md](contracts/EVALUATION-PLAN.md) | Preregistration, smoke and held-out evaluation protocol | Running integration smoke or model/prompt qualification |
 | [contracts/PROMPT-ENGINEERING-REVIEW.md](contracts/PROMPT-ENGINEERING-REVIEW.md) | Task inventory and candidate prompt/message bodies | Building task messages or prompt fixtures |
 | [contracts/REUSE-MAP.md](contracts/REUSE-MAP.md) | Per-module V1 Rust COPY/ADAPT disposition | Considering a specific V1 Rust module |
@@ -120,6 +120,7 @@ task list or permission.
 | [evidence/rewrite-review-2026-10-18.md](evidence/rewrite-review-2026-10-18.md) | Comprehensive Package 4–9 review, repaired safety/integration defects, evaluator provenance, final checks and engineering-versus-owner requirement matrix; supersedes the claim that only owner verification remains |
 | [evidence/phase4-audit-2026-10-23.md](evidence/phase4-audit-2026-10-23.md) | Original Phase 4–9 audit, with a correction to its initial hotkey fixture; companion JSON preserves original results |
 | [evidence/phase4-repairs-2026-10-23.md](evidence/phase4-repairs-2026-10-23.md) | Repairs, regression evidence, independent final review, isolated candidate identity and remaining hang/model/physical acceptance limits; companion JSON preserves command receipts |
+| [evidence/capture-workbench-final-2026-10-24.md](evidence/capture-workbench-final-2026-10-24.md) | Capture/UI/import-removal completion gates, release candidate hash, isolated live window checks and remaining acceptance limits |
 | [evidence/mega-review-verification-2026-10-24.md](evidence/mega-review-verification-2026-10-24.md) | Independent claim-by-claim verification of the supplied consolidated Gemini review, bounded repairs, rejected prescriptions, regression evidence and architectural assessment |
 | [evidence/workspace-consolidation-2026-10-24.md](evidence/workspace-consolidation-2026-10-24.md) | V1/V2 Git consolidation, retained local archive, obsolete artifact cleanup, path mappings and verification |
 | [evidence/handoff-followup-2026-10-23.md](evidence/handoff-followup-2026-10-23.md) | Owner-reported journey reproduced from the running app's routine log (safe admission refusal, not a crash), real-engine refusal reproduction, loading/refusal/recovery feedback and terminology changes, the one published build, this pass's gates, verified-versus-unverified scope and the owner decisions still open |
@@ -140,8 +141,6 @@ Python scripts that reproduce every number in that audit.
 | [../crates/stet-desktop/README.md](../crates/stet-desktop/README.md) | Package 3 application host under qualification; the real Full Correction composition |
 | [../crates/stet-native/README.md](../crates/stet-native/README.md) | Production native boundary promoted from the qualified Package 2 host |
 | [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Native orchestration fixtures and explicit live clipboard regressions (G1–G8), with physical acceptance kept separate |
-| [../crates/stet-import/tools/README.md](../crates/stet-import/tools/README.md) | Developer tools for the read-only importer's generated V1 key table |
-| [../fixtures/v1-profiles/README.md](../fixtures/v1-profiles/README.md) | Synthesized V1 profile corpus for the importer (11 crafted cases, no real personal data) |
 | [../tools/verify/README.md](../tools/verify/README.md) | Launch/screenshot/capture harness and its evidence rules (one binary per set, per-view provenance; dev-harness PNGs are not app evidence). Tray family: `tray-capture.ps1` (the one declared input-using path), `tray-inventory.ps1`, `check-capture-readiness.ps1` and `audit-evidence-set.ps1` |
 | [../tools/packaging/README.md](../tools/packaging/README.md) | Installer build/guard scripts, honest unsigned status and the owner clean-machine checklist |
 | [../.semantic-index/README.md](../.semantic-index/README.md) | Local semantic index over code and docs; index, not authority |

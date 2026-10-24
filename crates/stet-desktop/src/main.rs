@@ -260,13 +260,10 @@ fn operation_phase(name: &str) -> &'static str {
     }
 }
 
-/// One short line for the on-screen status card; the full reason belongs on the review surface.
-fn panel_failure_notice(operation: &str) -> &'static str {
-    if matches!(operation, "capture" | "retry_capture" | "load_on_capture") {
-        "Capture failed — nothing replaced."
-    } else {
-        "Correction refused — nothing replaced."
-    }
+/// One short line for the on-screen status card: the first sentence of the real reason, so a
+/// refused capture says what happened instead of repeating "capture failed".
+fn panel_failure_notice(error: &str) -> &str {
+    error.split_once(". ").map_or(error, |(lead, _)| lead)
 }
 
 /// Publish a failed operation so every surface can explain it: the status line, the reusable
@@ -417,14 +414,167 @@ fn protection_phrase(error: ProtectionError) -> &'static str {
     }
 }
 
-fn capture_reason(error: String) -> String {
-    if error.starts_with("refused(unsupported)") {
-        format!(
-            "Stet could not read a text selection from the focused control. Select the text in your editor, then press F9. If Stet itself is focused, click back into the editor first; Stet cannot capture from its own window. {error}"
-        )
-    } else {
-        error
+/// The stable code and numeric facts in a native refusal such as
+/// `refused(timeout) during capture; UIA control type 50033; HRESULT 0x80004002`.
+/// The code becomes prose; the facts are logged, never shown.
+struct Refusal<'a> {
+    code: &'a str,
+    control_type: Option<u64>,
+    hresult: Option<u32>,
+}
+
+fn parse_refusal(reason: &str) -> Option<Refusal<'_>> {
+    let rest = reason.strip_prefix("refused(")?;
+    let code = &rest[..rest.find(')')?];
+    if code.is_empty()
+        || !code
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'))
+    {
+        return None;
     }
+    let mut refusal = Refusal {
+        code,
+        control_type: None,
+        hresult: None,
+    };
+    for fact in rest.split(';').skip(1) {
+        let fact = fact.trim();
+        if let Some(value) = fact.strip_prefix("UIA control type ") {
+            refusal.control_type = value.trim().parse().ok();
+        } else if let Some(value) = fact.strip_prefix("HRESULT ") {
+            refusal.hresult = u32::from_str_radix(value.trim().trim_start_matches("0x"), 16).ok();
+        }
+    }
+    Some(refusal)
+}
+
+/// One actionable sentence for a capture refusal. Every branch says what Stet saw and what
+/// the owner can do next; the raw code and its diagnostics never reach the panel.
+fn capture_reason(refusal: &Refusal<'_>) -> String {
+    let (lead, recovery) = match refusal.code {
+        "own_window" => (
+            "Stet cannot capture from its own window",
+            "Click into your editor, select the text, and press F9 there.",
+        ),
+        "target_lost" => (
+            "The focused window changed while Stet was reading it",
+            "Click into your editor, reselect the text, and press F9 there.",
+        ),
+        "timeout" => (
+            "The editor did not answer Stet in time",
+            "Try again, or reselect the text if the editor stays busy.",
+        ),
+        "unsupported" => (
+            "Stet could not read a selection from this control",
+            "Select the text and press F9 there; if it keeps failing, try another editor control.",
+        ),
+        "unsupported_clipboard_format" => (
+            "The clipboard holds a format Stet cannot read",
+            "Select the text in the editor and press F9 again, or copy it as plain text.",
+        ),
+        "known_empty" | "empty" => (
+            "No text is selected",
+            "Select the passage you want corrected, then press F9.",
+        ),
+        "protected" => (
+            "That is a password field",
+            "Select ordinary text; Stet never reads password fields.",
+        ),
+        "multiple_ranges" => (
+            "The selection has more than one separate range",
+            "Select one continuous passage and press F9 again.",
+        ),
+        "ambiguous" => (
+            "Stet could not confirm which text is selected",
+            "Reselect the passage and press F9 again.",
+        ),
+        "denied" => (
+            "The application refused to share its selection",
+            "Try reselecting, or copy the text into an editor that Stet can read.",
+        ),
+        "elevated" => (
+            "That window runs elevated, so Stet cannot read it",
+            "Run Stet at the same level, or use an editor that is not elevated.",
+        ),
+        "terminal" => (
+            "Terminal windows do not expose a verifiable selection",
+            "Copy the text into an editor and correct it there.",
+        ),
+        "truncated" => (
+            "The selection is larger than Stet can read at once",
+            "Select less text and press F9 again.",
+        ),
+        "keys_held" => (
+            "A key was still held when capture started",
+            "Release the keys, then press F9 again.",
+        ),
+        "focus_lost" => (
+            "Focus left the editor before Stet could read it",
+            "Click back into the editor and press F9 again.",
+        ),
+        "target_mismatch" => (
+            "The text control changed since the selection was read",
+            "Reselect the original text and press F9 again.",
+        ),
+        "stale_original" => (
+            "The selected text changed since it was read",
+            "Reselect the original text and press F9 again.",
+        ),
+        "hung_broker" => (
+            "Stet's selection helper stopped responding",
+            "Try again; if it repeats, restart Stet.",
+        ),
+        "sidecar_timeout" => (
+            "Stet's selection helper timed out",
+            "Try again; if it repeats, restart Stet.",
+        ),
+        "sidecar_spawn_failed"
+        | "not_running"
+        | "protocol"
+        | "io"
+        | "remote_error"
+        | "unknown_outcome"
+        | "helper_unavailable" => (
+            "Stet's selection helper is unavailable",
+            "Restart Stet, then press F9 again.",
+        ),
+        _ => (
+            "Stet could not read the selection",
+            "Select the text in your editor and press F9 there.",
+        ),
+    };
+    format!("{lead}. {recovery}")
+}
+
+/// Report a native capture refusal, then return the sentence the owner reads.
+fn explain_capture_failure(shared: &Arc<Mutex<Shared>>, error: String) -> String {
+    let refusal = if let Some(prefix) = error.strip_prefix("sidecar ") {
+        Refusal {
+            code: if prefix.starts_with("timeout") {
+                "sidecar_timeout"
+            } else {
+                "helper_unavailable"
+            },
+            control_type: None,
+            hresult: None,
+        }
+    } else if let Some(refusal) = parse_refusal(&error) {
+        refusal
+    } else {
+        return error;
+    };
+    let events: Option<RuntimeEvents> = shared
+        .lock()
+        .ok()
+        .and_then(|state| state.host.as_ref().map(|host| host.events.clone()));
+    if let Some(events) = events
+        && let Err(error) =
+            events.record_capture_refusal(refusal.code, refusal.control_type, refusal.hresult)
+    {
+        set(shared, |view| view["routineLogError"] = json!(error));
+    }
+    capture_reason(&refusal)
 }
 
 fn delivery_reason(outcome: &str) -> &'static str {
@@ -546,7 +696,7 @@ fn show_silent_status(app: &tauri::AppHandle, notice: &str, kind: osd::OsdKind) 
 /// pressed.
 fn silent_reason(error: String, binding: &str) -> String {
     let error = error
-        .replace("press F9 there", &format!("press {binding} there"))
+        .replace("press F9", &format!("press {binding}"))
         .replace("pressing F9", &format!("pressing {binding}"));
     format!("Silent mode: {error}")
 }
@@ -1150,33 +1300,6 @@ fn action(
             } else {
                 dispatch_surface_action(host, view, &name, &args, apply_startup)
             };
-            // A late importer error can follow committed config/history writes.
-            // Reconcile the reloaded persisted table even on that error path.
-            if name == "import_run" {
-                let requests = shortcuts::from_entries(&host.settings.bindings())
-                    .into_iter()
-                    .map(|binding| hotkeys::BindingRequest {
-                        id: binding.id,
-                        binding: binding.binding,
-                    })
-                    .collect();
-                let registration = app.try_state::<hotkeys::HotkeyController>()
-                    .ok_or_else(|| "Global shortcuts are not available; restart to register the imported bindings.".to_owned())
-                    .and_then(|pump| pump.reconfigure(requests));
-                match registration {
-                    Ok(update) => {
-                        host.note_shortcut_registration(&update);
-                        view["hotkey"] = update.status.into();
-                        if let Some(error) = update.error {
-                            host.warning = Some(error);
-                        }
-                    }
-                    Err(error) => {
-                        host.shortcut_status.clear();
-                        host.warning = Some(error);
-                    }
-                }
-            }
             let availability = view["availability"]
                 .as_str()
                 .unwrap_or("Unloaded")
@@ -1335,14 +1458,6 @@ fn clipboard_copy(
     };
     let text = selection.as_deref().unwrap_or(admitted);
     publish_clipboard_text(text)
-}
-
-#[tauri::command]
-fn choose_import_source() -> Option<String> {
-    rfd::FileDialog::new()
-        .set_title("Choose the V1 profile folder")
-        .pick_folder()
-        .map(|path| path.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -2228,7 +2343,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     )?;
                     next_job += 1;
                     let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
-                    let target = session.capture(next_job, trigger).map_err(capture_reason)?;
+                    let target = session
+                        .capture(next_job, trigger)
+                        .map_err(|error| explain_capture_failure(&shared, error))?;
                     if cancel.is_cancelled() {
                         return Err("Capture cancelled; no replacement attempted".into());
                     }
@@ -2459,7 +2576,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             next_job,
                             request.args["trigger"].as_u64().unwrap_or(0x78) as u32,
                         )
-                        .map_err(capture_reason)?;
+                        .map_err(|error| explain_capture_failure(&shared, error))?;
                     if cancel.is_cancelled() || target.original() != proof.original() {
                         return Err("Fresh selection does not match the saved original, or capture was cancelled. No replacement attempted.".into());
                     }
@@ -2568,19 +2685,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             }
             // A refused panel capture keeps the editor focused by design, so the reason has to
             // reach the owner some other way; otherwise the press looks like it did nothing.
-            // The on-screen card holds one short line: an ellipsised paragraph of diagnostics
-            // is unreadable there, and the full reason appears on the review surface anyway.
-            if !silent
-                && matches!(
-                    operation.as_str(),
-                    "capture" | "retry_capture" | "load_on_capture" | "rerun"
-                )
-            {
-                show_silent_status(
-                    &app,
-                    panel_failure_notice(&operation),
-                    osd::OsdKind::Warning,
-                );
+            // The card gets the first sentence only: the full reason appears on the review
+            // surface, and a paragraph of diagnostics is unreadable there.
+            if !silent && matches!(operation.as_str(), "capture" | "retry_capture") {
+                show_silent_status(&app, panel_failure_notice(&error), osd::OsdKind::Warning);
             }
             settle_failure(&shared, &operation, error, cancelled_model_load);
         }
@@ -3207,7 +3315,6 @@ fn initial_view(startup_view: &str) -> Value {
         "chat": {"available": false, "disabledReason": "Load the local model before asking Stet.",
                  "conversationMode": true, "modelPath": null, "messages": [], "busy": false,
                  "modelState": "Unloaded", "stream": ""},
-        "import": {"sourcePath": null, "lastOutcome": null, "counts": null, "warnings": [], "busy": false},
         "update": {"currentVersion": env!("CARGO_PKG_VERSION"), "availableVersion": null,
                    "stagedVersion": null, "signatureStatus": "unsigned", "error": null, "busy": false},
         "tray": {"available": false}, "chunks": {"count": 0, "reason": null},
@@ -3311,7 +3418,6 @@ fn main() {
             action,
             clipboard_copy,
             set_diagnostics,
-            choose_import_source,
             choose_update_archive,
             export_diagnostics,
             open_logs
@@ -4069,13 +4175,63 @@ mod operation_tests {
     }
 
     #[test]
-    fn the_panel_failure_notice_is_one_short_line() {
-        for operation in ["capture", "retry_capture", "load_on_capture", "rerun"] {
-            let notice = panel_failure_notice(operation);
-            assert!(notice.chars().count() <= 60, "{notice}");
+    fn every_capture_refusal_becomes_actionable_prose_and_a_short_card_line() {
+        let cases = [
+            ("own_window", Some(50033), Some(0x8000_4002)),
+            ("target_lost", None, None),
+            ("timeout", Some(50000), None),
+            ("unsupported", Some(50033), Some(0x8000_4002)),
+            ("unsupported_clipboard_format", None, None),
+            ("known_empty", None, None),
+            ("protected", None, None),
+            ("multiple_ranges", Some(50034), None),
+            ("ambiguous", None, None),
+            ("denied", None, Some(0x8007_0005)),
+            ("elevated", None, None),
+            ("terminal", None, None),
+            ("truncated", None, None),
+            ("keys_held", None, None),
+            ("focus_lost", None, None),
+            ("target_mismatch", None, None),
+            ("stale_original", None, None),
+            ("hung_broker", None, None),
+            ("sidecar_timeout", None, None),
+            ("helper_unavailable", None, None),
+            ("future_code", None, None),
+        ];
+        let mut leads = std::collections::BTreeSet::new();
+        for (code, control_type, hresult) in cases {
+            let mut raw = format!("refused({code}) during capture");
+            if let Some(control_type) = control_type {
+                raw.push_str(&format!("; UIA control type {control_type}"));
+            }
+            if let Some(hresult) = hresult {
+                raw.push_str(&format!("; HRESULT {hresult:#010x}"));
+            }
+            let refusal = parse_refusal(&raw).expect(code);
+            assert_eq!(refusal.code, code);
+            assert_eq!(refusal.control_type, control_type, "{code}");
+            assert_eq!(refusal.hresult, hresult, "{code}");
+            let reason = capture_reason(&refusal);
+            assert!(!reason.contains("refused("), "{reason}");
+            assert!(!reason.contains("UIA"), "{reason}");
+            assert!(!reason.contains("HRESULT"), "{reason}");
+            assert!(reason.ends_with('.'), "{reason}");
+            let notice = panel_failure_notice(&reason);
             assert!(!notice.contains('('), "{notice}");
-            assert!(!notice.contains("Admission"), "{notice}");
+            if code != "future_code" {
+                assert!(notice.chars().count() <= 60, "{notice}");
+                assert!(
+                    leads.insert(notice.to_owned()),
+                    "{code} repeats another refusal's line"
+                );
+            }
         }
+        assert_eq!(
+            capture_reason(&parse_refusal("refused(empty) during capture").unwrap()),
+            capture_reason(&parse_refusal("refused(known_empty) during capture").unwrap())
+        );
+        assert!(parse_refusal("Application state unavailable").is_none());
     }
 
     #[test]
@@ -4575,7 +4731,6 @@ mod operation_tests {
             "shortcuts",
             "history",
             "chat",
-            "import",
             "update",
             "tray",
             "chunks",
@@ -4862,18 +5017,18 @@ mod silent_tests {
     #[test]
     fn a_silent_failure_names_the_configured_binding_not_the_review_key() {
         let unsupported = silent_reason(
-            "Stet could not read a selection from the focused control. Click inside the editor and select text before pressing F9. refused(unsupported)".into(),
+            capture_reason(&parse_refusal("refused(unsupported) during capture").unwrap()),
             "F10",
         );
         assert!(unsupported.starts_with("Silent mode: "));
-        assert!(unsupported.contains("pressing F10"));
-        assert!(!unsupported.contains("pressing F9"));
+        assert!(unsupported.contains("press F10 there"));
+        assert!(!unsupported.contains("press F9"));
         let own_window = silent_reason(
-            "refused(own_window): Select text in your editor and press F9 there.".into(),
+            capture_reason(&parse_refusal("refused(own_window) during capture").unwrap()),
             "Ctrl+Alt+F8",
         );
         assert!(own_window.contains("press Ctrl+Alt+F8 there"));
-        assert!(!own_window.contains("press F9 there"));
+        assert!(!own_window.contains("press F9"));
     }
 
     #[test]

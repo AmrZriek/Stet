@@ -262,7 +262,7 @@ preserves the earlier capture's provenance and does not prohibit building this r
 ## Owner testing — needs your hands
 
 - [ ] **Run the consolidated owner checklist: [OWNER-VERIFICATION](OWNER-VERIFICATION.md).** Every
-      remaining owner-only check (Review, History, Settings ×6, Chat, About & Diagnostics, import,
+      remaining owner-only check (Review, History, Settings ×6, Chat, About & Diagnostics,
       update/install, tray, packaging/signing, plus the Phase 3/4 physical gates) is listed there with
       exact steps and the observation that means pass. **Nothing on that list is claimed as passed.**
 
@@ -359,12 +359,12 @@ dependency; normal workspace/release builds have no foreground override.
 
 - [x] Phases 6–9 **mechanics** (2026-10-17): versioned store with opt-in history and bounded
       diagnostics; read-only V1 importer with a typed consent boundary, recoverable staging and
-      idempotence over a synthesized corpus; staged update with adversarial extraction and never-delete
-      rollback. The product surfaces that consume them, a real owner-profile import, evaluation judgment
-      and release acceptance remain open.
+      idempotence over a synthesized corpus (retired 2026-10-24 — no import path ships); staged
+      update with adversarial extraction and never-delete rollback. The product surfaces that consume
+      them, evaluation judgment and release acceptance remain open.
 - [ ] Phases 6–9 remaining: evaluation judgment, clean-machine/signing evidence and release acceptance. The
       approved product surfaces landed on 2026-10-18 and are owner-observed, not open work — settings ×6,
-      templates, tray (§7 rebuild), chat, history/detail, About & Diagnostics with import and update staging,
+      templates, tray (§7 rebuild), chat, history/detail, About & Diagnostics with update staging,
       and streamed red/green review; see the [p6 report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).
 
 
@@ -431,15 +431,13 @@ observation. The tray popup itself now has rendered evidence (`.runtime/verify/t
 - [x] Desktop: availability (Missing/Stopped/Loading/Ready/Error + reason) and the last run's chunk
       count are published in `inspect` and rendered (2026-10-17).
 - [x] Package 6 surfaces (2026-10-18): settings ×6, templates, tray rebuilt to contract §7, chat, history with
-      consent and read-only detail, About & Diagnostics with the V1 import and update staging, and the runtime data
+      consent and read-only detail, About & Diagnostics with update staging, and the runtime data
       root (`%LOCALAPPDATA%\Stet\V2` in release, `.runtime/p3-desktop` in development — `settings_store.rs:85`).
       Product observation stays owner-side in OWNER-VERIFICATION; the label-vs-output judgement is OV-SET-WRI-01/02.
 - [ ] Release hygiene (2026-10-18): the release build is not byte-reproducible — `crates/stet-desktop/build.rs:2`
       re-embeds a Windows resource timestamp, so three rebuilds of unchanged source produced three different
       hashes. Capture the evidence on the exact shipping binary, do not rebuild it afterwards, and treat a build
       hash as identifying one captured artifact only (not the source tree).
-- [ ] Import: run against a real owner profile under explicit consent. Only the synthesized corpus has
-      been exercised; V1 was never launched and no real personal data was touched.
 - [ ] Packaging: unsigned setup artifact now compiled (2026-10-19,
       `.runtime/remaining-2026-10-18/installer-compile-01/`); clean-machine Windows 10/11 x64 proof,
       real Authenticode signing, physical install/uninstall and a real interrupted-update rehearsal

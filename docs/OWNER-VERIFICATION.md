@@ -66,16 +66,15 @@ rebuilt.** If STATUS names no build line for this push, stop and ask the Lead be
 unidentified binary cannot be recorded as evidence.
 
 Quit any other Stet instance first, including a V1 installation, so the global hotkeys belong to the
-build under test. The owner's real V1 tree at `D:\Projects\Software\Stet\archive\stet-v1` is read-only to this product;
-nothing in this batch should modify it, and §12 asks you to prove that with hashes.
+build under test. This product no longer reads or imports a V1 profile; nothing in this batch
+touches the archived V1 tree.
 
 ### 1.2 Data root and state hygiene
 
 Development runs use `D:\Projects\Software\Stet\.runtime\p3-desktop\` for the settings document
-(`config.v2.json`), history (`history.v2.jsonl`), migration archives (`migration\<id>\`) and logs
-(`logs\`). Production will use `%LOCALAPPDATA%\Stet\V2\` — **do not** expect production paths in a
-development run, and do not create a portable-profile expectation; there is no portable-profile UI in this
-pass.
+(`config.v2.json`), history (`history.v2.jsonl`) and logs (`logs\`). Production will use
+`%LOCALAPPDATA%\Stet\V2\` — **do not** expect production paths in a development run, and do not
+create a portable-profile expectation; there is no portable-profile UI in this pass.
 
 The verify lane uses a verification-only launch mode (`STET_VERIFY`, `STET_DATA_ROOT`,
 `STET_VERIFY_VIEW`) to screenshot each view. **Do not set those variables** — run the app normally, so you
@@ -83,7 +82,7 @@ test the real data root and the real startup path. If you ever see `STET_VERIFY`
 launched, close it and start again without it.
 
 Two independent checks need a clean profile, so do them before you enable history or change settings:
-§2 (first run) and §12.4 (the import run). To get a clean profile, rename the existing
+§2 (first run) and §3 (the first live capture). To get a clean profile, rename the existing
 `.runtime\p3-desktop\config.v2.json` and `history.v2.jsonl` aside (rename, never delete — they are your
 own data) and relaunch.
 
@@ -100,7 +99,7 @@ deliverable.
 ### 1.4 What this batch does and does not cover
 
 Covered: the product surfaces in `UI-CONTRACT.md` §8 (Review, History, six Settings pages, Chat, About &
-Diagnostics, Welcome), the tray, the V1 import entry point, update staging, and the carried Phase 3 physical
+Diagnostics, Welcome), the tray, update staging, and the carried Phase 3 physical
 and Phase 4 hardware gates.
 
 Not covered here, and still open: Package 8's blind human pairs and critical-case adjudication
@@ -409,23 +408,22 @@ Automated evidence: delivery-state and retention semantics are covered by `stet-
 [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the rendering is not.
 Only you can observe: whether the delivery label matches what happened on your screen.
 
-### OV-HIS-03 — Explicit clear removes records and RAM undo, and never touches V1
+### OV-HIS-03 — Explicit clear removes records and RAM undo, and deletes no files
 Steps: with records present and a recent verified Replace available, choose Clear history; then try Undo.
 
 Pass: the list empties; Undo from the RAM token is gone too; the files in the data root are retained (the
-clear is not a file deletion you did not ask for); nothing under `D:\Projects\Software\Stet\archive\stet-v1` changed
-(re-run the hash check in §12.0).
+clear is not a file deletion you did not ask for).
 Automated evidence: host history tests (clear semantics) + `stet-store` history tests.
 Only you can observe: that the undo you expected is genuinely gone.
 
-### OV-HIS-04 — Imported or legacy history carries no undo authority
-Steps: after an import that carried history (§12.3), open History and try to act on an imported row.
+### OV-HIS-04 — Historical or legacy history carries no undo authority
+Steps: if History contains a row recorded before this build, open it and try to act on it; on a clean
+profile, rely on the fresh-correction half of this check.
 
-Pass: imported rows are visibly marked as legacy/unknown delivery; no Undo, Replace or edit affordance is
-offered from them; a fresh correction recorded after import can still be undone normally.
-Automated evidence: proven at the storage and importer level — `record_imported` forces
-`legacy_unknown`, `imported = true` and `is_undo_authority() == false` (see the
-[importer report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) and the
+Pass: such rows are visibly marked legacy/unknown delivery; no Undo, Replace or edit affordance is
+offered from them; a fresh correction recorded now can still be undone normally.
+Automated evidence: proven at the storage level — `record_imported` forces `legacy_unknown`,
+`imported = true` and `is_undo_authority() == false` (see the
 [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md)).
 Only you can observe: that the UI does not offer the action it must not offer.
 
@@ -433,19 +431,18 @@ Only you can observe: that the UI does not offer the action it must not offer.
 Steps: if you have not reached 200 records, read the displayed cap and count instead of manufacturing 200
 corrections.
 
-Pass: the view shows count and cap; the effective cap is 200 for an enabled profile; an imported `history.limit`
-is preserved in `config.v2.json` and displayed read-only, and it never raises the cap.
+Pass: the view shows count and cap; the effective cap is 200 for an enabled profile; a stored
+`history.limit` is preserved in `config.v2.json` and displayed read-only, and it never raises the cap.
 Automated evidence: cap clamping is covered by `stet-store` history tests.
 Only you can observe: the displayed numbers.
 
 ### OV-HIS-06 — History detail is served only while it is open (UI-CONTRACT §14 G2)
 Steps: open an entry's detail; read the original and corrected text, task, strength, delivery, timestamp and
-the undone flag; close the detail; make a new correction; reopen the detail for an entry that came from an
-import.
+the undone flag; close the detail; make a new correction; reopen the detail.
 
 Pass: the detail shows the full original and corrected text read-only; there is no Replace, Undo or edit
-control in it; closing it removes the text from the view (nothing else in the app shows it); imported entries
-are marked legacy/unknown and show `undoAuthority` false.
+control in it; closing it removes the text from the view (nothing else in the app shows it);
+`undoAuthority` is false for every row.
 Automated evidence: `crates/stet-desktop/src/history_ui.rs:216`
 (`detail_carries_the_text_only_while_open_and_close_clears_it`), plus `web/tests/history.test.mjs:50`.
 Only you can observe: that the text is gone from the window once you close the detail.
@@ -548,7 +545,7 @@ Only you can observe: that the other application still owns its shortcut afterwa
 
 Evidence state: **all three fragments delivered** — core task identities and bodies at commit `163298c`
 (`crates/stet-core/tests/tasks.rs`), host wiring in `crates/stet-desktop/src/models.rs` and `settings_store.rs`, and
-the frontend page in `web/views/settings.mjs` with `web/tests/settings.test.mjs`. The storage and imported content
+the frontend page in `web/views/settings.mjs` with `web/tests/settings.test.mjs`. The storage and preserved content
 is already proven.
 
 The task identity set this build must expose, from the core lane's handover: `spelling`, `full`, `rewrite` are used by the three strengths;
@@ -573,13 +570,13 @@ an earlier build that mapped the dictation body to Spelling Only was corrected b
 this checklist describes that old behaviour.
 Automated evidence: the core lane's work is gated and committed at `163298c`: all seven task ids
 resolve and every body is non-empty and byte-stable (per-body hashes go in the Lead's dated report when it
-lands); the spelling body is the SOL-S1 excerpt. Importer preservation of custom rows is already proven in the
-[importer report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md).
+lands); the spelling body is the SOL-S1 excerpt. Custom rows are preserved as stored; there is no
+import path in this build.
 
 ### OV-SET-WRI-02 — Templates: Dictation Cleanup, Notes, Professional Tone, plus custom — and both Notes routes
 Steps:
 1. Read the template list; confirm Dictation Cleanup, Notes and Professional Tone are present plus any
-   imported custom templates (including My Style if your V1 profile had one).
+   custom templates already stored in the document.
 2. Select “Edit existing notes” on a Markdown note with headings, a bullet list, a link and frontmatter;
    run it and inspect the result.
 3. Select “Notes from prose” on unstructured prose that contains a URL, a code span or fence, an XML
@@ -609,8 +606,7 @@ Steps:
 Pass: the term is listed, persists across relaunch, and is preserved byte-for-byte in the corrected output
 (including its original casing); after removal the same text may be changed. A very long term and a
 non-ASCII term are accepted rather than silently truncated.
-Automated evidence: the importer preserves every stored term including ones V1 truncated (250-term fixture in
-the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md)); the runtime
+Automated evidence: the store preserves every stored term including very long and non-ASCII values; the runtime
 protection path is covered by protection tests. The page tolerates absent values
 (`web/tests/settings.test.mjs:155`); the round trip in your window is the observation.
 Only you can observe: that your exact term survived.
@@ -630,9 +626,9 @@ Only you can observe: whether the output actually changed.
 Steps: change temperature, top_k, top_p and min_p; relaunch; read the labels.
 
 Pass: each control shows what was requested and, separately, what is effective for the loaded model; the
-values persist across restart; an imported correction value is not silently mixed with chat answering
+values persist across restart; a stored correction value is not silently mixed with chat answering
 sampling.
-Automated evidence: the import precedence (correction sampling separate from base and chat) is proven — see
+Automated evidence: the persisted separation (correction sampling separate from base and chat) is proven — see
 [MIGRATION-MAP](contracts/MIGRATION-MAP.md#verified-against-v1-source-c220ed6d-2026-10-17) and the
 [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) probes P2–P4.
 Only you can observe: that the displayed effective state matches what you configured.
@@ -663,7 +659,7 @@ Pass: a nonexistent path is refused with a reason where the control writes it, o
 marked unavailable — never silently replaced with another file; a missing model at capture time produces an
 honest setup message and no stale selection is applied; Recents shows the missing entry as unavailable
 instead of hiding it.
-Automated evidence: importer/store preserve and label unavailable paths (report finding F10; fixture
+Automated evidence: the store preserves and labels unavailable paths (report finding F10; fixture
 05-model-paths); the UI renders live path values with their reason (`web/tests/settings.test.mjs:235`) and the model
 controls follow the availability (`:12`).
 Only you can observe: that nothing was silently substituted.
@@ -675,10 +671,10 @@ on your hardware, read the inactive reason.
 Pass: the requested value, the effective value and the capability state are shown as separate facts; an
 unavailable preference is inactive **with a reason** and never rendered as if it were applied; on Windows the
 preference is Auto or CPU (a GPU option appears only if the configured backend actually supports
-it); an imported macOS-only value is shown inactive with a reason — see [MIGRATION-MAP](contracts/MIGRATION-MAP.md#verified-against-v1-source-c220ed6d-2026-10-17)'s verified correction,
+it); a stored macOS-only value is shown inactive with a reason — see [MIGRATION-MAP](contracts/MIGRATION-MAP.md#verified-against-v1-source-c220ed6d-2026-10-17)'s verified correction,
 which records that there is no CUDA value in this revision. A separate CUDA entry appears only if selecting it
 really changes the backend.
-Automated evidence: the import-side rule is proven (Windows halves of `backend_mode` are inert; see the
+Automated evidence: the storage-side rule is proven (Windows halves of `backend_mode` are inert; see the
 [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) F1); the page renders
 requested vs effective vs default as separate facts (`web/tests/settings.test.mjs:95`).
 Only you can observe: which backend your machine actually reports.
@@ -692,7 +688,7 @@ Pass: the app reports what it requested and what the backend actually applied; a
 is visible (for example the effective layer count differs from the requested one, or flash attention is
 reported as unavailable), and nothing claims success that did not happen.
 Automated evidence: engine capability/effective-state tests in the
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the page renders preserved V1 values with their source
+[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the page renders preserved values with their source
 (`web/tests/settings.test.mjs:225`) and never an empty select (`:120`).
 Only you can observe: what your GPU/CPU actually did.
 
@@ -727,7 +723,7 @@ configured, load it and chat; switch back to inherit.
 Pass: the page states which model chat uses (separate or inherited) and shows distinct sampling for chat
 apart from correction sampling; an unsupported or missing separate model is disabled **with a reason**; chat
 refuses with a disabled reason rather than answering from a model that is not loaded.
-Automated evidence: the import-side separation is proven (chat answering vs correction sampling vs
+Automated evidence: the stored separation is proven (chat answering vs correction sampling vs
 transformation sampling — see the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md)
 F3/F4); the page renders inheritance, mode and sampling (`web/tests/settings.test.mjs:272`) and the action shapes
 are frozen in `web/tests/actions.test.mjs:84`.
@@ -844,12 +840,13 @@ capabilities the build lacks.
 Automated evidence: `web/tests/settings.test.mjs:284` (`about model lists the pass limitations honestly`).
 Only you can decide: whether the list is complete enough to hand to another user.
 
-### OV-ABT-04 — Support text and the V1 import entry point are reachable
-Steps: read the Support text; use the Support control (see OV-RUL-06); find and open the import entry point.
+### OV-ABT-04 — Support text is reachable and the import entry point is gone
+Steps: read the Support text; use the Support control (see OV-RUL-06); scan the About page for any
+import or migration control.
 
 Pass: support text is readable, stays inside the app and does not claim a support channel that does not
-exist; the import entry point opens §12's flow rather than a placeholder.
-Automated evidence: `web/tests/settings.test.mjs:256` (import/update read honest host state),
+exist; the About page offers no import, migration or profile-picker control anywhere.
+Automated evidence: `web/tests/settings.test.mjs:256` (update reads honest host state),
 `web/tests/navigation.test.mjs:72` (surfaces reachable through contextual controls) + verify screenshot.
 
 ### OV-ABT-05 — The redacted export is safe to hand to someone else
@@ -867,122 +864,16 @@ Only you can decide: whether the file is safe to send to someone else.
 
 ---
 
-## 12. V1 import (surface: Settings → About & Diagnostics → Import)
+## 12. V1 import — retired 2026-10-24
 
-Evidence state: the importer itself is heavily proven — 16 tests over an 11-case synthesized corpus, and the
-key mapping was audited against V1 `c220ed6d` in the
-[audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md). What is **not**
-proven is an import of your real profile through the real UI, and that is what these items are for.
-
-> Your V1 tree at `D:\Projects\Software\Stet\archive\stet-v1` is read-only to this product. The product opens it for
-> reading only; nothing below should write to it. OV-IMP-07 proves that with hashes before and after.
-
-### 12.0 Record the before-state (do this once, before any import)
-```powershell
-$v1 = 'D:\Projects\Software\Stet\archive\stet-v1'
-if (Test-Path -LiteralPath (Join-Path $v1 ".git")) { git -C $v1 status --porcelain }
-Get-FileHash "$v1\config.json" -Algorithm SHA256
-Get-FileHash "$v1\history.jsonl" -Algorithm SHA256
-```
-Write both hashes down. The archived V1 folder is not a separate Git checkout; do
-not use its parent repository status as V1 integrity evidence. If testing another V1
-checkout with its own `.git`, record its status too and compare it afterwards.
-
-### OV-IMP-01 — Source selection is explicit and validated
-Steps: open the import entry point; cancel the picker once; then pick a folder that is **not** a V1 profile
-(for example an empty folder); then pick your real V1 folder.
-
-Pass: cancelling does nothing; a folder without `config.json` is refused with a reason naming what is
-missing; your real folder is accepted and its path is shown before anything happens. The app never discovers
-a profile by itself.
-Automated evidence: `SourceProfile::select` tests (explicit selection, source_not_a_profile) in
-[crates/stet-import](../crates/stet-import/src/lib.rs) — see the crate's test list in the
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) §Package 7.
-Only you can observe: that no profile was picked without you choosing it.
-
-### OV-IMP-02 — Preview writes nothing
-Steps: with your real profile selected, run Preview; read the report (what would be imported, what is
-preserved as unknown, what is skipped); re-run the hash commands from §12.0.
-
-Pass: the preview lists imports/preserved-unknown/skips with counts and names the interesting ones (custom
-templates, protected terms, unknown keys); the two V1 hashes and the git status are **identical**; no
-`config.v2.json` appears in V2.
-Automated evidence: "preview is free" is a crate-level guarantee (preview performs no writes) and is tested;
-the report shape is the importer's own report.
-Only you can observe: that nothing changed on disk.
-
-### OV-IMP-03 — Consent is a real choice with two scopes
-Steps: run the import once choosing settings only; inspect the V2 data root; then, on a fresh destination,
-run it again choosing settings **and** history.
-
-Pass: settings-only copies no history text anywhere (no `history.v2.jsonl`, no
-`migration\<id>\source-history.jsonl`); settings-and-history copies the journal as legacy/unknown rows;
-the consent choices are separate controls, not one checkbox; declining history is not silently overridden.
-Automated evidence: consent scopes and the "no history text when declined" rule are proven in the crate's
-tests (16 tests; the history test asserts no document and no archive when declined).
-Only you can decide: whether you want your V1 history carried.
-
-### OV-IMP-04 — The run reports what it did, and the imported content is really there
-Steps: import into a fresh destination; read the report (counts, warnings, archived keys, unknown keys);
-then open Settings and check five things against what your V1 had: your three strengths and any custom
-strength, your templates including My Style, your protected terms, your model path, and chat sampling
-distinct from correction sampling.
-
-Pass: the report's counts add up and it names anything it could not use; the five spot checks match what V1
-held (missing model paths are marked unavailable rather than substituted); unknown values are shown as
-preserved/archived and are not active controls; built-ins are matched by body, so a built-in you had edited in
-V1 stays your text instead of being replaced by the shipped body.
-Automated evidence: mapping, built-in-by-body identity, protected-term preservation, model-path labelling and
-the report are all covered by the crate's tests and the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md).
-Only you can observe: that the values in the UI are the ones you actually had.
-
-### OV-IMP-05 — Re-import converges, and your V2 edits win unless you ask for replacement
-Steps:
-1. Import once. Open a setting and change it in V2.
-2. Import the same profile again, accepting the default (preserve V2 edits).
-3. Read the report; then run the import again choosing the explicit replace option.
-
-Pass: the first re-import reports that your V2 edit was detected and preserved (and does not overwrite it);
-the explicit replace reports that it replaced it; importing an unchanged profile twice produces an identical
-V2 document and no duplicate migration directories.
-Automated evidence: idempotence and V2-edits-win are crate tests (byte-identical document on a converged
-re-run; preserved vs replaced).
-Only you can decide: whether to replace your V2 edits.
-
-### OV-IMP-06 — A corrupt or future-schema profile is refused, not half-applied
-Steps:
-1. Copy your V1 `config.json` to a scratch folder outside the V1 tree (for example
-   `%TEMP%\stet-import-check\config.json`).
-2. Truncate that copy (delete the last ~200 bytes) and import that folder.
-3. Separately, add `\"schema_version\": 99` to another copy and import it.
-
-Pass: both are refused with a plain reason ("ends before a complete JSON value" / "declares a newer schema");
-nothing is written into the destination (no `config.v2.json`); the refusal names the file; the app stays
-usable. The copies are your scratch files; delete them yourself if you want.
-Automated evidence: corrupt/truncated/future-schema/NaN refusal is covered by the crate tests over the
-synthesized corpus (cases 02, 03, 04, 11).
-Only you can observe: the refusal message and that the destination stayed empty.
-
-### OV-IMP-07 — Your V1 tree is byte-identical afterwards
-Steps: re-run §12.0's commands after every import in this section.
-
-Pass: `config.json` and `history.jsonl` hashes are identical to the before-state. If
-the selected V1 source has its own `.git`, its recorded status lines are unchanged
-too. Nothing in the V1 source was renamed, deleted or rewritten.
-Automated evidence: the importer re-hashes the source before and after the commit and aborts on any change;
-tests prove it against copies. The real-tree check is yours.
-Only you can observe: that your installation is untouched.
-
-### OV-IMP-08 — V1 still opens and keeps its own settings and history
-Steps: after importing, launch your V1 app (if you have it installed); read its settings and history; quit it
-without saving anything; relaunch V2.
-
-Pass: V1 still has its own settings and its own history, unchanged and usable; V2 still has the imported copy;
-importing again a third time converges as in OV-IMP-05. (This is the V1→V2→V1→V2 rehearsal with your own
-data instead of a synthetic copy.)
-Automated evidence: the rehearsal is a crate test against copies of the corpus; your installation is the
-real rehearsal.
-Only you can observe: that V1 still behaves as before.
+The V1 import feature, its crate, its fixtures and its UI entry point were removed. This build has
+no import, preview, consent or migration path, and no check in this document asks you to run one.
+The key mapping and fixture corpus remain as historical evidence in
+[contracts/MIGRATION-MAP.md](contracts/MIGRATION-MAP.md) and the
+[V1 audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md); they do
+not describe a shipped capability. Existing history rows and settings that were imported by an
+earlier build keep their stored values and provenance flags, which is why OV-HIS-04 still refers to
+legacy rows.
 
 ---
 
@@ -1359,8 +1250,8 @@ plan §9). Nothing here is started.
 ### OV-REL-01 — Authorize cutover from V1
 Steps: read the final release proposal (install/update/rollback, provenance, signing status, remaining
 limitations) when the Lead presents it, then follow the documented safe order: keep V1 installed with its
-profile untouched; install V2 per-user; import a profile only through the in-app read-only import after
-previewing it; run both apps side by side long enough to finish this checklist, including one update and one
+profile untouched; install V2 per-user; start V2 on a fresh profile (this build has no import path);
+run both apps side by side long enough to finish this checklist, including one update and one
 rollback; only then consider switching startup registration.
 
 Pass: you explicitly authorize (or refuse) switching daily use to V2. Until you do, V1 remains the installed
@@ -1395,8 +1286,8 @@ engineering assumption.
 |---|---|---|
 | [STATUS](STATUS.md) | the current checkpoint, the root-gate results and the build line | any manual observation |
 | [TODO](TODO.md) | the open gates and carried debt | completion |
-| [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) | Packages 4–9 mechanics: native gates G1–G8, engine lifecycle/chunking, protection breadth, storage/history/diagnostics, importer, evaluation freeze, packaging mechanics | any product surface rendering, any real editor/hardware journey |
-| [V1 audit + importer report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | the V1 key mapping verified against `c220ed6d`, the fixture corpus, and the importer's 16 tests | your real profile, through the real UI |
+| [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md) | Packages 4–9 mechanics: native gates G1–G8, engine lifecycle/chunking, protection breadth, storage/history/diagnostics, evaluation freeze, packaging mechanics | any product surface rendering, any real editor/hardware journey |
+| [V1 audit + importer report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | the historical V1 key mapping verified against `c220ed6d` and the retired importer's 16 tests | any shipped import path (removed 2026-10-24) or your real profile |
 | [P3 journey](evidence/p3-journey-2026-10-03.md) | the Phase 3 journey build under test (Phase 3 is **not accepted** per [STATUS](STATUS.md)) and its repairs | this build's rendering, this build's physical gates |
 | [P3 foundation](evidence/p3-foundation-2026-10-03.md), [engine readiness](evidence/p3-engine-readiness-budget-2026-10-03.md) | readiness states, budget policy, isolation | the new UI |
 | [P2 qualification](evidence/p2-qualification-2026-10-02.md), [prerequisite audit](evidence/p2-prerequisite-audit-2026-10-02.md) | native probe scope and library qualification | anything after them |
@@ -1443,14 +1334,14 @@ named here so it goes into your acceptance decision.
 Steps: read the advanced areas of Settings · Models and Settings · Writing and find these values:
 threads, batch, ubatch, parallel, the KV-cache types, the MTP values, the RoPE values, the history limit, the
 large-selection warning threshold and the base inference sampling. Then open `config.v2.json` and confirm
-your imported values are still in the document.
+your stored values are still in the document.
 
 Pass: each value is visible in its section with a short reason, cannot be edited in this pass, and is still
 present in the settings document (never silently deleted); changing anything else does not disturb them.
-Automated evidence: the importer's preservation of these values is proven (see
+Automated evidence: the store's preservation of these values is proven (see
 [MIGRATION-MAP](contracts/MIGRATION-MAP.md#verified-against-v1-source-c220ed6d-2026-10-17) and the
 [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md), which records every
-advanced key as imported/archived); the read-only rendering is covered by `web/tests/settings.test.mjs:130` and `:235`, and the values stay in the
+advanced key as preserved); the read-only rendering is covered by `web/tests/settings.test.mjs:130` and `:235`, and the values stay in the
 document (`settings_store.rs:862`).
 Only you can decide: whether losing the *ability to edit* these in this pass is acceptable. The values are
 kept, which is the part brief 19 requires.
@@ -1464,7 +1355,7 @@ chat scope and does not change writing sampling; both survive a restart; Setting
 hardware is inherited unless overridden.
 Automated evidence: the action shapes are frozen in `web/tests/actions.test.mjs:84` (`chat_model_set` accepts
 null inherit; `sampling_set` requires a scope); the chat scope split is `crates/stet-desktop/src/settings_store.rs:537`
-and renders in `web/tests/settings.test.mjs:272`; the import-side separation of chat, correction and transformation
+and renders in `web/tests/settings.test.mjs:272`; the storage-side separation of chat, correction and transformation
 sampling is proven in the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md)
 findings F3/F4.
 Only you can observe: that a chat answer actually used the separate model (for example by loading a visibly
@@ -1553,8 +1444,7 @@ items, and the items added during this merge are marked *new*.
 | 14 Conversation versus single response | OV-CHAT-03, OV-SET-CHAT-01 | split: behaviour and the persisted control |
 | 15 Diagnostics opt-in per session | OV-ABT-02, OV-RUL-03 | merged; §14 G9 keeps the switch global |
 | 16 Redacted export | OV-ABT-05 | *new item* — export safety was previously folded into OV-ABT-02 |
-| 17 Import a real V1 profile | OV-IMP-01 — OV-IMP-08 | merged as a section (the audit's single line needs eight steps to be checkable) |
-| 18 Update check and stage | OV-UPD-01, OV-UPD-02, OV-ABT-01 | merged; added the no-network observation |
+| 17 Update check and stage | OV-UPD-01, OV-UPD-02, OV-ABT-01 | merged; added the no-network observation |
 | 19 Tray completeness | OV-TRAY-01 — OV-TRAY-11 | merged as a section |
 | 20 Long, Unicode and RTL text | OV-REV-09, OV-REV-11, OV-CHAT-05 | *new cross-surface item* added for the three-surface case |
 | 21 Minimum-size reachability | OV-BOOT-03, OV-BOOT-06 | *new item* — the audit asks for every view, not just Review |

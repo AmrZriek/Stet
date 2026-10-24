@@ -4,7 +4,7 @@ import { reviewModel, reviewSegments } from "../views/review.mjs";
 import { historyModel } from "../views/history.mjs";
 import {
   availabilityModel, hardwareRows, modelPaths, samplingRows, shortcutRows, strengthRows,
-  templateRows, protectedTerms, additionalInstructions, importModel, updateModel,
+  templateRows, protectedTerms, additionalInstructions, updateModel,
   diagnosticsModel, generalModel, chatSettingsModel, aboutModel, readonlyRows,
   isSettable, currentStrengthId, currentTemplateId, backendDeviceModel,
 } from "../views/settings.mjs";
@@ -32,7 +32,6 @@ const calls = {
   templateRows: (state) => templateRows(state),
   protectedTerms: (state) => protectedTerms(state),
   additionalInstructions: (state) => additionalInstructions(state),
-  importModel: (state) => importModel(state),
   updateModel: (state) => updateModel(state),
   diagnosticsModel: (state) => diagnosticsModel(state),
   generalModel: (state) => generalModel(state),

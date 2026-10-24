@@ -15,6 +15,22 @@ non-target errors. Active profile backend re-based to
 passed: **566 Rust core tests**, **210 frontend tests**, **52 evaluation tests**,
 and **29 packaging tests**. See the [consolidation record](evidence/workspace-consolidation-2026-10-24.md).
 
+**2026-10-24 capture, UI and import-removal pass.** Live
+capture failures were traced to the production settings document still naming the
+pre-consolidation backend path; the rebased path loads the model and captures again.
+The desktop UI now uses the approved warm Proof Workbench palette and one app-owned
+40 px title row (lockup, view name, model status, help/minimize/close) instead of the
+Windows frame plus a duplicated masthead; Review, Chat, Welcome and Settings spacing
+was rebuilt against the draft. V1 import was removed end-to-end: the crate, fixtures,
+desktop module, commands, actions, UI and manual checks are gone, and no migration
+path ships. `MIGRATION-MAP` remains as historical evidence with a superseded banner.
+Final engineering checks pass: **932 Rust tests / 19 ignored**, **208 frontend tests**,
+strict Clippy, formatting and a Windows release build. The fresh candidate's Review,
+Settings and About, single title row, Back, dragging, minimize and close-to-tray were
+verified on an isolated profile. No build was published; model-quality and physical
+replacement acceptance remain open. See the [completion record](evidence/capture-workbench-final-2026-10-24.md)
+for exact artifact identity and the separately preserved prompt edit present in that build.
+
 **2026-10-24 consolidated-review verification.** The supplied Gemini review was
 checked against current callers and contracts. Confirmed engine/core, native/UIA,
 desktop/frontend and packaging/parser defects received bounded repairs; the
@@ -256,7 +272,7 @@ without an OS toast.
 is no longer the single-screen shell. It now has nav Review · History · Settings · Chat · About, six
 settings destinations, first-run Welcome, a real Review with strength/template selection and honest
 disabled reasons, History with consent + read-only detail, Chat with a provably no-native-authority
-seam, About & Diagnostics with the V1 import flow and unsigned update staging, tray actions (incl.
+seam, About & Diagnostics with the V1 import flow (since removed 2026-10-24) and unsigned update staging, tray actions (incl.
 Models ▸ Recents), table-driven hotkeys with conflict reporting, and an implemented silent mode
 (verified result copied once with a notice; nothing replaced; no undo authority). Custom strengths/
 templates, additional instructions and per-run sampling now actually run — through the same
@@ -272,10 +288,10 @@ owner-visible defects".
 
 2026-10-17 Non-blocking backlog push, Packages 4–9: all 12 Host board cards are closed. A new
 `stet-store` boundary now writes versioned, atomic, recoverable documents with typed failures and
-opt-in history/bounded diagnostics (54 tests); a new `stet-import` crate implements the read-only V1
+opt-in history/bounded diagnostics (54 tests); a new `stet-import` crate implemented the read-only V1
 profile importer (16 tests over an 11-case synthesized corpus) on top of the V1 key-mapping audit that
 verified `MIGRATION-MAP` against V1 `c220ed6d` (94/94 defaults mapped, six rule-level staleness
-findings corrected append-only); a new `stet-update` crate implements stage→verify→switch, never-delete
+findings corrected append-only) — **retired 2026-10-24, no import path ships**; a new `stet-update` crate implements stage→verify→switch, never-delete
 rollback and adversarial archive extraction (105 tests); protection coverage in `stet-core` closed four
 measured editable-through defects; native Package 4 coverage added gates G7–G8 (144 native + 18
 orchestration + 52 UIA tests); the engine closed lifecycle/finish-reason/SSE completeness and added

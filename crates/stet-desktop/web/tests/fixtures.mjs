@@ -94,7 +94,6 @@ export function inspect(overrides = {}) {
       available: true, disabledReason: null, conversationMode: true, modelPath: null,
       messages: [], busy: false, modelState: "Unloaded",
     },
-    import: { sourcePath: null, lastOutcome: null, counts: null, warnings: [], busy: false },
     update: {
       currentVersion: "0.1.0", availableVersion: null, stagedVersion: null,
       signatureStatus: "unsigned", error: null, busy: false, pendingStaging: [],

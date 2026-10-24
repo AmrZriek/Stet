@@ -16,14 +16,14 @@ test("startup distinguishes an imported request from verified registration", () 
 });
 import {
   availabilityModel, hardwareRows, modelPaths, samplingRows, samplingNote, conciseReason, shortcutRows, shortcutChoices, shortcutFooter, strengthRows,
-  templateRows, protectedTerms, additionalInstructions, importModel, updateModel,
+  templateRows, protectedTerms, additionalInstructions, updateModel,
   diagnosticsModel, generalModel, chatSettingsModel, aboutModel, readonlyRows,
   isSettable, currentStrengthId, currentTemplateId, modelControlState, MODEL_CONTROL_ACTIONS,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly, backendDeviceModel,
 } from "../views/settings.mjs";
 import { inspect } from "./fixtures.mjs";
 
-test("imported Auto launch policy is distinct from an explicit V2 request", () => {
+test("stored V1 Auto launch policy is distinct from an explicit V2 request", () => {
   const state = inspect({ settings: { models: {shared_hardware: {
     gpu_layers: {v1_value: 999, effective: "auto"},
     flash_attn: {v1_value: true, requested: "auto"},
@@ -31,7 +31,7 @@ test("imported Auto launch policy is distinct from an explicit V2 request", () =
   const rows = hardwareRows(state);
   assert.equal(rows.find(row => row.key === "gpu_layers").value, null);
   assert.equal(rows.find(row => row.key === "flash_attn").value, "auto");
-  assert.match(rows[0].note, /Imported 999.*preserved.*Auto/);
+  assert.match(rows[0].note, /Stored V1 value 999.*preserved.*Auto/);
   const explicit = hardwareRows(inspect({settings: {models: {shared_hardware: {gpu_layers:999,flash_attn:true}}}}));
   assert.equal(explicit.find(row => row.key === "gpu_layers").value, 999);
   assert.equal(explicit.find(row => row.key === "flash_attn").value, true);
@@ -152,7 +152,7 @@ test("the footer does not present an unavailable custom choice as active", () =>
   const footer = shortcutFooter(inspect({ shortcuts: [
     { id: "review", binding: "F9", mode: "panel", taskId: "full", conflict: null },
     { id: "silent", binding: "F10", mode: "silent", taskId: "tighten", taskAvailable: false,
-      taskReason: "This imported instruction is disabled.", conflict: null },
+      taskReason: "This stored instruction is disabled.", conflict: null },
   ] }));
   assert.equal(footer, "1 of 2 shortcuts configured");
 });
@@ -165,11 +165,11 @@ test("strength rows use surface instructions and mark the persisted selection", 
   assert.equal(rows[0].selected, false);
 });
 
-test("selection is writing.default_strength / default_template, never the importer provenance", () => {
+test("selection is writing.default_strength / default_template, never legacy task provenance", () => {
   assert.equal(currentStrengthId(inspect()), "full");
   assert.equal(currentStrengthId(inspect({ settings: { writing: { default_strength: "rewrite" } } })), "rewrite");
   assert.equal(currentStrengthId(inspect({ settings: { writing: { default_strength: null } } })), null);
-  // default_task is the importer's provenance object and must not drive selection.
+  // default_task is legacy provenance and must not drive selection.
   assert.equal(currentStrengthId(inspect({ settings: { writing: {
     default_strength: null, default_task: { v1_value: "rewrite", resolved: "rewrite" },
   } } })), null);
@@ -426,17 +426,12 @@ test("isSettable follows the host's published accepted list only", () => {
   assert.equal(isSettable(inspect({ settingsPaths: null }), "general.show_welcome"), false);
 });
 
-test("general, diagnostics, import and update read honest host state", () => {
+test("general, diagnostics and update read honest host state", () => {
   assert.equal(generalModel(inspect()).showWelcome, true);
   assert.equal(generalModel(inspect()).startupRequested, false);
   assert.match(generalModel(inspect({ history: { enabled: true, count: 3, cap: 200, entries: [], detail: null } })).historySummary, /3 of 200/);
-  assert.match(generalModel(inspect({ history: { enabled: false, count: 3, cap: 200, entries: [], detail: null } })).historySummary, /off; 3 of 200 records retained/);
+  assert.match(generalModel(inspect({ history: { enabled: false, count: 3, cap: 200, entries: [], detail: null } })).historySummary, /off; 3 of 200 retained/);
   assert.deepEqual(diagnosticsModel(inspect()), { enabled: false, error: null, sessionOnly: true });
-  const imported = importModel(inspect({ import: {
-    sourcePath: "C:/V1/profile", lastOutcome: "imported", counts: { general: 2 }, warnings: ["one warning"], busy: false,
-  } }));
-  assert.equal(imported.sourcePath, "C:/V1/profile");
-  assert.equal(imported.warnings.length, 1);
   const update = updateModel(inspect({ update: { currentVersion: "0.1.0", stagedVersion: "0.2.0", signatureStatus: "unsigned", error: null, busy: false, availableVersion: null } }));
   assert.equal(update.currentVersion, "0.1.0");
   assert.equal(update.stagedVersion, "0.2.0");
