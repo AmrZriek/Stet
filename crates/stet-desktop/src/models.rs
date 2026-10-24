@@ -92,14 +92,20 @@ pub fn effective_task(settings: &SettingsDocument) -> (String, Option<String>) {
             let reason = task_reason(task);
             return (task.to_owned(), reason);
         }
-        if let Some(entry) = custom_entry(settings.templates(), &template) {
+        if let Some(entry) = settings.body()["writing"]["templates"]
+            .as_array()
+            .and_then(|entries| custom_entry_ref(entries, &template))
+        {
             // A custom template body runs verbatim through the same protection path.
-            return ("custom".into(), entry_unavailable_reason(&entry));
+            return ("custom".into(), entry_unavailable_reason(entry));
         }
         return (strength_selected_task(settings), None);
     }
-    if let Some(entry) = custom_entry(settings.tasks(), &settings.default_strength()) {
-        return ("custom".into(), entry_unavailable_reason(&entry));
+    if let Some(entry) = settings.body()["writing"]["tasks"]
+        .as_array()
+        .and_then(|entries| custom_entry_ref(entries, &settings.default_strength()))
+    {
+        return ("custom".into(), entry_unavailable_reason(entry));
     }
     let task = strength_selected_task(settings);
     let reason = task_reason(&task);
@@ -136,12 +142,6 @@ pub fn entry_unavailable_reason(entry: &Value) -> Option<String> {
         return Some("This custom instruction has no instructions. Add instruction text in Settings · Writing before selecting it.".into());
     }
     None
-}
-
-fn custom_entry(entries: Vec<Value>, id: &str) -> Option<Value> {
-    entries.into_iter().find(|entry| {
-        entry["id"].as_str() == Some(id) && entry["builtin_class"].as_str() != Some("builtin")
-    })
 }
 
 /// One selectable target for a shortcut's Correction field. Built-in task ids keep their

@@ -23,6 +23,16 @@ fn complete_utf8_stream_and_usage_reaches_stop_then_done() {
     assert_eq!(result.usage["prompt_tokens"], 9);
 }
 #[test]
+fn a_complete_empty_stop_is_not_a_broken_transport() {
+    for content in ["\"\"", "null"] {
+        let wire = event(content, "\"stop\"") + "data: [DONE]\n\n";
+        let output = stream::read(Cursor::new(wire), 4096, |_| true).unwrap();
+        assert_eq!(output.text, "");
+        assert_eq!(output.finish, "stop");
+    }
+}
+
+#[test]
 fn truncated_eof_unknown_finish_malformed_utf8_and_duplicate_finish_refuse() {
     for wire in [
         event("\"hello\"", "null"),

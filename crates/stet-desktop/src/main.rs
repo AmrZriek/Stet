@@ -528,7 +528,14 @@ fn silent_osd_summary(notice: &str) -> &str {
 }
 
 fn show_silent_status(app: &tauri::AppHandle, notice: &str, kind: osd::OsdKind) {
-    if osd::show(app, silent_osd_summary(notice), kind).is_err() {
+    let fallback_app = app.clone();
+    let fallback_notice = notice.to_owned();
+    if osd::show(app, silent_osd_summary(notice), kind, move || {
+        show_status_without_focus(&fallback_app);
+        let _ = fallback_app.emit("stet://notice", json!({"text": fallback_notice}));
+    })
+    .is_err()
+    {
         show_status_without_focus(app);
         let _ = app.emit("stet://notice", json!({"text": notice}));
     }
@@ -1015,14 +1022,18 @@ fn take_pending(shared: &Arc<Mutex<Shared>>) -> (Option<String>, Option<String>)
 }
 
 #[tauri::command]
-fn inspect(app: tauri::AppHandle, state: State<Controller>) -> Result<Value, String> {
+async fn inspect(app: tauri::AppHandle, state: State<'_, Controller>) -> Result<Value, String> {
+    let shared = state.shared.clone();
+    tauri::async_runtime::spawn_blocking(move || inspect_snapshot(app, &shared))
+        .await
+        .map_err(|_| "Application inspection stopped unexpectedly".to_owned())?
+}
+
+fn inspect_snapshot(app: tauri::AppHandle, state: &Arc<Mutex<Shared>>) -> Result<Value, String> {
     use startup::Registry;
     let command = startup_command();
     let registration = startup::SystemRegistry.read();
-    let mut shared = state
-        .shared
-        .lock()
-        .map_err(|_| "Application state unavailable")?;
+    let mut shared = state.lock().map_err(|_| "Application state unavailable")?;
     expire_undo(&mut shared.view, now_ms());
     if let Some(host) = shared.host.as_mut() {
         host.startup = startup::status(
@@ -3323,7 +3334,13 @@ fn main() {
                 window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
-                        let _ = window_for_event.hide();
+                        if window_for_event
+                            .app_handle()
+                            .try_state::<tray::TrayHandles>()
+                            .is_some()
+                        {
+                            let _ = window_for_event.hide();
+                        }
                     }
                 });
             }

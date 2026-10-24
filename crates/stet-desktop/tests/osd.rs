@@ -93,3 +93,52 @@ fn the_payload_carries_text_as_data_never_markup() {
     assert_eq!(payload["message"], "a </script> & <b>message</b>");
     assert_eq!(payload.as_object().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn an_unpainted_status_yields_the_executor_and_times_out() {
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+    let applied = AtomicU64::new(0);
+    let changed = tokio::sync::Notify::new();
+    let wait = osd::wait_for_applied(&applied, &changed, 1, Duration::from_millis(20));
+    let (rendered, concurrent) = tokio::join!(wait, async { 7 });
+    assert!(!rendered);
+    assert_eq!(concurrent, 7);
+}
+
+#[tokio::test]
+async fn acknowledgement_wakes_the_current_message_but_an_old_ack_cannot_complete_it() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+    let applied = AtomicU64::new(1);
+    let changed = tokio::sync::Notify::new();
+    changed.notify_one();
+    assert!(!osd::wait_for_applied(&applied, &changed, 2, Duration::from_millis(1)).await);
+    let (rendered, ()) = tokio::join!(
+        osd::wait_for_applied(&applied, &changed, 2, Duration::from_secs(1)),
+        async {
+            tokio::task::yield_now().await;
+            applied.store(2, Ordering::SeqCst);
+            changed.notify_one();
+        }
+    );
+    assert!(rendered);
+    assert!(osd::wait_for_applied(&applied, &changed, 2, Duration::ZERO).await);
+}
+
+#[tokio::test]
+async fn an_old_waiter_cannot_consume_a_new_messages_acknowledgement() {
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
+    let applied = AtomicU64::new(0);
+    let changed = tokio::sync::Notify::new();
+    let (old, current, ()) = tokio::join!(
+        osd::wait_for_applied(&applied, &changed, 1, Duration::from_millis(20)),
+        osd::wait_for_applied(&applied, &changed, 2, Duration::from_millis(20)),
+        async {
+            tokio::task::yield_now().await;
+            osd::record_applied(&applied, &changed, 2);
+        }
+    );
+    assert!(old && current);
+}

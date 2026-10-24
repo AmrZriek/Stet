@@ -995,6 +995,28 @@ fn chat_route_streams_a_reply_through_the_owned_backend() {
 }
 
 #[test]
+fn an_empty_chat_reply_refuses_without_poisoning_the_next_turn() {
+    let messages = json!([{"role":"user", "content":"Say something."}]);
+    let mut replies = chat_setup(&messages, 4096);
+    replies.push(sse(&complete_wire("")));
+    replies.extend(chat_setup(&messages, 4096));
+    replies.push(sse(&complete_wire("A reply.")));
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    assert_eq!(
+        backend.converse(&messages, 0.0, 1, |_| true),
+        Err(EngineError::Admission(CorrectionError::Protection(
+            stet_v2_core::protection::ProtectionError::EmptyOutput
+        )))
+    );
+    assert_eq!(backend.state(), BackendState::Ready);
+    let report = backend.converse(&messages, 0.0, 1, |_| true).unwrap();
+    assert_eq!(report["raw_output"], "A reply.");
+    assert_eq!(backend.state(), BackendState::Ready);
+    backend.stop();
+}
+
+#[test]
 fn chat_cancel_mid_stream_keeps_the_backend_ready_and_admits_no_reply() {
     let messages = json!([{"role":"user","content":"Say something long."}]);
     let mut replies = chat_setup(&messages, 4096);

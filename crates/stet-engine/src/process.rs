@@ -8,6 +8,7 @@ use crate::EngineError;
 use crate::telemetry::{HardwareObservation, LineFilter};
 use serde_json::Value;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,12 +22,12 @@ use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile,
 };
+use windows_sys::Win32::System::IO::CancelSynchronousIo;
 use windows_sys::Win32::System::JobObjects::*;
-use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
+use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::*;
 
 const PROBE_CAPTURE_LIMIT: usize = 128 * 1024;
-const DRAIN_POLL: Duration = Duration::from_millis(10);
 const DRAIN_CHUNK: u32 = 4096;
 
 struct Handle(HANDLE);
@@ -141,16 +142,13 @@ impl Telemetry {
     }
 
     /// Join the real drains after a successful exit. Wait only until the caller's absolute
-    /// deadline; on expiry stop the nonblocking drains and report incomplete. The job has
+    /// deadline; on expiry cancel the blocked drains and report incomplete. The job has
     /// already been terminated, so a lingering writer is an unexpected external condition,
     /// not a reason to hang the loading path.
     fn finish_drained_until(&mut self, deadline: Instant) -> bool {
         while !self.threads.iter().all(JoinHandle::is_finished) {
             if Instant::now() >= deadline {
-                self.shared.stop.store(true, Ordering::Relaxed);
-                for thread in self.threads.drain(..) {
-                    let _ = thread.join();
-                }
+                self.finish();
                 return false;
             }
             thread::sleep(Duration::from_millis(1));
@@ -170,14 +168,23 @@ impl Telemetry {
 
     /// Bounded cancellation/timeout shutdown. The caller terminates the owned job first.
     fn finish_cancelled(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
-        for thread in self.threads.drain(..) {
-            let _ = thread.join();
-        }
+        self.finish();
     }
 
     fn finish(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
+        // Retry cancellation until each thread exits: stop can race the check just
+        // before ReadFile, so a single cancellation can arrive before the read starts.
+        while !self.threads.iter().all(JoinHandle::is_finished) {
+            for thread in &self.threads {
+                if !thread.is_finished() {
+                    unsafe {
+                        CancelSynchronousIo(thread.as_raw_handle() as HANDLE);
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
         for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
@@ -213,30 +220,12 @@ impl Drop for Telemetry {
 fn drain(read: Handle, shared: Arc<CaptureShared>, stderr: bool) {
     let mut buffer = [0_u8; DRAIN_CHUNK as usize];
     while !shared.stop.load(Ordering::Relaxed) {
-        let mut available = 0_u32;
-        let peeked = unsafe {
-            PeekNamedPipe(
-                read.0,
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null_mut(),
-                &mut available,
-                std::ptr::null_mut(),
-            )
-        };
-        if peeked == 0 {
-            break;
-        }
-        if available == 0 {
-            thread::sleep(DRAIN_POLL);
-            continue;
-        }
         let mut count = 0_u32;
         let read_ok = unsafe {
             ReadFile(
                 read.0,
                 buffer.as_mut_ptr(),
-                available.min(DRAIN_CHUNK),
+                DRAIN_CHUNK,
                 &mut count,
                 std::ptr::null_mut(),
             )
@@ -798,6 +787,24 @@ mod tests {
             !survived.exists(),
             "dropped probe future left the child alive"
         );
+    }
+
+    #[test]
+    fn cancelling_idle_drains_handles_the_startup_read_race() {
+        let began = Instant::now();
+        for _ in 0..50 {
+            let (stdout_read, stdout_write) = pipe().unwrap();
+            let (stderr_read, stderr_write) = pipe().unwrap();
+            let mut telemetry =
+                Telemetry::start(stdout_read, stderr_read, CaptureMode::Probe).unwrap();
+            // Keep both writers open and cancel immediately, possibly before either
+            // drainer enters its first blocking read.
+            telemetry.finish_cancelled();
+            assert!(telemetry.threads.is_empty());
+            drop(stdout_write);
+            drop(stderr_write);
+        }
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

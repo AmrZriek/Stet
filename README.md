@@ -26,7 +26,7 @@ From this root, build with `cargo build --release --workspace --locked`, then pu
 |---|---|
 | [docs/](docs/README.md) | Active procedure, state, plan, amendments, reuse policy, contracts, dated evidence and the archive |
 | [.semantic-index/](.semantic-index/README.md) | Local semantic index of code and documents (gitignored build products; query with `search.cmd`, refresh with `rebuild.cmd`) |
-| [crates/](crates/stet-desktop/README.md) | Production composition: `stet-core`, `stet-engine`, `stet-native`, `stet-uia`, `stet-wire`, `stet-desktop` |
+| [crates/](crates/stet-desktop/README.md) | Production composition: `stet-core`, `stet-engine`, `stet-native`, `stet-uia`, `stet-wire`, `stet-store`, `stet-update`, `stet-import`, `stet-desktop` |
 | [crates/stet-native-tests/](crates/stet-native-tests/README.md) | Native orchestration and clipboard regression tests driving the real `stet-native` path (`cargo test -p stet-native-tests`) |
 | [spikes/](spikes/p0-native/README.md) | Packages 1 and 2 probes, the Package 3 shell candidate and their evidence |
 | [evidence/](evidence/p3-journey-2026-10-03/HEADLESS-REPORT.md) | Local run artifacts and five reports; gitignored, so absent from a fresh clone |

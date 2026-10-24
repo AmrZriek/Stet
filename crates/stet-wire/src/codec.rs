@@ -95,10 +95,39 @@ impl<'de> Visitor<'de> for Seed {
 }
 
 pub fn error_offset(text: &str, error: &serde_json::Error) -> usize {
+    if error.is_eof() {
+        return text.len();
+    }
     let preceding: usize = text
         .split_inclusive('\n')
         .take(error.line().saturating_sub(1))
         .map(str::len)
         .sum();
-    (preceding + error.column()).min(text.len())
+    (preceding + error.column().saturating_sub(1)).min(text.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_offsets_identify_the_rejected_byte() {
+        for text in ["@", "{\"a\": @}", "{\n\"é\": @}"] {
+            let error = serde_json::from_str::<StrictValue<32>>(text).err().unwrap();
+            assert_eq!(
+                error_offset(text, &error),
+                text.find('@').unwrap(),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn incomplete_input_offsets_point_to_the_end() {
+        for text in ["", "{\"a\":", "{\n\"é\":"] {
+            let error = serde_json::from_str::<StrictValue<32>>(text).err().unwrap();
+            assert!(error.is_eof());
+            assert_eq!(error_offset(text, &error), text.len(), "{text:?}");
+        }
+    }
 }

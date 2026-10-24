@@ -130,7 +130,7 @@ impl Deadline {
 /// Arguments of `capture` (§9.1).
 #[derive(Clone, Debug)]
 pub struct CaptureArgs {
-    pub hwnd: i64,
+    pub hwnd: u64,
     pub pid: u32,
     pub deadline: Deadline,
     /// Witness mode: a capture that must try the ValuePattern/`EM_GETSEL`
@@ -145,7 +145,7 @@ pub struct CaptureArgs {
 /// hash implementation.
 #[derive(Clone, Debug)]
 pub struct ReadRangeArgs {
-    pub hwnd: i64,
+    pub hwnd: u64,
     pub pid: u32,
     pub start: i64,
     pub end: i64,
@@ -157,7 +157,7 @@ pub struct ReadRangeArgs {
 /// Arguments of `dump_element` (§9.1; the depth is a probe-side bound).
 #[derive(Clone, Debug)]
 pub struct DumpArgs {
-    pub hwnd: i64,
+    pub hwnd: u64,
     pub pid: u32,
     pub depth: u32,
     pub deadline: Deadline,
@@ -217,13 +217,13 @@ impl Request {
             })?;
         match op {
             "capture" => Ok(Request::Capture(CaptureArgs {
-                hwnd: required_i64(value, "hwnd")?,
+                hwnd: required_u64(value, "hwnd")?,
                 pid: required_u32(value, "pid")?,
                 deadline: Deadline::from_ms(required_u64(value, "deadline_ms")?),
                 witness: optional_bool(value, "witness")?,
             })),
             "focused_signature" => Ok(Request::FocusedSignature(CaptureArgs {
-                hwnd: required_i64(value, "hwnd")?,
+                hwnd: required_u64(value, "hwnd")?,
                 pid: required_u32(value, "pid")?,
                 deadline: Deadline::from_ms(required_u64(value, "deadline_ms")?),
                 witness: false,
@@ -268,7 +268,7 @@ impl Request {
                     None => None,
                 };
                 let range = ReadRangeArgs {
-                    hwnd: required_i64(value, "hwnd")?,
+                    hwnd: required_u64(value, "hwnd")?,
                     pid: required_u32(value, "pid")?,
                     start,
                     end,
@@ -303,7 +303,7 @@ impl Request {
                 Ok(Request::SelectRange { range, runtime_id })
             }
             "dump_element" => Ok(Request::DumpElement(DumpArgs {
-                hwnd: required_i64(value, "hwnd")?,
+                hwnd: required_u64(value, "hwnd")?,
                 pid: required_u32(value, "pid")?,
                 depth: match value.get("depth") {
                     Some(inner) => inner.as_u64().ok_or_else(|| {
@@ -468,6 +468,19 @@ fn serialize(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn capture_handles_keep_all_unsigned_bits() {
+        let value = Json::parse(&format!(
+            "{{\"op\":\"capture\",\"hwnd\":{},\"pid\":7,\"deadline_ms\":250}}",
+            u64::MAX
+        ))
+        .unwrap();
+        let Request::Capture(args) = Request::parse(&value).unwrap() else {
+            panic!("capture")
+        };
+        assert_eq!(args.hwnd, u64::MAX);
+    }
 
     fn read_all(input: &[u8], cap: usize) -> Vec<LineRead> {
         let mut reader = Cursor::new(input.to_vec());

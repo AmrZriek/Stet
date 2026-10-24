@@ -1,6 +1,6 @@
 # Document map — every Markdown file in this workspace
 
-Updated 2026-10-23. Navigation only. This file says what each document is, where it
+Updated 2026-10-24. Navigation only. This file says what each document is, where it
 lives and when to open it. It owns no requirement, decision, gate, plan or evidence.
 Where it disagrees with a document it links, that document wins.
 
@@ -114,6 +114,7 @@ task list or permission.
 | [evidence/rewrite-review-2026-10-18.md](evidence/rewrite-review-2026-10-18.md) | Comprehensive Package 4–9 review, repaired safety/integration defects, evaluator provenance, final checks and engineering-versus-owner requirement matrix; supersedes the claim that only owner verification remains |
 | [evidence/phase4-audit-2026-10-23.md](evidence/phase4-audit-2026-10-23.md) | Original Phase 4–9 audit, with a correction to its initial hotkey fixture; companion JSON preserves original results |
 | [evidence/phase4-repairs-2026-10-23.md](evidence/phase4-repairs-2026-10-23.md) | Repairs, regression evidence, independent final review, isolated candidate identity and remaining hang/model/physical acceptance limits; companion JSON preserves command receipts |
+| [evidence/mega-review-verification-2026-10-24.md](evidence/mega-review-verification-2026-10-24.md) | Independent claim-by-claim verification of the supplied consolidated Gemini review, bounded repairs, rejected prescriptions, regression evidence and architectural assessment |
 | [evidence/handoff-followup-2026-10-23.md](evidence/handoff-followup-2026-10-23.md) | Owner-reported journey reproduced from the running app's routine log (safe admission refusal, not a crash), real-engine refusal reproduction, loading/refusal/recovery feedback and terminology changes, the one published build, this pass's gates, verified-versus-unverified scope and the owner decisions still open |
 | [evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | V1 c220ed6d key-mapping audit verdict, the six stale map rules and the fixture corpus decisions |
 | [evidence/v1-import-audit-2026-10-17/key-table.md](evidence/v1-import-audit-2026-10-17/key-table.md) | Per-key table: 94 defaults + 2 non-default keys, verdict, cited line and evidence |
@@ -148,6 +149,12 @@ Python scripts that reproduce every number in that audit.
 | [../spikes/p0-native/fixtures/electron/README.md](../spikes/p0-native/fixtures/electron/README.md) | Disposable Electron selection target |
 
 ## 6. Local-only evidence — not tracked by git
+
+The owner-supplied `reviews/MEGA-REVIEW.md` and its supporting census/reproducer
+notes are local review input, not implementation authority. Their independent
+dispositions are committed in [the verification report](evidence/mega-review-verification-2026-10-24.md).
+Root `.todo_base.md` is an ignored historical 2026-10-14 task snapshot; the active
+list is [TODO](TODO.md).
 
 `.gitignore` excludes `/evidence/` and `/spikes/p0-native/evidence/`. These reports are
 written and read locally but are **not committed**, so they are absent from a fresh clone.
@@ -189,6 +196,13 @@ Tracked evidence in `spikes/p0-ui-hotkey/evidence/`:
 [archive/README.md](archive/README.md) is the collection index. **Nothing here is an
 instruction, a task list or current state.** Do not follow a historical handoff, phase
 number, provider/model route, deletion instruction or repair list because it exists.
+
+Historical root execution snapshots also remain in place:
+
+| File | What it records |
+|---|---|
+| [../DEEPSEEK-HANDOFF-2026-10-20.md](../DEEPSEEK-HANDOFF-2026-10-20.md) | The October 20 inherited tree, work packets and artifact/evidence contract; current continuation starts at docs/README, STATUS and TODO |
+| [../DEEPSEEK-REVIEW-HANDOFF-2026-10-20.md](../DEEPSEEK-REVIEW-HANDOFF-2026-10-20.md) | The October 20 independent review assignment; provenance, not a current test/build result |
 
 ### 7.1 `2026-09-28/` — 8 files
 
@@ -386,6 +400,10 @@ stated policy.
 | Third-party Markdown inside disposable browser profiles under `spikes/p0-native/evidence/` | Not project documents; ignored here and by the map |
 
 ## 9. Counts
+
+Historical document-map census, retained for provenance. This table was not
+recomputed for the October 24 review repairs and is not a current completeness
+claim; the navigation entries above include later additions.
 
 | Location | Markdown files |
 |---|---|

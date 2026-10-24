@@ -103,16 +103,13 @@ impl FocusSnapshot {
         crate::json::Json::object(vec![
             (
                 "foreground_hwnd",
-                crate::json::Json::Int(self.foreground_hwnd.min(i64::MAX as u64) as i64),
+                crate::json::Json::UInt(self.foreground_hwnd),
             ),
             (
                 "foreground_pid",
                 crate::json::Json::Int(i64::from(self.foreground_pid)),
             ),
-            (
-                "focus_hwnd",
-                crate::json::Json::Int(self.focus_hwnd.min(i64::MAX as u64) as i64),
-            ),
+            ("focus_hwnd", crate::json::Json::UInt(self.focus_hwnd)),
             ("focus_class", crate::json::Json::string(&self.focus_class)),
         ])
     }
@@ -324,6 +321,14 @@ mod tests {
             known.control_signature(),
             Some(ControlSignature::new("", "Edit", ""))
         );
+    }
+
+    #[test]
+    fn serialized_focus_handles_keep_all_unsigned_bits() {
+        let focus = snapshot(u64::MAX, 7, u64::MAX - 1, "Edit");
+        let value = crate::json::parse(&focus.to_json().to_string()).unwrap();
+        assert_eq!(value.require_u64("foreground_hwnd").unwrap(), u64::MAX);
+        assert_eq!(value.require_u64("focus_hwnd").unwrap(), u64::MAX - 1);
     }
 
     #[test]

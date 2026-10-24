@@ -129,12 +129,9 @@ pub fn response_ok(id: u64, bytes: &[u8]) -> String {
         hex.push(char::from_digit(u32::from(byte & 0x0F), 16).unwrap_or('0'));
     }
     crate::json::Json::object(vec![
-        ("id", crate::json::Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("id", crate::json::Json::UInt(id)),
         ("ok", crate::json::Json::Bool(true)),
-        (
-            "size",
-            crate::json::Json::Int(bytes.len().min(i64::MAX as usize) as i64),
-        ),
+        ("size", crate::json::Json::UInt(bytes.len() as u64)),
         (
             "sha256",
             crate::json::Json::string(crate::clip::fingerprint(bytes)),
@@ -162,7 +159,7 @@ pub fn response_err_fields(
     let mut entries = vec![
         (
             "id",
-            id.map(|id| crate::json::Json::Int(id.min(i64::MAX as u64) as i64))
+            id.map(crate::json::Json::UInt)
                 .unwrap_or(crate::json::Json::Null),
         ),
         ("ok", crate::json::Json::Bool(false)),
@@ -176,10 +173,7 @@ pub fn response_err_fields(
         entries.push(("name", crate::json::Json::string(name)));
     }
     if let Some(total) = total {
-        entries.push((
-            "total",
-            crate::json::Json::Int(total.min(i64::MAX as usize) as i64),
-        ));
+        entries.push(("total", crate::json::Json::UInt(total as u64)));
     }
     crate::json::Json::object(entries).to_line()
 }
@@ -269,10 +263,7 @@ pub fn snapshot_response_ok(id: u64, snapshot: &Snapshot) -> String {
         formats.push(crate::json::Json::object(vec![
             ("id", crate::json::Json::Int(i64::from(blob.format))),
             ("name", crate::json::Json::string(&blob.name)),
-            (
-                "size",
-                crate::json::Json::Int(blob.bytes.len().min(i64::MAX as usize) as i64),
-            ),
+            ("size", crate::json::Json::UInt(blob.bytes.len() as u64)),
             ("sha256", crate::json::Json::string(blob.sha256_hex())),
         ]));
     }
@@ -287,13 +278,13 @@ pub fn snapshot_response_ok(id: u64, snapshot: &Snapshot) -> String {
         })
         .collect();
     crate::json::Json::object(vec![
-        ("id", crate::json::Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("id", crate::json::Json::UInt(id)),
         ("ok", crate::json::Json::Bool(true)),
         ("empty", crate::json::Json::Bool(snapshot.empty)),
         ("seq", crate::json::Json::Int(i64::from(snapshot.seq))),
         (
             "total",
-            crate::json::Json::Int(snapshot.total_bytes().min(i64::MAX as usize) as i64),
+            crate::json::Json::UInt(snapshot.total_bytes() as u64),
         ),
         ("formats", crate::json::Json::Array(formats)),
         ("synthesised", crate::json::Json::Array(synthesised)),
@@ -1070,6 +1061,17 @@ fn helper_read_format(format: u32) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_responses_preserve_the_full_request_id() {
+        let id = u64::MAX;
+        assert_eq!(
+            parse_materialize_ok(&response_ok(id, b"text"), id).unwrap(),
+            b"text"
+        );
+        let error = crate::json::parse(&response_err(Some(id), "protocol", "bad frame")).unwrap();
+        assert_eq!(error.require_u64("id").unwrap(), id);
+    }
     use crate::clip::{FormatBlob, Snapshot};
 
     #[test]

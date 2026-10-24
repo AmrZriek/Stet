@@ -406,26 +406,37 @@ fn xml_spans(original: &str) -> Result<Vec<Range<usize>>, ProtectionError> {
     }
     let lexical =
         String::from_utf8(lexical).expect("complete UTF-8 hazard ranges replaced by ASCII");
-    if !lexical.contains('<') {
-        return Ok(Vec::new());
-    }
-    let mut reader = Reader::from_str(&lexical);
-    reader.config_mut().check_end_names = false;
-    reader.config_mut().allow_unmatched_ends = true;
     let mut spans = Vec::new();
-    loop {
-        let start = reader.buffer_position() as usize;
+    let mut offset = 0;
+    while let Some(next) = lexical[offset..].find('<') {
+        let start = offset + next;
+        // Comparisons are prose only between markup tokens. The reader consumes a
+        // whole tag/comment/etc. before scanning again, so tag bodies are never repaired.
+        if lexical[start + 1..].chars().next().is_none_or(|next| {
+            next.is_whitespace() || next.is_ascii_digit() || "=<>+-".contains(next)
+        }) {
+            offset = start + 1;
+            continue;
+        }
+        let mut reader = Reader::from_str(&lexical[start..]);
+        reader.config_mut().check_end_names = false;
+        reader.config_mut().allow_unmatched_ends = true;
         let event = reader
             .read_event()
             .map_err(|_| ProtectionError::UnsupportedSyntax)?;
-        let end = reader.buffer_position() as usize;
+        let end = start + reader.buffer_position() as usize;
         match event {
-            Event::Eof => break,
-            Event::Text(_) => {}
+            Event::Eof | Event::Text(_) => return Err(ProtectionError::UnsupportedSyntax),
+            Event::Start(_) | Event::Empty(_) | Event::End(_)
+                if original[start + 1..end].contains('<') =>
+            {
+                return Err(ProtectionError::UnsupportedSyntax);
+            }
             // Includes exact tags/attributes, entities, comments, CDATA, PI and declarations.
             _ if start < end => spans.push(start..end),
             _ => {}
         }
+        offset = end;
     }
     Ok(spans)
 }

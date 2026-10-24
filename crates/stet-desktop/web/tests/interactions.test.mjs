@@ -34,7 +34,7 @@ function harness(invoke = async () => {}) {
         addEventListener(name, handler) { handlers.set(name, handler); },
         async fire(name, event = {}) { return handlers.get(name)?.(event); },
         attributes: {},
-        focus() {}, select() {},
+        focus() { context.document.activeElement = this; }, select() {},
         setAttribute(name, value) { this.attributes[name] = String(value); },
         getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null; },
         removeAttribute(name) { delete this.attributes[name]; },
@@ -82,7 +82,7 @@ function harness(invoke = async () => {}) {
     .replace(/^import\s+[\s\S]*?from\s+"[^"]+";\r?\n/gm, "");
   vm.runInContext(source + `\n globalThis.testApi = {
     setState(value) { data = value; }, getState() { return data; }, applyStreamEvent,
-    sendChat, askConfirm, openEditor, renderAboutMount, renderReview,
+    sendChat, askConfirm, openEditor, openMenu, pollDelay, renderAboutMount, renderReview,
     renderChat, renderSettings, renderWelcome, renderHistory, descriptionRow, copy,
     renderBanners, bootFailure, retryBoot,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
@@ -91,6 +91,34 @@ function harness(invoke = async () => {}) {
   context.testApi.setState(inspect());
   return { api: context.testApi, node, calls, documentHandlers };
 }
+
+test("the mast lamp follows backend availability on every review render", () => {
+  const { api, node } = harness();
+  for (const [phase, level] of [["Ready", "ok"], ["Error", "bad"], ["Unloaded", "warn"], ["Loading", "info"]]) {
+    api.renderReview(inspect({ modelState: phase, availability: phase, busy: phase === "Loading" }));
+    assert.equal(node("model-lamp").className, "lamp lamp-" + level);
+  }
+});
+
+test("a stale change target with absent segments cannot crash the context menu", () => {
+  const { api } = harness();
+  api.setState(inspect({ segments: null, eligible: true }));
+  assert.doesNotThrow(() => api.openMenu({ dataset: { id: "1" } }, 0, 0));
+});
+
+test("menu arrows enter at the first or last button when focus is outside the menu", async () => {
+  const { node } = harness();
+  const buttons = [node("keep"), node("edit"), node("copy-change")];
+  let focused = null;
+  for (const button of buttons) button.focus = () => { focused = button.id; };
+  node("actions").querySelectorAll = () => buttons;
+  await node("actions").fire("keydown", { key: "ArrowUp", preventDefault() {} });
+  assert.equal(focused, "copy-change");
+  await node("actions").fire("keydown", { key: "ArrowDown", preventDefault() {} });
+  assert.equal(focused, "keep");
+  node("actions").querySelectorAll = () => [];
+  await assert.doesNotReject(node("actions").fire("keydown", { key: "ArrowUp", preventDefault() {} }));
+});
 
 test("a template chip before capture saves the next-capture template", async () => {
   const { api, calls } = harness();

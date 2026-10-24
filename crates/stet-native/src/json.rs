@@ -13,6 +13,7 @@ pub enum Json {
     Null,
     Bool(bool),
     Int(i64),
+    UInt(u64),
     Float(f64),
     Str(String),
     Array(Vec<Json>),
@@ -90,6 +91,7 @@ impl Json {
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Json::Int(i) => Some(*i),
+            Json::UInt(i) => i64::try_from(*i).ok(),
             Json::Float(f) if f.fract() == 0.0 && *f >= -(2f64.powi(63)) && *f < 2f64.powi(63) => {
                 Some(*f as i64)
             }
@@ -98,11 +100,14 @@ impl Json {
     }
 
     pub fn as_u32(&self) -> Option<u32> {
-        self.as_i64().and_then(|i| u32::try_from(i).ok())
+        self.as_u64().and_then(|i| u32::try_from(i).ok())
     }
 
     pub fn as_u64(&self) -> Option<u64> {
-        self.as_i64().and_then(|i| u64::try_from(i).ok())
+        match self {
+            Json::UInt(i) => Some(*i),
+            _ => self.as_i64().and_then(|i| u64::try_from(i).ok()),
+        }
     }
 
     /// Typed accessor used by the protocol layers: a missing or
@@ -157,6 +162,7 @@ impl serde::Serialize for Json {
             Self::Null => serializer.serialize_unit(),
             Self::Bool(value) => serializer.serialize_bool(*value),
             Self::Int(value) => serializer.serialize_i64(*value),
+            Self::UInt(value) => serializer.serialize_u64(*value),
             Self::Float(value) => serializer.serialize_f64(*value),
             Self::Str(value) => serializer.serialize_str(value),
             Self::Array(values) => {
@@ -184,7 +190,10 @@ fn from_value(value: serde_json::Value) -> Json {
         Value::Bool(value) => Json::Bool(value),
         Value::Number(value) => match value.as_i64() {
             Some(value) => Json::Int(value),
-            None => Json::Float(value.as_f64().expect("finite JSON number")),
+            None => match value.as_u64() {
+                Some(value) => Json::UInt(value),
+                None => Json::Float(value.as_f64().expect("finite JSON number")),
+            },
         },
         Value::String(value) => Json::Str(value),
         Value::Array(values) => Json::Array(values.into_iter().map(from_value).collect()),
@@ -227,6 +236,17 @@ pub fn parse_prefix(input: &str) -> Result<(Json, usize), JsonError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsigned_protocol_integers_round_trip_without_rounding() {
+        for number in [i64::MAX as u64 + 1, u64::MAX - 1, u64::MAX] {
+            let source = number.to_string();
+            let parsed = parse(&source).unwrap();
+            assert_eq!(parsed.as_u64(), Some(number));
+            assert_eq!(parsed.as_i64(), None);
+            assert_eq!(parsed.to_string(), source);
+        }
+    }
 
     fn round(value: &str) -> Json {
         parse(value).expect("parse")

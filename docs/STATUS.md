@@ -2,6 +2,20 @@
 
 Updated 2026-10-24. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
+**2026-10-24 consolidated-review verification.** The supplied Gemini review was
+checked against current callers and contracts. Confirmed engine/core, native/UIA,
+desktop/frontend and packaging/parser defects received bounded repairs; the
+required broker restart breaker and protected-atom rules remain intact. The
+suggested file-share fix was disproved by actual Windows replacement calls; no
+ordinary internal settings-reader overlap was found. Its certification totals,
+whole-app hang attribution, wholesale redesign and cleanup prescriptions are not
+acceptance evidence. See the [claim ledger and verification](evidence/mega-review-verification-2026-10-24.md).
+Final gates pass: **963 workspace tests / 19 ignored**, **210 frontend tests**,
+**52 evaluation-tool tests**, **29 packaging tests** (also from a clean isolated
+root), strict Clippy, formatting, diff check and Windows release build. Build
+hashes are in the report. No new build was published or launched.
+Original hang diagnosis, model quality and physical/release gates remain open.
+
 **2026-10-23 handoff follow-up (current checkpoint).** The owner's four reports were worked from
 the running app's own content-free routine log rather than from guesses. The "streamed then
 reverted" journey is **not a crash**: at 17:31:57 the model was refused by the safe admission path

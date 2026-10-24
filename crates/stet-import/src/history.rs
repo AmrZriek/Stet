@@ -9,7 +9,6 @@
 use serde_json::Value;
 
 use crate::source::SourceFile;
-use crate::v1;
 
 /// Counts over a V1 history file, with no text retained.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,12 +229,6 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
-}
-
-/// A digest used when a carried record needs an identity V1 did not give it.
-#[allow(dead_code)]
-fn fallback_id(line: &[u8]) -> String {
-    v1::sha256_hex(line)[..32].to_owned()
 }
 
 #[cfg(test)]

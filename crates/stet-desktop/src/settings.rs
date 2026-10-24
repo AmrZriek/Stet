@@ -4,7 +4,12 @@
 //! is read-only now: it exists so a first dev run can seed the new document with the old
 //! server/model paths. It never writes, and the old file is never deleted.
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+const MAX_LEGACY_BYTES: u64 = 16 * 1024;
 
 pub const LEGACY_FILE: &str = "settings.json";
 
@@ -20,13 +25,16 @@ pub fn load(root: &Path) -> Option<LegacyPaths> {
 }
 
 pub fn read(path: &Path) -> Result<LegacyPaths, String> {
-    let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
-    if metadata.len() > 16 * 1024 {
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_LEGACY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_LEGACY_BYTES {
         return Err("Legacy settings file exceeds the schema size".into());
     }
     let value: Value =
-        serde_json::from_slice(&std::fs::read(path).map_err(|error| error.to_string())?)
-            .map_err(|error| format!("Legacy settings JSON: {error}"))?;
+        serde_json::from_slice(&bytes).map_err(|error| format!("Legacy settings JSON: {error}"))?;
     if value["schema"] != 1 {
         return Err("Unsupported legacy settings schema".into());
     }
@@ -88,5 +96,18 @@ mod tests {
             assert!(load(&root).is_none(), "must refuse {bytes:?}");
         }
         assert!(load(&root.join("absent")).is_none());
+    }
+
+    #[test]
+    fn legacy_reads_enforce_the_limit_on_the_bytes_actually_read() {
+        let root = fixture("bounded");
+        let path = root.join(LEGACY_FILE);
+        let mut bytes = br#"{"schema":1,"server":"s","model":"m"}"#.to_vec();
+        bytes.resize(MAX_LEGACY_BYTES as usize, b' ');
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(read(&path).is_ok());
+        bytes.push(b' ');
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(read(&path).unwrap_err().contains("size"));
     }
 }

@@ -13,7 +13,8 @@ export const CONTRACT_ACTIONS = Object.freeze([
   "chat_send", "chat_cancel", "chat_mode_set", "chat_clear",
   "history_enable", "history_clear", "history_open", "history_close",
   "import_pick", "import_preview", "import_run",
-  "update_check", "update_stage", "welcome_dismiss", "open_view",
+  "update_check", "update_stage", "update_install", "update_restart", "update_rollback", "update_recover",
+  "welcome_dismiss", "open_view",
   "clipboard_restore", "clipboard_keep",
   "keep_all",
 ]);

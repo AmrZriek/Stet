@@ -1,5 +1,9 @@
 # Independent review handoff — DeepSeek takeover, 2026-10-20
 
+> Historical review assignment. Its completion and build claims belong to the
+> 2026-10-20 snapshot. Start current work at [docs/README.md](docs/README.md),
+> [STATUS](docs/STATUS.md) and [TODO](docs/TODO.md); keep this as provenance.
+
 ## Status
 
 | Item | Value |

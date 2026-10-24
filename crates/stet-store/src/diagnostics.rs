@@ -18,6 +18,9 @@
 //! complete line after a size check, a short or failed write is rolled back to the
 //! length before it, and rotation happens before the next record rather than
 //! inside one.
+//! Appends are best effort across OS/power loss; routine events do not force a
+//! disk synchronization on their callers. Partial-write rollback covers errors
+//! observed by this process, not sudden loss of the operating system's cache.
 
 use std::collections::BTreeMap;
 use std::fmt;

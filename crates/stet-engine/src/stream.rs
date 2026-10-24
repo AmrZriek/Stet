@@ -94,7 +94,7 @@ impl Decoder {
         }
         let event = std::mem::take(&mut self.data);
         if event == "[DONE]" {
-            return if (self.output.finish == "stop" && !self.output.text.is_empty())
+            return if self.output.finish == "stop"
                 || (self.retain_length && self.output.finish == "length")
             {
                 Ok(Some(std::mem::replace(

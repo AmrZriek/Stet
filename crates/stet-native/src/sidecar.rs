@@ -746,14 +746,11 @@ pub fn capture_request_line(
     witness: bool,
 ) -> String {
     Json::object(vec![
-        ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("id", Json::UInt(id)),
         ("op", Json::string("capture")),
-        ("hwnd", Json::Int(hwnd.min(i64::MAX as u64) as i64)),
+        ("hwnd", Json::UInt(hwnd)),
         ("pid", Json::Int(i64::from(pid))),
-        (
-            "deadline_ms",
-            Json::Int(deadline_ms.min(i64::MAX as u64) as i64),
-        ),
+        ("deadline_ms", Json::UInt(deadline_ms)),
         ("witness", Json::Bool(witness)),
     ])
     .to_string()
@@ -763,14 +760,11 @@ pub fn capture_request_line(
 /// element that currently holds focus inside the target window.
 pub fn focused_signature_request(id: u64, hwnd: u64, pid: u32, deadline_ms: u64) -> String {
     Json::object(vec![
-        ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("id", Json::UInt(id)),
         ("op", Json::string("focused_signature")),
-        ("hwnd", Json::Int(hwnd.min(i64::MAX as u64) as i64)),
+        ("hwnd", Json::UInt(hwnd)),
         ("pid", Json::Int(i64::from(pid))),
-        (
-            "deadline_ms",
-            Json::Int(deadline_ms.min(i64::MAX as u64) as i64),
-        ),
+        ("deadline_ms", Json::UInt(deadline_ms)),
     ])
     .to_string()
 }
@@ -786,16 +780,13 @@ pub fn read_range_request(
     expected_sha256: Option<&str>,
 ) -> String {
     let mut fields = vec![
-        ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
+        ("id", Json::UInt(id)),
         ("op", Json::string("read_range")),
-        ("hwnd", Json::Int(hwnd.min(i64::MAX as u64) as i64)),
+        ("hwnd", Json::UInt(hwnd)),
         ("pid", Json::Int(i64::from(pid))),
         ("start", Json::Int(i64::from(range.start))),
         ("end", Json::Int(i64::from(range.end))),
-        (
-            "deadline_ms",
-            Json::Int(deadline_ms.min(i64::MAX as u64) as i64),
-        ),
+        ("deadline_ms", Json::UInt(deadline_ms)),
     ];
     if let Some(expected) = expected_sha256 {
         fields.push(("expected_sha256", Json::string(expected)));
@@ -859,11 +850,7 @@ fn parse_document_proof(
 
 /// Build the `ping`/`shutdown` request lines (no arguments beyond the op).
 pub fn simple_request(id: u64, op: &str) -> String {
-    Json::object(vec![
-        ("id", Json::Int(id.min(i64::MAX as u64) as i64)),
-        ("op", Json::string(op)),
-    ])
-    .to_string()
+    Json::object(vec![("id", Json::UInt(id)), ("op", Json::string(op))]).to_string()
 }
 
 /// Compose a Windows command line from an executable path and arguments.
@@ -1480,6 +1467,15 @@ impl Drop for SidecarClient {
 mod tests {
     use super::*;
     use crate::process::anonymous_pipe;
+
+    #[test]
+    fn request_ids_are_not_clamped_before_reaching_the_peer() {
+        for id in [i64::MAX as u64 + 1, u64::MAX] {
+            let line = simple_request(id, "ping");
+            let value = crate::json::parse(&line).unwrap();
+            assert_eq!(value.require_u64("id").unwrap(), id);
+        }
+    }
 
     #[test]
     fn frames_split_on_newlines_and_keep_the_tail() {

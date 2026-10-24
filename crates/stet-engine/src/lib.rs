@@ -901,6 +901,11 @@ impl OwnedBackend {
             "requested":requested,
             "effective":sampling_report(sampling)});
         self.last_run = Some(report.clone());
+        if output.text.trim().is_empty() {
+            return Err(EngineError::Admission(CorrectionError::Protection(
+                stet_v2_core::protection::ProtectionError::EmptyOutput,
+            )));
+        }
         Ok(report)
     }
     /// Saves measured evidence and admits only a complete supported output. A rejected
@@ -1728,6 +1733,42 @@ mod correction_tests {
     }
 
     #[tokio::test]
+    async fn empty_completion_refuses_replacement_without_poisoning_the_next_job() {
+        let mut rejected = job(1, "teh package");
+        let mut next = job(2, "teh package");
+        let responses = [
+            replies(&rejected, 8192, 200, ""),
+            replies(&next, 8192, 200, "the package"),
+        ]
+        .concat();
+        let (mut backend, server) = backend(responses);
+        let identity = rejected.identity();
+        assert_eq!(
+            backend
+                .correct_cancelable(&mut rejected, identity, CancellationToken::new(), |_| true)
+                .await,
+            Err(EngineError::Admission(CorrectionError::Protection(
+                ProtectionError::EmptyOutput
+            )))
+        );
+        assert_eq!(backend.state(), BackendState::Ready);
+        assert_eq!(rejected.corrected(), None);
+        assert_eq!(
+            rejected.take_replacement(identity),
+            Err(CorrectionError::NotComplete)
+        );
+        let identity = next.identity();
+        backend
+            .correct_cancelable(&mut next, identity, CancellationToken::new(), |_| true)
+            .await
+            .unwrap();
+        assert_eq!(next.corrected(), Some("the package"));
+        assert_eq!(backend.state(), BackendState::Ready);
+        backend.stop();
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
     async fn rejected_completed_output_preserves_typed_error_and_ready_backend_for_next_job() {
         let mut rejected = job(1, "teh `code`");
         let mut next = job(2, "teh package");
@@ -1878,6 +1919,10 @@ mod correction_tests {
         ] {
             let mut rejected = job(1, "teh package");
             let mut responses = replies(&rejected, 8192, status, output);
+            if status == 200 && !cancel {
+                *responses.last_mut().unwrap() =
+                    response(200, "text/event-stream", "data: not-json\n\n");
+            }
             if status == 500 {
                 // The first fresh attempt fails; the single bounded retry is then the
                 // verdict that reaches the caller, so exactly two completion requests occur.

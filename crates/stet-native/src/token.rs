@@ -210,11 +210,8 @@ impl TargetToken {
     pub fn to_json(&self) -> Json {
         Json::object(vec![
             ("pid", Json::Int(i64::from(self.pid))),
-            (
-                "pid_start_time",
-                Json::Int(self.pid_start_time.min(i64::MAX as u64) as i64),
-            ),
-            ("hwnd", Json::Int(self.hwnd.min(i64::MAX as u64) as i64)),
+            ("pid_start_time", Json::UInt(self.pid_start_time)),
+            ("hwnd", Json::UInt(self.hwnd)),
             (
                 "element_runtime_id",
                 Json::Array(
@@ -239,18 +236,9 @@ impl TargetToken {
                 Json::string(&self.original_document_sha256),
             ),
             ("capture_method", Json::string(self.capture_method.code())),
-            (
-                "focus_epoch",
-                Json::Int(self.focus_epoch.min(i64::MAX as u64) as i64),
-            ),
-            (
-                "input_epoch",
-                Json::Int(self.input_epoch.min(i64::MAX as u64) as i64),
-            ),
-            (
-                "captured_at_ms",
-                Json::Int(self.captured_at_ms.min(i64::MAX as u64) as i64),
-            ),
+            ("focus_epoch", Json::UInt(self.focus_epoch)),
+            ("input_epoch", Json::UInt(self.input_epoch)),
+            ("captured_at_ms", Json::UInt(self.captured_at_ms)),
         ])
     }
 
@@ -305,9 +293,8 @@ impl TargetToken {
     }
 }
 
-/// Physical keys that must be released before injection (§5). Shift/Ctrl/Alt
-/// are included because they are the trigger modifiers and because a held
-/// modifier would corrupt the injected text.
+/// Physical keys that must be released before injection (§5). A held
+/// modifier would change the injected chord, including Windows shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WatchedKey {
     Trigger,
@@ -315,6 +302,8 @@ pub enum WatchedKey {
     Control,
     Alt,
     Enter,
+    LeftWindows,
+    RightWindows,
 }
 
 impl WatchedKey {
@@ -325,16 +314,20 @@ impl WatchedKey {
             WatchedKey::Control => "control",
             WatchedKey::Alt => "alt",
             WatchedKey::Enter => "enter",
+            WatchedKey::LeftWindows => "left_windows",
+            WatchedKey::RightWindows => "right_windows",
         }
     }
 
-    /// Every watched key, in the order §5 names them.
-    pub const ALL: [WatchedKey; 5] = [
+    /// Every watched key, including both Windows modifiers.
+    pub const ALL: [WatchedKey; 7] = [
         WatchedKey::Trigger,
         WatchedKey::Shift,
         WatchedKey::Control,
         WatchedKey::Alt,
         WatchedKey::Enter,
+        WatchedKey::LeftWindows,
+        WatchedKey::RightWindows,
     ];
 }
 
@@ -662,6 +655,18 @@ mod tests {
     }
 
     #[test]
+    fn either_windows_modifier_refuses_the_injection_precheck() {
+        for key in [WatchedKey::LeftWindows, WatchedKey::RightWindows] {
+            let mut observed = good_observation();
+            observed.keys_down = vec![key];
+            assert_eq!(
+                verify_before_injection(&token(), &observed),
+                Err(PreInjectionRefusal::KeysHeld(vec![key]))
+            );
+        }
+    }
+
+    #[test]
     fn refuses_target_lost_for_dead_window_or_process() {
         let mut observed = good_observation();
         observed.window_exists = false;
@@ -847,6 +852,18 @@ mod tests {
             }
         }
         assert!(TargetToken::from_json(&broken).is_err());
+    }
+
+    #[test]
+    fn token_json_preserves_unsigned_identity_and_epoch_values() {
+        let mut original = token();
+        original.hwnd = u64::MAX;
+        original.pid_start_time = u64::MAX - 1;
+        original.focus_epoch = u64::MAX - 2;
+        original.input_epoch = u64::MAX - 3;
+        original.captured_at_ms = u64::MAX - 4;
+        let value = crate::json::parse(&original.to_json().to_string()).unwrap();
+        assert_eq!(TargetToken::from_json(&value).unwrap(), original);
     }
 
     #[test]

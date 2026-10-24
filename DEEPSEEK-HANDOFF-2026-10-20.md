@@ -1,5 +1,10 @@
 # Stet v2 — DeepSeek takeover and completion contract
 
+> Historical execution snapshot from 2026-10-20. Start new work at
+> [docs/README.md](docs/README.md), [STATUS](docs/STATUS.md) and [TODO](docs/TODO.md).
+> Its artifact identities, dirty-tree inventory and run instructions describe that
+> handoff; surviving product requirements remain governed by the active contracts.
+
 Prepared 2026-10-20, Asia/Dubai. Read the quick start first; consult the remaining
 sections by task. This is one complete handoff, not a replacement for project
 requirements. It records an unfinished development tree honestly.

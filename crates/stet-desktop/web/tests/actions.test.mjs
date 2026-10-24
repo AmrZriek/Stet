@@ -49,6 +49,12 @@ test("unknown actions are refused instead of being sent to the host", () => {
   assert.throws(() => actionRequest("", state, {}), /Unknown action/);
 });
 
+test("all shipped update buttons can dispatch their host actions", () => {
+  for (const name of ["update_install", "update_restart", "update_rollback", "update_recover"]) {
+    assert.equal(actionRequest(name, state, {}).name, name);
+  }
+});
+
 test("download payload sends an ID and never accepts transport overrides", () => {
   assert.deepEqual(actionRequest("download_start", state, {kind:"model",id:"qwen2b-family",url:"https://evil.invalid",sha256:"wrong"}).args,
     {kind:"model",id:"qwen2b-family"});

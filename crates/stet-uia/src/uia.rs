@@ -85,7 +85,7 @@ impl Identity {
     }
 }
 
-fn hwnd_from_i64(value: i64) -> HWND {
+fn hwnd_from_u64(value: u64) -> HWND {
     HWND(value as usize as *mut c_void)
 }
 
@@ -197,16 +197,17 @@ fn runtime_id_of(element: &IUIAutomationElement) -> windows::core::Result<Vec<i3
     values
 }
 
+fn bounded_safearray_count(low: i32, high: i32) -> usize {
+    (i64::from(high) - i64::from(low) + 1).clamp(0, 64) as usize
+}
+
 /// Reads a 1-based `VT_I4` SAFEARRAY. The length is capped so a malformed array cannot
-/// allocate without bound.
+/// allocate without bound. Negative lower bounds are legal.
 unsafe fn read_int_safearray(array: *const SAFEARRAY) -> windows::core::Result<Vec<i32>> {
     let low = unsafe { SafeArrayGetLBound(array, 1) }?;
     let high = unsafe { SafeArrayGetUBound(array, 1) }?;
     let mut values = Vec::new();
-    if high < low {
-        return Ok(values);
-    }
-    let count = ((high - low + 1) as usize).min(64);
+    let count = bounded_safearray_count(low, high);
     for offset in 0..count {
         let index = low + offset as i32;
         let mut value: i32 = 0;
@@ -276,11 +277,11 @@ fn answer_from_error(error: &windows::core::Error, hwnd: HWND, pid: u32, detail:
     }
 }
 
-fn timeout_answer(hwnd: i64, pid: u32, deadline: &Deadline, stage: &'static str) -> Answer {
+fn timeout_answer(hwnd: u64, pid: u32, deadline: &Deadline, stage: &'static str) -> Answer {
     Answer::captured(
         Outcome::Timeout,
         jobj(vec![
-            ("hwnd", juint(hwnd.max(0) as u64)),
+            ("hwnd", juint(hwnd)),
             ("pid", juint(pid as u64)),
             ("deadline_remaining_ms", juint(deadline.remaining_ms())),
             ("stage", jstr(stage)),
@@ -292,7 +293,7 @@ fn timeout_answer(hwnd: i64, pid: u32, deadline: &Deadline, stage: &'static str)
 /// class, process identity and integrity level. All of them are documented Win32 queries;
 /// no synthetic input or clipboard access happens anywhere in this module.
 fn preflight_window(
-    hwnd_value: i64,
+    hwnd_value: u64,
     pid: u32,
     deadline: &Deadline,
 ) -> Result<(HWND, String), Answer> {
@@ -304,7 +305,7 @@ fn preflight_window(
             "before_window_checks",
         ));
     }
-    let hwnd = hwnd_from_i64(hwnd_value);
+    let hwnd = hwnd_from_u64(hwnd_value);
     if hwnd.is_invalid() {
         return Err(Answer::failed(
             ErrorCode::InvalidArg,
@@ -1765,6 +1766,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn safearray_bounds_do_not_overflow_before_the_allocation_cap() {
+        assert_eq!(bounded_safearray_count(i32::MIN, i32::MAX), 64);
+        assert_eq!(bounded_safearray_count(0, i32::MAX), 64);
+        assert_eq!(bounded_safearray_count(i32::MAX - 1, i32::MAX), 2);
+        assert_eq!(bounded_safearray_count(i32::MIN, i32::MIN), 1);
+        assert_eq!(bounded_safearray_count(1, 0), 0);
+    }
+
+    #[test]
     fn selection_support_is_reported_from_the_documented_values_only() {
         // SupportedTextSelection: None=0, Single=1, Multiple=2 (uiautomationcore.h).
         assert_eq!(selection_support_name(0), "None");
@@ -1798,7 +1808,7 @@ mod tests {
 
     #[test]
     fn only_pattern_queries_can_classify_invalid_arguments_as_unsupported() {
-        let hwnd = hwnd_from_i64(0x1234);
+        let hwnd = hwnd_from_u64(0x1234);
         for code in [outcomes::E_INVALIDARG_HR, outcomes::E_NOINTERFACE_HR] {
             let error = windows::core::Error::from_hresult(windows::core::HRESULT(code));
             let answer = answer_from_error(&error, hwnd, 7, "range/property read failed");
@@ -1814,12 +1824,12 @@ mod tests {
 
     #[test]
     fn hwnd_round_trip_through_the_wire_representation() {
-        for value in [0i64, 1, 0x0000_0000_0001_2345, i64::MAX] {
-            let hwnd = hwnd_from_i64(value);
+        for value in [0u64, 1, 0x0000_0000_0001_2345, i64::MAX as u64, u64::MAX] {
+            let hwnd = hwnd_from_u64(value);
             assert_eq!(hwnd_to_u64(hwnd), value as usize as u64);
         }
-        assert!(hwnd_from_i64(0).is_invalid());
-        assert!(!hwnd_from_i64(1).is_invalid());
+        assert!(hwnd_from_u64(0).is_invalid());
+        assert!(!hwnd_from_u64(1).is_invalid());
     }
 
     #[test]
@@ -2035,7 +2045,7 @@ mod tests {
     fn pattern_failure_keeps_requested_window_and_already_read_focused_identity() {
         let original = answer_from_pattern_error(
             &windows::core::Error::from_hresult(windows::core::HRESULT(outcomes::E_NOINTERFACE_HR)),
-            hwnd_from_i64(7),
+            hwnd_from_u64(7),
             42,
         );
         let focused = jobj(vec![

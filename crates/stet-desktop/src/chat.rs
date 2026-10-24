@@ -6,23 +6,8 @@
 //! can never reach the clipboard or the target document without an explicit user Copy in
 //! the Review surface.
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 pub const MAX_MESSAGE_SCALARS: usize = 100_000;
-pub const SOURCE: &str = include_str!("chat.rs");
-
-/// The only engine ability chat is given. It returns one reply string, never a document,
-/// never a replacement and never a clipboard write.
-pub trait ChatEngine {
-    fn converse(
-        &mut self,
-        messages: &Value,
-        temperature: f64,
-        top_k: u64,
-        cancel: &CancellationToken,
-        display: &mut dyn FnMut(&str) -> bool,
-    ) -> Result<String, String>;
-}
 
 #[derive(Clone, Debug)]
 pub struct ChatState {
@@ -129,9 +114,21 @@ impl ChatState {
             )}));
         }
         for message in &self.messages {
+            let role = message["role"].as_str().unwrap_or("user");
+            let content = message["text"].as_str().unwrap_or_default();
+            if let Some(last) = turns.last_mut()
+                && last["role"] == role
+            {
+                last["content"] = format!(
+                    "{}\n\n{content}",
+                    last["content"].as_str().unwrap_or_default()
+                )
+                .into();
+                continue;
+            }
             turns.push(json!({
-                "role": message["role"].as_str().unwrap_or("user"),
-                "content": message["text"].as_str().unwrap_or_default()
+                "role": role,
+                "content": content
             }));
         }
         Value::Array(turns)
@@ -160,6 +157,7 @@ impl ChatState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const SOURCE: &str = include_str!("chat.rs");
 
     #[test]
     fn chat_holds_text_only_and_never_names_a_native_or_clipboard_path() {
@@ -231,5 +229,23 @@ mod tests {
         assert_eq!(turns[1]["role"], "user");
         assert_eq!(turns[2]["role"], "assistant");
         assert_eq!(turns[1]["content"], "hello");
+    }
+
+    #[test]
+    fn reference_and_unanswered_messages_form_one_user_turn_without_losing_text() {
+        let mut chat = ChatState::default();
+        chat.set_source("Selected paragraph.");
+        chat.push_user("First question").unwrap();
+        chat.settle(Err("Cancelled".into()));
+        chat.push_user("Second question").unwrap();
+        let turns = chat.turns("Answer only.");
+        let turns = turns.as_array().unwrap();
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[1]["role"], "user");
+        let text = turns[1]["content"].as_str().unwrap();
+        for expected in ["Selected paragraph.", "First question", "Second question"] {
+            assert!(text.contains(expected));
+        }
+        assert_eq!(chat.messages.len(), 2, "visible transcript stays intact");
     }
 }

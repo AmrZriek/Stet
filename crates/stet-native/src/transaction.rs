@@ -1185,15 +1185,20 @@ pub(crate) fn process_start(pid: u32) -> Option<u64> {
     }
 }
 fn keys(trigger: u32) -> Vec<WatchedKey> {
+    keys_with(trigger, |vk| unsafe { GetAsyncKeyState(vk as i32) } < 0)
+}
+fn keys_with(trigger: u32, mut is_down: impl FnMut(u32) -> bool) -> Vec<WatchedKey> {
     [
         (trigger, WatchedKey::Trigger),
         (0x10, WatchedKey::Shift),
         (0x11, WatchedKey::Control),
         (0x12, WatchedKey::Alt),
         (0x0d, WatchedKey::Enter),
+        (0x5b, WatchedKey::LeftWindows),
+        (0x5c, WatchedKey::RightWindows),
     ]
     .into_iter()
-    .filter_map(|(vk, key)| (unsafe { GetAsyncKeyState(vk as i32) } < 0).then_some(key))
+    .filter_map(|(vk, key)| is_down(vk).then_some(key))
     .collect()
 }
 fn wait_release(trigger: u32) -> Result<(), String> {
@@ -1221,6 +1226,16 @@ impl NativeSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_keys_block_injection_and_reach_the_release_deadline() {
+        let down = keys_with(0x78, |vk| matches!(vk, 0x5b | 0x5c));
+        assert_eq!(down.len(), 2);
+        assert!(matches!(
+            crate::token::ReleaseWait::new().verdict(&down, 500),
+            crate::token::KeyWaitVerdict::KeysHeld(_)
+        ));
+    }
 
     #[test]
     fn paste_admission_checks_undo_expiry_before_consuming_the_attempt() {

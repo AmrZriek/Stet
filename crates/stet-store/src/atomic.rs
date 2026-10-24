@@ -638,6 +638,35 @@ fn copy_document_bytes(
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn held_document_reader_refuses_publication_then_allows_retry() {
+        let root = std::env::temp_dir().join(format!(
+            "stet-reader-publish-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let target = root.join("settings.json");
+        fs::write(&target, b"old snapshot").unwrap();
+        let reader = open_document_read(&target).unwrap();
+        let staging = root.join("settings.next.json");
+        let refused = write_staged(&staging, &target, b"new document", &WritePolicy::new());
+        assert!(refused.is_err());
+        assert_eq!(fs::read(&target).unwrap(), b"old snapshot");
+        assert_eq!(fs::read(&staging).unwrap(), b"new document");
+        assert!(
+            fs::rename(&root, root.with_extension("moved")).is_err(),
+            "the reader must keep its admitted parent pinned"
+        );
+        drop(reader);
+        write_staged(&staging, &target, b"new document", &WritePolicy::new()).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new document");
+    }
+
     #[test]
     fn policy_defaults_are_explicit() {
         let policy = WritePolicy::new();

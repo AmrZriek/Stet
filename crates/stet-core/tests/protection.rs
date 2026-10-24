@@ -184,6 +184,65 @@ fn whole_links_and_embeds_including_code_in_visible_text() {
 }
 
 #[test]
+fn comparison_operators_inside_markup_never_repair_malformed_tag_syntax() {
+    for source in [
+        r#"<tag attr="x < 3">text</tag>"#,
+        r#"<tag attr="<">text</tag>"#,
+        "<tag < 3>",
+        "<tag <3>",
+        "</tag < 3>",
+    ] {
+        assert!(
+            matches!(
+                full_correction(source, &[]),
+                Err(ProtectionError::UnsupportedSyntax)
+            ),
+            "{source:?}"
+        );
+    }
+    for source in [
+        "<!-- x < 3 -->teh",
+        "<![CDATA[x < 3]]>teh",
+        "<?test x < 3 ?>teh",
+    ] {
+        let document = full_correction(source, &[]).unwrap();
+        assert_eq!(
+            document.reconstruct(&document.masked().replace("teh", "the")),
+            Ok(source.replace("teh", "the"))
+        );
+    }
+}
+
+#[test]
+fn mathematical_less_than_is_prose_even_beside_real_xml() {
+    for source in [
+        "teh latency < 100ms",
+        "teh value x<3 and y<=5",
+        "teh value <-3 and << 2",
+        "teh comparison ends with <",
+        "<p>teh latency < 100ms</p>",
+        "teh x < y; <étiquette>teh</étiquette>",
+    ] {
+        let document =
+            full_correction(source, &[]).unwrap_or_else(|error| panic!("{source:?}: {error:?}"));
+        assert_eq!(
+            document.reconstruct(&document.masked().replace("teh", "the")),
+            Ok(source.replace("teh", "the")),
+            "{source:?}"
+        );
+    }
+    for source in ["<p a='unfinished", "<p>teh</unfinished", "teh <unfinished"] {
+        assert!(
+            matches!(
+                full_correction(source, &[]),
+                Err(ProtectionError::UnsupportedSyntax)
+            ),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
 fn xml_and_html_syntax_is_preserved_without_reserializing_text() {
     let source = "<p class=\"bad\" id='x'>teh helo</p>";
     let document = full_correction(source, &[]).unwrap();

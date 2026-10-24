@@ -1,6 +1,6 @@
 """Offline contract tests for tools/packaging/write-dependency-notices.py.
 
-Fixtures are retained under .runtime/remaining-2026-10-18; nothing is deleted.
+Fixtures are retained under .runtime/packaging-tests; nothing is deleted.
 No test invokes the network or a real cargo build.
 """
 
@@ -19,7 +19,8 @@ from typing import Any, Callable
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "tools" / "packaging" / "write-dependency-notices.py"
-RUNTIME = REPO / ".runtime" / "remaining-2026-10-18"
+RUNTIME = REPO / ".runtime" / "packaging-tests"
+SUPPLEMENTS = REPO / "tools" / "packaging" / "license-supplements"
 REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 
 
@@ -28,8 +29,34 @@ def sha256(data: bytes) -> str:
 
 
 def scratch(label: str) -> Path:
+    RUNTIME.mkdir(parents=True, exist_ok=True)
     return Path(
         tempfile.mkdtemp(prefix=f"dependency-notices-{label}-", dir=str(RUNTIME))
+    )
+
+
+def selectors_fixture() -> tuple[dict[str, Any], bytes, bytes]:
+    """Use the reviewed, committed license evidence rather than a local run."""
+    manifest = json.loads(
+        (SUPPLEMENTS / "manifest.json").read_text(encoding="utf-8")
+    )
+    package = next(
+        package for package in manifest["packages"] if package["name"] == "selectors"
+    )
+    author = package["author_source"]
+    canonical = package["canonical_license"]
+    evidence = {
+        "upstream_commit": author["commit"],
+        "source_url": author["url"],
+        "source_sha256": author["sha256"],
+        "author_license_reference": package["author_reference_url"],
+        "canonical_text_url": canonical["url"],
+        "canonical_text_sha256": canonical["sha256"],
+    }
+    return (
+        evidence,
+        (SUPPLEMENTS / package["author_license_header"]["path"]).read_bytes(),
+        (SUPPLEMENTS / canonical["path"]).read_bytes(),
     )
 
 
@@ -1263,24 +1290,7 @@ class DependencyNoticeTests(unittest.TestCase):
         self.assertIn("missing_license_text", kinds)
 
     def test_selectors_author_referenced_canonical_license(self) -> None:
-        evidence = json.loads(
-            (
-                RUNTIME
-                / "license-upstream-01"
-                / "selectors-author-license-evidence.json"
-            ).read_text(encoding="utf-8")
-        )
-        header = (
-            RUNTIME
-            / "license-upstream-01"
-            / "selectors-author-license-header.txt"
-        ).read_bytes()
-        canonical = (
-            RUNTIME
-            / "license-upstream-01"
-            / "mozilla__MPL-2.0-canonical"
-            / "MPL-2.0.txt"
-        ).read_bytes()
+        evidence, header, canonical = selectors_fixture()
         fixture = Fixture("selectors-canonical")
         app = fixture.package("app", workspace=True)
         dependency = fixture.package(
@@ -1377,24 +1387,7 @@ class DependencyNoticeTests(unittest.TestCase):
         self.assertIn(b"Author source: ", notices)
 
     def test_selectors_malformed_reference_refuses(self) -> None:
-        evidence = json.loads(
-            (
-                RUNTIME
-                / "license-upstream-01"
-                / "selectors-author-license-evidence.json"
-            ).read_text(encoding="utf-8")
-        )
-        header = (
-            RUNTIME
-            / "license-upstream-01"
-            / "selectors-author-license-header.txt"
-        ).read_bytes()
-        canonical = (
-            RUNTIME
-            / "license-upstream-01"
-            / "mozilla__MPL-2.0-canonical"
-            / "MPL-2.0.txt"
-        ).read_bytes()
+        evidence, header, canonical = selectors_fixture()
         fixture = Fixture("selectors-malformed")
         app = fixture.package("app", workspace=True)
         dependency = fixture.package(
@@ -1491,24 +1484,7 @@ class DependencyNoticeTests(unittest.TestCase):
             run_case(label, mutate)
 
     def test_selectors_canonical_bytes_integrity_refuses(self) -> None:
-        evidence = json.loads(
-            (
-                RUNTIME
-                / "license-upstream-01"
-                / "selectors-author-license-evidence.json"
-            ).read_text(encoding="utf-8")
-        )
-        header = (
-            RUNTIME
-            / "license-upstream-01"
-            / "selectors-author-license-header.txt"
-        ).read_bytes()
-        canonical = (
-            RUNTIME
-            / "license-upstream-01"
-            / "mozilla__MPL-2.0-canonical"
-            / "MPL-2.0.txt"
-        ).read_bytes()
+        evidence, header, canonical = selectors_fixture()
         fixture = Fixture("selectors-canonical-integrity")
         app = fixture.package("app", workspace=True)
         dependency = fixture.package(

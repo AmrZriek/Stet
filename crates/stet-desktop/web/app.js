@@ -244,7 +244,7 @@ function openMenu(target, x, y, focus) {
   const model = reviewModel(data);
   if (!model.actions.replace.available && data.busy) return;
   if (data.eligible !== true) return;
-  const segment = data.segments.find(function (item) { return item && item.id === Number(target.dataset.id); });
+  const segment = (Array.isArray(data.segments) ? data.segments : []).find(function (item) { return item && item.id === Number(target.dataset.id); });
   if (!segment) return;
   menuContext = {
     id: Number(target.dataset.id),
@@ -291,6 +291,8 @@ function renderReview(state) {
   const availability = availabilityModel(state);
   const header = availability.reason ? availability.text + " \u00b7 " + availability.reason : availability.text;
   setText("model-state-text", header);
+  const modelLamp = byId("model-lamp");
+  if (modelLamp) modelLamp.className = "lamp lamp-" + availability.level;
   setText("document-label", model.documentLabel);
   setText("review-state", model.statusLine);
   const lamp = byId("review-lamp");
@@ -1990,9 +1992,11 @@ document.getElementById("actions").addEventListener("keydown", function (event) 
   if (event.key === "Escape") { event.preventDefault(); closeMenu(); }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
+    if (buttons.length === 0) return;
     const step = event.key === "ArrowDown" ? 1 : -1;
     const index = buttons.indexOf(document.activeElement);
-    buttons[(index + step + buttons.length) % buttons.length].focus();
+    const next = index < 0 ? (step > 0 ? 0 : buttons.length - 1) : (index + step + buttons.length) % buttons.length;
+    buttons[next].focus();
   }
   if (event.key === "Tab") closeMenu(false);
 });
