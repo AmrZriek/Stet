@@ -1,0 +1,6908 @@
+{
+  "v1_root": "D:\\Projects\\Software\\Stet",
+  "scanned_package": "D:\\Projects\\Software\\Stet\\stet",
+  "python_files": [
+    {
+      "path": "stet/__init__.py",
+      "bytes": 67,
+      "sha256": "83d7c398ecc3feb3d44b6edc91e977c46dbdcaf02664419fc23a6c97b81a5571"
+    },
+    {
+      "path": "stet/constants.py",
+      "bytes": 19961,
+      "sha256": "2ee7f72ecc11891394ac266b3c1608b090717278d769290cb4a9fa8c96523315"
+    },
+    {
+      "path": "stet/core/__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "stet/core/app.py",
+      "bytes": 164507,
+      "sha256": "f5b0cd4a07565156c22b7ba9b22b7a8dfb788d1ce534174a4850d3c9f9dee8f2"
+    },
+    {
+      "path": "stet/core/clipboard.py",
+      "bytes": 18792,
+      "sha256": "a68668d0435a411d26d870e9c7854c48302e5cb9374f43a302f6c1906d82f673"
+    },
+    {
+      "path": "stet/core/clipboard_macos.py",
+      "bytes": 5774,
+      "sha256": "075fd360176bb9d36c252f92c76ca6258e1baeb0f0f30343693c120df16996cd"
+    },
+    {
+      "path": "stet/core/config.py",
+      "bytes": 23235,
+      "sha256": "219c0bc81689cbcb16123a5e7a0ed9afa57517835ae05d8d7dab4b1ed4f12731"
+    },
+    {
+      "path": "stet/core/history.py",
+      "bytes": 5853,
+      "sha256": "0c5d359f070179ba50507c1ea8b8215614917cc6aa23e561f1fd11eb3f1ca1e1"
+    },
+    {
+      "path": "stet/core/input.py",
+      "bytes": 13554,
+      "sha256": "98304dc2b626623032600558e7997bf822c04cfa4467fcb0bdd6e552f4c3faff"
+    },
+    {
+      "path": "stet/core/input_macos.py",
+      "bytes": 22624,
+      "sha256": "55fceb482bc7bfa72df048b8bfe7a82da5f95583d2c1940831b6990d8a0f8cba"
+    },
+    {
+      "path": "stet/core/ipc_client.py",
+      "bytes": 24105,
+      "sha256": "99b139221e6deaa6523c4deb3a34ee45d34fbe28486d824d5e04ee1bd91291ac"
+    },
+    {
+      "path": "stet/core/macos_paths.py",
+      "bytes": 3121,
+      "sha256": "57dbf76082b0bc476aa51bf7b7c4f4cf26dfc76bec4848f11cb85ba67c6c9871"
+    },
+    {
+      "path": "stet/core/macos_permissions.py",
+      "bytes": 4798,
+      "sha256": "6592c5cdf07eb624e311436cf864dc2b0d74f94ab81e1e795712da78500c4d9e"
+    },
+    {
+      "path": "stet/core/macos_startup.py",
+      "bytes": 7383,
+      "sha256": "b923c22c14213b2f331e8806eb97704070642db17a2a2272ca2ecce28a8a8287"
+    },
+    {
+      "path": "stet/core/native_daemon.py",
+      "bytes": 8217,
+      "sha256": "09502238b866bdef6ec055034628649228f9998d3c764ad3d49b57d6eceb3360"
+    },
+    {
+      "path": "stet/core/text_utils.py",
+      "bytes": 72131,
+      "sha256": "40db6929b3cbc48029d4d1550da6c17e7c82fd49afcf6b26b1b25b8ba44f8846"
+    },
+    {
+      "path": "stet/core/typos.py",
+      "bytes": 136360,
+      "sha256": "d766709ae94a9e4148e0a0c3c2973fcaa88c15e30f9b8690d9eea8031ab05d9b"
+    },
+    {
+      "path": "stet/core/utils.py",
+      "bytes": 2050,
+      "sha256": "a976d4a57e7574daac8aa53b7be7dd9562e2c20889d6c4b31e843e499d610601"
+    },
+    {
+      "path": "stet/llm/__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "stet/llm/backend_manager.py",
+      "bytes": 27647,
+      "sha256": "c86adea5241b58dbf9689bf3e5a2bc81c996a7af0ef4be6321f5470dce69260f"
+    },
+    {
+      "path": "stet/llm/backend_manifest.py",
+      "bytes": 4432,
+      "sha256": "7c302aa254588050cc0f4520f878da673fb4c468f58bf25bb7e3b5061349ec40"
+    },
+    {
+      "path": "stet/llm/gguf_info.py",
+      "bytes": 11131,
+      "sha256": "219de20f60162401e8ade2fe90b2b3f034e2f0f9057f0e521515c8967572ee6f"
+    },
+    {
+      "path": "stet/llm/messages.py",
+      "bytes": 4185,
+      "sha256": "e5c7e6cfcba59029054bde3db6b1d7553e5e988c819cc790a4ed61c1cd79a181"
+    },
+    {
+      "path": "stet/llm/model_manager.py",
+      "bytes": 117853,
+      "sha256": "40aaa7b0b4bfaf1ceec95e3d28389d071b08b056a60fe08ac68ae14053cb4ad4"
+    },
+    {
+      "path": "stet/llm/utils.py",
+      "bytes": 16219,
+      "sha256": "ce0657addc9db6fe74ee2e8385f99c06ad3b4eeefcc2a348af0f4d5c83d5021f"
+    },
+    {
+      "path": "stet/llm/worker.py",
+      "bytes": 5275,
+      "sha256": "84c2a6b8a00c9637805650b4816f296631c5aa5fc57c9d4e02ee8e7e9af72ed4"
+    },
+    {
+      "path": "stet/macos_update.py",
+      "bytes": 7734,
+      "sha256": "773969c24b5eb1fba66f93e5f94d897f5855780e4dfc32d4f043498e2a91a7a2"
+    },
+    {
+      "path": "stet/main.py",
+      "bytes": 8823,
+      "sha256": "dd833875d584672b6e316b312e25b89f962f048b385607f8f066875ee20d0d46"
+    },
+    {
+      "path": "stet/ui/__init__.py",
+      "bytes": 221,
+      "sha256": "974ed1c160562c0d9994d02478ba33a63fd18b9dfa94a4671bddba4d5e8f3b89"
+    },
+    {
+      "path": "stet/ui/components.py",
+      "bytes": 13983,
+      "sha256": "4850976d2921cb1d1b8d7466086dc3bb43fc7a369108b78789cd18facbba3d6e"
+    },
+    {
+      "path": "stet/ui/downloader.py",
+      "bytes": 26528,
+      "sha256": "b749c4b44a7b1afb92bea814d3dc2ad256f048fe6160d784a5cc84fe706d92f0"
+    },
+    {
+      "path": "stet/ui/history_window.py",
+      "bytes": 15168,
+      "sha256": "91566464c769d0586f8d07c9f08a9276be2e80811f2be027b208c3aaf8f4d10a"
+    },
+    {
+      "path": "stet/ui/main_window.py",
+      "bytes": 134992,
+      "sha256": "6acd94c214d2f667f0dd9d3a6ad8cbd9ab01af2ec248de267aad8d7c632cd2d0"
+    },
+    {
+      "path": "stet/ui/osd.py",
+      "bytes": 7402,
+      "sha256": "997f58a55b89627893afbd2e26059db7c2f4c95f3b8da97835df1b509e9ada45"
+    },
+    {
+      "path": "stet/ui/settings.py",
+      "bytes": 53477,
+      "sha256": "13bd450a58ea2caf3472775404aa17976765e3b17a847ede5602de40a3d5c681"
+    },
+    {
+      "path": "stet/ui/settings_pages.py",
+      "bytes": 73173,
+      "sha256": "14a2a4eeff0ada5c04a02e399eea44036d882eee4a5fa16e9a7a510a9bf9aa69"
+    },
+    {
+      "path": "stet/ui/tray.py",
+      "bytes": 3823,
+      "sha256": "add28e92501d15d1b051e3c9d772337555ba96d038766d53d592cda025a9da0b"
+    },
+    {
+      "path": "stet/ui/utils.py",
+      "bytes": 3571,
+      "sha256": "8980717febb3a90b31b652e2eff7eb07a56bb1ffa412f8cd2eb649122f393c0e"
+    },
+    {
+      "path": "stet/ui/vocabulary.py",
+      "bytes": 1128,
+      "sha256": "f6aec43fce19464c14be843b2df58eec4803391213a2a9a52bbad94c9591902d"
+    },
+    {
+      "path": "stet/ui/welcome_window.py",
+      "bytes": 63722,
+      "sha256": "c0a27a7a5a0427c4ac65f6816f87801bce2af8768c8efce270dae17795b58908"
+    },
+    {
+      "path": "stet/uninstall.py",
+      "bytes": 6307,
+      "sha256": "d893ce2ba196da4f93b3b4ca1f1cdf7254c28fe1e4cf5a115a5df16a1cb2e778"
+    },
+    {
+      "path": "stet/update.py",
+      "bytes": 20074,
+      "sha256": "d43238a1e1baf23812a48833a16790e35662901d1fd00a438ce42367bf9f049b"
+    },
+    {
+      "path": "stet/windows_installer_payload.py",
+      "bytes": 62689,
+      "sha256": "62725fd319bc08744d1a81067c2374a07c25358017b937a1247a2e7132523dd0"
+    }
+  ],
+  "usage": [
+    {
+      "file": "stet/constants.py",
+      "line": 25,
+      "kind": "write:setdefault",
+      "key": "QT_AUTO_SCREEN_SCALE_FACTOR",
+      "receiver": "os.environ"
+    },
+    {
+      "file": "stet/constants.py",
+      "line": 26,
+      "kind": "write:setdefault",
+      "key": "QT_ENABLE_HIGHDPI_SCALING",
+      "receiver": "os.environ"
+    },
+    {
+      "file": "stet/constants.py",
+      "line": 27,
+      "kind": "write:setdefault",
+      "key": "QT_SCALE_FACTOR_ROUNDING_POLICY",
+      "receiver": "os.environ"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 461,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 462,
+      "kind": "read:get",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 463,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 467,
+      "kind": "read:get",
+      "key": "keep_model_loaded",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 469,
+      "kind": "read:get",
+      "key": "gpu_layers",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 472,
+      "kind": "read:get",
+      "key": "streaming_strength",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 501,
+      "kind": "read:get",
+      "key": "use_native_daemon",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 552,
+      "kind": "read:get",
+      "key": "history_enabled",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 553,
+      "kind": "read:get",
+      "key": "history_consent_granted",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 558,
+      "kind": "write:set",
+      "key": "history_consent_granted",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 560,
+      "kind": "read:get",
+      "key": "history_limit",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 643,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 651,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 651,
+      "kind": "read:get",
+      "key": "chat_keep_loaded",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 652,
+      "kind": "read:get",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 954,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 956,
+      "kind": "read:get",
+      "key": "gpu_layers",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 982,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 998,
+      "kind": "read:get",
+      "key": "recent_models",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1009,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1010,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1010,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1011,
+      "kind": "read:get",
+      "key": "shortcut",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1029,
+      "kind": "read:get",
+      "key": "custom_templates",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1036,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1037,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1181,
+      "kind": "read:get",
+      "key": "corrected",
+      "receiver": "entries[0]"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1211,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1219,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1221,
+      "kind": "read:get",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1238,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1267,
+      "kind": "read:get",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1271,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1287,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1288,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1289,
+      "kind": "read:get",
+      "key": "custom_prompt",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1295,
+      "kind": "read:get",
+      "key": "hosted",
+      "receiver": "res"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1295,
+      "kind": "read:get",
+      "key": "hosted_count",
+      "receiver": "res"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1298,
+      "kind": "read:get",
+      "key": "failed",
+      "receiver": "res"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1307,
+      "kind": "read:get",
+      "key": "hosted_count",
+      "receiver": "res"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1332,
+      "kind": "read:get",
+      "key": "hotkey_host",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1335,
+      "kind": "read:get",
+      "key": "hotkey_owner",
+      "receiver": "getattr(self, '_path_stats', {}) or {}"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1364,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1369,
+      "kind": "read:get",
+      "key": "shortcut",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1433,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1436,
+      "kind": "read:get",
+      "key": "shortcut",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1441,
+      "kind": "read:get",
+      "key": "hotkey_host",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1510,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1680,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1683,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1684,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1685,
+      "kind": "read:get",
+      "key": "custom_prompt",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1686,
+      "kind": "read:get",
+      "key": "_src",
+      "receiver": "hk_cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1781,
+      "kind": "read:get",
+      "key": "hotkey_owner",
+      "receiver": "s"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 1839,
+      "kind": "read:get",
+      "key": "code",
+      "receiver": "err_val"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2003,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2005,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2006,
+      "kind": "read:get",
+      "key": "shortcut",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2111,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2345,
+      "kind": "read:get",
+      "key": "large_doc_warning_words",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2536,
+      "kind": "read:get",
+      "key": "streaming_strength",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2578,
+      "kind": "read:get",
+      "key": "status",
+      "receiver": "res"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2584,
+      "kind": "read:get",
+      "key": "code",
+      "receiver": "err_val"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2644,
+      "kind": "read:get",
+      "key": "undone",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2710,
+      "kind": "read:get",
+      "key": "has_shown_tray_osd",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2711,
+      "kind": "write:set",
+      "key": "has_shown_tray_osd",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2728,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2736,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2736,
+      "kind": "read:get",
+      "key": "chat_keep_loaded",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2737,
+      "kind": "read:get",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2767,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2772,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2853,
+      "kind": "read:get",
+      "key": "custom_templates",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2855,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "tmpl"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2856,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "tmpl"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2859,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2987,
+      "kind": "read:get",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2987,
+      "kind": "read:get",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 2990,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3093,
+      "kind": "write:set",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3098,
+      "kind": "write:set",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3099,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3100,
+      "kind": "write:set",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3101,
+      "kind": "write:set",
+      "key": "mtp_enabled",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3102,
+      "kind": "write:set",
+      "key": "chat_mtp_enabled",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3113,
+      "kind": "read:get",
+      "key": "show_welcome_on_startup",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3116,
+      "kind": "read:get",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3116,
+      "kind": "read:get",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3118,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3118,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3194,
+      "kind": "write:set",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3197,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3198,
+      "kind": "write:set",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3262,
+      "kind": "write:set",
+      "key": "startup_on_login",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3279,
+      "kind": "write:set",
+      "key": "startup_on_login",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3620,
+      "kind": "read:get",
+      "key": "tag_name",
+      "receiver": "data"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3621,
+      "kind": "read:get",
+      "key": "body",
+      "receiver": "data"
+    },
+    {
+      "file": "stet/core/app.py",
+      "line": 3623,
+      "kind": "read:get",
+      "key": "browser_download_url",
+      "receiver": "asset"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 76,
+      "kind": "read:get",
+      "key": "builtin",
+      "receiver": "default_mode"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 84,
+      "kind": "read:get",
+      "key": "builtin",
+      "receiver": "mode"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 84,
+      "kind": "read:get",
+      "key": "builtin",
+      "receiver": "default_mode"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 88,
+      "kind": "read:get",
+      "key": "hallucination_threshold",
+      "receiver": "default_mode"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 92,
+      "kind": "read:get",
+      "key": "hallucination_threshold",
+      "receiver": "mode"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 103,
+      "kind": "read:get",
+      "key": "hallucination_threshold",
+      "receiver": "mode"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 144,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 146,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "DEFAULT_CONFIG"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 150,
+      "kind": "read:in",
+      "key": "chat_model_path",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 151,
+      "kind": "read:get",
+      "key": "ac_same_as_chat",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 153,
+      "kind": "write:[]",
+      "key": "chat_use_separate_model",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 154,
+      "kind": "write:[]",
+      "key": "chat_model_path",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 154,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 155,
+      "kind": "write:[]",
+      "key": "model_path",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 155,
+      "kind": "read:get",
+      "key": "ac_model_path",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 157,
+      "kind": "write:[]",
+      "key": "chat_use_separate_model",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 158,
+      "kind": "write:[]",
+      "key": "chat_model_path",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 158,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 159,
+      "kind": "write:[]",
+      "key": "model_path",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 159,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 160,
+      "kind": "write:pop",
+      "key": "ac_same_as_chat",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 161,
+      "kind": "write:pop",
+      "key": "ac_model_path",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 167,
+      "kind": "write:pop",
+      "key": "correction_mode",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 168,
+      "kind": "read:in",
+      "key": "correction_method",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 169,
+      "kind": "write:setdefault",
+      "key": "correction_method",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 170,
+      "kind": "write:setdefault",
+      "key": "streaming_strength",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 179,
+      "kind": "write:pop",
+      "key": "hotkey",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 180,
+      "kind": "write:pop",
+      "key": "silent_hotkey",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 181,
+      "kind": "write:pop",
+      "key": "silent_strength",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 185,
+      "kind": "read:in",
+      "key": "hotkeys",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 192,
+      "kind": "read:get",
+      "key": "streaming_strength",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 204,
+      "kind": "write:[]",
+      "key": "hotkeys",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 211,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 212,
+      "kind": "write:[]",
+      "key": "hotkeys",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 224,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 225,
+      "kind": "write:[]",
+      "key": "hotkeys",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 257,
+      "kind": "read:get",
+      "key": "custom_templates",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 258,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 264,
+      "kind": "write:[]",
+      "key": "custom_templates",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 284,
+      "kind": "read:[]",
+      "key": "custom_templates",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 293,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 301,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 306,
+      "kind": "write:[]",
+      "key": "correction_modes",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 308,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "modes[2]"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 318,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "modes[0]"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 319,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "modes[0]"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 338,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "mode"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 375,
+      "kind": "write:[]",
+      "key": "startup_on_login",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 382,
+      "kind": "read:in",
+      "key": "context_size_auto",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 383,
+      "kind": "write:[]",
+      "key": "context_size_auto",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 383,
+      "kind": "read:get",
+      "key": "context_size",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 385,
+      "kind": "read:in",
+      "key": "chat_context_size_auto",
+      "receiver": "saved"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 386,
+      "kind": "write:[]",
+      "key": "chat_context_size_auto",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 386,
+      "kind": "read:get",
+      "key": "chat_context_size",
+      "receiver": "cfg"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 455,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 459,
+      "kind": "write:[]",
+      "key": "model_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 460,
+      "kind": "write:[]",
+      "key": "recent_models",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 461,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 462,
+      "kind": "write:[]",
+      "key": "chat_model_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 465,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 466,
+      "kind": "read:get",
+      "key": "chat_model_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 470,
+      "kind": "write:[]",
+      "key": "chat_model_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 475,
+      "kind": "read:get",
+      "key": "llama_server_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 480,
+      "kind": "write:[]",
+      "key": "llama_server_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 493,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 494,
+      "kind": "write:[]",
+      "key": "chat_model_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 496,
+      "kind": "write:[]",
+      "key": "chat_model_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 496,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 500,
+      "kind": "read:get",
+      "key": "recent_models",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 504,
+      "kind": "write:[]",
+      "key": "recent_models",
+      "receiver": "self.config"
+    },
+    {
+      "file": "stet/core/history.py",
+      "line": 95,
+      "kind": "read:get",
+      "key": "id",
+      "receiver": "e"
+    },
+    {
+      "file": "stet/core/history.py",
+      "line": 103,
+      "kind": "read:get",
+      "key": "id",
+      "receiver": "e"
+    },
+    {
+      "file": "stet/core/history.py",
+      "line": 112,
+      "kind": "read:get",
+      "key": "id",
+      "receiver": "e"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 148,
+      "kind": "read:get",
+      "key": "STET_CORE_SECRET",
+      "receiver": "os.environ"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 203,
+      "kind": "read:get",
+      "key": "result",
+      "receiver": "reply"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 204,
+      "kind": "read:get",
+      "key": "status",
+      "receiver": "result"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 363,
+      "kind": "read:get",
+      "key": "id",
+      "receiver": "f"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 592,
+      "kind": "read:get",
+      "key": "id",
+      "receiver": "frame"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 597,
+      "kind": "read:get",
+      "key": "params",
+      "receiver": "frame"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 607,
+      "kind": "read:get",
+      "key": "code",
+      "receiver": "err"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 607,
+      "kind": "read:get",
+      "key": "message",
+      "receiver": "err"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 609,
+      "kind": "read:get",
+      "key": "result",
+      "receiver": "frame"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 1275,
+      "kind": "read:get",
+      "key": "arguments",
+      "receiver": "data"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 1275,
+      "kind": "read:get",
+      "key": "parameters",
+      "receiver": "data"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 1334,
+      "kind": "read:get",
+      "key": "finish_reason",
+      "receiver": "choice"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 1336,
+      "kind": "read:get",
+      "key": "content",
+      "receiver": "message"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 1337,
+      "kind": "read:get",
+      "key": "reasoning_content",
+      "receiver": "message"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 1342,
+      "kind": "read:get",
+      "key": "function",
+      "receiver": "tc"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 1343,
+      "kind": "read:get",
+      "key": "arguments",
+      "receiver": "func"
+    },
+    {
+      "file": "stet/core/utils.py",
+      "line": 9,
+      "kind": "read:get",
+      "key": "assets",
+      "receiver": "data"
+    },
+    {
+      "file": "stet/core/utils.py",
+      "line": 13,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "asset"
+    },
+    {
+      "file": "stet/core/utils.py",
+      "line": 17,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "asset"
+    },
+    {
+      "file": "stet/core/utils.py",
+      "line": 22,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "asset"
+    },
+    {
+      "file": "stet/llm/backend_manager.py",
+      "line": 225,
+      "kind": "read:get",
+      "key": "release",
+      "receiver": "json.loads(manifest.read_text(encoding='utf-8'))"
+    },
+    {
+      "file": "stet/llm/backend_manager.py",
+      "line": 412,
+      "kind": "read:get",
+      "key": "assets",
+      "receiver": "payload"
+    },
+    {
+      "file": "stet/llm/backend_manager.py",
+      "line": 413,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "asset"
+    },
+    {
+      "file": "stet/llm/backend_manager.py",
+      "line": 416,
+      "kind": "read:get",
+      "key": "digest",
+      "receiver": "asset"
+    },
+    {
+      "file": "stet/llm/backend_manager.py",
+      "line": 540,
+      "kind": "read:get",
+      "key": "Content-Length",
+      "receiver": "response.headers"
+    },
+    {
+      "file": "stet/llm/gguf_info.py",
+      "line": 234,
+      "kind": "read:get",
+      "key": "general.nextn_predict_layers",
+      "receiver": "kv"
+    },
+    {
+      "file": "stet/llm/messages.py",
+      "line": 50,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "m"
+    },
+    {
+      "file": "stet/llm/messages.py",
+      "line": 50,
+      "kind": "read:get",
+      "key": "id",
+      "receiver": "m"
+    },
+    {
+      "file": "stet/llm/messages.py",
+      "line": 75,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "modes[mode_index]"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 78,
+      "kind": "read:get",
+      "key": "message",
+      "receiver": "resp_json.get('choices', [{}])[0]"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 78,
+      "kind": "read:get",
+      "key": "choices",
+      "receiver": "resp_json"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 79,
+      "kind": "read:get",
+      "key": "reasoning_content",
+      "receiver": "msg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 373,
+      "kind": "read:get",
+      "key": "protected_terms",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 424,
+      "kind": "read:_get_param",
+      "key": "parallel",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 432,
+      "kind": "read:_get_param",
+      "key": "context_size",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 441,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 446,
+      "kind": "read:get",
+      "key": "server_host",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 447,
+      "kind": "read:get",
+      "key": "server_port",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 506,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 507,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "hotkey"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 511,
+      "kind": "read:get",
+      "key": "streaming_strength",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 640,
+      "kind": "read:get",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 646,
+      "kind": "write:set",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 659,
+      "kind": "write:set",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 663,
+      "kind": "write:set",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 673,
+      "kind": "read:_get_param",
+      "key": "gpu_layers",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 694,
+      "kind": "read:_get_param",
+      "key": "context_size_auto",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 695,
+      "kind": "read:_get_param",
+      "key": "context_size",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 755,
+      "kind": "read:get",
+      "key": "server_host",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 756,
+      "kind": "read:get",
+      "key": "server_port",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 757,
+      "kind": "read:_get_param",
+      "key": "threads",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 758,
+      "kind": "read:_get_param",
+      "key": "batch_size",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 759,
+      "kind": "read:_get_param",
+      "key": "ubatch_size",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 760,
+      "kind": "read:_get_param",
+      "key": "flash_attn",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 761,
+      "kind": "read:_get_param",
+      "key": "mtp_enabled",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 762,
+      "kind": "read:_get_param",
+      "key": "mtp_max_draft",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 763,
+      "kind": "read:_get_param",
+      "key": "mtp_min_draft",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 764,
+      "kind": "read:_get_param",
+      "key": "mtp_p_min",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 782,
+      "kind": "read:_get_param",
+      "key": "threads_batch",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 806,
+      "kind": "read:_get_param",
+      "key": "temperature",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 808,
+      "kind": "read:_get_param",
+      "key": "top_k",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 810,
+      "kind": "read:_get_param",
+      "key": "top_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 812,
+      "kind": "read:_get_param",
+      "key": "min_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 814,
+      "kind": "read:_get_param",
+      "key": "repeat_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 816,
+      "kind": "read:_get_param",
+      "key": "frequency_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 818,
+      "kind": "read:_get_param",
+      "key": "presence_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 821,
+      "kind": "read:_get_param",
+      "key": "seed",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 822,
+      "kind": "read:_get_param",
+      "key": "seed",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 824,
+      "kind": "read:_get_param",
+      "key": "rope_freq_base",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 828,
+      "kind": "read:_get_param",
+      "key": "rope_freq_scale",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 832,
+      "kind": "read:_get_param",
+      "key": "kv_cache_type_k",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 836,
+      "kind": "read:_get_param",
+      "key": "kv_cache_type_v",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 935,
+      "kind": "read:get",
+      "key": "PATH",
+      "receiver": "env"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 938,
+      "kind": "read:get",
+      "key": "PATH",
+      "receiver": "env"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1153,
+      "kind": "read:get",
+      "key": "n_ctx",
+      "receiver": "jp.get('default_generation_settings', {})"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1153,
+      "kind": "read:get",
+      "key": "default_generation_settings",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1155,
+      "kind": "read:get",
+      "key": "n_ctx",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1164,
+      "kind": "read:get",
+      "key": "chat_template_caps",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1166,
+      "kind": "read:get",
+      "key": "supports_thinking",
+      "receiver": "caps"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1166,
+      "kind": "read:get",
+      "key": "supports_reasoning",
+      "receiver": "caps"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1168,
+      "kind": "read:get",
+      "key": "chat_template",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1175,
+      "kind": "read:get",
+      "key": "devices",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1176,
+      "kind": "read:get",
+      "key": "device_info",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1177,
+      "kind": "read:get",
+      "key": "backend",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1178,
+      "kind": "read:get",
+      "key": "default_generation_settings",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1185,
+      "kind": "read:get",
+      "key": "n_gpu_layers",
+      "receiver": "jp"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1185,
+      "kind": "read:get",
+      "key": "n_gpu_layers",
+      "receiver": "default_gen"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1213,
+      "kind": "read:get",
+      "key": "loaded_cpu",
+      "receiver": "pending"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1217,
+      "kind": "read:get",
+      "key": "log_tail",
+      "receiver": "pending"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1536,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1539,
+      "kind": "read:get",
+      "key": "hallucination_threshold",
+      "receiver": "_modes[_mi]"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2058,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2061,
+      "kind": "read:get",
+      "key": "hallucination_threshold",
+      "receiver": "_modes[_mi]"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2194,
+      "kind": "read:_get_param",
+      "key": "correction_temperature",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2196,
+      "kind": "read:_get_param",
+      "key": "temperature",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2198,
+      "kind": "read:_get_param",
+      "key": "correction_top_k",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2200,
+      "kind": "read:_get_param",
+      "key": "top_k",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2202,
+      "kind": "read:_get_param",
+      "key": "correction_top_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2204,
+      "kind": "read:_get_param",
+      "key": "top_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2206,
+      "kind": "read:_get_param",
+      "key": "correction_min_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2208,
+      "kind": "read:_get_param",
+      "key": "min_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2210,
+      "kind": "read:_get_param",
+      "key": "seed",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2211,
+      "kind": "read:_get_param",
+      "key": "typical_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2217,
+      "kind": "read:_get_param",
+      "key": "mirostat",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2218,
+      "kind": "read:_get_param",
+      "key": "mirostat_tau",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2219,
+      "kind": "read:_get_param",
+      "key": "mirostat_eta",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2220,
+      "kind": "read:_get_param",
+      "key": "repeat_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2221,
+      "kind": "read:_get_param",
+      "key": "frequency_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2222,
+      "kind": "read:_get_param",
+      "key": "presence_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2224,
+      "kind": "read:_get_param",
+      "key": "cache_prompt",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2440,
+      "kind": "read:_get_param",
+      "key": "temperature",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2441,
+      "kind": "read:_get_param",
+      "key": "top_k",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2442,
+      "kind": "read:_get_param",
+      "key": "top_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2443,
+      "kind": "read:_get_param",
+      "key": "min_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2444,
+      "kind": "read:_get_param",
+      "key": "seed",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2445,
+      "kind": "read:_get_param",
+      "key": "typical_p",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2451,
+      "kind": "read:_get_param",
+      "key": "mirostat",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2452,
+      "kind": "read:_get_param",
+      "key": "mirostat_tau",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2453,
+      "kind": "read:_get_param",
+      "key": "mirostat_eta",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2454,
+      "kind": "read:_get_param",
+      "key": "repeat_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2455,
+      "kind": "read:_get_param",
+      "key": "frequency_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2456,
+      "kind": "read:_get_param",
+      "key": "presence_penalty",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2457,
+      "kind": "read:_get_param",
+      "key": "cache_prompt",
+      "receiver": "self"
+    },
+    {
+      "file": "stet/llm/worker.py",
+      "line": 94,
+      "kind": "read:get",
+      "key": "delta",
+      "receiver": "chunk['choices'][0]"
+    },
+    {
+      "file": "stet/llm/worker.py",
+      "line": 95,
+      "kind": "read:get",
+      "key": "content",
+      "receiver": "delta"
+    },
+    {
+      "file": "stet/llm/worker.py",
+      "line": 96,
+      "kind": "read:get",
+      "key": "reasoning_content",
+      "receiver": "delta"
+    },
+    {
+      "file": "stet/main.py",
+      "line": 140,
+      "kind": "read:get",
+      "key": "STET_LOCK_KEY",
+      "receiver": "os.environ"
+    },
+    {
+      "file": "stet/main.py",
+      "line": 162,
+      "kind": "read:get",
+      "key": "STET_LOCK_KEY",
+      "receiver": "os.environ"
+    },
+    {
+      "file": "stet/ui/downloader.py",
+      "line": 73,
+      "kind": "read:get",
+      "key": "hash",
+      "receiver": "dl"
+    },
+    {
+      "file": "stet/ui/downloader.py",
+      "line": 74,
+      "kind": "read:get",
+      "key": "label",
+      "receiver": "dl"
+    },
+    {
+      "file": "stet/ui/downloader.py",
+      "line": 75,
+      "kind": "read:get",
+      "key": "extract_dir",
+      "receiver": "dl"
+    },
+    {
+      "file": "stet/ui/downloader.py",
+      "line": 476,
+      "kind": "read:get",
+      "key": "label",
+      "receiver": "current_download"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 281,
+      "kind": "read:get",
+      "key": "history_enabled",
+      "receiver": "self._cfg"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 296,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 297,
+      "kind": "read:get",
+      "key": "corrected",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 300,
+      "kind": "read:get",
+      "key": "ts",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 301,
+      "kind": "read:get",
+      "key": "undone",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 309,
+      "kind": "read:get",
+      "key": "id",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 334,
+      "kind": "read:get",
+      "key": "original",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 335,
+      "kind": "read:get",
+      "key": "corrected",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 336,
+      "kind": "read:get",
+      "key": "undone",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 338,
+      "kind": "read:get",
+      "key": "ts",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 339,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 340,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "entry"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 401,
+      "kind": "write:set",
+      "key": "history_enabled",
+      "receiver": "self._cfg"
+    },
+    {
+      "file": "stet/ui/history_window.py",
+      "line": 405,
+      "kind": "write:set",
+      "key": "history_consent_granted",
+      "receiver": "self._cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 169,
+      "kind": "read:get",
+      "key": "streaming_strength",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 176,
+      "kind": "read:get",
+      "key": "chat_mode",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 592,
+      "kind": "read:get",
+      "key": "char_j1",
+      "receiver": "target_change"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 593,
+      "kind": "read:get",
+      "key": "char_j2",
+      "receiver": "target_change"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 644,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 647,
+      "kind": "read:get",
+      "key": "shortcut",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 648,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 649,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 825,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 827,
+      "kind": "read:get",
+      "key": "enabled",
+      "receiver": "m"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 827,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "m"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1284,
+      "kind": "read:get",
+      "key": "custom_templates",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1287,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "ct"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1292,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1293,
+      "kind": "read:get",
+      "key": "grammar",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1294,
+      "kind": "read:get",
+      "key": "json_schema",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1459,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1525,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1542,
+      "kind": "read:get",
+      "key": "_current_strength",
+      "receiver": "self.__dict__"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1544,
+      "kind": "read:get",
+      "key": "_initial_strength",
+      "receiver": "self.__dict__"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1553,
+      "kind": "read:get",
+      "key": "_mode_prompt_override",
+      "receiver": "self.__dict__"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1578,
+      "kind": "read:get",
+      "key": "_mode_prompt_override",
+      "receiver": "self.__dict__"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1725,
+      "kind": "read:get",
+      "key": "streaming_strength",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1979,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1982,
+      "kind": "read:get",
+      "key": "hallucination_threshold",
+      "receiver": "_modes[_mi]"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2003,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2030,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2472,
+      "kind": "read:get",
+      "key": "chat_mode",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2502,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2534,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2689,
+      "kind": "read:get",
+      "key": "protected_terms",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2691,
+      "kind": "write:set",
+      "key": "protected_terms",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2703,
+      "kind": "read:get",
+      "key": "corr_text",
+      "receiver": "change"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2750,
+      "kind": "read:get",
+      "key": "orig_text",
+      "receiver": "change"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2757,
+      "kind": "read:get",
+      "key": "tag",
+      "receiver": "change"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2758,
+      "kind": "read:get",
+      "key": "is_sentence",
+      "receiver": "change"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 2863,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 548,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 550,
+      "kind": "read:get",
+      "key": "shortcut",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 550,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 588,
+      "kind": "read:get",
+      "key": "shortcut",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 605,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 613,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 615,
+      "kind": "read:get",
+      "key": "enabled",
+      "receiver": "m"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 615,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "m"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 626,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 641,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 715,
+      "kind": "read:get",
+      "key": "custom_prompt",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 762,
+      "kind": "write:pop",
+      "key": "custom_prompt",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 782,
+      "kind": "read:get",
+      "key": "grammar",
+      "receiver": "target_dict"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 784,
+      "kind": "read:get",
+      "key": "json_schema",
+      "receiver": "target_dict"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 793,
+      "kind": "read:get",
+      "key": "server_port",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 798,
+      "kind": "read:get",
+      "key": "default_generation_settings",
+      "receiver": "data"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 799,
+      "kind": "read:get",
+      "key": "grammar",
+      "receiver": "settings"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 799,
+      "kind": "read:get",
+      "key": "json_schema",
+      "receiver": "settings"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 835,
+      "kind": "write:pop",
+      "key": "grammar",
+      "receiver": "target_dict"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 844,
+      "kind": "write:pop",
+      "key": "json_schema",
+      "receiver": "target_dict"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 846,
+      "kind": "write:pop",
+      "key": "grammar",
+      "receiver": "target_dict"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 847,
+      "kind": "write:pop",
+      "key": "json_schema",
+      "receiver": "target_dict"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 852,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "ct"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 867,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 895,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "tmpl"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 902,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "tmpl"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 967,
+      "kind": "read:get",
+      "key": "custom_templates",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 969,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 971,
+      "kind": "read:get",
+      "key": "protected_terms",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 973,
+      "kind": "read:get",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 974,
+      "kind": "read:get",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 975,
+      "kind": "read:get",
+      "key": "recent_models",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 977,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 978,
+      "kind": "read:get",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 979,
+      "kind": "read:get",
+      "key": "chat_keep_loaded",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 980,
+      "kind": "read:get",
+      "key": "chat_idle_timeout_seconds",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 981,
+      "kind": "read:get",
+      "key": "server_port",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 983,
+      "kind": "read:get",
+      "key": "backend_mode",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 987,
+      "kind": "read:get",
+      "key": "chat_context_size_auto",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 989,
+      "kind": "read:get",
+      "key": "chat_context_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 991,
+      "kind": "read:get",
+      "key": "chat_gpu_layers",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 992,
+      "kind": "read:get",
+      "key": "chat_threads",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 993,
+      "kind": "read:get",
+      "key": "chat_threads_batch",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 994,
+      "kind": "read:get",
+      "key": "chat_parallel",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 995,
+      "kind": "read:get",
+      "key": "chat_batch_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 996,
+      "kind": "read:get",
+      "key": "chat_ubatch_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 997,
+      "kind": "read:get",
+      "key": "chat_flash_attn",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 998,
+      "kind": "read:get",
+      "key": "chat_kv_cache_type_k",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 999,
+      "kind": "read:get",
+      "key": "chat_kv_cache_type_v",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1000,
+      "kind": "read:get",
+      "key": "chat_mtp_enabled",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1001,
+      "kind": "read:get",
+      "key": "chat_mtp_max_draft",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1002,
+      "kind": "read:get",
+      "key": "chat_mtp_min_draft",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1003,
+      "kind": "read:get",
+      "key": "chat_rope_freq_base",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1004,
+      "kind": "read:get",
+      "key": "chat_rope_freq_scale",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1005,
+      "kind": "read:get",
+      "key": "chat_temperature",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1006,
+      "kind": "read:get",
+      "key": "chat_top_k",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1007,
+      "kind": "read:get",
+      "key": "chat_top_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1008,
+      "kind": "read:get",
+      "key": "chat_min_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1009,
+      "kind": "read:get",
+      "key": "chat_seed",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1010,
+      "kind": "read:get",
+      "key": "chat_typical_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1011,
+      "kind": "read:get",
+      "key": "chat_tfs_z",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1012,
+      "kind": "read:get",
+      "key": "chat_mirostat",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1013,
+      "kind": "read:get",
+      "key": "chat_mirostat_tau",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1014,
+      "kind": "read:get",
+      "key": "chat_mirostat_eta",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1015,
+      "kind": "read:get",
+      "key": "chat_repeat_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1016,
+      "kind": "read:get",
+      "key": "chat_frequency_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1017,
+      "kind": "read:get",
+      "key": "chat_presence_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1018,
+      "kind": "read:get",
+      "key": "context_size_auto",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1020,
+      "kind": "read:get",
+      "key": "context_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1022,
+      "kind": "read:get",
+      "key": "gpu_layers",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1023,
+      "kind": "read:get",
+      "key": "threads",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1024,
+      "kind": "read:get",
+      "key": "threads_batch",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1025,
+      "kind": "read:get",
+      "key": "parallel",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1026,
+      "kind": "read:get",
+      "key": "batch_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1027,
+      "kind": "read:get",
+      "key": "ubatch_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1028,
+      "kind": "read:get",
+      "key": "flash_attn",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1029,
+      "kind": "read:get",
+      "key": "kv_cache_type_k",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1030,
+      "kind": "read:get",
+      "key": "kv_cache_type_v",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1031,
+      "kind": "read:get",
+      "key": "mtp_enabled",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1032,
+      "kind": "read:get",
+      "key": "mtp_max_draft",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1033,
+      "kind": "read:get",
+      "key": "mtp_min_draft",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1034,
+      "kind": "read:get",
+      "key": "rope_freq_base",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1035,
+      "kind": "read:get",
+      "key": "rope_freq_scale",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1036,
+      "kind": "read:get",
+      "key": "temperature",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1037,
+      "kind": "read:get",
+      "key": "top_k",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1038,
+      "kind": "read:get",
+      "key": "top_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1039,
+      "kind": "read:get",
+      "key": "min_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1040,
+      "kind": "read:get",
+      "key": "seed",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1041,
+      "kind": "read:get",
+      "key": "typical_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1042,
+      "kind": "read:get",
+      "key": "tfs_z",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1043,
+      "kind": "read:get",
+      "key": "mirostat",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1044,
+      "kind": "read:get",
+      "key": "mirostat_tau",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1045,
+      "kind": "read:get",
+      "key": "mirostat_eta",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1046,
+      "kind": "read:get",
+      "key": "repeat_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1047,
+      "kind": "read:get",
+      "key": "frequency_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1048,
+      "kind": "read:get",
+      "key": "presence_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1049,
+      "kind": "read:get",
+      "key": "keep_model_loaded",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1050,
+      "kind": "read:get",
+      "key": "idle_timeout_seconds",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1052,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1053,
+      "kind": "read:get",
+      "key": "chat_mode",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1060,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1063,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "modes[i]"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1066,
+      "kind": "write:set",
+      "key": "custom_templates",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1067,
+      "kind": "write:set",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1073,
+      "kind": "write:set",
+      "key": "protected_terms",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1074,
+      "kind": "write:set",
+      "key": "llama_server_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1075,
+      "kind": "write:set",
+      "key": "model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1077,
+      "kind": "write:set",
+      "key": "chat_use_separate_model",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1079,
+      "kind": "write:set",
+      "key": "chat_model_path",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1080,
+      "kind": "write:set",
+      "key": "chat_keep_loaded",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1081,
+      "kind": "write:set",
+      "key": "chat_idle_timeout_seconds",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1082,
+      "kind": "write:set",
+      "key": "server_port",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1084,
+      "kind": "write:set",
+      "key": "backend_mode",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1086,
+      "kind": "write:set",
+      "key": "chat_context_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1087,
+      "kind": "write:set",
+      "key": "chat_context_size_auto",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1088,
+      "kind": "write:set",
+      "key": "chat_gpu_layers",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1089,
+      "kind": "write:set",
+      "key": "chat_threads",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1090,
+      "kind": "write:set",
+      "key": "chat_threads_batch",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1091,
+      "kind": "write:set",
+      "key": "chat_parallel",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1092,
+      "kind": "write:set",
+      "key": "chat_batch_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1093,
+      "kind": "write:set",
+      "key": "chat_ubatch_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1094,
+      "kind": "write:set",
+      "key": "chat_flash_attn",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1095,
+      "kind": "write:set",
+      "key": "chat_kv_cache_type_k",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1096,
+      "kind": "write:set",
+      "key": "chat_kv_cache_type_v",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1097,
+      "kind": "write:set",
+      "key": "chat_mtp_enabled",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1098,
+      "kind": "write:set",
+      "key": "chat_mtp_max_draft",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1099,
+      "kind": "write:set",
+      "key": "chat_mtp_min_draft",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1100,
+      "kind": "write:set",
+      "key": "chat_rope_freq_base",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1101,
+      "kind": "write:set",
+      "key": "chat_rope_freq_scale",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1102,
+      "kind": "write:set",
+      "key": "chat_temperature",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1103,
+      "kind": "write:set",
+      "key": "chat_top_k",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1104,
+      "kind": "write:set",
+      "key": "chat_top_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1105,
+      "kind": "write:set",
+      "key": "chat_min_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1106,
+      "kind": "write:set",
+      "key": "chat_seed",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1107,
+      "kind": "write:set",
+      "key": "chat_typical_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1108,
+      "kind": "write:set",
+      "key": "chat_tfs_z",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1109,
+      "kind": "write:set",
+      "key": "chat_mirostat",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1110,
+      "kind": "write:set",
+      "key": "chat_mirostat_tau",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1111,
+      "kind": "write:set",
+      "key": "chat_mirostat_eta",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1112,
+      "kind": "write:set",
+      "key": "chat_repeat_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1113,
+      "kind": "write:set",
+      "key": "chat_frequency_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1114,
+      "kind": "write:set",
+      "key": "chat_presence_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1115,
+      "kind": "write:set",
+      "key": "context_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1116,
+      "kind": "write:set",
+      "key": "context_size_auto",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1117,
+      "kind": "write:set",
+      "key": "gpu_layers",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1118,
+      "kind": "write:set",
+      "key": "threads",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1119,
+      "kind": "write:set",
+      "key": "threads_batch",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1120,
+      "kind": "write:set",
+      "key": "parallel",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1121,
+      "kind": "write:set",
+      "key": "batch_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1122,
+      "kind": "write:set",
+      "key": "ubatch_size",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1123,
+      "kind": "write:set",
+      "key": "flash_attn",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1124,
+      "kind": "write:set",
+      "key": "kv_cache_type_k",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1125,
+      "kind": "write:set",
+      "key": "kv_cache_type_v",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1126,
+      "kind": "write:set",
+      "key": "mtp_enabled",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1127,
+      "kind": "write:set",
+      "key": "mtp_max_draft",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1128,
+      "kind": "write:set",
+      "key": "mtp_min_draft",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1129,
+      "kind": "write:set",
+      "key": "rope_freq_base",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1130,
+      "kind": "write:set",
+      "key": "rope_freq_scale",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1131,
+      "kind": "write:set",
+      "key": "temperature",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1132,
+      "kind": "write:set",
+      "key": "top_k",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1133,
+      "kind": "write:set",
+      "key": "top_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1134,
+      "kind": "write:set",
+      "key": "min_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1135,
+      "kind": "write:set",
+      "key": "seed",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1136,
+      "kind": "write:set",
+      "key": "typical_p",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1137,
+      "kind": "write:set",
+      "key": "tfs_z",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1138,
+      "kind": "write:set",
+      "key": "mirostat",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1139,
+      "kind": "write:set",
+      "key": "mirostat_tau",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1140,
+      "kind": "write:set",
+      "key": "mirostat_eta",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1141,
+      "kind": "write:set",
+      "key": "repeat_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1142,
+      "kind": "write:set",
+      "key": "frequency_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1143,
+      "kind": "write:set",
+      "key": "presence_penalty",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1144,
+      "kind": "write:set",
+      "key": "keep_model_loaded",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1145,
+      "kind": "write:set",
+      "key": "idle_timeout_seconds",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1146,
+      "kind": "write:set",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1147,
+      "kind": "write:set",
+      "key": "chat_mode",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1156,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1176,
+      "kind": "read:get",
+      "key": "hallucination_threshold",
+      "receiver": "existing"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 1181,
+      "kind": "write:set",
+      "key": "correction_modes",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/settings_pages.py",
+      "line": 1038,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "t"
+    },
+    {
+      "file": "stet/ui/settings_pages.py",
+      "line": 1146,
+      "kind": "read:get",
+      "key": "correction_modes",
+      "receiver": "self.dialog.cfg"
+    },
+    {
+      "file": "stet/ui/settings_pages.py",
+      "line": 1149,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "slot"
+    },
+    {
+      "file": "stet/ui/settings_pages.py",
+      "line": 1150,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "slot"
+    },
+    {
+      "file": "stet/ui/settings_pages.py",
+      "line": 1151,
+      "kind": "read:get",
+      "key": "enabled",
+      "receiver": "slot"
+    },
+    {
+      "file": "stet/ui/utils.py",
+      "line": 68,
+      "kind": "read:get",
+      "key": "_NUITKA_ONEFILE_TEMP",
+      "receiver": "os.environ"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 348,
+      "kind": "read:get",
+      "key": "hotkey",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 349,
+      "kind": "read:get",
+      "key": "silent_hotkey",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 459,
+      "kind": "read:get",
+      "key": "custom_templates",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 463,
+      "kind": "read:get",
+      "key": "name",
+      "receiver": "tmpl"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 465,
+      "kind": "read:get",
+      "key": "prompt",
+      "receiver": "tmpl"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 624,
+      "kind": "read:get",
+      "key": "hotkeys",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 633,
+      "kind": "read:get",
+      "key": "shortcut",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 634,
+      "kind": "read:get",
+      "key": "mode",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 635,
+      "kind": "read:get",
+      "key": "strength",
+      "receiver": "hk"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 764,
+      "kind": "read:get",
+      "key": "startup_on_login",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 770,
+      "kind": "read:get",
+      "key": "show_welcome_on_startup",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 829,
+      "kind": "read:get",
+      "key": "system_prompt",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 881,
+      "kind": "read:get",
+      "key": "content",
+      "receiver": "self._chat_history[-1]"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 966,
+      "kind": "write:set",
+      "key": "show_welcome_on_startup",
+      "receiver": "self.cfg"
+    },
+    {
+      "file": "stet/update.py",
+      "line": 286,
+      "kind": "read:get",
+      "key": "tag_name",
+      "receiver": "data"
+    },
+    {
+      "file": "stet/update.py",
+      "line": 291,
+      "kind": "read:get",
+      "key": "assets",
+      "receiver": "data"
+    },
+    {
+      "file": "stet/update.py",
+      "line": 344,
+      "kind": "read:get",
+      "key": "Content-Length",
+      "receiver": "dl_resp.headers"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 98,
+      "kind": "read:get",
+      "key": "_NUITKA_ONEFILE_TEMP",
+      "receiver": "os.environ"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 477,
+      "kind": "write:[]",
+      "key": "llama_server_path",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 484,
+      "kind": "write:[]",
+      "key": "model_path",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 485,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 486,
+      "kind": "write:[]",
+      "key": "chat_model_path",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 487,
+      "kind": "write:[]",
+      "key": "mtp_enabled",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 488,
+      "kind": "write:[]",
+      "key": "chat_mtp_enabled",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 1298,
+      "kind": "write:[]",
+      "key": "llama_server_path",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 1306,
+      "kind": "write:[]",
+      "key": "model_path",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 1307,
+      "kind": "read:get",
+      "key": "chat_use_separate_model",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 1308,
+      "kind": "write:[]",
+      "key": "chat_model_path",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 1309,
+      "kind": "write:[]",
+      "key": "mtp_enabled",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 1310,
+      "kind": "write:[]",
+      "key": "chat_mtp_enabled",
+      "receiver": "cfg_data"
+    },
+    {
+      "file": "stet/windows_installer_payload.py",
+      "line": 1355,
+      "kind": "read:get",
+      "key": "_NUITKA_ONEFILE_TEMP",
+      "receiver": "os.environ"
+    }
+  ],
+  "defaults": {
+    "source": "stet/constants.py",
+    "sha256": "2ee7f72ecc11891394ac266b3c1608b090717278d769290cb4a9fa8c96523315",
+    "default_config": [
+      {
+        "key": "show_welcome_on_startup",
+        "line": 223,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_thinking_enabled",
+        "line": 225,
+        "value_repr": "False",
+        "value_type": "Constant"
+      },
+      {
+        "key": "startup_on_login",
+        "line": 226,
+        "value_repr": "False",
+        "value_type": "Constant"
+      },
+      {
+        "key": "llama_server_path",
+        "line": 229,
+        "value_repr": "str(LLAMA_CPP_DIR / SERVER_EXE)",
+        "value_type": "Call"
+      },
+      {
+        "key": "backend_mode",
+        "line": 232,
+        "value_repr": "'auto'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "model_path",
+        "line": 233,
+        "value_repr": "''",
+        "value_type": "Constant"
+      },
+      {
+        "key": "server_host",
+        "line": 235,
+        "value_repr": "'127.0.0.1'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "server_port",
+        "line": 236,
+        "value_repr": "8080",
+        "value_type": "Constant"
+      },
+      {
+        "key": "context_size_auto",
+        "line": 237,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "context_size",
+        "line": 238,
+        "value_repr": "12800",
+        "value_type": "Constant"
+      },
+      {
+        "key": "gpu_layers",
+        "line": 239,
+        "value_repr": "999",
+        "value_type": "Constant"
+      },
+      {
+        "key": "threads",
+        "line": 240,
+        "value_repr": "-1",
+        "value_type": "UnaryOp"
+      },
+      {
+        "key": "batch_size",
+        "line": 241,
+        "value_repr": "1024",
+        "value_type": "Constant"
+      },
+      {
+        "key": "ubatch_size",
+        "line": 242,
+        "value_repr": "512",
+        "value_type": "Constant"
+      },
+      {
+        "key": "flash_attn",
+        "line": 243,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "kv_cache_type_k",
+        "line": 244,
+        "value_repr": "'q8_0'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "kv_cache_type_v",
+        "line": 245,
+        "value_repr": "'q8_0'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "mtp_enabled",
+        "line": 246,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "mtp_max_draft",
+        "line": 247,
+        "value_repr": "3",
+        "value_type": "Constant"
+      },
+      {
+        "key": "mtp_min_draft",
+        "line": 248,
+        "value_repr": "0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "mtp_p_min",
+        "line": 249,
+        "value_repr": "0.75",
+        "value_type": "Constant"
+      },
+      {
+        "key": "temperature",
+        "line": 250,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "top_k",
+        "line": 251,
+        "value_repr": "1",
+        "value_type": "Constant"
+      },
+      {
+        "key": "top_p",
+        "line": 252,
+        "value_repr": "0.95",
+        "value_type": "Constant"
+      },
+      {
+        "key": "min_p",
+        "line": 253,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "correction_temperature",
+        "line": 257,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "correction_top_k",
+        "line": 258,
+        "value_repr": "1",
+        "value_type": "Constant"
+      },
+      {
+        "key": "correction_top_p",
+        "line": 259,
+        "value_repr": "0.95",
+        "value_type": "Constant"
+      },
+      {
+        "key": "correction_min_p",
+        "line": 260,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "seed",
+        "line": 261,
+        "value_repr": "-1",
+        "value_type": "UnaryOp"
+      },
+      {
+        "key": "typical_p",
+        "line": 262,
+        "value_repr": "1.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "tfs_z",
+        "line": 263,
+        "value_repr": "1.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "mirostat",
+        "line": 264,
+        "value_repr": "0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "mirostat_tau",
+        "line": 265,
+        "value_repr": "5.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "mirostat_eta",
+        "line": 266,
+        "value_repr": "0.1",
+        "value_type": "Constant"
+      },
+      {
+        "key": "repeat_penalty",
+        "line": 267,
+        "value_repr": "1.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "frequency_penalty",
+        "line": 268,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "presence_penalty",
+        "line": 269,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "rope_freq_base",
+        "line": 270,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "rope_freq_scale",
+        "line": 271,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "parallel",
+        "line": 272,
+        "value_repr": "1",
+        "value_type": "Constant"
+      },
+      {
+        "key": "threads_batch",
+        "line": 273,
+        "value_repr": "-1",
+        "value_type": "UnaryOp"
+      },
+      {
+        "key": "keep_model_loaded",
+        "line": 274,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "idle_timeout_seconds",
+        "line": 275,
+        "value_repr": "300",
+        "value_type": "Constant"
+      },
+      {
+        "key": "cache_prompt",
+        "line": 276,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "recent_models",
+        "line": 277,
+        "value_repr": "[]",
+        "value_type": "List"
+      },
+      {
+        "key": "chat_model_path",
+        "line": 279,
+        "value_repr": "''",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_use_separate_model",
+        "line": 280,
+        "value_repr": "False",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_keep_loaded",
+        "line": 281,
+        "value_repr": "False",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_idle_timeout_seconds",
+        "line": 282,
+        "value_repr": "60",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_context_size_auto",
+        "line": 283,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_context_size",
+        "line": 284,
+        "value_repr": "12800",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_gpu_layers",
+        "line": 285,
+        "value_repr": "999",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_threads",
+        "line": 286,
+        "value_repr": "-1",
+        "value_type": "UnaryOp"
+      },
+      {
+        "key": "chat_batch_size",
+        "line": 287,
+        "value_repr": "1024",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_ubatch_size",
+        "line": 288,
+        "value_repr": "512",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_flash_attn",
+        "line": 289,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_kv_cache_type_k",
+        "line": 290,
+        "value_repr": "'q8_0'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_kv_cache_type_v",
+        "line": 291,
+        "value_repr": "'q8_0'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_mtp_enabled",
+        "line": 292,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_mtp_max_draft",
+        "line": 293,
+        "value_repr": "3",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_mtp_min_draft",
+        "line": 294,
+        "value_repr": "0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_mtp_p_min",
+        "line": 295,
+        "value_repr": "0.75",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_temperature",
+        "line": 296,
+        "value_repr": "0.8",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_top_k",
+        "line": 297,
+        "value_repr": "40",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_top_p",
+        "line": 298,
+        "value_repr": "0.95",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_min_p",
+        "line": 299,
+        "value_repr": "0.05",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_seed",
+        "line": 300,
+        "value_repr": "-1",
+        "value_type": "UnaryOp"
+      },
+      {
+        "key": "chat_typical_p",
+        "line": 301,
+        "value_repr": "1.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_tfs_z",
+        "line": 302,
+        "value_repr": "1.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_mirostat",
+        "line": 303,
+        "value_repr": "0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_mirostat_tau",
+        "line": 304,
+        "value_repr": "5.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_mirostat_eta",
+        "line": 305,
+        "value_repr": "0.1",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_repeat_penalty",
+        "line": 306,
+        "value_repr": "1.1",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_frequency_penalty",
+        "line": 307,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_presence_penalty",
+        "line": 308,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_rope_freq_base",
+        "line": 309,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_rope_freq_scale",
+        "line": 310,
+        "value_repr": "0.0",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_parallel",
+        "line": 311,
+        "value_repr": "1",
+        "value_type": "Constant"
+      },
+      {
+        "key": "chat_threads_batch",
+        "line": 312,
+        "value_repr": "-1",
+        "value_type": "UnaryOp"
+      },
+      {
+        "key": "hotkeys",
+        "line": 314,
+        "value_repr": "[{'shortcut': 'f9', 'mode': 'panel', 'strength': 'full_correction'}, {'shortcut': 'f10', 'mode': 'silent', 'strength': 'spelling_only'}, {'shortcut': 'shift+f9', 'mode': 'panel', 'strength': 'rewrite_polish'}]",
+        "value_type": "List"
+      },
+      {
+        "key": "system_prompt",
+        "line": 320,
+        "value_repr": "''",
+        "value_type": "Constant"
+      },
+      {
+        "key": "correction_method",
+        "line": 322,
+        "value_repr": "'patch'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "use_native_daemon",
+        "line": 326,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "hotkey_host",
+        "line": 330,
+        "value_repr": "'rust'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "history_enabled",
+        "line": 332,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "history_consent_granted",
+        "line": 333,
+        "value_repr": "True",
+        "value_type": "Constant"
+      },
+      {
+        "key": "history_limit",
+        "line": 334,
+        "value_repr": "200",
+        "value_type": "Constant"
+      },
+      {
+        "key": "large_doc_warning_words",
+        "line": 337,
+        "value_repr": "1000",
+        "value_type": "Constant"
+      },
+      {
+        "key": "protected_terms",
+        "line": 339,
+        "value_repr": "[]",
+        "value_type": "List"
+      },
+      {
+        "key": "streaming_strength",
+        "line": 343,
+        "value_repr": "'full_correction'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "custom_templates",
+        "line": 345,
+        "value_repr": "[t.copy() for t in DEFAULT_TEMPLATES]",
+        "value_type": "ListComp"
+      },
+      {
+        "key": "chat_mode",
+        "line": 347,
+        "value_repr": "'conversation'",
+        "value_type": "Constant"
+      },
+      {
+        "key": "correction_modes",
+        "line": 350,
+        "value_repr": "[{'name': 'Spelling Only', 'prompt': 'Correct every clear spelling or typing error.\\n\\nA valid edit replaces one mistaken word with its obvious intended word. This includes accidental forms such as \"teh\", \"blockkers\", \"postphone\", and contextually unmistakable typing errors such as \"advise\" when \"advice\" was clearly intended.\\n\\nPreserve every other character exactly, including capitalization, pun",
+        "value_type": "List"
+      }
+    ],
+    "default_templates_names": null
+  },
+  "dynamic_sites": [
+    {
+      "file": "stet/core/app.py",
+      "line": 2010,
+      "kind": "read:get",
+      "receiver": "self.cfg",
+      "key_expr": "legacy_key"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 93,
+      "kind": "read:get",
+      "receiver": "_KNOWN_DRIFTED_THRESHOLDS",
+      "key_expr": "i"
+    },
+    {
+      "file": "stet/core/config.py",
+      "line": 489,
+      "kind": "read:get",
+      "receiver": "self.config",
+      "key_expr": "key"
+    },
+    {
+      "file": "stet/core/input_macos.py",
+      "line": 160,
+      "kind": "read:get",
+      "receiver": "masks",
+      "key_expr": "modifier"
+    },
+    {
+      "file": "stet/core/ipc_client.py",
+      "line": 594,
+      "kind": "read:get",
+      "receiver": "self._event_handlers",
+      "key_expr": "method"
+    },
+    {
+      "file": "stet/core/macos_startup.py",
+      "line": 89,
+      "kind": "read:get",
+      "receiver": "{0: LoginItemStatus.DISABLED, 1: LoginItemStatus.ENABLED, 2: LoginItemStatus.REQ",
+      "key_expr": "value"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 215,
+      "kind": "read:get",
+      "receiver": "PROFILES",
+      "key_expr": "strength"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 889,
+      "kind": "read:get",
+      "receiver": "max_runs",
+      "key_expr": "token"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 908,
+      "kind": "read:get",
+      "receiver": "max_runs",
+      "key_expr": "normalized"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 937,
+      "kind": "read:get",
+      "receiver": "original_runs",
+      "key_expr": "normalized"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 956,
+      "kind": "read:get",
+      "receiver": "corrected_sentence_runs",
+      "key_expr": "sentence"
+    },
+    {
+      "file": "stet/core/text_utils.py",
+      "line": 966,
+      "kind": "read:get",
+      "receiver": "corrected_word_runs",
+      "key_expr": "word"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 368,
+      "kind": "read:get",
+      "receiver": "self.cfg",
+      "key_expr": "prefixed_key"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 369,
+      "kind": "read:get",
+      "receiver": "self.cfg",
+      "key_expr": "key"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 568,
+      "kind": "read:get",
+      "receiver": "self.cfg",
+      "key_expr": "self.model_path_key"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 611,
+      "kind": "read:get",
+      "receiver": "self.cfg",
+      "key_expr": "self.model_path_key"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 1458,
+      "kind": "read:get",
+      "receiver": "PROFILES",
+      "key_expr": "profile_name"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2054,
+      "kind": "read:get",
+      "receiver": "PROFILES",
+      "key_expr": "strength"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2468,
+      "kind": "read:get",
+      "receiver": "self.cfg",
+      "key_expr": "self.keep_loaded_key"
+    },
+    {
+      "file": "stet/llm/model_manager.py",
+      "line": 2474,
+      "kind": "read:get",
+      "receiver": "self.cfg",
+      "key_expr": "self.idle_timeout_key"
+    },
+    {
+      "file": "stet/ui/components.py",
+      "line": 87,
+      "kind": "read:get",
+      "receiver": "labels",
+      "key_expr": "p"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 252,
+      "kind": "read:get",
+      "receiver": "label_map",
+      "key_expr": "norm"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 837,
+      "kind": "read:get",
+      "receiver": "_builtin_to_label",
+      "key_expr": "self._current_strength"
+    },
+    {
+      "file": "stet/ui/main_window.py",
+      "line": 1592,
+      "kind": "read:get",
+      "receiver": "{'full_correction': 'Full Correction', 'rewrite_polish': 'Rewrite & Polish', 'cu",
+      "key_expr": "strength"
+    },
+    {
+      "file": "stet/ui/osd.py",
+      "line": 76,
+      "kind": "read:get",
+      "receiver": "self._STATE_COLORS",
+      "key_expr": "state"
+    },
+    {
+      "file": "stet/ui/osd.py",
+      "line": 191,
+      "kind": "read:get",
+      "receiver": "self._STATE_COLORS",
+      "key_expr": "self._state"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 549,
+      "kind": "read:get",
+      "receiver": "_builtin_display",
+      "key_expr": "raw_strength"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 636,
+      "kind": "read:get",
+      "receiver": "strength_map",
+      "key_expr": "cfg_val"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 654,
+      "kind": "read:get",
+      "receiver": "mode_index_map",
+      "key_expr": "display_name"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 661,
+      "kind": "read:get",
+      "receiver": "mode_index_map",
+      "key_expr": "display_name"
+    },
+    {
+      "file": "stet/ui/settings.py",
+      "line": 754,
+      "kind": "read:get",
+      "receiver": "rev_strength_map",
+      "key_expr": "str_combo.currentText()"
+    },
+    {
+      "file": "stet/ui/welcome_window.py",
+      "line": 643,
+      "kind": "read:get",
+      "receiver": "strength_lbls",
+      "key_expr": "strength"
+    }
+  ],
+  "parse_errors": [],
+  "aggregate": {
+    "default_keys": [
+      "show_welcome_on_startup",
+      "chat_thinking_enabled",
+      "startup_on_login",
+      "llama_server_path",
+      "backend_mode",
+      "model_path",
+      "server_host",
+      "server_port",
+      "context_size_auto",
+      "context_size",
+      "gpu_layers",
+      "threads",
+      "batch_size",
+      "ubatch_size",
+      "flash_attn",
+      "kv_cache_type_k",
+      "kv_cache_type_v",
+      "mtp_enabled",
+      "mtp_max_draft",
+      "mtp_min_draft",
+      "mtp_p_min",
+      "temperature",
+      "top_k",
+      "top_p",
+      "min_p",
+      "correction_temperature",
+      "correction_top_k",
+      "correction_top_p",
+      "correction_min_p",
+      "seed",
+      "typical_p",
+      "tfs_z",
+      "mirostat",
+      "mirostat_tau",
+      "mirostat_eta",
+      "repeat_penalty",
+      "frequency_penalty",
+      "presence_penalty",
+      "rope_freq_base",
+      "rope_freq_scale",
+      "parallel",
+      "threads_batch",
+      "keep_model_loaded",
+      "idle_timeout_seconds",
+      "cache_prompt",
+      "recent_models",
+      "chat_model_path",
+      "chat_use_separate_model",
+      "chat_keep_loaded",
+      "chat_idle_timeout_seconds",
+      "chat_context_size_auto",
+      "chat_context_size",
+      "chat_gpu_layers",
+      "chat_threads",
+      "chat_batch_size",
+      "chat_ubatch_size",
+      "chat_flash_attn",
+      "chat_kv_cache_type_k",
+      "chat_kv_cache_type_v",
+      "chat_mtp_enabled",
+      "chat_mtp_max_draft",
+      "chat_mtp_min_draft",
+      "chat_mtp_p_min",
+      "chat_temperature",
+      "chat_top_k",
+      "chat_top_p",
+      "chat_min_p",
+      "chat_seed",
+      "chat_typical_p",
+      "chat_tfs_z",
+      "chat_mirostat",
+      "chat_mirostat_tau",
+      "chat_mirostat_eta",
+      "chat_repeat_penalty",
+      "chat_frequency_penalty",
+      "chat_presence_penalty",
+      "chat_rope_freq_base",
+      "chat_rope_freq_scale",
+      "chat_parallel",
+      "chat_threads_batch",
+      "hotkeys",
+      "system_prompt",
+      "correction_method",
+      "use_native_daemon",
+      "hotkey_host",
+      "history_enabled",
+      "history_consent_granted",
+      "history_limit",
+      "large_doc_warning_words",
+      "protected_terms",
+      "streaming_strength",
+      "custom_templates",
+      "chat_mode",
+      "correction_modes"
+    ],
+    "default_key_count": 94,
+    "used_keys": [
+      "Content-Length",
+      "PATH",
+      "QT_AUTO_SCREEN_SCALE_FACTOR",
+      "QT_ENABLE_HIGHDPI_SCALING",
+      "QT_SCALE_FACTOR_ROUNDING_POLICY",
+      "STET_CORE_SECRET",
+      "STET_LOCK_KEY",
+      "_NUITKA_ONEFILE_TEMP",
+      "_current_strength",
+      "_initial_strength",
+      "_mode_prompt_override",
+      "_src",
+      "ac_model_path",
+      "ac_same_as_chat",
+      "arguments",
+      "assets",
+      "backend",
+      "backend_mode",
+      "batch_size",
+      "body",
+      "browser_download_url",
+      "builtin",
+      "cache_prompt",
+      "char_j1",
+      "char_j2",
+      "chat_batch_size",
+      "chat_context_size",
+      "chat_context_size_auto",
+      "chat_flash_attn",
+      "chat_frequency_penalty",
+      "chat_gpu_layers",
+      "chat_idle_timeout_seconds",
+      "chat_keep_loaded",
+      "chat_kv_cache_type_k",
+      "chat_kv_cache_type_v",
+      "chat_min_p",
+      "chat_mirostat",
+      "chat_mirostat_eta",
+      "chat_mirostat_tau",
+      "chat_mode",
+      "chat_model_path",
+      "chat_mtp_enabled",
+      "chat_mtp_max_draft",
+      "chat_mtp_min_draft",
+      "chat_parallel",
+      "chat_presence_penalty",
+      "chat_repeat_penalty",
+      "chat_rope_freq_base",
+      "chat_rope_freq_scale",
+      "chat_seed",
+      "chat_temperature",
+      "chat_template",
+      "chat_template_caps",
+      "chat_tfs_z",
+      "chat_threads",
+      "chat_threads_batch",
+      "chat_top_k",
+      "chat_top_p",
+      "chat_typical_p",
+      "chat_ubatch_size",
+      "chat_use_separate_model",
+      "choices",
+      "code",
+      "content",
+      "context_size",
+      "context_size_auto",
+      "corr_text",
+      "corrected",
+      "correction_method",
+      "correction_min_p",
+      "correction_mode",
+      "correction_modes",
+      "correction_temperature",
+      "correction_top_k",
+      "correction_top_p",
+      "custom_prompt",
+      "custom_templates",
+      "default_generation_settings",
+      "delta",
+      "device_info",
+      "devices",
+      "digest",
+      "enabled",
+      "extract_dir",
+      "failed",
+      "finish_reason",
+      "flash_attn",
+      "frequency_penalty",
+      "function",
+      "general.nextn_predict_layers",
+      "gpu_layers",
+      "grammar",
+      "hallucination_threshold",
+      "has_shown_tray_osd",
+      "hash",
+      "history_consent_granted",
+      "history_enabled",
+      "history_limit",
+      "hosted",
+      "hosted_count",
+      "hotkey",
+      "hotkey_host",
+      "hotkey_owner",
+      "hotkeys",
+      "id",
+      "idle_timeout_seconds",
+      "is_sentence",
+      "json_schema",
+      "keep_model_loaded",
+      "kv_cache_type_k",
+      "kv_cache_type_v",
+      "label",
+      "large_doc_warning_words",
+      "llama_server_path",
+      "loaded_cpu",
+      "log_tail",
+      "message",
+      "min_p",
+      "mirostat",
+      "mirostat_eta",
+      "mirostat_tau",
+      "mode",
+      "model_path",
+      "mtp_enabled",
+      "mtp_max_draft",
+      "mtp_min_draft",
+      "mtp_p_min",
+      "n_ctx",
+      "n_gpu_layers",
+      "name",
+      "orig_text",
+      "original",
+      "parallel",
+      "parameters",
+      "params",
+      "presence_penalty",
+      "prompt",
+      "protected_terms",
+      "reasoning_content",
+      "recent_models",
+      "release",
+      "repeat_penalty",
+      "result",
+      "rope_freq_base",
+      "rope_freq_scale",
+      "seed",
+      "server_host",
+      "server_port",
+      "shortcut",
+      "show_welcome_on_startup",
+      "silent_hotkey",
+      "silent_strength",
+      "startup_on_login",
+      "status",
+      "streaming_strength",
+      "strength",
+      "supports_reasoning",
+      "supports_thinking",
+      "system_prompt",
+      "tag",
+      "tag_name",
+      "temperature",
+      "tfs_z",
+      "threads",
+      "threads_batch",
+      "top_k",
+      "top_p",
+      "ts",
+      "typical_p",
+      "ubatch_size",
+      "undone",
+      "use_native_daemon"
+    ],
+    "used_key_count": 172,
+    "defaults_with_no_consumer": [
+      "chat_thinking_enabled",
+      "chat_mtp_p_min"
+    ],
+    "used_keys_not_in_defaults": [
+      "Content-Length",
+      "PATH",
+      "QT_AUTO_SCREEN_SCALE_FACTOR",
+      "QT_ENABLE_HIGHDPI_SCALING",
+      "QT_SCALE_FACTOR_ROUNDING_POLICY",
+      "STET_CORE_SECRET",
+      "STET_LOCK_KEY",
+      "_NUITKA_ONEFILE_TEMP",
+      "_current_strength",
+      "_initial_strength",
+      "_mode_prompt_override",
+      "_src",
+      "ac_model_path",
+      "ac_same_as_chat",
+      "arguments",
+      "assets",
+      "backend",
+      "body",
+      "browser_download_url",
+      "builtin",
+      "char_j1",
+      "char_j2",
+      "chat_template",
+      "chat_template_caps",
+      "choices",
+      "code",
+      "content",
+      "corr_text",
+      "corrected",
+      "correction_mode",
+      "custom_prompt",
+      "default_generation_settings",
+      "delta",
+      "device_info",
+      "devices",
+      "digest",
+      "enabled",
+      "extract_dir",
+      "failed",
+      "finish_reason",
+      "function",
+      "general.nextn_predict_layers",
+      "grammar",
+      "hallucination_threshold",
+      "has_shown_tray_osd",
+      "hash",
+      "hosted",
+      "hosted_count",
+      "hotkey",
+      "hotkey_owner",
+      "id",
+      "is_sentence",
+      "json_schema",
+      "label",
+      "loaded_cpu",
+      "log_tail",
+      "message",
+      "mode",
+      "n_ctx",
+      "n_gpu_layers",
+      "name",
+      "orig_text",
+      "original",
+      "parameters",
+      "params",
+      "prompt",
+      "reasoning_content",
+      "release",
+      "result",
+      "shortcut",
+      "silent_hotkey",
+      "silent_strength",
+      "status",
+      "strength",
+      "supports_reasoning",
+      "supports_thinking",
+      "tag",
+      "tag_name",
+      "ts",
+      "undone"
+    ],
+    "per_key": {
+      "Content-Length": {
+        "read": [
+          "stet/llm/backend_manager.py:540",
+          "stet/update.py:344"
+        ],
+        "write": []
+      },
+      "PATH": {
+        "read": [
+          "stet/llm/model_manager.py:935",
+          "stet/llm/model_manager.py:938"
+        ],
+        "write": []
+      },
+      "QT_AUTO_SCREEN_SCALE_FACTOR": {
+        "read": [],
+        "write": [
+          "stet/constants.py:25"
+        ]
+      },
+      "QT_ENABLE_HIGHDPI_SCALING": {
+        "read": [],
+        "write": [
+          "stet/constants.py:26"
+        ]
+      },
+      "QT_SCALE_FACTOR_ROUNDING_POLICY": {
+        "read": [],
+        "write": [
+          "stet/constants.py:27"
+        ]
+      },
+      "STET_CORE_SECRET": {
+        "read": [
+          "stet/core/ipc_client.py:148"
+        ],
+        "write": []
+      },
+      "STET_LOCK_KEY": {
+        "read": [
+          "stet/main.py:140",
+          "stet/main.py:162"
+        ],
+        "write": []
+      },
+      "_NUITKA_ONEFILE_TEMP": {
+        "read": [
+          "stet/ui/utils.py:68",
+          "stet/windows_installer_payload.py:98",
+          "stet/windows_installer_payload.py:1355"
+        ],
+        "write": []
+      },
+      "_current_strength": {
+        "read": [
+          "stet/ui/main_window.py:1542"
+        ],
+        "write": []
+      },
+      "_initial_strength": {
+        "read": [
+          "stet/ui/main_window.py:1544"
+        ],
+        "write": []
+      },
+      "_mode_prompt_override": {
+        "read": [
+          "stet/ui/main_window.py:1553",
+          "stet/ui/main_window.py:1578"
+        ],
+        "write": []
+      },
+      "_src": {
+        "read": [
+          "stet/core/app.py:1686"
+        ],
+        "write": []
+      },
+      "ac_model_path": {
+        "read": [
+          "stet/core/config.py:155"
+        ],
+        "write": [
+          "stet/core/config.py:161"
+        ]
+      },
+      "ac_same_as_chat": {
+        "read": [
+          "stet/core/config.py:151"
+        ],
+        "write": [
+          "stet/core/config.py:160"
+        ]
+      },
+      "arguments": {
+        "read": [
+          "stet/core/text_utils.py:1275",
+          "stet/core/text_utils.py:1343"
+        ],
+        "write": []
+      },
+      "assets": {
+        "read": [
+          "stet/core/utils.py:9",
+          "stet/llm/backend_manager.py:412",
+          "stet/update.py:291"
+        ],
+        "write": []
+      },
+      "backend": {
+        "read": [
+          "stet/llm/model_manager.py:1177"
+        ],
+        "write": []
+      },
+      "backend_mode": {
+        "read": [
+          "stet/ui/settings.py:983"
+        ],
+        "write": [
+          "stet/ui/settings.py:1084"
+        ]
+      },
+      "batch_size": {
+        "read": [
+          "stet/llm/model_manager.py:758",
+          "stet/ui/settings.py:1026"
+        ],
+        "write": [
+          "stet/ui/settings.py:1121"
+        ]
+      },
+      "body": {
+        "read": [
+          "stet/core/app.py:3621"
+        ],
+        "write": []
+      },
+      "browser_download_url": {
+        "read": [
+          "stet/core/app.py:3623"
+        ],
+        "write": []
+      },
+      "builtin": {
+        "read": [
+          "stet/core/config.py:76",
+          "stet/core/config.py:84",
+          "stet/core/config.py:84"
+        ],
+        "write": []
+      },
+      "cache_prompt": {
+        "read": [
+          "stet/llm/model_manager.py:2224",
+          "stet/llm/model_manager.py:2457"
+        ],
+        "write": []
+      },
+      "char_j1": {
+        "read": [
+          "stet/ui/main_window.py:592"
+        ],
+        "write": []
+      },
+      "char_j2": {
+        "read": [
+          "stet/ui/main_window.py:593"
+        ],
+        "write": []
+      },
+      "chat_batch_size": {
+        "read": [
+          "stet/ui/settings.py:995"
+        ],
+        "write": [
+          "stet/ui/settings.py:1092"
+        ]
+      },
+      "chat_context_size": {
+        "read": [
+          "stet/core/config.py:386",
+          "stet/ui/settings.py:989"
+        ],
+        "write": [
+          "stet/ui/settings.py:1086"
+        ]
+      },
+      "chat_context_size_auto": {
+        "read": [
+          "stet/core/config.py:385",
+          "stet/ui/settings.py:987"
+        ],
+        "write": [
+          "stet/core/config.py:386",
+          "stet/ui/settings.py:1087"
+        ]
+      },
+      "chat_flash_attn": {
+        "read": [
+          "stet/ui/settings.py:997"
+        ],
+        "write": [
+          "stet/ui/settings.py:1094"
+        ]
+      },
+      "chat_frequency_penalty": {
+        "read": [
+          "stet/ui/settings.py:1016"
+        ],
+        "write": [
+          "stet/ui/settings.py:1113"
+        ]
+      },
+      "chat_gpu_layers": {
+        "read": [
+          "stet/ui/settings.py:991"
+        ],
+        "write": [
+          "stet/ui/settings.py:1088"
+        ]
+      },
+      "chat_idle_timeout_seconds": {
+        "read": [
+          "stet/ui/settings.py:980"
+        ],
+        "write": [
+          "stet/ui/settings.py:1081"
+        ]
+      },
+      "chat_keep_loaded": {
+        "read": [
+          "stet/core/app.py:651",
+          "stet/core/app.py:2736",
+          "stet/ui/settings.py:979"
+        ],
+        "write": [
+          "stet/ui/settings.py:1080"
+        ]
+      },
+      "chat_kv_cache_type_k": {
+        "read": [
+          "stet/ui/settings.py:998"
+        ],
+        "write": [
+          "stet/ui/settings.py:1095"
+        ]
+      },
+      "chat_kv_cache_type_v": {
+        "read": [
+          "stet/ui/settings.py:999"
+        ],
+        "write": [
+          "stet/ui/settings.py:1096"
+        ]
+      },
+      "chat_min_p": {
+        "read": [
+          "stet/ui/settings.py:1008"
+        ],
+        "write": [
+          "stet/ui/settings.py:1105"
+        ]
+      },
+      "chat_mirostat": {
+        "read": [
+          "stet/ui/settings.py:1012"
+        ],
+        "write": [
+          "stet/ui/settings.py:1109"
+        ]
+      },
+      "chat_mirostat_eta": {
+        "read": [
+          "stet/ui/settings.py:1014"
+        ],
+        "write": [
+          "stet/ui/settings.py:1111"
+        ]
+      },
+      "chat_mirostat_tau": {
+        "read": [
+          "stet/ui/settings.py:1013"
+        ],
+        "write": [
+          "stet/ui/settings.py:1110"
+        ]
+      },
+      "chat_mode": {
+        "read": [
+          "stet/ui/main_window.py:176",
+          "stet/ui/main_window.py:2472",
+          "stet/ui/settings.py:1053"
+        ],
+        "write": [
+          "stet/ui/settings.py:1147"
+        ]
+      },
+      "chat_model_path": {
+        "read": [
+          "stet/core/app.py:462",
+          "stet/core/app.py:652",
+          "stet/core/app.py:1221",
+          "stet/core/app.py:1267",
+          "stet/core/app.py:2737",
+          "stet/core/config.py:150",
+          "stet/core/config.py:466",
+          "stet/ui/settings.py:978"
+        ],
+        "write": [
+          "stet/core/app.py:3100",
+          "stet/core/app.py:3198",
+          "stet/core/config.py:154",
+          "stet/core/config.py:158",
+          "stet/core/config.py:462",
+          "stet/core/config.py:470",
+          "stet/core/config.py:494",
+          "stet/core/config.py:496",
+          "stet/ui/settings.py:1079",
+          "stet/windows_installer_payload.py:486",
+          "stet/windows_installer_payload.py:1308"
+        ]
+      },
+      "chat_mtp_enabled": {
+        "read": [
+          "stet/ui/settings.py:1000"
+        ],
+        "write": [
+          "stet/core/app.py:3102",
+          "stet/ui/settings.py:1097",
+          "stet/windows_installer_payload.py:488",
+          "stet/windows_installer_payload.py:1310"
+        ]
+      },
+      "chat_mtp_max_draft": {
+        "read": [
+          "stet/ui/settings.py:1001"
+        ],
+        "write": [
+          "stet/ui/settings.py:1098"
+        ]
+      },
+      "chat_mtp_min_draft": {
+        "read": [
+          "stet/ui/settings.py:1002"
+        ],
+        "write": [
+          "stet/ui/settings.py:1099"
+        ]
+      },
+      "chat_parallel": {
+        "read": [
+          "stet/ui/settings.py:994"
+        ],
+        "write": [
+          "stet/ui/settings.py:1091"
+        ]
+      },
+      "chat_presence_penalty": {
+        "read": [
+          "stet/ui/settings.py:1017"
+        ],
+        "write": [
+          "stet/ui/settings.py:1114"
+        ]
+      },
+      "chat_repeat_penalty": {
+        "read": [
+          "stet/ui/settings.py:1015"
+        ],
+        "write": [
+          "stet/ui/settings.py:1112"
+        ]
+      },
+      "chat_rope_freq_base": {
+        "read": [
+          "stet/ui/settings.py:1003"
+        ],
+        "write": [
+          "stet/ui/settings.py:1100"
+        ]
+      },
+      "chat_rope_freq_scale": {
+        "read": [
+          "stet/ui/settings.py:1004"
+        ],
+        "write": [
+          "stet/ui/settings.py:1101"
+        ]
+      },
+      "chat_seed": {
+        "read": [
+          "stet/ui/settings.py:1009"
+        ],
+        "write": [
+          "stet/ui/settings.py:1106"
+        ]
+      },
+      "chat_temperature": {
+        "read": [
+          "stet/ui/settings.py:1005"
+        ],
+        "write": [
+          "stet/ui/settings.py:1102"
+        ]
+      },
+      "chat_template": {
+        "read": [
+          "stet/llm/model_manager.py:1168"
+        ],
+        "write": []
+      },
+      "chat_template_caps": {
+        "read": [
+          "stet/llm/model_manager.py:1164"
+        ],
+        "write": []
+      },
+      "chat_tfs_z": {
+        "read": [
+          "stet/ui/settings.py:1011"
+        ],
+        "write": [
+          "stet/ui/settings.py:1108"
+        ]
+      },
+      "chat_threads": {
+        "read": [
+          "stet/ui/settings.py:992"
+        ],
+        "write": [
+          "stet/ui/settings.py:1089"
+        ]
+      },
+      "chat_threads_batch": {
+        "read": [
+          "stet/ui/settings.py:993"
+        ],
+        "write": [
+          "stet/ui/settings.py:1090"
+        ]
+      },
+      "chat_top_k": {
+        "read": [
+          "stet/ui/settings.py:1006"
+        ],
+        "write": [
+          "stet/ui/settings.py:1103"
+        ]
+      },
+      "chat_top_p": {
+        "read": [
+          "stet/ui/settings.py:1007"
+        ],
+        "write": [
+          "stet/ui/settings.py:1104"
+        ]
+      },
+      "chat_typical_p": {
+        "read": [
+          "stet/ui/settings.py:1010"
+        ],
+        "write": [
+          "stet/ui/settings.py:1107"
+        ]
+      },
+      "chat_ubatch_size": {
+        "read": [
+          "stet/ui/settings.py:996"
+        ],
+        "write": [
+          "stet/ui/settings.py:1093"
+        ]
+      },
+      "chat_use_separate_model": {
+        "read": [
+          "stet/core/app.py:463",
+          "stet/core/app.py:651",
+          "stet/core/app.py:1219",
+          "stet/core/app.py:1271",
+          "stet/core/app.py:2736",
+          "stet/core/app.py:3099",
+          "stet/core/app.py:3197",
+          "stet/core/config.py:461",
+          "stet/core/config.py:465",
+          "stet/core/config.py:493",
+          "stet/llm/model_manager.py:441",
+          "stet/ui/main_window.py:2534",
+          "stet/ui/settings.py:977",
+          "stet/windows_installer_payload.py:485",
+          "stet/windows_installer_payload.py:1307"
+        ],
+        "write": [
+          "stet/core/config.py:153",
+          "stet/core/config.py:157",
+          "stet/ui/settings.py:1077"
+        ]
+      },
+      "choices": {
+        "read": [
+          "stet/llm/model_manager.py:78"
+        ],
+        "write": []
+      },
+      "code": {
+        "read": [
+          "stet/core/app.py:1839",
+          "stet/core/app.py:2584",
+          "stet/core/ipc_client.py:607"
+        ],
+        "write": []
+      },
+      "content": {
+        "read": [
+          "stet/core/text_utils.py:1336",
+          "stet/llm/worker.py:95",
+          "stet/ui/welcome_window.py:881"
+        ],
+        "write": []
+      },
+      "context_size": {
+        "read": [
+          "stet/core/config.py:383",
+          "stet/llm/model_manager.py:432",
+          "stet/llm/model_manager.py:695",
+          "stet/ui/settings.py:1020"
+        ],
+        "write": [
+          "stet/ui/settings.py:1115"
+        ]
+      },
+      "context_size_auto": {
+        "read": [
+          "stet/core/config.py:382",
+          "stet/llm/model_manager.py:694",
+          "stet/ui/settings.py:1018"
+        ],
+        "write": [
+          "stet/core/config.py:383",
+          "stet/ui/settings.py:1116"
+        ]
+      },
+      "corr_text": {
+        "read": [
+          "stet/ui/main_window.py:2703"
+        ],
+        "write": []
+      },
+      "corrected": {
+        "read": [
+          "stet/core/app.py:1181",
+          "stet/ui/history_window.py:297",
+          "stet/ui/history_window.py:335"
+        ],
+        "write": []
+      },
+      "correction_method": {
+        "read": [
+          "stet/core/config.py:168"
+        ],
+        "write": [
+          "stet/core/config.py:169"
+        ]
+      },
+      "correction_min_p": {
+        "read": [
+          "stet/llm/model_manager.py:2206"
+        ],
+        "write": []
+      },
+      "correction_mode": {
+        "read": [],
+        "write": [
+          "stet/core/config.py:167"
+        ]
+      },
+      "correction_modes": {
+        "read": [
+          "stet/core/config.py:144",
+          "stet/core/config.py:146",
+          "stet/core/config.py:301",
+          "stet/llm/model_manager.py:1536",
+          "stet/llm/model_manager.py:2058",
+          "stet/ui/main_window.py:825",
+          "stet/ui/main_window.py:1979",
+          "stet/ui/settings.py:613",
+          "stet/ui/settings.py:641",
+          "stet/ui/settings.py:1060",
+          "stet/ui/settings.py:1156",
+          "stet/ui/settings_pages.py:1146"
+        ],
+        "write": [
+          "stet/core/config.py:306",
+          "stet/ui/settings.py:1181"
+        ]
+      },
+      "correction_temperature": {
+        "read": [
+          "stet/llm/model_manager.py:2194"
+        ],
+        "write": []
+      },
+      "correction_top_k": {
+        "read": [
+          "stet/llm/model_manager.py:2198"
+        ],
+        "write": []
+      },
+      "correction_top_p": {
+        "read": [
+          "stet/llm/model_manager.py:2202"
+        ],
+        "write": []
+      },
+      "custom_prompt": {
+        "read": [
+          "stet/core/app.py:1289",
+          "stet/core/app.py:1685",
+          "stet/ui/settings.py:715"
+        ],
+        "write": [
+          "stet/ui/settings.py:762"
+        ]
+      },
+      "custom_templates": {
+        "read": [
+          "stet/core/app.py:1029",
+          "stet/core/app.py:2853",
+          "stet/core/config.py:257",
+          "stet/core/config.py:284",
+          "stet/ui/main_window.py:1284",
+          "stet/ui/settings.py:967",
+          "stet/ui/welcome_window.py:459"
+        ],
+        "write": [
+          "stet/core/config.py:264",
+          "stet/ui/settings.py:1066"
+        ]
+      },
+      "default_generation_settings": {
+        "read": [
+          "stet/llm/model_manager.py:1153",
+          "stet/llm/model_manager.py:1178",
+          "stet/ui/settings.py:798"
+        ],
+        "write": []
+      },
+      "delta": {
+        "read": [
+          "stet/llm/worker.py:94"
+        ],
+        "write": []
+      },
+      "device_info": {
+        "read": [
+          "stet/llm/model_manager.py:1176"
+        ],
+        "write": []
+      },
+      "devices": {
+        "read": [
+          "stet/llm/model_manager.py:1175"
+        ],
+        "write": []
+      },
+      "digest": {
+        "read": [
+          "stet/llm/backend_manager.py:416"
+        ],
+        "write": []
+      },
+      "enabled": {
+        "read": [
+          "stet/ui/main_window.py:827",
+          "stet/ui/settings.py:615",
+          "stet/ui/settings_pages.py:1151"
+        ],
+        "write": []
+      },
+      "extract_dir": {
+        "read": [
+          "stet/ui/downloader.py:75"
+        ],
+        "write": []
+      },
+      "failed": {
+        "read": [
+          "stet/core/app.py:1298"
+        ],
+        "write": []
+      },
+      "finish_reason": {
+        "read": [
+          "stet/core/text_utils.py:1334"
+        ],
+        "write": []
+      },
+      "flash_attn": {
+        "read": [
+          "stet/llm/model_manager.py:760",
+          "stet/ui/settings.py:1028"
+        ],
+        "write": [
+          "stet/ui/settings.py:1123"
+        ]
+      },
+      "frequency_penalty": {
+        "read": [
+          "stet/llm/model_manager.py:816",
+          "stet/llm/model_manager.py:2221",
+          "stet/llm/model_manager.py:2455",
+          "stet/ui/settings.py:1047"
+        ],
+        "write": [
+          "stet/ui/settings.py:1142"
+        ]
+      },
+      "function": {
+        "read": [
+          "stet/core/text_utils.py:1342"
+        ],
+        "write": []
+      },
+      "general.nextn_predict_layers": {
+        "read": [
+          "stet/llm/gguf_info.py:234"
+        ],
+        "write": []
+      },
+      "gpu_layers": {
+        "read": [
+          "stet/core/app.py:469",
+          "stet/core/app.py:956",
+          "stet/llm/model_manager.py:673",
+          "stet/ui/settings.py:1022"
+        ],
+        "write": [
+          "stet/ui/settings.py:1117"
+        ]
+      },
+      "grammar": {
+        "read": [
+          "stet/ui/main_window.py:1293",
+          "stet/ui/settings.py:782",
+          "stet/ui/settings.py:799"
+        ],
+        "write": [
+          "stet/ui/settings.py:835",
+          "stet/ui/settings.py:846"
+        ]
+      },
+      "hallucination_threshold": {
+        "read": [
+          "stet/core/config.py:88",
+          "stet/core/config.py:92",
+          "stet/core/config.py:103",
+          "stet/llm/model_manager.py:1539",
+          "stet/llm/model_manager.py:2061",
+          "stet/ui/main_window.py:1982",
+          "stet/ui/settings.py:1176"
+        ],
+        "write": []
+      },
+      "has_shown_tray_osd": {
+        "read": [
+          "stet/core/app.py:2710"
+        ],
+        "write": [
+          "stet/core/app.py:2711"
+        ]
+      },
+      "hash": {
+        "read": [
+          "stet/ui/downloader.py:73"
+        ],
+        "write": []
+      },
+      "history_consent_granted": {
+        "read": [
+          "stet/core/app.py:553"
+        ],
+        "write": [
+          "stet/core/app.py:558",
+          "stet/ui/history_window.py:405"
+        ]
+      },
+      "history_enabled": {
+        "read": [
+          "stet/core/app.py:552",
+          "stet/ui/history_window.py:281"
+        ],
+        "write": [
+          "stet/ui/history_window.py:401"
+        ]
+      },
+      "history_limit": {
+        "read": [
+          "stet/core/app.py:560"
+        ],
+        "write": []
+      },
+      "hosted": {
+        "read": [
+          "stet/core/app.py:1295"
+        ],
+        "write": []
+      },
+      "hosted_count": {
+        "read": [
+          "stet/core/app.py:1295",
+          "stet/core/app.py:1307"
+        ],
+        "write": []
+      },
+      "hotkey": {
+        "read": [
+          "stet/ui/welcome_window.py:348"
+        ],
+        "write": [
+          "stet/core/config.py:179"
+        ]
+      },
+      "hotkey_host": {
+        "read": [
+          "stet/core/app.py:1332",
+          "stet/core/app.py:1441"
+        ],
+        "write": []
+      },
+      "hotkey_owner": {
+        "read": [
+          "stet/core/app.py:1335",
+          "stet/core/app.py:1781"
+        ],
+        "write": []
+      },
+      "hotkeys": {
+        "read": [
+          "stet/core/app.py:1009",
+          "stet/core/app.py:1364",
+          "stet/core/app.py:1433",
+          "stet/core/app.py:2003",
+          "stet/core/config.py:185",
+          "stet/core/config.py:211",
+          "stet/core/config.py:224",
+          "stet/llm/model_manager.py:506",
+          "stet/ui/main_window.py:644",
+          "stet/ui/settings.py:969",
+          "stet/ui/welcome_window.py:624"
+        ],
+        "write": [
+          "stet/core/config.py:204",
+          "stet/core/config.py:212",
+          "stet/core/config.py:225",
+          "stet/ui/settings.py:1067"
+        ]
+      },
+      "id": {
+        "read": [
+          "stet/core/history.py:95",
+          "stet/core/history.py:103",
+          "stet/core/history.py:112",
+          "stet/core/ipc_client.py:363",
+          "stet/core/ipc_client.py:592",
+          "stet/llm/messages.py:50",
+          "stet/ui/history_window.py:309"
+        ],
+        "write": []
+      },
+      "idle_timeout_seconds": {
+        "read": [
+          "stet/ui/settings.py:1050"
+        ],
+        "write": [
+          "stet/ui/settings.py:1145"
+        ]
+      },
+      "is_sentence": {
+        "read": [
+          "stet/ui/main_window.py:2758"
+        ],
+        "write": []
+      },
+      "json_schema": {
+        "read": [
+          "stet/ui/main_window.py:1294",
+          "stet/ui/settings.py:784",
+          "stet/ui/settings.py:799"
+        ],
+        "write": [
+          "stet/ui/settings.py:844",
+          "stet/ui/settings.py:847"
+        ]
+      },
+      "keep_model_loaded": {
+        "read": [
+          "stet/core/app.py:467",
+          "stet/ui/settings.py:1049"
+        ],
+        "write": [
+          "stet/ui/settings.py:1144"
+        ]
+      },
+      "kv_cache_type_k": {
+        "read": [
+          "stet/llm/model_manager.py:832",
+          "stet/ui/settings.py:1029"
+        ],
+        "write": [
+          "stet/ui/settings.py:1124"
+        ]
+      },
+      "kv_cache_type_v": {
+        "read": [
+          "stet/llm/model_manager.py:836",
+          "stet/ui/settings.py:1030"
+        ],
+        "write": [
+          "stet/ui/settings.py:1125"
+        ]
+      },
+      "label": {
+        "read": [
+          "stet/ui/downloader.py:74",
+          "stet/ui/downloader.py:476"
+        ],
+        "write": []
+      },
+      "large_doc_warning_words": {
+        "read": [
+          "stet/core/app.py:2345"
+        ],
+        "write": []
+      },
+      "llama_server_path": {
+        "read": [
+          "stet/core/app.py:2987",
+          "stet/core/app.py:2987",
+          "stet/core/app.py:3116",
+          "stet/core/app.py:3116",
+          "stet/core/config.py:475",
+          "stet/llm/model_manager.py:640",
+          "stet/ui/settings.py:973"
+        ],
+        "write": [
+          "stet/core/app.py:3093",
+          "stet/core/config.py:480",
+          "stet/llm/model_manager.py:646",
+          "stet/llm/model_manager.py:659",
+          "stet/llm/model_manager.py:663",
+          "stet/ui/settings.py:1074",
+          "stet/windows_installer_payload.py:477",
+          "stet/windows_installer_payload.py:1298"
+        ]
+      },
+      "loaded_cpu": {
+        "read": [
+          "stet/llm/model_manager.py:1213"
+        ],
+        "write": []
+      },
+      "log_tail": {
+        "read": [
+          "stet/llm/model_manager.py:1217"
+        ],
+        "write": []
+      },
+      "message": {
+        "read": [
+          "stet/core/ipc_client.py:607",
+          "stet/llm/model_manager.py:78"
+        ],
+        "write": []
+      },
+      "min_p": {
+        "read": [
+          "stet/llm/model_manager.py:812",
+          "stet/llm/model_manager.py:2208",
+          "stet/llm/model_manager.py:2443",
+          "stet/ui/settings.py:1039"
+        ],
+        "write": [
+          "stet/ui/settings.py:1134"
+        ]
+      },
+      "mirostat": {
+        "read": [
+          "stet/llm/model_manager.py:2217",
+          "stet/llm/model_manager.py:2451",
+          "stet/ui/settings.py:1043"
+        ],
+        "write": [
+          "stet/ui/settings.py:1138"
+        ]
+      },
+      "mirostat_eta": {
+        "read": [
+          "stet/llm/model_manager.py:2219",
+          "stet/llm/model_manager.py:2453",
+          "stet/ui/settings.py:1045"
+        ],
+        "write": [
+          "stet/ui/settings.py:1140"
+        ]
+      },
+      "mirostat_tau": {
+        "read": [
+          "stet/llm/model_manager.py:2218",
+          "stet/llm/model_manager.py:2452",
+          "stet/ui/settings.py:1044"
+        ],
+        "write": [
+          "stet/ui/settings.py:1139"
+        ]
+      },
+      "mode": {
+        "read": [
+          "stet/core/app.py:1010",
+          "stet/core/app.py:1287",
+          "stet/core/app.py:1510",
+          "stet/core/app.py:1683",
+          "stet/core/app.py:2005",
+          "stet/ui/history_window.py:296",
+          "stet/ui/history_window.py:339",
+          "stet/ui/main_window.py:648",
+          "stet/ui/settings.py:550",
+          "stet/ui/settings.py:605",
+          "stet/ui/welcome_window.py:634"
+        ],
+        "write": []
+      },
+      "model_path": {
+        "read": [
+          "stet/core/app.py:461",
+          "stet/core/app.py:643",
+          "stet/core/app.py:954",
+          "stet/core/app.py:982",
+          "stet/core/app.py:1211",
+          "stet/core/app.py:1238",
+          "stet/core/app.py:1680",
+          "stet/core/app.py:2728",
+          "stet/core/app.py:2767",
+          "stet/core/app.py:2772",
+          "stet/core/app.py:2990",
+          "stet/core/app.py:3118",
+          "stet/core/app.py:3118",
+          "stet/core/config.py:154",
+          "stet/core/config.py:158",
+          "stet/core/config.py:159",
+          "stet/core/config.py:455",
+          "stet/core/config.py:496",
+          "stet/ui/main_window.py:1459",
+          "stet/ui/settings.py:974"
+        ],
+        "write": [
+          "stet/core/app.py:3098",
+          "stet/core/app.py:3194",
+          "stet/core/config.py:155",
+          "stet/core/config.py:159",
+          "stet/core/config.py:459",
+          "stet/ui/settings.py:1075",
+          "stet/windows_installer_payload.py:484",
+          "stet/windows_installer_payload.py:1306"
+        ]
+      },
+      "mtp_enabled": {
+        "read": [
+          "stet/llm/model_manager.py:761",
+          "stet/ui/settings.py:1031"
+        ],
+        "write": [
+          "stet/core/app.py:3101",
+          "stet/ui/settings.py:1126",
+          "stet/windows_installer_payload.py:487",
+          "stet/windows_installer_payload.py:1309"
+        ]
+      },
+      "mtp_max_draft": {
+        "read": [
+          "stet/llm/model_manager.py:762",
+          "stet/ui/settings.py:1032"
+        ],
+        "write": [
+          "stet/ui/settings.py:1127"
+        ]
+      },
+      "mtp_min_draft": {
+        "read": [
+          "stet/llm/model_manager.py:763",
+          "stet/ui/settings.py:1033"
+        ],
+        "write": [
+          "stet/ui/settings.py:1128"
+        ]
+      },
+      "mtp_p_min": {
+        "read": [
+          "stet/llm/model_manager.py:764"
+        ],
+        "write": []
+      },
+      "n_ctx": {
+        "read": [
+          "stet/llm/model_manager.py:1153",
+          "stet/llm/model_manager.py:1155"
+        ],
+        "write": []
+      },
+      "n_gpu_layers": {
+        "read": [
+          "stet/llm/model_manager.py:1185",
+          "stet/llm/model_manager.py:1185"
+        ],
+        "write": []
+      },
+      "name": {
+        "read": [
+          "stet/core/app.py:1036",
+          "stet/core/app.py:2855",
+          "stet/core/config.py:258",
+          "stet/core/utils.py:13",
+          "stet/core/utils.py:17",
+          "stet/core/utils.py:22",
+          "stet/llm/backend_manager.py:413",
+          "stet/llm/messages.py:50",
+          "stet/ui/main_window.py:827",
+          "stet/ui/main_window.py:1287",
+          "stet/ui/settings.py:615",
+          "stet/ui/settings.py:852",
+          "stet/ui/settings.py:867",
+          "stet/ui/settings.py:895",
+          "stet/ui/settings_pages.py:1038",
+          "stet/ui/settings_pages.py:1149",
+          "stet/ui/welcome_window.py:463"
+        ],
+        "write": []
+      },
+      "orig_text": {
+        "read": [
+          "stet/ui/main_window.py:2750"
+        ],
+        "write": []
+      },
+      "original": {
+        "read": [
+          "stet/ui/history_window.py:334"
+        ],
+        "write": []
+      },
+      "parallel": {
+        "read": [
+          "stet/llm/model_manager.py:424",
+          "stet/ui/settings.py:1025"
+        ],
+        "write": [
+          "stet/ui/settings.py:1120"
+        ]
+      },
+      "parameters": {
+        "read": [
+          "stet/core/text_utils.py:1275"
+        ],
+        "write": []
+      },
+      "params": {
+        "read": [
+          "stet/core/ipc_client.py:597"
+        ],
+        "write": []
+      },
+      "presence_penalty": {
+        "read": [
+          "stet/llm/model_manager.py:818",
+          "stet/llm/model_manager.py:2222",
+          "stet/llm/model_manager.py:2456",
+          "stet/ui/settings.py:1048"
+        ],
+        "write": [
+          "stet/ui/settings.py:1143"
+        ]
+      },
+      "prompt": {
+        "read": [
+          "stet/core/app.py:1037",
+          "stet/core/app.py:2856",
+          "stet/core/config.py:293",
+          "stet/core/config.py:308",
+          "stet/core/config.py:318",
+          "stet/core/config.py:319",
+          "stet/core/config.py:338",
+          "stet/llm/messages.py:75",
+          "stet/ui/main_window.py:1292",
+          "stet/ui/settings.py:902",
+          "stet/ui/settings.py:1063",
+          "stet/ui/settings_pages.py:1150",
+          "stet/ui/welcome_window.py:465"
+        ],
+        "write": []
+      },
+      "protected_terms": {
+        "read": [
+          "stet/llm/model_manager.py:373",
+          "stet/ui/main_window.py:2689",
+          "stet/ui/settings.py:971"
+        ],
+        "write": [
+          "stet/ui/main_window.py:2691",
+          "stet/ui/settings.py:1073"
+        ]
+      },
+      "reasoning_content": {
+        "read": [
+          "stet/core/text_utils.py:1337",
+          "stet/llm/model_manager.py:79",
+          "stet/llm/worker.py:96"
+        ],
+        "write": []
+      },
+      "recent_models": {
+        "read": [
+          "stet/core/app.py:998",
+          "stet/core/config.py:500",
+          "stet/ui/settings.py:975"
+        ],
+        "write": [
+          "stet/core/config.py:460",
+          "stet/core/config.py:504"
+        ]
+      },
+      "release": {
+        "read": [
+          "stet/llm/backend_manager.py:225"
+        ],
+        "write": []
+      },
+      "repeat_penalty": {
+        "read": [
+          "stet/llm/model_manager.py:814",
+          "stet/llm/model_manager.py:2220",
+          "stet/llm/model_manager.py:2454",
+          "stet/ui/settings.py:1046"
+        ],
+        "write": [
+          "stet/ui/settings.py:1141"
+        ]
+      },
+      "result": {
+        "read": [
+          "stet/core/ipc_client.py:203",
+          "stet/core/ipc_client.py:609"
+        ],
+        "write": []
+      },
+      "rope_freq_base": {
+        "read": [
+          "stet/llm/model_manager.py:824",
+          "stet/ui/settings.py:1034"
+        ],
+        "write": [
+          "stet/ui/settings.py:1129"
+        ]
+      },
+      "rope_freq_scale": {
+        "read": [
+          "stet/llm/model_manager.py:828",
+          "stet/ui/settings.py:1035"
+        ],
+        "write": [
+          "stet/ui/settings.py:1130"
+        ]
+      },
+      "seed": {
+        "read": [
+          "stet/llm/model_manager.py:821",
+          "stet/llm/model_manager.py:822",
+          "stet/llm/model_manager.py:2210",
+          "stet/llm/model_manager.py:2444",
+          "stet/ui/settings.py:1040"
+        ],
+        "write": [
+          "stet/ui/settings.py:1135"
+        ]
+      },
+      "server_host": {
+        "read": [
+          "stet/llm/model_manager.py:446",
+          "stet/llm/model_manager.py:755"
+        ],
+        "write": []
+      },
+      "server_port": {
+        "read": [
+          "stet/llm/model_manager.py:447",
+          "stet/llm/model_manager.py:756",
+          "stet/ui/settings.py:793",
+          "stet/ui/settings.py:981"
+        ],
+        "write": [
+          "stet/ui/settings.py:1082"
+        ]
+      },
+      "shortcut": {
+        "read": [
+          "stet/core/app.py:1011",
+          "stet/core/app.py:1369",
+          "stet/core/app.py:1436",
+          "stet/core/app.py:2006",
+          "stet/ui/main_window.py:647",
+          "stet/ui/settings.py:550",
+          "stet/ui/settings.py:588",
+          "stet/ui/welcome_window.py:633"
+        ],
+        "write": []
+      },
+      "show_welcome_on_startup": {
+        "read": [
+          "stet/core/app.py:3113",
+          "stet/ui/welcome_window.py:770"
+        ],
+        "write": [
+          "stet/ui/welcome_window.py:966"
+        ]
+      },
+      "silent_hotkey": {
+        "read": [
+          "stet/ui/welcome_window.py:349"
+        ],
+        "write": [
+          "stet/core/config.py:180"
+        ]
+      },
+      "silent_strength": {
+        "read": [],
+        "write": [
+          "stet/core/config.py:181"
+        ]
+      },
+      "startup_on_login": {
+        "read": [
+          "stet/ui/welcome_window.py:764"
+        ],
+        "write": [
+          "stet/core/app.py:3262",
+          "stet/core/app.py:3279",
+          "stet/core/config.py:375"
+        ]
+      },
+      "status": {
+        "read": [
+          "stet/core/app.py:2578",
+          "stet/core/ipc_client.py:204"
+        ],
+        "write": []
+      },
+      "streaming_strength": {
+        "read": [
+          "stet/core/app.py:472",
+          "stet/core/app.py:2536",
+          "stet/core/config.py:192",
+          "stet/llm/model_manager.py:511",
+          "stet/ui/main_window.py:169",
+          "stet/ui/main_window.py:1725"
+        ],
+        "write": [
+          "stet/core/config.py:170"
+        ]
+      },
+      "strength": {
+        "read": [
+          "stet/core/app.py:1010",
+          "stet/core/app.py:1288",
+          "stet/core/app.py:1684",
+          "stet/llm/model_manager.py:507",
+          "stet/ui/history_window.py:340",
+          "stet/ui/main_window.py:649",
+          "stet/ui/settings.py:548",
+          "stet/ui/settings.py:626",
+          "stet/ui/welcome_window.py:635"
+        ],
+        "write": []
+      },
+      "supports_reasoning": {
+        "read": [
+          "stet/llm/model_manager.py:1166"
+        ],
+        "write": []
+      },
+      "supports_thinking": {
+        "read": [
+          "stet/llm/model_manager.py:1166"
+        ],
+        "write": []
+      },
+      "system_prompt": {
+        "read": [
+          "stet/core/app.py:2111",
+          "stet/core/app.py:2859",
+          "stet/ui/main_window.py:1525",
+          "stet/ui/main_window.py:2003",
+          "stet/ui/main_window.py:2030",
+          "stet/ui/main_window.py:2502",
+          "stet/ui/main_window.py:2863",
+          "stet/ui/settings.py:1052",
+          "stet/ui/welcome_window.py:829"
+        ],
+        "write": [
+          "stet/ui/settings.py:1146"
+        ]
+      },
+      "tag": {
+        "read": [
+          "stet/ui/main_window.py:2757"
+        ],
+        "write": []
+      },
+      "tag_name": {
+        "read": [
+          "stet/core/app.py:3620",
+          "stet/update.py:286"
+        ],
+        "write": []
+      },
+      "temperature": {
+        "read": [
+          "stet/llm/model_manager.py:806",
+          "stet/llm/model_manager.py:2196",
+          "stet/llm/model_manager.py:2440",
+          "stet/ui/settings.py:1036"
+        ],
+        "write": [
+          "stet/ui/settings.py:1131"
+        ]
+      },
+      "tfs_z": {
+        "read": [
+          "stet/ui/settings.py:1042"
+        ],
+        "write": [
+          "stet/ui/settings.py:1137"
+        ]
+      },
+      "threads": {
+        "read": [
+          "stet/llm/model_manager.py:757",
+          "stet/ui/settings.py:1023"
+        ],
+        "write": [
+          "stet/ui/settings.py:1118"
+        ]
+      },
+      "threads_batch": {
+        "read": [
+          "stet/llm/model_manager.py:782",
+          "stet/ui/settings.py:1024"
+        ],
+        "write": [
+          "stet/ui/settings.py:1119"
+        ]
+      },
+      "top_k": {
+        "read": [
+          "stet/llm/model_manager.py:808",
+          "stet/llm/model_manager.py:2200",
+          "stet/llm/model_manager.py:2441",
+          "stet/ui/settings.py:1037"
+        ],
+        "write": [
+          "stet/ui/settings.py:1132"
+        ]
+      },
+      "top_p": {
+        "read": [
+          "stet/llm/model_manager.py:810",
+          "stet/llm/model_manager.py:2204",
+          "stet/llm/model_manager.py:2442",
+          "stet/ui/settings.py:1038"
+        ],
+        "write": [
+          "stet/ui/settings.py:1133"
+        ]
+      },
+      "ts": {
+        "read": [
+          "stet/ui/history_window.py:300",
+          "stet/ui/history_window.py:338"
+        ],
+        "write": []
+      },
+      "typical_p": {
+        "read": [
+          "stet/llm/model_manager.py:2211",
+          "stet/llm/model_manager.py:2445",
+          "stet/ui/settings.py:1041"
+        ],
+        "write": [
+          "stet/ui/settings.py:1136"
+        ]
+      },
+      "ubatch_size": {
+        "read": [
+          "stet/llm/model_manager.py:759",
+          "stet/ui/settings.py:1027"
+        ],
+        "write": [
+          "stet/ui/settings.py:1122"
+        ]
+      },
+      "undone": {
+        "read": [
+          "stet/core/app.py:2644",
+          "stet/ui/history_window.py:301",
+          "stet/ui/history_window.py:336"
+        ],
+        "write": []
+      },
+      "use_native_daemon": {
+        "read": [
+          "stet/core/app.py:501"
+        ],
+        "write": []
+      }
+    }
+  }
+}

@@ -1,0 +1,357 @@
+[
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\DECISION-BRIEF.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\contracts\\DECISION-BRIEF.md",
+    "sha256": "80A0D81EB3024B7CE7B5A8AC77431B65B313712BFEAAD5C912580BD5CCFF3BA0"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\MIGRATION-MAP.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\contracts\\MIGRATION-MAP.md",
+    "sha256": "B31FAE88928C672A6DE0B4FE056E4947D90071DD6C489E5500D195C1C8573D27"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\EVALUATION-PLAN.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\contracts\\EVALUATION-PLAN.md",
+    "sha256": "7830A0C78728FEBE6E7FE2B6D80BF5C7F28C56895CC2A63DDB0BAC485ECA7A60"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\PROMPT-ENGINEERING-REVIEW.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\contracts\\PROMPT-ENGINEERING-REVIEW.md",
+    "sha256": "55E3221618A123E7E91E525440DA15034B710B892156FBEE493BBD3B73D4AF3C"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\REUSE-MAP.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\contracts\\REUSE-MAP.md",
+    "sha256": "03B6A8C567928D1D5B356EE6B06114F979E25C1DAB9633BE1240631BE7CFF224"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\ui-draft-proof-workbench.html",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\design\\ui-draft-proof-workbench.html",
+    "sha256": "3477989D97B43D5B6578F52519CE5A984F79B957A7EE45172DE9520E9B458C8E"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\ui-draft-proof-workbench.js",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\design\\ui-draft-proof-workbench.js",
+    "sha256": "BFF3B27E1DA9EC4F8F41A99846E947D2CCE02AEE46FC7837AB378970794FCAB3"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\proof-workbench-desktop.png",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\design\\proof-workbench-desktop.png",
+    "sha256": "E858046775460ADF55F62361EA0F1E719ACCB47CD41450B130E2180CB89E247B"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\proof-workbench-help.png",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\design\\proof-workbench-help.png",
+    "sha256": "CCA4F2AECB6A28ECEF0DF121AE4F51D00EAED1A5980C6C9DCFBDE9DF39844DBB"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\proof-workbench-chat.png",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\design\\proof-workbench-chat.png",
+    "sha256": "F02C77A9B656E69BF280F8C86F8A23A66B241BF82CDB69ADE522EF18973E2D5E"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\proof-workbench-settings.png",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\design\\proof-workbench-settings.png",
+    "sha256": "DC735A7AC33BA83A7E74653CBB1962E05F905F18B5DE15166E618D97A6058136"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\proof-workbench-mobile.png",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\design\\proof-workbench-mobile.png",
+    "sha256": "ADEEBA6E3D606AB4AE9938F7FA0E1B5B381633ACCBA75EFF57388E8E64EA062A"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\logo.svg",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\logo.svg",
+    "sha256": "0EFEECE465801AF4007539A8B8C469F3B3664334F656BE6DD6C38FFBC522C763"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\README.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\README.md",
+    "sha256": "F103C129FA93DCD55C153A96CC38BCCC36A61F1BE4C2EB049254CAE55944CD51"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\SNAPSHOT-MANIFEST.json",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\SNAPSHOT-MANIFEST.json",
+    "sha256": "E76CE693707500E3542BBBD472B4AFD86DA513F22F71B3BE1B951A2DE59A0F96"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\CHECKPOINT.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\CHECKPOINT.md",
+    "sha256": "BB3891296910CCEA71FE5AC311ECE1F54B76CB0D6811D00F3197127867D0C451"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\DECISIONS.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\DECISIONS.md",
+    "sha256": "3CFF13C86864CF8353C0D3662BF4052B2231AC476790EE51A8E60A65425BB77F"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\FINDINGS.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\FINDINGS.md",
+    "sha256": "4E84EE1651F317310A5703E16B507E3DE5B865AE886E0EBF254559DF0336839C"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\INDEX.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\INDEX.md",
+    "sha256": "39333D9CD8F92B87224EA7B945D26529436BB8DC07983C2A944262CCF0C58F60"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\MODELS.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\MODELS.md",
+    "sha256": "E4439630F2295CA2A48B296CAB534F7313DE92E95726A67DAB6EC6B62A79AEE1"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\NOTES.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\NOTES.md",
+    "sha256": "92852C921B16A191B99B83E87D70B3E0A92227B441AF7E5508EE3CFED340493C"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\PLAN-V2.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\PLAN-V2.md",
+    "sha256": "5BD67597A776995F73C16009B9B4C63FA5687F8627EA445398C5AD58D0DD1C4E"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\PROMPT-EVAL-DRAFT-2026-09-24.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\PROMPT-EVAL-DRAFT-2026-09-24.md",
+    "sha256": "05F33DB5472BA1CF17825B144A43A8E3D7FC3880E5895B9CAD12D0840521A22A"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\README.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\README.md",
+    "sha256": "48B57F3F41F367CA5DE02290E89E99CFFCEA88E1E669F4C5283F422EF50B0420"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\REVIEW-2026-09-24.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\REVIEW-2026-09-24.md",
+    "sha256": "011C6CC2EB7B056141A29D1F6317097D4288EA5924A70A79D6B70530E18225E8"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\REVIEWS.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\REVIEWS.md",
+    "sha256": "C1D2ED1465BF1556D2E1BC05FE9EC28982A90E00C3779542B622FBB32766C5DD"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\TEACHING.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\TEACHING.md",
+    "sha256": "BF7782A9859387C97E6D6E61D14B23E4F2D2C079F348A1781E81851CAFC9FA7F"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\.impeccable\\critique\\2026-09-25T15-31-15Z__design-ui-draft-proof-workbench-html.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\.impeccable\\critique\\2026-09-25T15-31-15Z__design-ui-draft-proof-workbench-html.md",
+    "sha256": "87ECA8ABF9608A39DDC6B7A438152B503219174009BCA96A336045489DE792C6"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\bench\\chunking\\_tables.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\bench\\chunking\\_tables.md",
+    "sha256": "F4E17C2EB5C7A3A8F34324C3B7E74A7D3CB58AF6B7C6A1B1ABD3CC10D3878967"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\bench\\chunking\\HARNESS.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\bench\\chunking\\HARNESS.md",
+    "sha256": "31026CC82B44CAA834750541B3C1DB51B738D06F929F01F1F7064A8F54F1C676"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\bench\\chunking\\RESULTS.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\bench\\chunking\\RESULTS.md",
+    "sha256": "4481C33DC8DCDFEF782EDF501A58483D94BBF4808C3E7E5A3B263E03970B4AB4"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\bench\\models\\ling-3.0-tiny.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\bench\\models\\ling-3.0-tiny.md",
+    "sha256": "215F51F25274F56B152DA39EBEDCA543F47AE4D3BBC62F95320D55ED48AA9167"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\COMPARE.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\design\\COMPARE.md",
+    "sha256": "4180081D1C40AFDBF9BF3E43C63FDC79D23C980916117DB648CC578CB3F2F91B"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\DIRECTION-DEEPSEEK.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\design\\DIRECTION-DEEPSEEK.md",
+    "sha256": "3479441801DC42BF9B2603326850ED9DCCF66AEC742A9D3049743D9225942946"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\DIRECTION-GEMINI.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\design\\DIRECTION-GEMINI.md",
+    "sha256": "314B8950BE339D6A386594420FDB7E5CB43DD300114D467FA351715544C2EE58"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\design\\DIRECTION-MUSE.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\design\\DIRECTION-MUSE.md",
+    "sha256": "3F8D557ABDFD28D51A3F3A21C5E0653EF819AB904A0BC78591CBF228A4445DB4"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\manifests\\00-KEEP-KILL-TRANSLATE.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\manifests\\00-KEEP-KILL-TRANSLATE.md",
+    "sha256": "EBA928DA3AA981B9F1CFD47DF812041E11FE71531B919296E76DA229708262B0"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\manifests\\01-MIGRATION.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\manifests\\01-MIGRATION.md",
+    "sha256": "B9414A77F34B3CA309B622D2CC214727E5EECEEDA3BD479AF8792B219E2A0DA9"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\manifests\\02-TESTS.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\manifests\\02-TESTS.md",
+    "sha256": "A7BB2BBC7DE47006E3C1273CE96EA6F7135D67FD3FE28D0A04673E9600D826A1"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\manifests\\03-DOCS-CLEANUP.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\manifests\\03-DOCS-CLEANUP.md",
+    "sha256": "8A207FF126CFDE5D75AEA83E5EF15C4782865E5B424CCA2DCE4FA2A61C5B8A93"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\research\\backends.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\research\\backends.md",
+    "sha256": "609C0C573E1E846CE4C00F993421A0A057EA5941C5AD789322C131D88CB9951B"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\research\\models.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\research\\models.md",
+    "sha256": "D3DB80153C1C077C4ECF0C4CA703D9FE8860E277D491C4929A0AD4EBB4B6AF50"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\reviews\\review-correctness.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\reviews\\review-correctness.md",
+    "sha256": "B47ECA4DF63157A5868AA333ADF13AB7209010C78E121534D217D5FF4AA1D54D"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\reviews\\review-glm.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\reviews\\review-glm.md",
+    "sha256": "3A18DD5A6330583ADFEB1E43AC2BBF5E99F65AF0874C45E8586B6978473C0FF6"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\reviews\\review-muse.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\reviews\\review-muse.md",
+    "sha256": "E8ECF44DEF1FEBFF2408C8C13FED734803F66B9BB6F421BA1216B625441D57D1"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\00-boundary.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\00-boundary.md",
+    "sha256": "5A17877B7507E5BFABC9A1545F8F67A812F4D5004DAFAD174A177A70740654F5"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\01-llm-layer.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\01-llm-layer.md",
+    "sha256": "E9EF6BB58C2AD72BB8C843C87A0772F98D61939171D058332CE8EB4F48875DEC"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\02-core-pipeline.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\02-core-pipeline.md",
+    "sha256": "459AEE8892BFE933697C144CC98FA28F351149BB8938B629A0E137F366626A91"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\03-ui-inventory.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\03-ui-inventory.md",
+    "sha256": "5187046A4765C78AB66BBAF8150C0F26877A162A865BE9C28BE0AF6FA21C610E"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\04-rust-inventory.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\04-rust-inventory.md",
+    "sha256": "CE496D5CDECE47165E0E547F08B8778C3C0E2EC43AE232EBC7488B15B6A6002E"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\05-test-map.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\05-test-map.md",
+    "sha256": "FCB72336CD29153C161E1E80653CAD6DFA9BC8279FF07E5951742921716B9A4C"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\06-capture-defect.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\06-capture-defect.md",
+    "sha256": "9EF64B2257DFFAC14469130D2A54DE840B3E657FD1786476F19A630B56E6351E"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\07-templates.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\07-templates.md",
+    "sha256": "BB59C3F2A707CCF41613DE554D42A1B144B32A0D24CE3B8B7BE4DEE525336A67"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\08-eval-harness.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\08-eval-harness.md",
+    "sha256": "F0048F8C490B10ED84FC24F3F0B698D63A9702C6F3241BBB88AD936A66BF0AFB"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\rewrite\\specs\\09-ui-design.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\rewrite\\specs\\09-ui-design.md",
+    "sha256": "EA17E844C703CE3378C22C1A664D10CA393E293BA77DCBC5392E110C3BC7D96D"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\ASTRA-SESSION-HANDOFF.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\std-v2\\ASTRA-SESSION-HANDOFF.md",
+    "sha256": "828CA9C9DB668F67812A3DFC3991F7C9AB1DD0BFDE066086AAE8E1AECCFD6755"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\AUDIT-RESOLUTION.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\std-v2\\AUDIT-RESOLUTION.md",
+    "sha256": "679484941DE4A5EB322ECA2CE332543209BB7069DD5C9A9D146A1BAAA4E63F8B"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\EVIDENCE.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\std-v2\\EVIDENCE.md",
+    "sha256": "2EE375A93423E5C9A00597253E6E1142093DD55197536FEB4773D18FA19204BF"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\HANDOFF.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\std-v2\\HANDOFF.md",
+    "sha256": "23D9143E32CD8626F6F362A4CE9D339CDE7AD8E36032DE87A26773AA0B4DF816"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\IMPLEMENTATION-PLAN.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\std-v2\\IMPLEMENTATION-PLAN.md",
+    "sha256": "E03D78F95AB5B2B4B70079870B2A63DCBB5876E2D61C676763D8572F916BED90"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\IMPLEMENTATION-SESSION-PROMPT.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\std-v2\\IMPLEMENTATION-SESSION-PROMPT.md",
+    "sha256": "79B08F5EAE4AFD5B6A29692089414D881CA26957E204E42BB690671749315D28"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\MODEL-ROUTING.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\std-v2\\MODEL-ROUTING.md",
+    "sha256": "B29999E6AB34166451E6D435FA8E7C63824E7814D87C27B05769226C5C2CC5EF"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\reference\\std-v2\\README.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\reference\\std-v2\\README.md",
+    "sha256": "440E4D70FBF58D68D99FADF95773C7E51A7275FDB9DB5881A50ABD3D5C17CEFF"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\CONTINUE.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\retired\\CONTINUE.md",
+    "sha256": "A2BB0789A37EB52D3C1B3AF2E67488BD3808A2DA30CF8A9C99F23D9F8333AC57"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\CODEX-HANDOFF.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\retired\\CODEX-HANDOFF.md",
+    "sha256": "59E6B2D7491EC6803228CDE24387BA4598154D3B266A803CFD164D287A946034"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\IMPLEMENTATION-STATUS.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\retired\\IMPLEMENTATION-STATUS.md",
+    "sha256": "1415F4214BD889057F915AD98527AC5F13FB35BFBB4EB92CDB4C4A204F8A0088"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\GOAL.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\retired\\docs\\GOAL.md",
+    "sha256": "D92C20A2D558BAAE643C059F613F56649743FE3A2D969E956C6B1B15CA930C8C"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\HANDOFF.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\retired\\docs\\HANDOFF.md",
+    "sha256": "0C7EC4FB90C7D59BE332F039A5901A60624E6DAB1287AAD30401144883A94E03"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\PROJECT-REVIEW.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\retired\\docs\\PROJECT-REVIEW.md",
+    "sha256": "745889296F2618C66AB6517B0BD2C86464C249D37A21A30E90B31353AC660B9A"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\P0-ACCEPTANCE.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\retired\\docs\\P0-ACCEPTANCE.md",
+    "sha256": "0D62ADE5AE095E4553EBFEBBB0E0E5A75076B37FCC4C8139FEA0F87DF008F487"
+  },
+  {
+    "original": "D:\\Projects\\Software\\Stet v2\\docs\\SESSION-HISTORY.md",
+    "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\retired\\docs\\SESSION-HISTORY.md",
+    "sha256": "0ED362902B29C585C6E6949E74A327B3A3CDB34BED73B018211C7FA463D607AC"
+  }
+]

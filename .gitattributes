@@ -1,0 +1,15 @@
+# These fixtures and prompt bodies are byte-pinned. Preserve their bytes even
+# in Windows checkouts with core.autocrlf=true; otherwise their hashes drift.
+fixtures/eval-*/** -text
+crates/stet-core/prompts/*.txt -text
+crates/stet-engine/examples/eval-corpus.rs -text
+# Packaging verifies these upstream notice bytes against their recorded hashes.
+LICENSE -text
+tools/packaging/license-supplements/** -text
+# The catalog is our JSON metadata; upstream texts above retain exact bytes.
+tools/packaging/license-supplements/manifest.json text eol=lf
+# Candidate bodies and original-source snapshots are byte-pinned evaluation data.
+fixtures/prompt-candidates-2026-10-19/** -text
+fixtures/prompt-candidates-2026-10-19/manifest.json text eol=lf
+fixtures/prompt-candidates-2026-10-19/sources/*.bin binary
+fixtures/prompt-candidates-2026-10-19/bodies/*.txt whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

@@ -1,0 +1,5 @@
+Turn this text into short Markdown notes.
+
+Start each main idea on a new "- " bullet line. Use indented "- " bullets for supporting details. Add a "## " heading only when the text has clear sections. Use **bold** only for a term that must stand out. If the text is already notes, keep its structure and improve its consistency.
+
+Keep every fact, name, number, link, path, and code span exactly as written. Do not add information. Write only the notes.

@@ -1,0 +1,7 @@
+Correct every clear spelling or typing error.
+
+A valid edit replaces one mistaken word with its obvious intended word. This includes accidental forms such as "teh", "blockkers", "postphone", and contextually unmistakable typing errors such as "advise" when "advice" was clearly intended.
+
+Preserve every other character exactly, including capitalization, punctuation, grammar, wording, word order, repetition, spacing, and line breaks. Do not modernize, regionalize, or improve the writing.
+
+If no clear spelling or typing error exists, return the content unchanged.

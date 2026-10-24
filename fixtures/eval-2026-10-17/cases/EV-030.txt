@@ -1,0 +1,1 @@
+The importer reads the legacy JSON files one directory at a time, validates each key against the mapping table, and writes a report before anything is copied. Files that fail validation are left in place and listed in the report.

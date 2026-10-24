@@ -1,0 +1,304 @@
+{
+  "description": "Reviewed upstream license/copyright supplements for exact resolved crates. Provenance metadata only; not a legal approval and not executable authority.",
+  "packages": [
+    {
+      "checksum": "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195",
+      "commit": "ae42d22078b98549e987d2f03d12df7b984fde47",
+      "crate_path": "alloc-stdlib",
+      "files": [
+        {
+          "bytes": 1483,
+          "path": "alloc-stdlib/LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+          "upstream_path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/ae42d22078b98549e987d2f03d12df7b984fde47/LICENSE"
+        }
+      ],
+      "name": "alloc-stdlib",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/dropbox/rust-alloc-no-stdlib",
+      "spdx": "BSD-3-Clause",
+      "version": "0.2.4"
+    },
+    {
+      "checksum": "10d60334b3b2e7c9d91ef8150abfb6fa4c1c39ebbcf4a81c2e346aad939fee3e",
+      "commit": "4a8cdb44891ed57b8ff5a023b6bec7137c48708f",
+      "crate_path": "parser",
+      "files": [
+        {
+          "bytes": 10850,
+          "path": "defmt-parser/LICENSE-APACHE",
+          "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90",
+          "upstream_path": "LICENSE-APACHE",
+          "url": "https://raw.githubusercontent.com/knurling-rs/defmt/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-APACHE"
+        },
+        {
+          "bytes": 1053,
+          "path": "defmt-parser/LICENSE-MIT",
+          "sha256": "2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50",
+          "upstream_path": "LICENSE-MIT",
+          "url": "https://raw.githubusercontent.com/knurling-rs/defmt/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-MIT"
+        }
+      ],
+      "name": "defmt-parser",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/knurling-rs/defmt",
+      "spdx": "MIT OR Apache-2.0",
+      "version": "1.0.0"
+    },
+    {
+      "author_license_header": {
+        "bytes": 206,
+        "path": "selectors/lib.rs.license-header.txt",
+        "sha256": "766674381e88a468d55e07de3596987391cf0e8beebe51baf4fddf11078785b3"
+      },
+      "author_reference_url": "https://mozilla.org/MPL/2.0/",
+      "author_source": {
+        "commit": "635e1a19d02960588a00e189bd4bd5bdb150ec3d",
+        "path": "selectors/lib.rs",
+        "repository": "https://github.com/servo/stylo",
+        "sha256": "d54c6e13e9e952dac17d209171df8657e3cae93beaddace4906150cdec8d02e9",
+        "url": "https://raw.githubusercontent.com/servo/stylo/635e1a19d02960588a00e189bd4bd5bdb150ec3d/selectors/lib.rs"
+      },
+      "canonical_license": {
+        "bytes": 16726,
+        "path": "selectors/MPL-2.0.txt",
+        "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
+        "url": "https://www.mozilla.org/media/MPL/2.0/index.txt"
+      },
+      "checksum": "c5d9c0c92a92d33f08817311cf3f2c29a3538a8240e94a6a3c622ce652d7e00c",
+      "commit": "635e1a19d02960588a00e189bd4bd5bdb150ec3d",
+      "crate_path": "selectors",
+      "license_source_kind": "author-referenced-canonical-license",
+      "name": "selectors",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/servo/stylo",
+      "spdx": "MPL-2.0",
+      "version": "0.36.1"
+    },
+    {
+      "checksum": "a8c57a407d9b6fa02b4795eb81c5b6652060a15a7903ea981f3d723e6c0be221",
+      "commit": "5878605364af97a3358368a6eaef02104af2e016",
+      "crate_path": "unic/char/property",
+      "files": [
+        {
+          "bytes": 608,
+          "path": "unic/COPYRIGHT.md",
+          "sha256": "f5c342c49f3ac804f3e8e7bb62a8040a44c50d47bb36902b1abd13f66a1adf8b",
+          "upstream_path": "COPYRIGHT.md",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/COPYRIGHT.md"
+        },
+        {
+          "bytes": 10847,
+          "path": "unic/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "upstream_path": "LICENSE-APACHE",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-APACHE"
+        },
+        {
+          "bytes": 1023,
+          "path": "unic/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "upstream_path": "LICENSE-MIT",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT"
+        }
+      ],
+      "name": "unic-char-property",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/open-i18n/rust-unic",
+      "spdx": "MIT/Apache-2.0",
+      "version": "0.9.0"
+    },
+    {
+      "checksum": "0398022d5f700414f6b899e10b8348231abf9173fa93144cbc1a43b9793c1fbc",
+      "commit": "5878605364af97a3358368a6eaef02104af2e016",
+      "crate_path": "unic/char/range",
+      "files": [
+        {
+          "bytes": 608,
+          "path": "unic/COPYRIGHT.md",
+          "sha256": "f5c342c49f3ac804f3e8e7bb62a8040a44c50d47bb36902b1abd13f66a1adf8b",
+          "upstream_path": "COPYRIGHT.md",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/COPYRIGHT.md"
+        },
+        {
+          "bytes": 10847,
+          "path": "unic/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "upstream_path": "LICENSE-APACHE",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-APACHE"
+        },
+        {
+          "bytes": 1023,
+          "path": "unic/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "upstream_path": "LICENSE-MIT",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT"
+        }
+      ],
+      "name": "unic-char-range",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/open-i18n/rust-unic",
+      "spdx": "MIT/Apache-2.0",
+      "version": "0.9.0"
+    },
+    {
+      "checksum": "80d7ff825a6a654ee85a63e80f92f054f904f21e7d12da4e22f9834a4aaa35bc",
+      "commit": "5878605364af97a3358368a6eaef02104af2e016",
+      "crate_path": "unic/common",
+      "files": [
+        {
+          "bytes": 608,
+          "path": "unic/COPYRIGHT.md",
+          "sha256": "f5c342c49f3ac804f3e8e7bb62a8040a44c50d47bb36902b1abd13f66a1adf8b",
+          "upstream_path": "COPYRIGHT.md",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/COPYRIGHT.md"
+        },
+        {
+          "bytes": 10847,
+          "path": "unic/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "upstream_path": "LICENSE-APACHE",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-APACHE"
+        },
+        {
+          "bytes": 1023,
+          "path": "unic/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "upstream_path": "LICENSE-MIT",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT"
+        }
+      ],
+      "name": "unic-common",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/open-i18n/rust-unic",
+      "spdx": "MIT/Apache-2.0",
+      "version": "0.9.0"
+    },
+    {
+      "checksum": "e230a37c0381caa9219d67cf063aa3a375ffed5bf541a452db16e744bdab6987",
+      "commit": "8a6ce83063d90b91ae2ce59eddb803edd393fca9",
+      "crate_path": "unic/ucd/ident",
+      "files": [
+        {
+          "bytes": 608,
+          "path": "unic/COPYRIGHT.md",
+          "sha256": "f5c342c49f3ac804f3e8e7bb62a8040a44c50d47bb36902b1abd13f66a1adf8b",
+          "upstream_path": "COPYRIGHT.md",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/8a6ce83063d90b91ae2ce59eddb803edd393fca9/COPYRIGHT.md"
+        },
+        {
+          "bytes": 10847,
+          "path": "unic/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "upstream_path": "LICENSE-APACHE",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/8a6ce83063d90b91ae2ce59eddb803edd393fca9/LICENSE-APACHE"
+        },
+        {
+          "bytes": 1023,
+          "path": "unic/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "upstream_path": "LICENSE-MIT",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/8a6ce83063d90b91ae2ce59eddb803edd393fca9/LICENSE-MIT"
+        }
+      ],
+      "name": "unic-ucd-ident",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/open-i18n/rust-unic",
+      "spdx": "MIT/Apache-2.0",
+      "version": "0.9.0"
+    },
+    {
+      "checksum": "96bd2f2237fe450fcd0a1d2f5f4e91711124f7857ba2e964247776ebeeb7b0c4",
+      "commit": "5878605364af97a3358368a6eaef02104af2e016",
+      "crate_path": "unic/ucd/version",
+      "files": [
+        {
+          "bytes": 608,
+          "path": "unic/COPYRIGHT.md",
+          "sha256": "f5c342c49f3ac804f3e8e7bb62a8040a44c50d47bb36902b1abd13f66a1adf8b",
+          "upstream_path": "COPYRIGHT.md",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/COPYRIGHT.md"
+        },
+        {
+          "bytes": 10847,
+          "path": "unic/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "upstream_path": "LICENSE-APACHE",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-APACHE"
+        },
+        {
+          "bytes": 1023,
+          "path": "unic/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+          "upstream_path": "LICENSE-MIT",
+          "url": "https://raw.githubusercontent.com/open-i18n/rust-unic/5878605364af97a3358368a6eaef02104af2e016/LICENSE-MIT"
+        }
+      ],
+      "name": "unic-ucd-version",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/open-i18n/rust-unic",
+      "spdx": "MIT/Apache-2.0",
+      "version": "0.9.0"
+    },
+    {
+      "checksum": "7130243a7a5b33c54a444e54842e6a9e133de08b5ad7b5861cd8ed9a6a5bc96a",
+      "commit": "b74dc5e2b394044bea5191052868ce7a106c202c",
+      "crate_path": "crates/webview2-com",
+      "files": [
+        {
+          "bytes": 1067,
+          "path": "webview2-com/LICENSE",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+          "upstream_path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/wravery/webview2-rs/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE"
+        }
+      ],
+      "name": "webview2-com",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "spdx": "MIT",
+      "version": "0.38.2"
+    },
+    {
+      "checksum": "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54",
+      "commit": "dffa41a8a46d3f5565eefbff2de57d38d399f158",
+      "crate_path": "crates/callback-macros",
+      "files": [
+        {
+          "bytes": 1067,
+          "path": "webview2-com/LICENSE",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+          "upstream_path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/wravery/webview2-rs/dffa41a8a46d3f5565eefbff2de57d38d399f158/LICENSE"
+        }
+      ],
+      "name": "webview2-com-macros",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "spdx": "MIT",
+      "version": "0.8.1"
+    },
+    {
+      "checksum": "381336cfffd772377d291702245447a5251a2ffa5bad679c99e61bc48bacbf9c",
+      "commit": "b74dc5e2b394044bea5191052868ce7a106c202c",
+      "crate_path": "crates/bindings",
+      "files": [
+        {
+          "bytes": 1067,
+          "path": "webview2-com/LICENSE",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+          "upstream_path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/wravery/webview2-rs/b74dc5e2b394044bea5191052868ce7a106c202c/LICENSE"
+        }
+      ],
+      "name": "webview2-com-sys",
+      "registry_source": "registry+https://github.com/rust-lang/crates.io-index",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "spdx": "MIT",
+      "version": "0.38.2"
+    }
+  ],
+  "schema": "stet-v2-license-supplements-1",
+  "source_evidence": "license-upstream-01/supplement-manifest.json"
+}

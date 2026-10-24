@@ -1,0 +1,5 @@
+The inventory export uses this fragment:
+
+<row id="14" xmlns:inv="urn:inventory"><!-- keep label --><cell>adress &amp; checked</cell><cell><![CDATA[7 trays & raw]]></cell></row>
+
+Fix the misspelled text node only; leave the namespace, comment, entity, CDATA, attribute and element structure unchanged.

@@ -1,0 +1,1 @@
+Make the wording clear, courteous and natural for work. Fix errors. Keep the facts, uncertainty, urgency, requests, boundaries and disagreements. Add no greeting, sign-off, apology or promise. Keep existing line breaks and formatting. Copy every __STET_ marker exactly once, in order. Output only the edited text.

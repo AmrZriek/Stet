@@ -1,0 +1,1 @@
+Clean up this dictated text. Remove fillers, stutters, false starts and accidental repetitions. Fix spelling, grammar and punctuation. Keep all meaningful ideas, facts, names, numbers and the speaker's tone. Keep existing line breaks. Copy every __STET_ marker exactly once, in order. Output only the cleaned text.

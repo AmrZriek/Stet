@@ -1,0 +1,704 @@
+// Execute the shipped event handlers with a small DOM/bridge stand-in. These
+// tests exercise dispatch and rejection paths, not browser layout or native input.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import * as actions from "../views/actions.mjs";
+import * as settings from "../views/settings.mjs";
+import * as chat from "../views/chat.mjs";
+import * as review from "../views/review.mjs";
+import * as history from "../views/history.mjs";
+import * as navigation from "../views/navigation.mjs";
+import * as welcome from "../views/welcome.mjs";
+import { inspect } from "./fixtures.mjs";
+
+function harness(invoke = async () => {}) {
+  const nodes = new Map();
+  function node(id) {
+    if (!nodes.has(id)) {
+      const handlers = new Map();
+      const classes = new Set();
+      const entry = {
+        id, value: "", textContent: "", hidden: true, open: false,
+        returnValue: "", dataset: {}, children: [], disabled: false,
+        classList: {
+          toggle(name, force) {
+            const on = force === undefined ? !classes.has(name) : Boolean(force);
+            if (on) classes.add(name); else classes.delete(name);
+            return on;
+          },
+          contains(name) { return classes.has(name); },
+        },
+        get lastChild() { return this.children[this.children.length - 1] || null; },
+        addEventListener(name, handler) { handlers.set(name, handler); },
+        async fire(name, event = {}) { return handlers.get(name)?.(event); },
+        attributes: {},
+        focus() { context.document.activeElement = this; }, select() {},
+        setAttribute(name, value) { this.attributes[name] = String(value); },
+        getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null; },
+        removeAttribute(name) { delete this.attributes[name]; },
+        showModal() { this.open = true; },
+        close(value) { this.open = false; if (value !== undefined) this.returnValue = value; return this.fire("close"); },
+        click() {
+          let prevented = false;
+          handlers.get("click")?.({ preventDefault() { prevented = true; } });
+          if (!prevented && id === "save") node("editor").close("save");
+        },
+        append(...values) { this.children.push(...values); },
+        replaceChildren(...values) { this.children = values; },
+        querySelectorAll() { return []; },
+        querySelector(selector) { return this.queries?.[selector] || null; },
+      };
+      nodes.set(id, entry);
+    }
+    return nodes.get(id);
+  }
+  const calls = [];
+  const documentHandlers = new Map();
+  const context = vm.createContext({
+    ...actions, ...settings, ...chat, ...review, ...history, ...navigation, ...welcome,
+    console, URL, setInterval() {}, setTimeout() {}, clearTimeout() {},
+    Option: function (name, value, defaultSelected, selected) {
+      return { text: name, value, selected: selected === true || defaultSelected === true };
+    },
+    document: {
+      body: { dataset: {} },
+      getElementById: node, activeElement: null,
+      createElement() { return node("generated-" + nodes.size); },
+      createDocumentFragment() { return node("fragment-" + nodes.size); },
+      createTextNode(text) { return { nodeType: 3, textContent: text }; },
+      addEventListener(name, handler) { documentHandlers.set(name, handler); },
+      querySelectorAll() { return []; },
+      querySelector() { return null; },
+    },
+    __TAURI__: { core: { async invoke(name, payload) {
+      if (name === "inspect") return new Promise(() => {});
+      calls.push({ name, payload });
+      return invoke(name, payload);
+    } } },
+  });
+  const source = readFileSync(new URL("../app.js", import.meta.url), "utf8")
+    .replace(/^import\s+[\s\S]*?from\s+"[^"]+";\r?\n/gm, "");
+  vm.runInContext(source + `\n globalThis.testApi = {
+    setState(value) { data = value; }, getState() { return data; }, applyStreamEvent,
+    sendChat, askConfirm, openEditor, openMenu, pollDelay, renderAboutMount, renderReview,
+    renderChat, renderSettings, renderWelcome, renderHistory, descriptionRow, copy,
+    renderBanners, bootFailure, retryBoot,
+    click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
+    selectHistory(id) { historySelection.id = id; }
+  };`, context);
+  context.testApi.setState(inspect());
+  return { api: context.testApi, node, calls, documentHandlers };
+}
+
+test("the mast lamp follows backend availability on every review render", () => {
+  const { api, node } = harness();
+  for (const [phase, level] of [["Ready", "ok"], ["Error", "bad"], ["Unloaded", "warn"], ["Loading", "info"]]) {
+    api.renderReview(inspect({ modelState: phase, availability: phase, busy: phase === "Loading" }));
+    assert.equal(node("model-lamp").className, "lamp lamp-" + level);
+  }
+});
+
+test("a stale change target with absent segments cannot crash the context menu", () => {
+  const { api } = harness();
+  api.setState(inspect({ segments: null, eligible: true }));
+  assert.doesNotThrow(() => api.openMenu({ dataset: { id: "1" } }, 0, 0));
+});
+
+test("menu arrows enter at the first or last button when focus is outside the menu", async () => {
+  const { node } = harness();
+  const buttons = [node("keep"), node("edit"), node("copy-change")];
+  let focused = null;
+  for (const button of buttons) button.focus = () => { focused = button.id; };
+  node("actions").querySelectorAll = () => buttons;
+  await node("actions").fire("keydown", { key: "ArrowUp", preventDefault() {} });
+  assert.equal(focused, "copy-change");
+  await node("actions").fire("keydown", { key: "ArrowDown", preventDefault() {} });
+  assert.equal(focused, "keep");
+  node("actions").querySelectorAll = () => [];
+  await assert.doesNotReject(node("actions").fire("keydown", { key: "ArrowUp", preventDefault() {} }));
+});
+
+test("a template chip before capture saves the next-capture template", async () => {
+  const { api, calls } = harness();
+  api.setState(inspect({ job: 0, busy: false, original: "", corrected: null }));
+  api.click["apply-template"]({ dataset: { id: "professional" } });
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.name, "template_select");
+  assert.equal(calls[0].payload.args.id, "professional");
+});
+
+test("a late stream from the previous generation cannot overwrite a rerun of the same capture", () => {
+  const { api } = harness();
+  api.setState(inspect({job: 2, revision: 8, busy: true, corrected: null, stream: "new generation"}));
+  api.applyStreamEvent({job: 2, revision: 4, stream: "old generation"});
+  assert.equal(api.getState().stream, "new generation");
+});
+
+test("a refused strength change restores the actual captured strength", async () => {
+  const { api, node, calls, documentHandlers } = harness();
+  const state = inspect({job: 2, busy: true, corrected: null, capturedStrength: "full", capturedTemplate: null});
+  api.setState(state);
+  api.renderReview(state);
+  const select = node("strength-select");
+  assert.equal(select.disabled, true);
+  select.value = "rewrite";
+  select.matches = (selector) => selector === "#strength-select";
+  await documentHandlers.get("change")({ target: select });
+  api.renderReview(state);
+  assert.equal(select.value, "full");
+  assert.equal(calls.length, 0);
+});
+
+test("Models shows the current load operation with measured time and offers cancellation", () => {
+  const { api, node } = harness();
+  const state = inspect({ availability: "Loading", availabilityReason: null, modelState: "Loading", busy: true,
+    operationPhase: "Loading model", operationStartedAt: Date.now() - 13000,
+    modelStatus: "Loading the selected local model… Cancel is available." });
+  api.setState(state);
+  api.renderSettings(state);
+  assert.match(node("model-operation-status").textContent, /Loading model/);
+  assert.match(node("model-operation-status").textContent, /\d+ s/);
+  assert.match(node("model-operation-status").textContent, /up to 2 min/);
+  assert.equal(node("model-operation-cancel").hidden, false);
+  assert.equal(node("model-operation-cancel").disabled, false);
+});
+
+test("a fresh load can be cancelled on both model surfaces, and a stopped worker shows recovery", () => {
+  const { api, node } = harness();
+  const loading = inspect({availability: "Loading", modelState: "Loading", busy: true, cancelled: false,
+    operationPhase: "Loading model", operationStartedAt: Date.now(),
+    modelStatus: "Loading; Cancel is available"});
+  api.setState(loading);
+  api.renderSettings(loading);
+  api.renderWelcome(loading);
+  for (const id of ["model-operation-cancel", "welcome-model-cancel"]) {
+    assert.equal(node(id).hidden, false, id);
+    assert.equal(node(id).disabled, false, id);
+  }
+  const stopped = {...loading, availability: "Error", modelState: "Error", workerStopped: true, busy: false,
+    operationPhase: null, modelStatus: "The operation worker stopped; restart Stet to continue."};
+  api.setState(stopped);
+  api.renderSettings(stopped);
+  api.renderWelcome(stopped);
+  api.renderBanners(stopped);
+  assert.equal(node("worker-stopped").hidden, false);
+  assert.match(node("worker-stopped-text").textContent, /no button in this window can run/);
+  assert.match(node("worker-stopped-text").textContent, /Export diagnostics/);
+  api.renderBanners(loading);
+  assert.equal(node("worker-stopped").hidden, true);
+  for (const id of ["model-operation-status", "welcome-model-status"]) {
+    assert.match(node(id).textContent, /restart Stet/, id);
+  }
+  for (const id of ["model-operation-cancel", "welcome-model-cancel"]) assert.equal(node(id).hidden, true, id);
+});
+
+test("an idle Review never explains a replacement that cannot exist yet", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 0, busy: false, corrected: null, availability: "Ready", modelState: "Ready", availabilityReason: null });
+  api.setState(state);
+  api.renderReview(state);
+  assert.equal(node("action-reason").hidden, true, "an empty review must not print a Replace-unavailable line");
+  assert.equal(node("action-reason").textContent, "");
+});
+
+test("a refused correction keeps its output labelled and cannot be copied or replaced", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 3, busy: false, corrected: null,
+    availability: "Ready", modelState: "Ready", availabilityReason: null,
+    rejected: { job: 3, code: "target_mismatch", reason: "The selection changed before the correction finished.", text: "teh package" } });
+  api.setState(state);
+  api.renderReview(state);
+  const fragment = node("review").children[0];
+  assert.equal(fragment.children[0].className, "pane-note");
+  assert.match(fragment.children[0].textContent, /refused/i);
+  assert.equal(fragment.children[1].className, "pane-label");
+  assert.equal(fragment.children[2].className, "rejected-preview");
+  assert.equal(fragment.children[2].textContent, "teh package");
+  assert.equal(node("copy-all").disabled, true, "refused output is not the correction to copy");
+  assert.equal(node("replace").disabled, true, "refused output must not be applied");
+  assert.equal(node("review-refusal").hidden, false);
+  assert.match(node("review-refusal-title").textContent, /Not accepted/);
+  assert.match(node("review-refusal-reason").textContent, /selection changed/);
+  assert.equal(node("review-refusal-rerun").disabled, false);
+});
+
+test("a failed read states the failure once and leaves a retry", () => {
+  const { api, node } = harness();
+  api.bootFailure("the host did not answer");
+  assert.equal(node("boot-error").hidden, false);
+  assert.match(node("boot-error-text").textContent, /could not read its own state/);
+  assert.equal(node("boot-state").hidden, true);
+  api.click["boot-retry"]();
+  assert.equal(node("boot-error").hidden, true);
+  assert.equal(node("boot-state").hidden, false);
+  assert.match(node("boot-state").textContent, /Reconnecting/);
+});
+
+test("Load refuses unsaved file edits instead of running a different model identity", () => {
+  const { api, node, calls } = harness();
+  const state = inspect({server: "saved-server.exe", model: "saved-model.gguf", busy: false});
+  api.setState(state);
+  node("model-server").value = "saved-server.exe";
+  node("model-path").value = "unsaved-model.gguf";
+  api.click.load();
+  assert.equal(calls.length, 0);
+  assert.match(node("notice").textContent, /save.*paths/i);
+});
+
+test("streamed text stays plain until the correction completes and offers no fake changes", () => {
+  const { api, node } = harness();
+  const state = inspect({job: 2, busy: true, corrected: null, stream: "the package ",
+    streamSegments: [
+      {changed: true, original: "teh", text: "the"}, {text: " package "},
+      {pending: true, text: "arrived."},
+    ],
+  });
+  api.setState(state);
+  node("diff-key").hidden = false;
+  api.renderReview(state);
+  const fragment = node("review").children[0];
+  // Plain text, with no change id, no del/ins and nothing to act on.
+  assert.equal(fragment.children[0].nodeType, 3);
+  assert.equal(fragment.children[0].textContent, "the package ");
+  assert.equal(fragment.children[0].dataset, undefined);
+  assert.equal(fragment.children[1].className, "pending-source");
+  assert.equal(fragment.children[1].textContent, "arrived.");
+  assert.equal(node("diff-key").hidden, true);
+  for (const id of ["replace", "copy-all", "keep-all"]) assert.equal(node(id).disabled, true, id);
+});
+
+test("a stream event repaints only the current job and never revives a stale frame", () => {
+  const { api, node } = harness();
+  const busy = inspect({ job: 2, revision: 3, busy: true, corrected: null, stream: "the ",
+    streamSegments: [{ text: "the " }, { pending: true, text: "package arrived." }] });
+  api.setState(busy);
+  api.renderReview(busy);
+  const review = node("review");
+  assert.equal(review.children[0].children[1].className, "pending-source");
+
+  api.applyStreamEvent({ job: 1, revision: 99, stream: "stale output" });
+  assert.equal(api.getState().stream, "the ");
+  assert.equal(review.children[0].children[0].textContent, "the ");
+
+  api.applyStreamEvent({ job: 2, revision: 4, stream: "the package " });
+  assert.equal(api.getState().stream, "the package ");
+  assert.equal(review.children[0].children[0].textContent, "the package ");
+  // The host segments describe the older text, so the old tail is not shown as current.
+  assert.equal(review.children[0].children.length, 1);
+
+  api.applyStreamEvent({ job: 2, revision: 2, stream: "the" });
+  assert.equal(api.getState().stream, "the package ");
+});
+
+test("a manually edited change renders blue and says so in its accessible name", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 5, revision: 2, corrected: "Hello there.", eligible: true, segments: [
+    { text: "Hello " },
+    { id: 1, text: "there", original: "their", restored: false, edited: true },
+    { text: "." },
+  ] });
+  api.setState(state);
+  api.renderReview(state);
+  const change = node("review").children[0].children[1];
+  assert.equal(change.className, "change is-edited");
+  assert.match(change.attributes["aria-label"], /their changed to there, manually edited/);
+  assert.equal(change.children[0].textContent, "their");
+  assert.equal(change.children[1].textContent, "there");
+  assert.equal(node("diff-key").hidden, false);
+});
+
+test("the Review controls name the proof on screen, not the saved defaults", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 5, revision: 2, corrected: "Hello there.", eligible: true,
+    capturedStrength: "spelling", capturedTemplate: null });
+  state.surfaces.strengths = state.surfaces.strengths.map(function (row) {
+    return Object.assign({}, row, { selected: row.id === "full" });
+  });
+  api.setState(state);
+  api.renderReview(state);
+  const options = node("strength-select").children;
+  assert.equal(options.find(function (row) { return row.value === "spelling"; }).selected, true);
+  assert.equal(options.find(function (row) { return row.value === "full"; }).selected, false);
+  assert.equal(node("template-chips").children.some(function (chip) { return /selected/.test(chip.className); }), false);
+});
+
+test("changing the Review strength applies it to the proof on screen", () => {
+  const { api, calls, documentHandlers } = harness();
+  api.setState(inspect({ job: 3, revision: 4, corrected: "Hello there.", eligible: true, capturedStrength: "full" }));
+  documentHandlers.get("change")({ target: {
+    id: "strength-select", value: "spelling",
+    matches(selector) { return selector === "#strength-select"; },
+  } });
+  assert.equal(calls[0].payload.name, "rerun");
+  assert.equal(calls[0].payload.args.strengthId, "spelling");
+});
+
+test("without a proof the Review strength select saves the next-capture default", () => {
+  const { api, calls, documentHandlers } = harness();
+  api.setState(inspect({ job: 0 }));
+  documentHandlers.get("change")({ target: {
+    id: "strength-select", value: "tighten",
+    matches(selector) { return selector === "#strength-select"; },
+  } });
+  assert.equal(calls[0].payload.name, "strength_select");
+  assert.equal(calls[0].payload.args.id, "tighten");
+  assert.ok(!calls.some(function (call) { return call.payload.name === "rerun"; }));
+});
+
+test("a captured original can be rerun after a failed correction", () => {
+  const { api, calls } = harness();
+  api.setState(inspect({ job: 8, revision: 3, busy: false, corrected: null }));
+  api.click["apply-strength"]({ dataset: { id: "spelling" } });
+  assert.equal(calls[0].payload.name, "rerun");
+  assert.equal(calls[0].payload.args.strengthId, "spelling");
+});
+
+test("Escape cannot reuse a previous confirmation result", async () => {
+  const { api, node } = harness();
+  let accepted = 0;
+  api.askConfirm("Clear", "All records", "Clear", () => accepted++);
+  await node("confirm-dialog").close("confirm");
+  assert.equal(accepted, 1);
+  api.askConfirm("Clear again", "All records", "Clear", () => accepted++);
+  await node("confirm-dialog").close(); // Escape preserves returnValue in browsers.
+  assert.equal(accepted, 1);
+});
+
+test("Enter on an empty replacement keeps the editor open", async () => {
+  const { api, node, calls } = harness();
+  api.openEditor({ id: 1, text: "replacement" });
+  node("replacement").value = "  ";
+  await node("replacement").fire("keydown", { key: "Enter", preventDefault() {} });
+  assert.equal(node("editor").open, true);
+  assert.equal(node("editor-error").hidden, false);
+  assert.equal(calls.length, 0);
+});
+
+test("a rejected chat send preserves the draft", async () => {
+  const { api, node } = harness(async () => { throw new Error("worker stopped"); });
+  node("chat-input").value = "  Explain this 😀  ";
+  await api.sendChat();
+  assert.equal(node("chat-input").value, "  Explain this 😀  ");
+});
+
+test("Enter while Chat is busy neither dispatches nor erases the draft", async () => {
+  const { api, node, calls } = harness();
+  api.setState(inspect({ chat: { busy: true } }));
+  node("chat-input").value = "next question";
+  await api.sendChat();
+  assert.equal(calls.length, 0);
+  assert.equal(node("chat-input").value, "next question");
+});
+
+test("edit submission keeps the job identity from when the editor opened", async () => {
+  const { api, node, calls } = harness();
+  api.setState(inspect({ job: 7, revision: 4 }));
+  api.openEditor({ id: 1, text: "old replacement" });
+  api.setState(inspect({ job: 8, revision: 4 }));
+  await node("editor").close("save");
+  assert.equal(calls[0].payload.job, 7);
+});
+
+test("import uses the consent controls beside the clicked button", () => {
+  const { api, node, calls } = harness();
+  const mount = { querySelector(selector) {
+    return { checked: selector !== '[data-role="import-carry"]' };
+  } };
+  api.click["import-run"]({ closest() { return mount; } });
+  assert.equal(calls[0].payload.args.consent, true);
+  assert.equal(calls[0].payload.args.replaceSettings, true);
+  assert.equal(calls[0].payload.args.carryHistory, false);
+});
+
+test("an accepted chat send clears only the submitted draft and blocks duplicate sends", async () => {
+  let resolve;
+  const { api, node, calls } = harness(() => new Promise((done) => { resolve = done; }));
+  node("chat-input").value = "first question";
+  const pending = api.sendChat();
+  await api.sendChat();
+  assert.equal(calls.length, 1);
+  node("chat-input").value = "next question";
+  resolve();
+  await pending;
+  assert.equal(node("chat-input").value, "next question");
+});
+
+test("successful chat submission clears the submitted draft", async () => {
+  const { api, node, calls } = harness();
+  node("chat-input").value = "question";
+  await api.sendChat();
+  assert.equal(calls.length, 1);
+  assert.equal(node("chat-input").value, "");
+});
+
+test("review template and correction controls rerun the current proof without changing defaults", () => {
+  const { api, calls } = harness();
+  api.setState(inspect({ job: 3, revision: 4, corrected: "Hello there.", eligible: true }));
+  api.click["apply-template"]({ dataset: { id: "memo" } });
+  api.click["apply-strength"]({ dataset: { id: "spelling" } });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].payload.name, "rerun");
+  assert.equal(calls[0].payload.args.templateId, "memo");
+  assert.equal(calls[1].payload.name, "rerun");
+  assert.equal(calls[1].payload.args.strengthId, "spelling");
+  assert.ok(!calls.some((call) => call.payload.name === "template_select" || call.payload.name === "strength_select"));
+});
+
+test("a rejected strength selection never claims it was saved", async () => {
+  const { api, node } = harness(async () => { throw new Error("disk is read-only"); });
+  await api.click["strength-select"]({ dataset: { id: "full" } });
+  assert.equal(node("notice").textContent, "disk is read-only");
+});
+
+test("a rejected shortcut edit keeps its draft open", async () => {
+  const { api, node } = harness(async () => { throw new Error("F9 already registered"); });
+  api.click["shortcut-edit"]({ dataset: { id: "review" } });
+  await api.click["shortcut-save"]();
+  assert.equal(node("shortcut-editor").hidden, false);
+  assert.equal(node("shortcut-key").value, "F9");
+});
+
+test("the shortcut editor offers custom strengths/templates and dispatches the chosen id", async () => {
+  const { api, node, calls } = harness();
+  api.click["shortcut-edit"]({ dataset: { id: "silent" } });
+  const options = node("shortcut-task").children;
+  const byValue = (value) => options.find((option) => option.value === value);
+  assert.ok(byValue("full"), "built-in task ids remain available");
+  assert.equal(byValue("tighten").text, "Tighten (custom strength)");
+  assert.equal(byValue("memo").text, "Memo (custom template)");
+  node("shortcut-task").value = "tighten";
+  await api.click["shortcut-save"]();
+  assert.equal(calls[0].name, "action");
+  assert.equal(calls[0].payload.name, "shortcut_set");
+  assert.equal(calls[0].payload.args.taskId, "tighten");
+  assert.equal(node("shortcut-editor").hidden, true);
+});
+
+test("a deleted stored shortcut target stays visible and unavailable in the editor", () => {
+  const { api, node } = harness();
+  api.setState(inspect({ shortcuts: [
+    { id: "review", binding: "F9", mode: "panel", taskId: "gone",
+      taskName: "gone", taskKind: "missing", taskAvailable: false,
+      taskReason: "The correction gone is not a task, strength or template in this profile.", conflict: null },
+  ] }));
+  api.click["shortcut-edit"]({ dataset: { id: "review" } });
+  const options = node("shortcut-task").children;
+  const fallback = options.find((option) => option.value === "gone");
+  assert.ok(fallback, "the stored id is not silently replaced");
+  assert.equal(fallback.disabled, true);
+  assert.match(fallback.text, /unavailable/);
+  assert.equal(node("shortcut-task").value, "gone");
+});
+
+test("History Copy uses the open record even without an active review", async () => {
+  const { api, calls, documentHandlers } = harness();
+  api.setState(inspect({ job: 0, history: { detail: { id: "saved", original: "teh", corrected: "the" } } }));
+  api.selectHistory("saved");
+  const control = { dataset: { historyCopy: "corrected" } };
+  await documentHandlers.get("click")({ target: { closest(selector) {
+    return selector === "[data-history-copy]" ? control : null;
+  } } });
+  assert.equal(calls[0].name, "clipboard_copy");
+  assert.equal(calls[0].payload.source, "history-corrected");
+  assert.equal(calls[0].payload.historyId, "saved");
+  assert.equal(calls[0].payload.selection, null);
+});
+
+test("a rejected History Copy reports an error outside the hidden Review view", async () => {
+  const { api, node } = harness(async () => { throw new Error("Application state changed"); });
+  await api.copy("history-corrected", undefined, { job: 0, revision: 0 }, "saved");
+  assert.equal(node("notice").textContent, "Application state changed");
+  assert.equal(node("notice").hidden, false);
+});
+
+test("Keep all dispatches with the current job and proof revision", () => {
+  const { api, calls } = harness();
+  api.setState(inspect({ job: 7, revision: 9 }));
+  api.click["keep-all"]();
+  assert.equal(calls[0].payload.name, "keep_all");
+  assert.equal(calls[0].payload.job, 7);
+  assert.equal(calls[0].payload.args.revision, 9);
+});
+
+test("changing import source resets consent, replacement and history choices", () => {
+  const { api, node } = harness();
+  const mount = node("mount");
+  const controls = ["import-consent", "import-carry", "import-replace"];
+  mount.queries = Object.fromEntries(controls.map((role) => ['[data-role="' + role + '"]', node(role)]));
+  api.renderAboutMount(mount, inspect({ import: { sourcePath: "C:/profile-a" } }));
+  for (const role of controls) node(role).checked = true;
+  api.renderAboutMount(mount, inspect({ import: { sourcePath: "C:/profile-a" } }));
+  assert.equal(node("import-consent").checked, true);
+  api.renderAboutMount(mount, inspect({ import: { sourcePath: "C:/profile-b" } }));
+  for (const role of controls) assert.equal(node(role).checked, false);
+});
+
+test("a rejected protected-term save preserves its draft", async () => {
+  const { api, node } = harness(async () => { throw new Error("list full"); });
+  node("term-input").value = "  My term  ";
+  await api.click["protected-term-add"]();
+  assert.equal(node("term-input").value, "  My term  ");
+});
+
+test("History off still renders the retained count/cap and states the off rule once", () => {
+  const { api, node } = harness();
+  const state = inspect({ history: { enabled: false, count: 0, cap: 200, entries: [], detail: null } });
+  api.setState(state);
+  api.renderHistory(state);
+  assert.equal(node("history-total").textContent, "0 of 200 stored");
+  const listEmpty = node("history-list").children[0];
+  const detailEmpty = node("history-detail").children[0];
+  assert.match(listEmpty.children[0].textContent, /off/i);
+  assert.match(listEmpty.children[1].textContent, /nothing is stored/i);
+  assert.doesNotMatch(detailEmpty.children[1].textContent, /off/i);
+  assert.match(detailEmpty.children[1].textContent, /when a record is open/i);
+});
+
+test("empty Chat is compact and does not repeat its reason in the composer", () => {
+  const { api, node } = harness();
+  const unavailable = inspect({ chat: {
+    available: false, disabledReason: "Load the local model before asking Stet.",
+    messages: [], busy: false, modelState: "Unloaded",
+  } });
+  api.setState(unavailable);
+  api.renderChat(unavailable);
+  assert.equal(node("chat-input").placeholder, "");
+  assert.equal(node("chat-input").title, "Load the local model before asking Stet.");
+  assert.equal(node("chat-surface").classList.contains("compact-empty"), true);
+  const empty = node("chat-surface").children[0];
+  assert.equal(empty.children[1].textContent, "Load the local model before asking Stet.");
+  const withTurn = { ...unavailable, chat: { ...unavailable.chat, messages: [{ role: "user", text: "Explain this." }] } };
+  api.setState(withTurn);
+  api.renderChat(withTurn);
+  assert.equal(node("chat-surface").classList.contains("compact-empty"), false);
+});
+
+test("Settings Chat states unmeasured sampling once and keeps measured values per field", () => {
+  const { api, node } = harness();
+  const unmeasured = inspect();
+  api.setState(unmeasured);
+  api.renderSettings(unmeasured);
+  assert.equal(node("sampling-chat-note").hidden, false);
+  assert.match(node("sampling-chat-note").textContent, /Not yet measured/i);
+  assert.equal(node("sampling-chat").children.length, 4);
+  for (const label of node("sampling-chat").children) {
+    const effective = label.children.find((child) => child.dataset && child.dataset.effective === "1");
+    assert.equal(effective.hidden, true);
+  }
+  const measuredHarness = harness();
+  const measured = inspect({ sampling: { chat: {
+    requested: { temperature: 0.8, top_k: 40, top_p: 0.95, min_p: 0.05 },
+    effective: { temperature: 0.2, top_k: 40, top_p: 0.95, min_p: 0.05 },
+  } } });
+  measuredHarness.api.setState(measured);
+  measuredHarness.api.renderSettings(measured);
+  assert.equal(measuredHarness.node("sampling-chat-note").hidden, true);
+  const effective = measuredHarness.node("sampling-chat").children[0].children
+    .find((child) => child.dataset && child.dataset.effective === "1");
+  assert.equal(effective.hidden, false);
+  assert.match(effective.textContent, /Last measured: 0\.2/);
+});
+
+test("stored model paths expose their full value as a tooltip", () => {
+  const { api, node } = harness();
+  const state = inspect({
+    settings: {
+      backend: { executable: { path: "C:/llama/llama-server.exe", unavailable: false } },
+      models: {
+        correction: { path: "C:/models/correction-model.gguf", unavailable: false },
+        chat: { path: "C:/models/chat-model.gguf", unavailable: false },
+      },
+    },
+    chat: { modelPath: "C:/models/chat-model.gguf" },
+  });
+  api.setState(state);
+  api.renderSettings(state);
+  assert.equal(node("model-server").title, "C:/llama/llama-server.exe");
+  assert.equal(node("model-path").title, "C:/models/correction-model.gguf");
+  assert.equal(node("chat-settings-model").title, "C:/models/chat-model.gguf");
+});
+
+test("GPU layers shows Auto when empty; refusal reasons lead with their concise text", () => {
+  const { api, node } = harness();
+  const state = inspect({ settings: { models: { shared_hardware: { gpu_layers: null } } } });
+  api.setState(state);
+  api.renderSettings(state);
+  const gpu = node("hardware-fields").children
+    .map((label) => label.children[1])
+    .find((input) => input.dataset.hardwareKey === "gpu_layers");
+  assert.equal(gpu.placeholder, "Auto");
+
+  const reason = "Exact reconstruction admits in-place edits only: structural note generation is refused by the frozen contract (measured MarkerMismatch) and this pass adds no second admission mode.";
+  const row = settings.strengthRows(inspect({ surfaces: { strengths: [{
+    id: "notes", name: "Notes from Prose", builtin: true, taskId: "notes_prose",
+    instructions: "Convert prose into notes.", available: false, reason,
+  }] } }))[0];
+  const described = api.descriptionRow(row);
+  assert.equal(described.detail.children[0].className, "row-unavailable");
+  assert.match(described.detail.children[0].textContent, /^Unavailable: Exact reconstruction admits in-place edits only\.$/);
+  assert.equal(described.detail.children[0].title, reason);
+});
+
+test("pending editor saves do not duplicate writes or close a newer editor", async () => {
+  for (const kind of ["shortcut", "strength", "template"]) {
+    let resolve;
+    const { api, node, calls } = harness(() => new Promise((done) => { resolve = done; }));
+    const open = () => {
+      if (kind === "shortcut") api.click["shortcut-edit"]({ dataset: { id: "review" } });
+      else {
+        api.click[kind + "-new"]();
+        node(kind + "-name").value = "custom name";
+        node(kind + "-task").value = "full";
+      }
+    };
+    open();
+    const pending = api.click[kind + "-save"]();
+    await api.click[kind + "-save"]();
+    assert.equal(calls.length, 1, kind);
+    api.click[kind + "-cancel"]();
+    open();
+    resolve();
+    await pending;
+    assert.equal(node(kind + "-editor").hidden, false, kind);
+  }
+});
+
+test("clearing GPU layers requests Auto rather than silently selecting CPU-only", async () => {
+  const { calls, documentHandlers } = harness();
+  await documentHandlers.get("change")({target: {
+    value: "", dataset: {hardwareKey: "gpu_layers"},
+    matches(selector) { return selector === "[data-hardware-key]"; },
+  }});
+  assert.equal(calls[0].payload.name, "hardware_set");
+  assert.equal(calls[0].payload.args.value, null);
+});
+
+test("the Models device select sends the shared backend device request", async () => {
+  const { calls, documentHandlers } = harness();
+  await documentHandlers.get("change")({target: {
+    value: "cpu", dataset: {backendDevice: "1"},
+    matches(selector) { return selector === "[data-backend-device]"; },
+  }});
+  assert.deepEqual(calls[0].payload.args, { key: "device", value: "cpu" });
+});
+
+test("download controls dispatch only the chosen catalog ID", async () => {
+  const { api, node, calls } = harness();
+  api.setState(inspect({job:0,availability:"Unloaded"}));
+  node("download-model").value = "qwen2b-family";
+  await api.click["download-model"]();
+  assert.equal(calls[0].payload.name,"download_start");
+  assert.deepEqual(calls[0].payload.args,{kind:"model",id:"qwen2b-family"});
+});
+
+test("model sampling is an explicit writing-only catalog request", async () => {
+  const { api, node, calls } = harness();
+  api.setState(inspect({job:0,availability:"Unloaded"}));
+  node("download-model").value = "ling-challenger";
+  await api.click["model-sampling-preset"]();
+  assert.equal(calls[0].payload.name,"sampling_preset");
+  assert.deepEqual(calls[0].payload.args,{scope:"writing",id:"ling-challenger"});
+});

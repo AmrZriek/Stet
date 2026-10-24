@@ -1,0 +1,209 @@
+{
+  "show_welcome_on_startup": true,
+  "chat_thinking_enabled": false,
+  "startup_on_login": false,
+  "llama_server_path": "C:/Fixtures/Models/llama-b9999-bin-win-cuda-x64/llama-server.exe",
+  "backend_mode": "auto",
+  "model_path": "C:/Fixtures/Models/synthetic-1.5b-q4.gguf",
+  "server_host": "127.0.0.1",
+  "server_port": 8099,
+  "context_size_auto": false,
+  "context_size": 16384,
+  "gpu_layers": 999,
+  "threads": 8,
+  "batch_size": 512,
+  "ubatch_size": 256,
+  "flash_attn": true,
+  "kv_cache_type_k": "q8_0",
+  "kv_cache_type_v": "q8_0",
+  "mtp_enabled": true,
+  "mtp_max_draft": 4,
+  "mtp_min_draft": 1,
+  "mtp_p_min": 0.65,
+  "temperature": 0.2,
+  "top_k": 20,
+  "top_p": 0.9,
+  "min_p": 0.02,
+  "correction_temperature": 0.1,
+  "correction_top_k": 5,
+  "correction_top_p": 0.9,
+  "correction_min_p": 0.01,
+  "seed": 42,
+  "typical_p": 0.98,
+  "tfs_z": 1.0,
+  "mirostat": 0,
+  "mirostat_tau": 5.0,
+  "mirostat_eta": 0.1,
+  "repeat_penalty": 1.05,
+  "frequency_penalty": 0.1,
+  "presence_penalty": 0.1,
+  "rope_freq_base": 0.0,
+  "rope_freq_scale": 0.0,
+  "parallel": 2,
+  "threads_batch": 8,
+  "keep_model_loaded": true,
+  "idle_timeout_seconds": 600,
+  "cache_prompt": true,
+  "recent_models": [
+    "C:/Fixtures/Models/synthetic-1.5b-q4.gguf",
+    "C:/Fixtures/Models/removed-model.gguf"
+  ],
+  "chat_model_path": "C:/Fixtures/Models/synthetic-chat-7b-q5.gguf",
+  "chat_use_separate_model": true,
+  "chat_keep_loaded": true,
+  "chat_idle_timeout_seconds": 120,
+  "chat_context_size_auto": false,
+  "chat_context_size": 8192,
+  "chat_gpu_layers": 99,
+  "chat_threads": 6,
+  "chat_batch_size": 256,
+  "chat_ubatch_size": 128,
+  "chat_flash_attn": false,
+  "chat_kv_cache_type_k": "f16",
+  "chat_kv_cache_type_v": "f16",
+  "chat_mtp_enabled": true,
+  "chat_mtp_max_draft": 2,
+  "chat_mtp_min_draft": 0,
+  "chat_mtp_p_min": 0.8,
+  "chat_temperature": 0.7,
+  "chat_top_k": 40,
+  "chat_top_p": 0.92,
+  "chat_min_p": 0.05,
+  "chat_seed": -1,
+  "chat_typical_p": 1.0,
+  "chat_tfs_z": 1.0,
+  "chat_mirostat": 0,
+  "chat_mirostat_tau": 5.0,
+  "chat_mirostat_eta": 0.1,
+  "chat_repeat_penalty": 1.1,
+  "chat_frequency_penalty": 0.0,
+  "chat_presence_penalty": 0.0,
+  "chat_rope_freq_base": 0.0,
+  "chat_rope_freq_scale": 0.0,
+  "chat_parallel": 1,
+  "chat_threads_batch": 6,
+  "hotkeys": [
+    {
+      "shortcut": "f9",
+      "mode": "panel",
+      "strength": "full_correction"
+    },
+    {
+      "shortcut": "f10",
+      "mode": "silent",
+      "strength": "spelling_only"
+    },
+    {
+      "shortcut": "shift+f9",
+      "mode": "panel",
+      "strength": "rewrite_polish"
+    },
+    {
+      "shortcut": "ctrl+alt+f12",
+      "mode": "silent",
+      "strength": "My Custom Mode",
+      "custom_prompt": "synthetic custom silent prompt"
+    }
+  ],
+  "system_prompt": "synthetic additional instruction for fixture purposes",
+  "correction_method": "patch",
+  "use_native_daemon": true,
+  "hotkey_host": "rust",
+  "history_enabled": true,
+  "history_consent_granted": true,
+  "history_limit": 150,
+  "large_doc_warning_words": 800,
+  "protected_terms": [
+    "SyntheticTerm",
+    "Acme Placeholder Inc",
+    "v2.1.0"
+  ],
+  "streaming_strength": "rewrite_polish",
+  "custom_templates": [
+    {
+      "name": "Clean Up Dictation",
+      "prompt": "Turn the dictated content into clean written text.\n\nRemove speech fillers, stutters, false starts, accidental repetitions, and abandoned phrases. Fix transcription errors, spelling, grammar, capitalization, and punctuation. Split run-on speech into natural sentences and lightly reorganize wording when needed for clarity.\n\nKeep every meaningful idea, fact, name, and number. Do not summarize, invent details, or change the speaker's intended tone."
+    },
+    {
+      "name": "Professional Tone",
+      "prompt": "Rewrite the content as clear, concise workplace communication.\n\nUse a natural professional tone that is confident and direct, not stiff or overly formal. Improve organization, sentence flow, word choice, grammar, and punctuation. Remove filler, slang that is unsuitable for work, and unnecessary repetition.\n\nPreserve the intended message, facts, names, numbers, requests, and commitments. Do not add claims, greetings, or sign-offs that were not present."
+    },
+    {
+      "name": "Academic & Scholarly",
+      "prompt": "Rewrite the content in precise, formal academic prose.\n\nImprove logical flow, terminology, sentence structure, transitions, grammar, and punctuation. Replace conversational phrasing and unsupported emphasis with objective wording. Reduce first-person phrasing when doing so does not change the meaning.\n\nPreserve every factual claim, qualification, citation, technical term, name, and number. Do not invent evidence, citations, conclusions, or technical details."
+    },
+    {
+      "name": "Notes Assistant",
+      "prompt": "Convert the content into clear Markdown notes.\n\nUse short section headings only when they help. Put each main idea on its own \"- \" bullet line. Use indented bullets for supporting details. Use bold text sparingly for important terms. If the content is already notes, improve its organization and consistency.\n\nPreserve all facts, names, numbers, code, links, paths, and technical details. Do not invent information. Do not write prose before or after the notes."
+    },
+    {
+      "name": "My Style",
+      "prompt": "synthetic My Style prompt body"
+    },
+    {
+      "name": "Synthetic JSON Template",
+      "prompt": "synthetic json template prompt",
+      "json_schema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ]
+      }
+    },
+    {
+      "name": "Synthetic Grammar Template",
+      "prompt": "synthetic grammar template prompt",
+      "grammar": "root ::= \"SYNTHETIC_OK\""
+    }
+  ],
+  "chat_mode": "single",
+  "correction_modes": [
+    {
+      "name": "Spelling Only",
+      "prompt": "Correct every clear spelling or typing error.\n\nA valid edit replaces one mistaken word with its obvious intended word. This includes accidental forms such as \"teh\", \"blockkers\", \"postphone\", and contextually unmistakable typing errors such as \"advise\" when \"advice\" was clearly intended.\n\nPreserve every other character exactly, including capitalization, punctuation, grammar, wording, word order, repetition, spacing, and line breaks. Do not modernize, regionalize, or improve the writing.\n\nIf no clear spelling or typing error exists, return the content unchanged.",
+      "hallucination_threshold": 0.55,
+      "builtin": true
+    },
+    {
+      "name": "Full Correction",
+      "prompt": "Correct the text completely without stylistically rewriting it.\n\nFix every spelling, grammar, capitalization, punctuation, agreement, and clearly incorrect word-use error. Make the smallest edits needed for correct, natural text.\n\nPreserve the author's meaning, tone, level of formality, sentence order, repetition, and overall phrasing. Do not add new ideas, remove ideas, summarize, or make optional style changes.\n\nIf the text is already correct, return it unchanged.",
+      "hallucination_threshold": 0.75,
+      "builtin": true
+    },
+    {
+      "name": "Rewrite & Polish",
+      "prompt": "Rewrite and polish the text into its strongest clear, natural version.\n\nFix all errors. Improve sentence flow, word choice, word placement, transitions, clarity, rhythm, and concision. Remove filler, redundancy, repeated ideas, and unnecessary sentences. You may combine, split, reorder, shorten, or rewrite sentences whenever that improves the result.\n\nPreserve the author's intended meaning, factual claims, names, numbers, tone, and level of formality. Do not invent information or make the text sound generically formal unless the original calls for it.\n\nPreserve all existing formatting: markdown headings (#, ##, ###), bold (**), italic (*), bullet points (-, *), numbered lists, indentation, and line breaks. Rewrite the text within formatted elements but do not remove or change the formatting structure itself.",
+      "hallucination_threshold": 0.97,
+      "builtin": true
+    },
+    {
+      "name": "Custom Patch",
+      "prompt": "You are a text-correction engine. The user will send text to correct.\n\n- Fix typos, spelling, grammar, punctuation, and capitalization.\n- Improve clarity, conciseness, and overall quality.\n- Preserve the author's core intent and meaning.",
+      "hallucination_threshold": 1.0,
+      "builtin": false,
+      "enabled": false
+    },
+    {
+      "name": "My Custom Mode",
+      "prompt": "synthetic custom mode prompt",
+      "enabled": true,
+      "hallucination_threshold": 0.9,
+      "builtin": false
+    }
+  ],
+  "synthetic_unknown_key": {
+    "note": "must be preserved, never executed"
+  },
+  "schema_version": 99,
+  "config_schema_version": 99,
+  "writing_mode": "assist",
+  "undo_stack_depth": 20,
+  "v3_migration": {
+    "applied": true
+  }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "stet-v2-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+stet-v2-core = { path = "../stet-core" }
+reqwest.workspace = true
+serde_json.workspace = true
+getrandom.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+gguf-rs-lib.workspace = true
+sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_Storage_FileSystem"] }

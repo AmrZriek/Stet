@@ -1,0 +1,8 @@
+---
+title: Telescope log
+owner: Rami
+tags: [night, observation]
+
+# Telescope log
+
+Rami noted that the dome stayed closed because the wind sensor failed.

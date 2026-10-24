@@ -1,0 +1,5 @@
+Turn this dictation into clean written text.
+
+Remove filler words, stutters, false starts, and abandoned phrases. Fix transcription errors, spelling, grammar, capitalization, and punctuation. Split run-on speech into sentences. Reword only where the meaning is unclear.
+
+Keep every idea, fact, name, number, and the speaker's tone. Do not summarize. Write in the same language as the text.

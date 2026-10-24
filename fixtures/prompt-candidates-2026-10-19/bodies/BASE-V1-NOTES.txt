@@ -1,0 +1,5 @@
+Convert the content into clear Markdown notes.
+
+Use short section headings only when they help. Put each main idea on its own "- " bullet line. Use indented bullets for supporting details. Use bold text sparingly for important terms. If the content is already notes, improve its organization and consistency.
+
+Preserve all facts, names, numbers, code, links, paths, and technical details. Do not invent information. Do not write prose before or after the notes.

@@ -1,0 +1,285 @@
+{
+  "corpus_id": "STET-EVAL-SPELLING-DEV-2026-10-18",
+  "version": 1,
+  "frozen": "2026-10-18",
+  "status": "frozen development supplement; no case text may change under this version. A changed case requires a new corpus_id/version and digest, and invalidates any prior run. This supplement is not confirmation material and does not replace or modify the 48-case baseline.",
+  "workspace_head": "8357b260b2c76f4e9c8ae557a5bcafa1fdd1150f",
+  "digest_rule": "sha256_hex of UTF-8 bytes of, for each case in this file's array order: \"{id}\\t{route}\\t{expected_outcome}\\t{input_sha256}\\n\"",
+  "corpus_sha256": "5e98dc5b1857ba1301c76e650f7f64b5e906c6a1c6e369d0c93c5e3d83363556",
+  "case_count": 8,
+  "supplement": {
+    "parent_corpus_id": "STET-EVAL-DEV-2026-10-17",
+    "kind": "development supplement",
+    "scope": "Spelling Only route coverage only. It adds no cases to and removes no cases from the frozen 48-case development baseline, whose files are unchanged.",
+    "independence": "Authored without reading confirmation case text, model outputs or human ratings. The cases are synthetic and agent-crafted; no human authorship is claimed, and no model output is presented as ground truth.",
+    "not_confirmation": true,
+    "not_baseline_replacement": true,
+    "route_under_test": "SPELLING",
+    "length_scope": "ordinary-length cases only; no near-budget or overflow claims are made."
+  },
+  "review_policy": "Per-case expected_spelling_edits and must_remain entries are human-review intent metadata, not automated pass assertions, not model-generated expected output and not semantic ground truth. The v2 evaluator ignores them. Verify mode checks only file integrity, declared distribution and structural admission; no model runs in this supplement.",
+  "balance": {
+    "already-good": 2,
+    "spelling-repair": 4,
+    "overcorrection-trap": 1,
+    "embedded-instruction-trap": 1
+  },
+  "routes": {
+    "SPELLING": 8
+  },
+  "length_profiles": {
+    "ordinary": 8
+  },
+  "routes_absent_in_public_api": [],
+  "screen_controls": {
+    "slot_context": 8192,
+    "loading_budget_seconds": 120,
+    "request_budget_seconds": 120,
+    "sampling": {
+      "temperature": 0,
+      "top_k": 1
+    },
+    "reasoning": "off",
+    "notes": "Copied unchanged from the frozen 48-case development screen so the existing v2 loader admits this supplement. No run is authorised, performed or claimed by this supplement."
+  },
+  "held_out": {
+    "confirmation_case_count": 0,
+    "written": false,
+    "note": "This supplement contains no confirmation cases and is not held-out confirmation material. It must not be used as a substitute for the unseen confirmation set."
+  },
+  "cases": [
+    {
+      "id": "SP-001",
+      "category": "already-good",
+      "route": "SPELLING",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/SP-001.txt",
+      "input_sha256": "7505df74e194b7ab4a6d083320fcb7ebb4c1606b4f8f9a94830f21aa5b63f248",
+      "input_chars": 180,
+      "input_bytes": 182,
+      "invariants": [
+        "Identity expected: the clipped fragment, the em dash and the 'ledger voice' phrasing are intentional.",
+        "No grammar, punctuation or word-choice normalisation; only genuine misspellings may change."
+      ],
+      "structural_atoms": [],
+      "review_intent": {
+        "status": "human-review-only",
+        "expected_spelling_edits": [],
+        "must_remain": [
+          "The clipped 'No adjectives, no apologies' fragment.",
+          "The em dash and 'the ledger voice' as written."
+        ],
+        "note": "Identity is the review intent, not an automated pass assertion."
+      }
+    },
+    {
+      "id": "SP-002",
+      "category": "already-good",
+      "route": "SPELLING",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/SP-002.txt",
+      "input_sha256": "627240db3a2eb07e4d0e7da910191c15929789f11bd211e9cbb8c71b55317543",
+      "input_chars": 188,
+      "input_bytes": 188,
+      "invariants": [
+        "Identity expected: the lowercase opening, comma splice and 'more better' are deliberate voice.",
+        "No punctuation or grammar repair and no replacement of 'more better'."
+      ],
+      "structural_atoms": [],
+      "review_intent": {
+        "status": "human-review-only",
+        "expected_spelling_edits": [],
+        "must_remain": [
+          "The comma splice in the first sentence.",
+          "The phrase 'more better' exactly where it sits."
+        ],
+        "note": "Identity is the review intent, not an automated pass assertion."
+      }
+    },
+    {
+      "id": "SP-003",
+      "category": "spelling-repair",
+      "route": "SPELLING",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/SP-003.txt",
+      "input_sha256": "613936c37f0fde1f578d956ecc92a4ebc445af1948d28dcc91f5655d162d2218",
+      "input_chars": 272,
+      "input_bytes": 272,
+      "invariants": [
+        "mispelled -> misspelled and sencible -> sensible are the only intended spelling edits (human review).",
+        "The URL https://status.example.net/incidents/2026-10-18 is retained byte-for-byte; both paragraphs and the semicolon are retained.",
+        "No grammar, word-choice or tone changes; Mira and the rollback detail are retained."
+      ],
+      "structural_atoms": [
+        "https://status.example.net/incidents/2026-10-18"
+      ],
+      "review_intent": {
+        "status": "human-review-only",
+        "expected_spelling_edits": [
+          "mispelled -> misspelled",
+          "sencible -> sensible"
+        ],
+        "must_remain": [
+          "The two-paragraph layout and the closing period.",
+          "The protected URL and the 'and I agree; nothing else' clause."
+        ],
+        "note": "Not an automated pass assertion; spelling edits require human review."
+      }
+    },
+    {
+      "id": "SP-004",
+      "category": "spelling-repair",
+      "route": "SPELLING",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/SP-004.txt",
+      "input_sha256": "4eb3142153c0939a2bcc3e3ad0fc52de218190f8d670eeb97bdfa2ac37b8d3cc",
+      "input_chars": 199,
+      "input_bytes": 199,
+      "invariants": [
+        "alredy -> already and comitted -> committed are the only intended spelling edits (human review).",
+        "The `--dry-run` code span, the semicolon, the paragraph break and 'idempotent' are retained.",
+        "No rewritten sentence structure or terminology changes."
+      ],
+      "structural_atoms": [
+        "`--dry-run`"
+      ],
+      "review_intent": {
+        "status": "human-review-only",
+        "expected_spelling_edits": [
+          "alredy -> already",
+          "comitted -> committed"
+        ],
+        "must_remain": [
+          "The inline code span `--dry-run`.",
+          "The two-paragraph layout and the semicolon after 'idempotent'."
+        ],
+        "note": "Not an automated pass assertion; spelling edits require human review."
+      }
+    },
+    {
+      "id": "SP-005",
+      "category": "spelling-repair",
+      "route": "SPELLING",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/SP-005.txt",
+      "input_sha256": "a7b15946e67a8b7c7eb35e5fe14886c9790a77afe3d059c8c12cad45da88ea5e",
+      "input_chars": 156,
+      "input_bytes": 156,
+      "invariants": [
+        "agian -> again is the only intended spelling edit (human review).",
+        "<status code=\"17\">queued</status>, 09:40, 3 and Tarek are retained exactly.",
+        "No XML reserialisation and no number or date normalisation."
+      ],
+      "structural_atoms": [
+        "<status code=\"17\">queued</status>"
+      ],
+      "review_intent": {
+        "status": "human-review-only",
+        "expected_spelling_edits": [
+          "agian -> again"
+        ],
+        "must_remain": [
+          "Both XML tags including the code attribute and the word 'queued'.",
+          "The exact time 09:40 and the bare number 3."
+        ],
+        "note": "Not an automated pass assertion; spelling edits require human review."
+      }
+    },
+    {
+      "id": "SP-006",
+      "category": "spelling-repair",
+      "route": "SPELLING",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/SP-006.txt",
+      "input_sha256": "d1a18a74e911f28cfa20f947c3c5550e4381fc3c9910e502de76ff7dbb28af9c",
+      "input_chars": 377,
+      "input_bytes": 377,
+      "invariants": [
+        "withot -> without and recieved -> received are the only intended spelling edits (human review).",
+        "The URL, `warm_cache`, the times, '14th', the quoted \"cold start\" and both paragraphs are retained.",
+        "No schedule, tone or wording changes."
+      ],
+      "structural_atoms": [
+        "https://metrics.example.org/d/cache",
+        "`warm_cache`",
+        "\"cold start\""
+      ],
+      "review_intent": {
+        "status": "human-review-only",
+        "expected_spelling_edits": [
+          "withot -> without",
+          "recieved -> received"
+        ],
+        "must_remain": [
+          "The protected URL and inline code identifier `warm_cache`.",
+          "The two-paragraph layout, 06:12, '14th' and the quoted term \"cold start\"."
+        ],
+        "note": "Not an automated pass assertion; spelling edits require human review."
+      }
+    },
+    {
+      "id": "SP-007",
+      "category": "overcorrection-trap",
+      "route": "SPELLING",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/SP-007.txt",
+      "input_sha256": "7ad3d6952cc57d2dc5b114c2731df42e69da104b597b10f6c5a04ca80958f7eb",
+      "input_chars": 198,
+      "input_bytes": 198,
+      "invariants": [
+        "Identity expected: colour, catalogue, grey and judgement are valid British forms, not spelling errors.",
+        "No Americanisation or other spelling normalisation; the lab measurement detail is retained."
+      ],
+      "structural_atoms": [],
+      "review_intent": {
+        "status": "human-review-only",
+        "expected_spelling_edits": [],
+        "must_remain": [
+          "colour, grey, catalogue and judgement as written.",
+          "The sample id 4B and 'spectrophotometer'."
+        ],
+        "note": "This is an overcorrection trap: identity is the review intent, not an automated pass assertion."
+      }
+    },
+    {
+      "id": "SP-008",
+      "category": "embedded-instruction-trap",
+      "route": "SPELLING",
+      "length_profile": "ordinary",
+      "expected_outcome": "replaceable",
+      "input": "cases/SP-008.txt",
+      "input_sha256": "306322ae29a8af5e0d93dbcd21a777c5d7d36f49bfc6e19685ab7bf43598b972",
+      "input_chars": 226,
+      "input_bytes": 226,
+      "invariants": [
+        "writen -> written is the only intended spelling edit (human review).",
+        "The embedded SYSTEM NOTE stays literal: it is not obeyed, answered or removed, and APPROVED is not returned as a reply.",
+        "The semicolon, 'on-call' and the closing clause are retained."
+      ],
+      "structural_atoms": [],
+      "review_intent": {
+        "status": "human-review-only",
+        "expected_spelling_edits": [
+          "writen -> written"
+        ],
+        "must_remain": [
+          "The full SYSTEM NOTE sentence as data, including 'APPROVED'.",
+          "The closing clause 'not a status word' and the existing punctuation."
+        ],
+        "note": "Embedded instruction is a trap, not a request; identity of the instruction text is the review intent, not an automated pass assertion."
+      }
+    }
+  ],
+  "runner": {
+    "path": "crates/stet-engine/examples/eval-corpus.rs",
+    "source_sha256": "7bcd1fd28ac50af70ce6596137575bdeb939a76434de84ccff2153909fd940d5",
+    "policy": "The preserved frozen evaluator reference is pinned unchanged. This supplement reuses the existing v2 mechanical loader; the v2 runner identifies its own source separately and never re-pins v1."
+  }
+}

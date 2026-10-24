@@ -1,0 +1,144 @@
+{
+  "v1_root": "D:\\Projects\\Software\\Stet",
+  "git_head": "c220ed6d86051ba0a1908dea7120a7e895f9696a",
+  "git_branch": "main",
+  "git_status_lines": [
+    " M .gitignore",
+    " M build.py",
+    " M stet/constants.py",
+    " M stet/llm/utils.py",
+    "?? rewrite/",
+    "?? \"std v2/\""
+  ],
+  "git_status_count": 6,
+  "files": [
+    {
+      "path": "stet/constants.py",
+      "sha256": "2ee7f72ecc11891394ac266b3c1608b090717278d769290cb4a9fa8c96523315",
+      "bytes": 19961,
+      "mtime_ns": 1789320605996579500
+    },
+    {
+      "path": "stet/core/config.py",
+      "sha256": "219c0bc81689cbcb16123a5e7a0ed9afa57517835ae05d8d7dab4b1ed4f12731",
+      "bytes": 23235,
+      "mtime_ns": 1788459027847827700
+    },
+    {
+      "path": "stet/core/history.py",
+      "sha256": "0c5d359f070179ba50507c1ea8b8215614917cc6aa23e561f1fd11eb3f1ca1e1",
+      "bytes": 5853,
+      "mtime_ns": 1788713856973944900
+    },
+    {
+      "path": "stet/core/app.py",
+      "sha256": "f5b0cd4a07565156c22b7ba9b22b7a8dfb788d1ce534174a4850d3c9f9dee8f2",
+      "bytes": 164507,
+      "mtime_ns": 1789231443064767300
+    },
+    {
+      "path": "stet/core/text_utils.py",
+      "sha256": "40db6929b3cbc48029d4d1550da6c17e7c82fd49afcf6b26b1b25b8ba44f8846",
+      "bytes": 72131,
+      "mtime_ns": 1789168835517456900
+    },
+    {
+      "path": "stet/llm/model_manager.py",
+      "sha256": "40aaa7b0b4bfaf1ceec95e3d28389d071b08b056a60fe08ac68ae14053cb4ad4",
+      "bytes": 117853,
+      "mtime_ns": 1789235797427752500
+    },
+    {
+      "path": "stet/llm/messages.py",
+      "sha256": "e5c7e6cfcba59029054bde3db6b1d7553e5e988c819cc790a4ed61c1cd79a181",
+      "bytes": 4185,
+      "mtime_ns": 1789231339048089100
+    },
+    {
+      "path": "stet/llm/backend_manager.py",
+      "sha256": "c86adea5241b58dbf9689bf3e5a2bc81c996a7af0ef4be6321f5470dce69260f",
+      "bytes": 27647,
+      "mtime_ns": 1784637371599342400
+    },
+    {
+      "path": "stet/llm/utils.py",
+      "sha256": "ce0657addc9db6fe74ee2e8385f99c06ad3b4eeefcc2a348af0f4d5c83d5021f",
+      "bytes": 16219,
+      "mtime_ns": 1789320661108133200
+    },
+    {
+      "path": "stet/ui/settings.py",
+      "sha256": "13bd450a58ea2caf3472775404aa17976765e3b17a847ede5602de40a3d5c681",
+      "bytes": 53477,
+      "mtime_ns": 1788376648299998700
+    },
+    {
+      "path": "stet/ui/settings_pages.py",
+      "sha256": "14a2a4eeff0ada5c04a02e399eea44036d882eee4a5fa16e9a7a510a9bf9aa69",
+      "bytes": 73173,
+      "mtime_ns": 1789235750216435200
+    },
+    {
+      "path": "stet/ui/welcome_window.py",
+      "sha256": "c0a27a7a5a0427c4ac65f6816f87801bce2af8768c8efce270dae17795b58908",
+      "bytes": 63722,
+      "mtime_ns": 1788459027874000600
+    },
+    {
+      "path": "stet/ui/main_window.py",
+      "sha256": "6acd94c214d2f667f0dd9d3a6ad8cbd9ab01af2ec248de267aad8d7c632cd2d0",
+      "bytes": 134992,
+      "mtime_ns": 1789235872278632000
+    },
+    {
+      "path": "config.json",
+      "sha256": "95233e467328801567087d56b3df29533f9892e66fb17ecfea4213ad216e78a4",
+      "bytes": 9234,
+      "mtime_ns": 1790231059836609400
+    },
+    {
+      "path": "history.jsonl",
+      "sha256": "e85c1587ea74e73c7f5dc505ebb8c4fe769cdfbb35a44de482493b29291705bf",
+      "bytes": 70740,
+      "mtime_ns": 1790191462993898600
+    }
+  ],
+  "pycache_mtime_ns": {
+    "stet/__pycache__/__init__.cpython-313.pyc": 1789317376965069000,
+    "stet/__pycache__/__init__.cpython-314.pyc": 1791730701494800400,
+    "stet/__pycache__/constants.cpython-313.pyc": 1789320642535633100,
+    "stet/__pycache__/main.cpython-313.pyc": 1789366066866510600,
+    "stet/core/__pycache__/__init__.cpython-313.pyc": 1789317376968597600,
+    "stet/core/__pycache__/__init__.cpython-314.pyc": 1791730701497385900,
+    "stet/core/__pycache__/app.cpython-313.pyc": 1789366066966537000,
+    "stet/core/__pycache__/clipboard.cpython-313.pyc": 1789317612193248100,
+    "stet/core/__pycache__/config.cpython-313.pyc": 1789317611572367200,
+    "stet/core/__pycache__/history.cpython-313.pyc": 1789317611583963300,
+    "stet/core/__pycache__/input.cpython-313.pyc": 1789366068471409400,
+    "stet/core/__pycache__/ipc_client.cpython-313.pyc": 1789366071913600400,
+    "stet/core/__pycache__/native_daemon.cpython-313.pyc": 1789366071933336600,
+    "stet/core/__pycache__/text_utils.cpython-313.pyc": 1789317376993475800,
+    "stet/core/__pycache__/typos.cpython-313.pyc": 1789317377478765600,
+    "stet/core/__pycache__/typos.cpython-314.pyc": 1791730701554515600,
+    "stet/core/__pycache__/utils.cpython-313.pyc": 1789317377055942800,
+    "stet/llm/__pycache__/__init__.cpython-313.pyc": 1789317377075995900,
+    "stet/llm/__pycache__/backend_manager.cpython-313.pyc": 1789317612605132900,
+    "stet/llm/__pycache__/backend_manifest.cpython-313.pyc": 1789317612611833300,
+    "stet/llm/__pycache__/gguf_info.cpython-313.pyc": 1789317377093438000,
+    "stet/llm/__pycache__/messages.cpython-313.pyc": 1789317377583444100,
+    "stet/llm/__pycache__/model_manager.cpython-313.pyc": 1789317612252593500,
+    "stet/llm/__pycache__/utils.cpython-313.pyc": 1789366069702371100,
+    "stet/llm/__pycache__/worker.cpython-313.pyc": 1789317612624068200,
+    "stet/ui/__pycache__/__init__.cpython-313.pyc": 1789317612122348700,
+    "stet/ui/__pycache__/components.cpython-313.pyc": 1789317612653616400,
+    "stet/ui/__pycache__/downloader.cpython-313.pyc": 1789317746365010000,
+    "stet/ui/__pycache__/history_window.cpython-313.pyc": 1789317746350156200,
+    "stet/ui/__pycache__/main_window.cpython-313.pyc": 1789317612178383000,
+    "stet/ui/__pycache__/osd.cpython-313.pyc": 1789317746341779900,
+    "stet/ui/__pycache__/settings.cpython-313.pyc": 1789317612645398200,
+    "stet/ui/__pycache__/settings_pages.cpython-313.pyc": 1789317612698266400,
+    "stet/ui/__pycache__/tray.cpython-313.pyc": 1789366071304479700,
+    "stet/ui/__pycache__/utils.cpython-313.pyc": 1789317612701266700,
+    "stet/ui/__pycache__/welcome_window.cpython-313.pyc": 1789317746337530400
+  }
+}

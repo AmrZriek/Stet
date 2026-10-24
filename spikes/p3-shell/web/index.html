@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stet shell proof</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header><strong>Stet</strong><span>Full Correction</span><span class="scope">Shell fixture · no document access</span></header>
+  <main>
+    <div class="toolbar"><button id="small">Short fixture</button><button id="large">100k fixture</button><span id="size"></span></div>
+    <section class="workbench" aria-label="Correction review">
+      <div class="review-heading"><h1>Review your changes</h1><span id="changes"></span></div>
+      <div class="review" id="review" tabindex="0" aria-label="Selectable inline changes" dir="auto"></div>
+      <div class="workbench-foot"><span>Right-click a change, or focus it and press Shift+F10.</span><button id="copy-all">Copy corrected</button></div>
+    </section>
+    <section class="typing"><label for="scratch">Scratch editor · test selection, mixed scripts and input</label><textarea id="scratch" dir="auto" spellcheck="false">مرحبا بالعالم · café · 🧑🏽‍💻
+Type here to check input and selection.</textarea></section>
+    <p id="status" role="status">Starting fixture…</p>
+    <footer><span id="hotkey"></span><span id="activation">0 activations</span></footer>
+  </main>
+  <div class="menu" id="actions" role="menu" aria-label="Change actions" hidden>
+    <button role="menuitem" id="keep">Keep original</button>
+    <button role="menuitem" id="edit">Edit replacement</button>
+    <button role="menuitem" id="copy-change">Copy change</button>
+  </div>
+  <dialog id="editor"><form method="dialog"><h2>Edit replacement</h2><label for="replacement">Replacement text</label><textarea id="replacement" dir="auto" spellcheck="false"></textarea><div class="dialog-actions"><button value="cancel">Cancel</button><button id="save" value="save" class="primary">Save</button></div></form></dialog>
+</body>
+</html>

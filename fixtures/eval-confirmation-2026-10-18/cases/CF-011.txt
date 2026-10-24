@@ -1,0 +1,45 @@
+The regional bird survey audit began with two data-quality questions. The first was the count of wetland transects entered for the 2024 season, which was 18 short of the field log. The second was the missing observer initials on 42 records from the northern route. Both issues stayed open until the survey coordinator supplied a written correction.
+
+Hana reviewed the field schedule. The coastal transect moves to 9 April because the tide window is earlier and the volunteer team needs daylight for the first pass. She asked whether the inland route could be split into two shorter walks; the coordinator agreed, but the start and end times must be recorded seperately for each part.
+
+Yusuf reported that the replacement GPS unit arrives on 7 April. He said the coordinate format is unchanged, the calibration check is booked for 8 April, and the first test walk is on 9 April. He asked for a signed equipment log before the unit leaves the office.
+
+The survey budget still uses last year's mileage rate. Hana flagged it and said the corrected figure must come from the finance office rather than the old claim form. The finance office will send the updated rate after the quarterly review.
+
+The data steward found three duplicate records in the wetland file. The duplicates occured on 14 March when the upload was repeated after a timeout. Yusuf will remove the duplicates from the working copy, keep the original upload untouched, and record the correction in the audit log.
+
+The volunteer roster is unchanged for April. Two observers cover the coastal route, one covers the inland route, and the northern route still needs a second observer. Hana will ask the university group for a volunteer and will confirm any addition in writing.
+
+The archive question concerned how original field sheets are stored. Each sheet is photographed at collection, the image is named with the route and date, and the image is copied to the offline archive the same day. Paper sheets are kept in the locked cabinet for one season; only the data steward has access, and that access is a priviledge recorded in the audit log.
+
+A remaining risk is the shared survey vehicle. Two teams are booked for the same morning on 12 April, and the survey has only one four-wheel-drive vehicle. Hana will ask the second team to start after lunch and will record the change in the transport log.
+
+The previous season's report still lists the old species code for the marsh harrier. The code changed in January, and the report was not updated. Yusuf will correct the code in the new report but will leave the historical report unchanged and add a note explaining the difference.
+
+The coordinator asked whether the survey can use a smartphone app instead of paper sheets. The data steward said the app is still in testing and cannot be used for official records this season. The team will keep paper as the primary record and may use the app only as a backup.
+
+Hana will send the draft audit note to the coordinator by 15 April. The note must separate confirmed corrections from open questions and must list the 18 missing transects and the 42 unsigned records. No correction is treated as complete until the coordinator signs it.
+
+The training session for new observers is on 11 April at 08:00. It covers the route map, the tide window, the GPS calibration and the rule that no record is submitted without an observer initial. The session is indoors and does not depend on the enviroment.
+
+The funder asked for a one-page summary. The coordinator said the summary must keep the open counts and the correction owners, and that the full audit note remains the record. The summary may not close an item before the correction is signed.
+
+The audit will be published in full, including any negative findings, and no volunteer will be named in the public summary. Publication waits for the full season and the funder review.
+
+The next audit checkpoint is 22 April. The coordinator will review the corrected upload, the equipment log and the transport log. No new transect will be added before that checkpoint, and no change to the survey budget is approved.
+
+The data steward will keep a correction table with the record id, the old value, the new value and the approver. The table is stored with the audit note. No record is changed in the working copy without a row in that table.
+
+Two observers reported that the northern route map is out of date. The map still shows the old gate at the west entrance, which closed in February. Hana will ask the estate office for an updated map and will attach it to the training pack.
+
+The coordinator asked whether the survey can reuse last season's transect boundaries. The data steward said the boundaries are unchanged except for the northern route, where the closed gate requires a short diversion. The diversion must be recorded as a new segment, not merged into the old one.
+
+The equipment log will record the GPS unit's serial number, the calibration result and the name of the person who signed it out. Yusuf will check the log against the unit before the first test walk. A missing entry pauses the walk until the log is complete.
+
+The finance office confirmed that the mileage rate change applies from 1 April, not from the start of the season. Claims submitted before that date use the old rate. Hana will add both rates to the audit note so the correction is auditable.
+
+The university group offered two volunteers for the northern route. One can cover the first two weekends in April, and the other can cover the last two. Hana will confirm the rota in writing and will not add either name to the public summary.
+
+The data steward found that one wetland photo was filed under the inland route. The photo will be moved to the wetland folder in the working copy, and the original filename will be recorded in the correction table. No field sheet is changed.
+
+The next audit checkpoint will also review the updated map, the equipment log and the finance note. The coordinator asked for a short cover note that lists what changed since the previous checkpoint. The cover note is not a substitute for the full audit note.

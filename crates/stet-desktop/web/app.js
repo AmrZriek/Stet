@@ -1,0 +1,2085 @@
+"use strict";
+// Stet V2 frontend: renders the inspect document (UI-CONTRACT sections 3-4) and
+// dispatches frozen action names. No file access, no native API outside the bridge,
+// no delivery verdicts computed here.
+import { actionRequest } from "./views/actions.mjs";
+import { reviewModel, reviewSegments, protectableTerm } from "./views/review.mjs";
+import { historyModel } from "./views/history.mjs";
+import {
+  availabilityModel, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
+  unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
+  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, modelOperationModel, MODEL_CONTROL_ACTIONS, readonlyRows,
+  isSettable, generalModel, chatSettingsModel, importModel, updateModel, downloadModel, downloadSize,
+  diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
+} from "./views/settings.mjs";
+import { chatModel, shouldSendOnEnter } from "./views/chat.mjs";
+import { resolveHostView, initialView, navigationModel } from "./views/navigation.mjs";
+import { welcomeModel } from "./views/welcome.mjs";
+
+const byId = function (id) { return document.getElementById(id); };
+const native = globalThis.__TAURI__ || {};
+const invokeNative = typeof native.core?.invoke === "function" ? native.core.invoke : null;
+const listenNative = typeof native.event?.listen === "function" ? native.event.listen : null;
+
+function messageOf(error) {
+  if (error && typeof error === "object" && "message" in error) return String(error.message);
+  return String(error);
+}
+
+function setText(id, text) {
+  const node = byId(id);
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
+function setHidden(id, hidden) {
+  const node = byId(id);
+  if (node) node.hidden = hidden;
+}
+
+function ensureChecked(input, checked) {
+  if (input && document.activeElement !== input && input.checked !== checked) input.checked = checked;
+}
+
+function ensureValue(input, value) {
+  if (input && document.activeElement !== input && input.value !== value) input.value = value;
+}
+
+function ensureTitle(node, text) {
+  if (node) node.title = text || "";
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
+}
+
+/* ------------------------------------------------------------------ state */
+
+let data = null;
+let booted = false;
+let pollInFlight = false;
+let currentView = "review";
+let settingsPage = "general";
+let welcomeDismissedLocally = false;
+let navigationTouched = false;
+let renderedRevision = null;
+let streamRendered = { job: 0, revision: 0 };
+let localStatus = null;
+let noticeTimer = null;
+let pendingConfirm = null;
+let menuContext = null;
+let editorContext = null;
+let historySelection = { id: null, query: "" };
+let shortcutEditing = null;
+let strengthEditing = null;
+let templateEditing = null;
+let chatSubmitting = false;
+const signatures = {};
+const aboutMounts = [];
+
+function signature(key, value) {
+  const next = JSON.stringify(value);
+  if (signatures[key] === next) return false;
+  signatures[key] = next;
+  return true;
+}
+
+function tell(text) {
+  localStatus = { text: text, serverStatus: data ? data.status : null };
+  setText("status", text);
+}
+
+function notice(text, kind) {
+  const node = byId("notice");
+  if (!node) return;
+  node.textContent = text;
+  node.classList.toggle("error", kind === "error");
+  node.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(function () { node.hidden = true; }, 4500);
+}
+
+/* ----------------------------------------------------------------- bridge */
+
+async function send(name, args, options) {
+  const quiet = Boolean(options && options.quiet);
+  if (!invokeNative) {
+    if (!quiet) notice("This page is a design preview; the native bridge is unavailable.", "error");
+    return false;
+  }
+  try {
+    const snapshot = options && options.snapshot ? options.snapshot : data;
+    const request = actionRequest(name, snapshot, args || {});
+    await invokeNative("action", request);
+    await poll();
+    return true;
+  } catch (error) {
+    if (!quiet) notice(messageOf(error), "error");
+    return false;
+  }
+}
+
+async function command(name, payload) {
+  if (!invokeNative) {
+    notice("This page is a design preview; the native bridge is unavailable.", "error");
+    return null;
+  }
+  try {
+    return await invokeNative(name, payload || {});
+  } catch (error) {
+    notice(messageOf(error), "error");
+    return null;
+  }
+}
+
+async function copy(source, selection, snapshot, historyId) {
+  if (!invokeNative) return;
+  try {
+    const count = await invokeNative("clipboard_copy", {
+      source: source,
+      selection: selection === undefined ? null : selection,
+      job: snapshot ? snapshot.job : (data ? data.job : 0),
+      revision: snapshot ? snapshot.revision : (data ? data.revision : 0),
+      historyId: historyId === undefined ? null : String(historyId),
+    });
+    tell(count ? "Copied " + Number(count).toLocaleString() + " characters to the clipboard." : "No text selected. Clipboard unchanged.");
+  } catch (error) {
+    tell(messageOf(error));
+    notice(messageOf(error), "error");
+  }
+}
+
+/* ------------------------------------------------------------- navigation */
+
+function activeViewId(target) {
+  return target.settingsPage ? "settings." + target.settingsPage : target.view;
+}
+
+function showView(view, page, options) {
+  const dispatch = !options || options.dispatch !== false;
+  const target = view === "settings"
+    ? { view: "settings", settingsPage: page || settingsPage || "general" }
+    : { view: view, settingsPage: null };
+  if (currentView === "history" && target.view !== "history") closeHistoryDetail();
+  currentView = target.view;
+  if (target.settingsPage) settingsPage = target.settingsPage;
+  document.querySelectorAll(".view").forEach(function (section) {
+    section.classList.toggle("active", section.id === "view-" + target.view);
+  });
+  if (target.view === "settings") selectSettingsPage(settingsPage);
+  if (dispatch && data) send("open_view", { view: activeViewId(target) }, { quiet: true });
+}
+
+function selectSettingsPage(page) {
+  const model = navigationModel("settings", page);
+  document.querySelectorAll(".setting-page").forEach(function (section) {
+    section.classList.toggle("active", section.id === "settings-" + page);
+  });
+  document.querySelectorAll(".setting-link").forEach(function (link) {
+    if (link.dataset.settings === page) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  return model;
+}
+
+/* --------------------------------------------------------------- history */
+
+function openHistoryDetail(id) {
+  historySelection.id = id;
+  send("history_open", { id: id });
+}
+
+function closeHistoryDetail(dispatch) {
+  if (historySelection.id === null) return;
+  historySelection.id = null;
+  if (dispatch !== false) send("history_close", {});
+}
+
+/* ------------------------------------------------------------ confirm UI */
+
+function askConfirm(title, text, acceptLabel, onAccept, onCancel) {
+  const dialog = byId("confirm-dialog");
+  if (!dialog) return;
+  setText("confirm-title", title);
+  setText("confirm-text", text);
+  byId("confirm-accept").textContent = acceptLabel || "Confirm";
+  dialog.returnValue = "";
+  pendingConfirm = { onAccept: onAccept, onCancel: onCancel };
+  dialog.showModal();
+  byId("confirm-accept").focus();
+}
+
+/* ------------------------------------------------------------ the editor */
+
+function openEditor(segment) {
+  editorContext = {
+    id: segment.id,
+    job: data.job,
+    revision: data.revision,
+    returnFocus: document.activeElement,
+  };
+  byId("replacement").value = segment.text;
+  byId("editor-error").hidden = true;
+  byId("editor").returnValue = "";
+  byId("editor").showModal();
+  byId("replacement").focus();
+  byId("replacement").select();
+}
+
+/* -------------------------------------------------------------- the menu */
+
+function closeMenu(focus) {
+  const menu = byId("actions");
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  if (focus !== false && menuContext && menuContext.returnFocus && menuContext.returnFocus.isConnected) {
+    menuContext.returnFocus.focus();
+  }
+  menuContext = null;
+}
+
+function openMenu(target, x, y, focus) {
+  const model = reviewModel(data);
+  if (!model.actions.replace.available && data.busy) return;
+  if (data.eligible !== true) return;
+  const segment = (Array.isArray(data.segments) ? data.segments : []).find(function (item) { return item && item.id === Number(target.dataset.id); });
+  if (!segment) return;
+  menuContext = {
+    id: Number(target.dataset.id),
+    job: data.job,
+    revision: data.revision,
+    returnFocus: target,
+  };
+  const menu = byId("actions");
+  const protect = byId("protect-term");
+  if (protect) protect.hidden = protectableTerm(segment.original) === null;
+  menu.hidden = false;
+  menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + "px";
+  menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + "px";
+  if (focus !== false) byId("keep").focus();
+}
+
+/* ------------------------------------------------------------- rendering */
+
+function applyButton(model, id) {
+  const button = byId(id);
+  if (!button) return;
+  button.hidden = !model.visible;
+  button.disabled = !model.available;
+  button.title = model.reason || "";
+}
+
+function streamPendingTail(state) {
+  const segments = state && state.streamSegments;
+  if (!Array.isArray(segments)) return "";
+  let rendered = "";
+  let pending = "";
+  for (const segment of segments) {
+    if (!segment) continue;
+    if (segment.pending === true) pending = String(segment.text || "");
+    else rendered += String(segment.text || "");
+  }
+  // The tail is only honest while the host's segments describe exactly the text on
+  // screen; a newer stream event makes the previous tail stale, so it is not shown.
+  return pending !== "" && rendered === String(state.stream || "") ? pending : "";
+}
+
+function renderReview(state) {
+  const model = reviewModel(state, Date.now());
+  const availability = availabilityModel(state);
+  const header = availability.reason ? availability.text + " \u00b7 " + availability.reason : availability.text;
+  setText("model-state-text", header);
+  const modelLamp = byId("model-lamp");
+  if (modelLamp) modelLamp.className = "lamp lamp-" + availability.level;
+  setText("document-label", model.documentLabel);
+  setText("review-state", model.statusLine);
+  const lamp = byId("review-lamp");
+  if (lamp) lamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
+
+  setText("changes", model.headline);
+  setText("capture-help", model.hint);
+  setText("chunk-note", model.chunkNote);
+  setText("delivery", model.delivery);
+  setText("hotkey", shortcutFooter(state) || state.hotkey || "");
+  setText("size", state.original ? [...String(state.original)].length.toLocaleString() + " characters" : "");
+  setText("model-hint", model.modelHint);
+  const statusText = localStatus && localStatus.serverStatus === state.status ? localStatus.text : (state.status || "");
+  const idleNeutral = !state.busy && Number(state.job) === 0 && !state.delivery && !state.diagnosticError;
+  const duplicateInstruction = idleNeutral && /press f9/i.test(statusText) && /press f9/i.test(model.hint);
+  setText("status", duplicateInstruction ? "" : statusText);
+  setHidden("status", duplicateInstruction || statusText === "");
+  setHidden("native-state", state.nativeReady !== false);
+  setText("native-state", state.nativeReady === false ? "Capture unavailable: " + (state.nativeError || "starting") : "");
+  setHidden("diagnostic-error", !state.diagnosticError);
+  setText("diagnostic-error", state.diagnosticError || "");
+  setHidden("clipboard-recovery", state.clipboardRecovery !== true);
+  for (const button of document.querySelectorAll('#clipboard-recovery button')) button.disabled = state.busy === true;
+
+  applyButton(model.actions.replace, "replace");
+  applyButton(model.actions.copyCorrected, "copy-all");
+  applyButton(model.actions.copyOriginal, "copy-original");
+  applyButton(model.actions.retry, "retry");
+  applyButton(model.actions.undo, "undo");
+  applyButton(model.actions.rerun, "rerun");
+  applyButton(model.actions.discard, "discard");
+  applyButton(model.actions.cancel, "cancel");
+  applyButton(model.actions.ask, "ask-about-text");
+  const keepAll = byId("keep-all");
+  if (keepAll) keepAll.disabled = !model.actions.replace.available || model.changes === 0;
+
+  // An empty review has nothing to explain; the first-run hint already says what to
+  // do. A reason line belongs to a correction that exists and cannot be replaced.
+  const reason = byId("action-reason");
+  if (reason) {
+    const showReason = Number(state.job) !== 0 && !model.actions.replace.available;
+    reason.hidden = !showReason;
+    reason.textContent = showReason ? "Replace unavailable: " + model.actions.replace.reason : "";
+  }
+
+  const originalPanel = byId("original-panel");
+  const toggle = byId("original-toggle");
+  if (originalPanel && toggle) {
+    const hasJob = Number(state.job) !== 0;
+    toggle.hidden = !hasJob;
+    if (!hasJob) originalPanel.hidden = true;
+    toggle.setAttribute("aria-expanded", String(!originalPanel.hidden));
+    toggle.textContent = originalPanel.hidden ? "Captured original" : "Hide captured original";
+    if (originalPanel.textContent !== String(state.original || "")) originalPanel.textContent = state.original || "";
+  }
+
+  const documentNode = byId("review");
+  if (model.documentKind === "diff") {
+    const identity = String(state.job) + ":" + String(state.revision);
+    const segments = reviewSegments(state);
+    if (renderedRevision !== identity) {
+      closeMenu(false);
+      const fragment = document.createDocumentFragment();
+      for (const segment of segments) {
+        if (segment.kind === "text") {
+          fragment.append(document.createTextNode(segment.text));
+          continue;
+        }
+        const span = el("span", segment.edited ? "change is-edited" : "change");
+        span.dataset.id = String(segment.id);
+        span.tabIndex = 0;
+        span.setAttribute("aria-label", segment.ariaLabel);
+        const removed = el("del", null, segment.original);
+        const added = el("ins", null, segment.text);
+        span.append(removed, added);
+        fragment.append(span);
+      }
+      documentNode.replaceChildren(fragment);
+      renderedRevision = identity;
+    } else {
+      const changes = {};
+      for (const segment of segments) if (segment.kind === "change") changes[segment.id] = segment;
+      documentNode.querySelectorAll(".change").forEach(function (span) {
+        const segment = changes[Number(span.dataset.id)];
+        if (!segment) return;
+        if (span.getAttribute("aria-label") !== segment.ariaLabel) span.setAttribute("aria-label", segment.ariaLabel);
+        if (span.classList.contains("is-edited") !== segment.edited) span.classList.toggle("is-edited", segment.edited);
+        const added = span.querySelector("ins");
+        const removed = span.querySelector("del");
+        if (added && added.textContent !== segment.text) added.textContent = segment.text;
+        if (removed && removed.textContent !== segment.original) removed.textContent = segment.original;
+      });
+    }
+    setHidden("diff-key", false);
+  } else if (model.documentKind === "streaming") {
+    renderedRevision = null;
+    const stream = String(state.stream || "");
+    const pending = streamPendingTail(state);
+    const waiting = stream === "" && pending === "";
+    const held = waiting ? model.documentText : stream;
+    // Provisional output carries no change ids and nothing to act on, so it is read
+    // as plain text until the correction completes. Only the not-yet-regenerated
+    // tail keeps a muted marker; there is no diff to key while text is still arriving.
+    if (signature("stream-preview", [state.job, state.revision, held, pending])) {
+      const fragment = document.createDocumentFragment();
+      if (held !== "") fragment.append(document.createTextNode(held));
+      if (pending !== "") fragment.append(el("span", "pending-source", pending));
+      documentNode.replaceChildren(fragment);
+    }
+    setHidden("diff-key", true);
+  } else if (model.documentKind === "rejected" || model.documentKind === "cancelled") {
+    // A refused or cancelled attempt keeps the model's text on screen as evidence of
+    // what was refused, clearly labelled and never merged into the diff, so the owner
+    // can see why nothing was applied instead of watching text appear then vanish.
+    renderedRevision = null;
+    if (signature("refusal-pane", [state.job, state.revision, model.documentKind, model.documentPreview])) {
+      const fragment = document.createDocumentFragment();
+      fragment.append(el("p", "pane-note", model.documentText));
+      if (model.documentPreview !== "") {
+        fragment.append(el("div", "pane-label", model.documentKind === "cancelled" ? "Model output before you cancelled" : "Model output that was refused"));
+        fragment.append(el("div", "rejected-preview", model.documentPreview));
+      }
+      documentNode.replaceChildren(fragment);
+    }
+    setHidden("diff-key", true);
+  } else {
+    renderedRevision = null;
+    if (documentNode.textContent !== model.documentText) documentNode.textContent = model.documentText;
+    setHidden("diff-key", true);
+  }
+  renderRefusal(model);
+  renderReviewControls(state);
+}
+
+// The refusal block states the outcome, the reason, and the only three recoveries
+// that exist. It is shown only for a correction that ended as nothing applied.
+function renderRefusal(model) {
+  const panel = byId("review-refusal");
+  if (!panel) return;
+  const refusal = model.refusal;
+  panel.hidden = !refusal;
+  if (!refusal) {
+    setText("review-refusal-reason", "");
+    return;
+  }
+  panel.classList.toggle("is-cancelled", refusal.kind === "cancelled");
+  setText("review-refusal-title", refusal.kind === "cancelled" ? "Cancelled \u2014 nothing applied" : "Not accepted \u2014 nothing applied");
+  setText("review-refusal-reason", refusal.reason);
+  for (const [id, action] of [
+    ["review-refusal-rerun", model.actions.rerun],
+    ["review-refusal-copy", model.actions.copyOriginal],
+    ["review-refusal-discard", model.actions.discard],
+  ]) {
+    const button = byId(id);
+    if (!button) continue;
+    button.hidden = !action.visible;
+    button.disabled = !action.available;
+    button.title = action.reason;
+  }
+}
+
+function renderReviewControls(state) {
+  // A proof on screen owns its own strength and template: the controls must describe
+  // what produced this correction, not the default saved for the next capture.
+  const hasProof = Number(state.job) !== 0;
+  const controlsLocked = state.busy === true || state.chat?.busy === true || (hasProof && state.delivery !== null && state.delivery !== undefined);
+  const capturedStrength = hasProof && typeof state.capturedStrength === "string" ? state.capturedStrength : null;
+  const proofTemplate = hasProof ? (typeof state.capturedTemplate === "string" ? state.capturedTemplate : null) : undefined;
+  const strengths = strengthRows(state).map(function (row) {
+    return capturedStrength === null ? row : Object.assign({}, row, { selected: row.id === capturedStrength });
+  });
+  const strength = byId("strength-select");
+  if (strength) {
+    strength.setAttribute("aria-label", capturedStrength === null
+      ? "Correction strength for the next capture"
+      : "Correction strength for this correction; changing it reruns the correction");
+    const rows = strengths.map(function (row) { return { id: row.id, name: row.name + (row.selected ? " \u00b7 selected" : "") }; });
+    if (signature("strength-options", rows)) {
+      strength.replaceChildren();
+      for (const row of strengths) {
+        const option = new Option(row.name + (row.available ? "" : " (unavailable)"), row.id, false, row.selected);
+        option.disabled = !row.available;
+        strength.append(option);
+      }
+      if (strengths.length === 0) strength.append(new Option("Host reports no strengths", "", true, true));
+    }
+    const selected = strengths.find(function (row) { return row.selected; });
+    if (selected) strength.value = selected.id;
+    strength.disabled = strengths.length === 0 || controlsLocked;
+  }
+
+  const unavailable = unavailableSurfaces(state);
+  const unavailableLine = byId("surface-unavailable");
+  if (unavailableLine) {
+    const text = unavailable.map(function (item) {
+      return item.name + " (" + item.kind + ") — " + item.reason;
+    }).join("; ");
+    const label = text ? "Unavailable: " + text : "";
+    if (unavailableLine.textContent !== label) unavailableLine.textContent = label;
+    unavailableLine.hidden = label === "";
+  }
+
+  const templates = templateRows(state).map(function (row) {
+    return proofTemplate === undefined ? row : Object.assign({}, row, { selected: row.id === proofTemplate });
+  });
+  if (signature("templates", [controlsLocked, templates.map(function (row) { return [row.id, row.name, row.selected]; })])) {
+    const holder = byId("template-chips");
+    if (holder) {
+      holder.replaceChildren();
+      for (const row of templates) {
+        const chip = el("button", "template-chip" + (row.selected ? " selected" : ""), row.name);
+        chip.type = "button";
+        chip.dataset.action = "apply-template";
+        chip.dataset.id = row.id;
+        chip.disabled = !row.available || controlsLocked;
+        chip.title = row.available ? "" : "Unavailable: " + (row.reason || "the host reports this template cannot run");
+        chip.setAttribute("aria-pressed", String(row.selected));
+        holder.append(chip);
+      }
+      if (templates.length === 0) holder.append(el("span", "helper", "The host reports no templates."));
+    }
+  }
+}
+
+function renderHistory(state) {
+  const model = historyModel(state, { selectedId: historySelection.id, query: historySelection.query });
+  ensureChecked(byId("history-enabled"), model.enabled);
+  setText("history-total", model.summary);
+  const filteredLabel = historySelection.query.trim() !== "" ? model.entries.length + " shown" : "";
+  setText("history-summary", filteredLabel);
+  setHidden("history-summary", filteredLabel === "");
+  setText("history-consent-text", model.consentText);
+  setText("history-disable-note", model.disableNote);
+  setText("history-note", model.undoAuthorityNote);
+  const clear = byId("history-clear");
+  if (clear) {
+    clear.disabled = !model.canClear;
+    clear.title = model.canClear ? model.clearNote : "No records to clear.";
+  }
+  if (byId("history-search") && document.activeElement !== byId("history-search") && byId("history-search").value !== historySelection.query) {
+    byId("history-search").value = historySelection.query;
+  }
+
+  if (signature("history-rows", model.entries.map(function (row) {
+    return [row.id, row.timestamp, row.meta, row.preview, row.selected];
+  }))) {
+    const list = byId("history-list");
+    list.replaceChildren();
+    if (model.entries.length === 0) {
+      const empty = el("div", "empty");
+      empty.append(el("h3", null, model.emptyTitle), el("p", null, model.emptyReason));
+      list.append(empty);
+    }
+    for (const row of model.entries) {
+      const button = el("button", "history-row");
+      button.type = "button";
+      button.dataset.historyId = row.id;
+      button.setAttribute("aria-current", String(row.selected));
+      button.append(el("span", "rule-label", row.timestamp));
+      button.append(el("span", "snippet", row.preview || "(no preview stored)"));
+      button.append(el("span", "meta", row.meta));
+      list.append(button);
+    }
+  }
+
+  const detailSignature = JSON.stringify([model.detail, model.pendingDetail, model.detailNote, model.detailEmpty, model.entries.length, model.count]);
+  if (signature("history-detail", detailSignature)) {
+    const holder = byId("history-detail");
+    holder.replaceChildren();
+    if (model.detail) {
+      holder.append(el("h2", null, model.detail.timestamp));
+      const detailMeta = [model.detail.taskName];
+      if (model.detail.strengthName !== "-") detailMeta.push(model.detail.strengthName);
+      detailMeta.push(model.detail.deliveryText);
+      if (model.detail.imported) detailMeta.push("imported");
+      if (model.detail.undone) detailMeta.push("undone");
+      holder.append(el("p", "meta", detailMeta.join(" \u00b7 ")));
+      const actions = el("div", "btn-row");
+      const copyOriginal = el("button", "btn compact", "Copy original");
+      copyOriginal.type = "button";
+      copyOriginal.dataset.historyCopy = "original";
+      copyOriginal.disabled = !model.detail.canCopyOriginal;
+      copyOriginal.title = model.detail.copyReason;
+      const copyCorrected = el("button", "btn compact", "Copy corrected");
+      copyCorrected.type = "button";
+      copyCorrected.dataset.historyCopy = "corrected";
+      copyCorrected.disabled = !model.detail.canCopyCorrected;
+      copyCorrected.title = model.detail.copyReason;
+      actions.append(copyOriginal, copyCorrected);
+      holder.append(actions);
+      const documentBox = el("div", "history-document");
+      documentBox.dir = "auto";
+      documentBox.append(el("div", "rule-label", "Original"));
+      documentBox.append(el("div", null, model.detail.original || "(the host returned no original text)"));
+      documentBox.append(el("div", "rule-label", "Corrected"));
+      documentBox.append(el("div", null, model.detail.corrected || "(the host returned no corrected text)"));
+      holder.append(documentBox);
+      holder.append(el("p", "helper", model.detail.note));
+      holder.append(el("p", "helper", model.detail.undoText));
+    } else if (model.pendingDetail) {
+      holder.append(el("h2", null, "Loading stored text\u2026"));
+      holder.append(el("p", "meta", model.detailNote));
+    } else {
+      holder.append(el("div", "empty"));
+      holder.lastChild.append(el("h3", null, model.entries.length || model.count > 0 ? "Choose an entry" : "No entry open"));
+      holder.lastChild.append(el("p", null, model.detailEmpty));
+    }
+  }
+}
+
+// Long prompt bodies are clamped to two lines with an explicit disclosure; the
+// built-in badge and the selected state stay on the first line.
+function descriptionRow(row) {
+  const detail = el("div", "row-detail");
+  // The refusal reason comes first so it stays visible at the shipped window
+  // size; the full host text stays in the tooltip and Review's unavailable line.
+  if (!row.available) {
+    const full = row.reason || "the host reports this entry cannot run";
+    const unavailable = el("span", "row-unavailable", "Unavailable: " + (row.reasonShort || full));
+    unavailable.title = full;
+    unavailable.setAttribute("aria-label", "Unavailable: " + full);
+    detail.append(unavailable);
+  }
+  const text = row.taskName && row.taskName !== "Unknown task"
+    ? row.taskName + " \u00b7 " + (row.instructions || "(no instructions published)")
+    : (row.instructions || "(no instructions published)");
+  const clamped = text.length > 90;
+  detail.append(el("span", "row-desc" + (clamped ? " clamped" : ""), text));
+  return { detail: detail, clamped: clamped };
+}
+
+function buildSampling(containerId, scope, noteId) {
+  const container = byId(containerId);
+  if (!container || !data) return;
+  const note = samplingNote(data, scope);
+  setText(noteId, note);
+  setHidden(noteId, note === "");
+  if (container.dataset.built === "1") return;
+  container.dataset.built = "1";
+  for (const row of samplingRows(data, scope)) {
+    const label = el("label", "param");
+    label.append(el("small", null, row.label));
+    const input = el("input", "field");
+    input.type = "number";
+    input.step = "any";
+    input.dataset.samplingScope = scope;
+    input.dataset.samplingKey = row.key;
+    label.append(input);
+    // Kept in the DOM so a later completed run can reveal the measured value;
+    // hidden while the group note already says no run has measured anything.
+    const effective = el("small", null, row.effectiveText);
+    effective.dataset.effective = "1";
+    effective.hidden = note !== "";
+    label.append(effective);
+    container.append(label);
+  }
+}
+
+function buildHardware() {
+  const container = byId("hardware-fields");
+  if (!container || container.dataset.built === "1" || !data) return;
+  container.dataset.built = "1";
+  const deviceLabel = el("label", "param");
+  deviceLabel.append(el("small", null, "Backend device"));
+  const device = el("select", "field");
+  device.dataset.backendDevice = "1";
+  for (const value of ["auto", "cpu", "cuda"]) {
+    device.append(new Option(value === "auto" ? "Auto" : value.toUpperCase(), value));
+  }
+  deviceLabel.append(device);
+  const deviceNote = el("small", null, "");
+  deviceNote.dataset.backendDeviceNote = "1";
+  deviceLabel.append(deviceNote);
+  container.append(deviceLabel);
+  for (const row of hardwareRows(data)) {
+    const label = el("label", "param");
+    label.append(el("small", null, row.label));
+    let input;
+    if (row.key === "flash_attn") {
+      input = el("select", "field");
+      for (const value of ["auto", "on", "off"]) {
+        const option = new Option(value, value);
+        input.append(option);
+      }
+    } else {
+      input = el("input", "field");
+      input.type = "number";
+      input.step = "1";
+      if (row.key === "gpu_layers") input.placeholder = "Auto";
+    }
+    input.dataset.hardwareKey = row.key;
+    label.append(input);
+    if (row.note) label.append(el("small", null, row.note));
+    container.append(label);
+  }
+}
+
+function renderReadonly(containerId, prefixes) {
+  const container = byId(containerId);
+  if (!container) return;
+  const rows = readonlyRows(data).filter(function (row) {
+    return prefixes.some(function (prefix) { return row.path.indexOf(prefix) === 0; });
+  });
+  const split = splitReadonly(rows);
+  const signatureValue = [rows.length, split.present.map(function (row) { return [row.path, row.value]; }), split.absent.map(function (row) { return row.path; })];
+  if (!signature("readonly-" + containerId, signatureValue)) return;
+  container.replaceChildren();
+  if (rows.length === 0) {
+    container.append(el("p", "helper", "The host published no read-only settings in this group."));
+    return;
+  }
+  const groups = new Map();
+  for (const row of split.present) {
+    if (!groups.has(row.group)) groups.set(row.group, []);
+    groups.get(row.group).push(row);
+  }
+  groups.forEach(function (groupRows, group) {
+    const block = el("div", "readonly-group");
+    block.append(el("p", "rule-label", group));
+    for (const row of groupRows) {
+      const line = el("div", "readonly-row");
+      line.append(el("span", null, row.label));
+      line.append(el("span", "value", row.value === null ? "(not in the document)" : String(row.value)));
+      line.append(el("span", "reason", row.reason));
+      block.append(line);
+    }
+    container.append(block);
+  });
+  if (split.absent.length > 0) {
+    const disclosure = el("details", "readonly-absent");
+    disclosure.append(el("summary", null, split.absent.length + " preserved " + (split.absent.length === 1 ? "key is" : "keys are") + " absent from this document (not an error)"));
+    const list = el("ul", "readonly-absent-list");
+    for (const row of split.absent) list.append(el("li", null, row.path));
+    disclosure.append(list);
+    container.append(disclosure);
+  }
+}
+
+function renderSettings(state) {
+  const pages = navigationModel(currentView, settingsPage);
+  document.querySelectorAll(".setting-link").forEach(function (link) {
+    const page = pages.settingsPages.find(function (entry) { return entry.id === link.dataset.settings; });
+    if (page && page.selected) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+
+  const general = generalModel(state);
+  const showWelcome = byId("general-show-welcome");
+  if (showWelcome) {
+    ensureChecked(showWelcome, general.showWelcome);
+    showWelcome.disabled = !isSettable(state, "general.show_welcome");
+    showWelcome.title = showWelcome.disabled ? "The host has not published general.show_welcome as settable." : "";
+  }
+  const startup = byId("general-startup");
+  if (startup) {
+    ensureChecked(startup, general.startupChecked);
+    startup.disabled = !general.startupSettable;
+    startup.title = general.startupReason;
+  }
+  setText("general-startup-status", general.startupReason);
+  setText("general-history-summary", general.historySummary);
+
+  const rows = shortcutRows(state);
+  if (signature("shortcut-rows", rows.map(function (row) { return [row.id, row.binding, row.modeLabel, row.taskName, row.conflict]; }))) {
+    const container = byId("shortcut-rows");
+    container.replaceChildren();
+    for (const row of rows) {
+      const line = el("div", "shortcut-row");
+      line.append(el("strong", null, row.binding || "(unset)"));
+      line.append(el("span", null, row.modeLabel));
+      const kind = row.taskKind === "strength" ? " \u00b7 custom strength" : (row.taskKind === "template" ? " \u00b7 custom template" : "");
+      line.append(el("span", null, row.taskName + kind));
+      const actions = el("div", "btn-row");
+      const edit = el("button", "btn compact", "Edit");
+      edit.type = "button";
+      edit.dataset.action = "shortcut-edit";
+      edit.dataset.id = row.id;
+      const reset = el("button", "btn compact", "Reset");
+      reset.type = "button";
+      reset.dataset.action = "shortcut-reset";
+      reset.dataset.id = row.id;
+      actions.append(edit, reset);
+      line.append(actions);
+      if (row.conflict) line.append(el("p", "conflict", "Conflict: " + row.conflict + " (not applied)"));
+      if (row.taskReason) line.append(el("p", "conflict", "Unavailable: " + row.taskReason));
+      container.append(line);
+    }
+  }
+  const conflicts = rows.filter(function (row) { return row.conflict; });
+  setHidden("shortcut-conflict", conflicts.length === 0);
+  setText("shortcut-conflict", conflicts.length ? "Shortcut conflicts are reported and were not applied: " + conflicts.map(function (row) { return row.id + " (" + row.conflict + ")"; }).join("; ") : "");
+
+  if (signature("strength-rows", strengthRows(state))) {
+    const container = byId("strength-list");
+    container.replaceChildren();
+    for (const row of strengthRows(state)) {
+      const item = el("div", "row-item" + (row.selected ? " selected" : ""));
+      const name = el("div", "row-name-line");
+      name.append(el("span", "row-name", row.name));
+      if (row.builtin) name.append(el("span", "row-tag", "built-in"));
+      if (row.selected) name.append(el("span", "row-tag", "selected"));
+      const described = descriptionRow(row);
+      const detail = described.detail;
+      const actions = el("div", "btn-row");
+      if (described.clamped) {
+        const more = el("button", "btn compact", "View instructions");
+        more.type = "button";
+        more.dataset.rowToggle = "1";
+        more.setAttribute("aria-expanded", "false");
+        actions.append(more);
+      }
+      const select = el("button", "btn compact", row.selected ? "Selected" : "Use");
+      select.type = "button";
+      select.dataset.action = "strength-select";
+      select.dataset.id = row.id;
+      select.disabled = row.selected || !row.available;
+      select.title = row.selected ? "This strength is already selected." : (row.available ? "" : (row.reason || "This strength is unavailable."));
+      actions.append(select);
+      const edit = el("button", "btn compact", row.builtin ? "Rename" : "Edit");
+      edit.type = "button";
+      edit.dataset.action = "strength-edit";
+      edit.dataset.id = row.id;
+      actions.append(edit);
+      item.append(name, detail, actions);
+      container.append(item);
+    }
+  }
+
+  if (signature("template-rows", templateRows(state))) {
+    const container = byId("template-list");
+    container.replaceChildren();
+    for (const row of templateRows(state)) {
+      const item = el("div", "row-item" + (row.selected ? " selected" : ""));
+      const name = el("div", "row-name-line");
+      name.append(el("span", "row-name", row.name));
+      if (row.builtin) name.append(el("span", "row-tag", "built-in"));
+      if (row.selected) name.append(el("span", "row-tag", "selected"));
+      const described = descriptionRow(row);
+      const detail = described.detail;
+      const actions = el("div", "btn-row");
+      if (described.clamped) {
+        const more = el("button", "btn compact", "View instructions");
+        more.type = "button";
+        more.dataset.rowToggle = "1";
+        more.setAttribute("aria-expanded", "false");
+        actions.append(more);
+      }
+      const select = el("button", "btn compact", row.selected ? "Selected" : "Use");
+      select.type = "button";
+      select.dataset.action = "template-select";
+      select.dataset.id = row.id;
+      select.disabled = row.selected || !row.available;
+      select.title = row.selected ? "This template is already selected." : (row.available ? "" : (row.reason || "This template is unavailable."));
+      actions.append(select);
+      if (row.editable) {
+        const edit = el("button", "btn compact", "Edit");
+        edit.type = "button";
+        edit.dataset.action = "template-edit";
+        edit.dataset.id = row.id;
+        actions.append(edit);
+      }
+      item.append(name, detail, actions);
+      container.append(item);
+    }
+  }
+
+  const terms = protectedTerms(state);
+  if (signature("terms", terms)) {
+    const list = byId("term-list");
+    list.replaceChildren();
+    for (const term of terms) {
+      const item = el("li");
+      item.append(el("span", null, term));
+      const remove = el("button", "btn compact", "Remove " + term);
+      remove.type = "button";
+      remove.dataset.action = "protected-term-remove";
+      remove.dataset.term = term;
+      remove.textContent = "\u00d7";
+      remove.setAttribute("aria-label", "Remove protected term " + term);
+      item.append(remove);
+      list.append(item);
+    }
+    if (terms.length === 0) list.append(el("li", "helper", "No protected terms. Stet may change any word."));
+  }
+
+  ensureValue(byId("additional-instructions"), additionalInstructions(state));
+
+  buildSampling("sampling-writing", "writing", "sampling-writing-note");
+  buildSampling("sampling-chat", "chat", "sampling-chat-note");
+  for (const input of document.querySelectorAll("[data-sampling-key]")) {
+    const scope = input.dataset.samplingScope === "chat" ? "chat" : "writing";
+    const row = samplingRows(state, scope).find(function (entry) { return entry.key === input.dataset.samplingKey; });
+    if (!row) continue;
+    ensureValue(input, row.value === null ? "" : String(row.value));
+    input.disabled = !isSettable(state, scope + ".sampling." + row.key) && !isSettable(state, scope + ".sampling");
+    input.title = input.disabled ? "This value cannot be changed here." : (row.measured ? "Requested vs last measured." : "Not measured yet.");
+    const effective = input.parentElement ? input.parentElement.querySelector("[data-effective]") : null;
+    if (effective) {
+      effective.textContent = row.effectiveText;
+      effective.hidden = samplingNote(state, scope) !== "";
+    }
+  }
+
+  const paths = modelPaths(state);
+  ensureValue(byId("model-server"), paths.server);
+  ensureValue(byId("model-path"), paths.model);
+  ensureTitle(byId("model-server"), paths.server);
+  ensureTitle(byId("model-path"), paths.model);
+  setText("model-server-state", paths.server ? (paths.serverUnavailable ? "The stored server path does not exist." : "Server path stored.") : "No server selected.");
+  setText("model-path-state", paths.model ? (paths.modelUnavailable ? "The stored model file does not exist." : "Model file stored.") : "No model selected.");
+  const availability = availabilityModel(state);
+  const lamp = byId("model-availability-lamp");
+  if (lamp) lamp.className = "lamp lamp-" + availability.level;
+  setText("model-availability-text", availability.text);
+  setText("model-availability-reason", availability.reason ? "\u00b7 " + availability.reason : "");
+  // The host publishes operationPhase and operationStartedAt; this line adds measured
+  // elapsed time so a slow load reads as progress instead of a silent window.
+  const operation = modelOperationModel(state, Date.now());
+  setText("model-operation-status", operation.status || state.modelStatus || availability.reason || "");
+  setHidden("model-operation-failure", !operation.failure);
+  setText("model-operation-failure", operation.failure || "");
+  setHidden("model-operation-cancel", !operation.cancellable);
+  if (byId("model-operation-cancel")) byId("model-operation-cancel").disabled = !operation.cancellable || state.cancelled === true;
+  renderDownloads(state);
+  const controls = modelControlState(state);
+  for (const [action, key] of Object.entries(MODEL_CONTROL_ACTIONS)) {
+    const control = document.querySelector('[data-action="' + action + '"]');
+    if (!control) continue;
+    control.disabled = !controls[key].enabled;
+    control.title = controls[key].reason;
+  }
+  if (signature("recents", paths.recents)) {
+    const select = byId("model-recents");
+    select.replaceChildren();
+    select.append(new Option(paths.recents.length ? "Choose a recent model\u2026" : "No recent models", "", true, true));
+    for (const recent of paths.recents) {
+      const label = recent.path + (recent.unavailable ? " (missing)" : "");
+      const option = new Option(label, recent.path);
+      option.title = recent.path;
+      select.append(option);
+    }
+    select.disabled = paths.recents.length === 0;
+  }
+  setText("backend-preference", paths.preference.text);
+  buildHardware();
+  const hardwareLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Ready", "Loading", "Stopping"].includes(state.availability);
+  for (const id of ["model-server", "model-path", "model-recents"]) {
+    const field = byId(id);
+    if (field) field.disabled = hardwareLocked || (id === "model-recents" && paths.recents.length === 0);
+  }
+  for (const action of ["choose-server", "choose-model", "paths-save"]) {
+    const button = document.querySelector('[data-action="' + action + '"]');
+    if (button) {button.disabled = hardwareLocked; button.title = hardwareLocked ? "Close the open review and unload the model before changing files." : "";}
+  }
+  const deviceLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Loading", "Stopping"].includes(state.availability);
+  const device = backendDeviceModel(state);
+  const deviceSelect = document.querySelector("[data-backend-device]");
+  if (deviceSelect) {
+    if (device.requested === null) deviceSelect.selectedIndex = -1;
+    else deviceSelect.value = device.requested;
+    deviceSelect.disabled = deviceLocked;
+    deviceSelect.title = deviceLocked
+      ? "Wait for the current operation to finish before changing the device."
+      : "Shared by correction and chat. A loaded model reloads with the new device; the saved request is kept even when CUDA is unavailable.";
+    const deviceNote = document.querySelector("[data-backend-device-note]");
+    if (deviceNote) deviceNote.textContent = device.note + " " + device.launchedText + " " + device.observedText;
+  }
+  for (const input of document.querySelectorAll("[data-hardware-key]")) {
+    const row = hardwareRows(state).find(function (entry) { return entry.key === input.dataset.hardwareKey; });
+    if (!row) continue;
+    ensureValue(input, hardwareDisplayValue(row.key, row.value));
+    const locked = hardwareLocked;
+    input.disabled = locked || !isSettable(state, "models.shared_hardware." + row.key);
+    input.title = locked ? "Close the open review and unload the model before changing launch preferences."
+      : input.disabled ? "This value cannot be changed here." : (row.note || "Requested value only.");
+  }
+
+  const chatSettings = chatSettingsModel(state);
+  const modeSelect = byId("chat-settings-mode");
+  if (modeSelect) {
+    modeSelect.value = chatSettings.conversation ? "conversation" : "single";
+    modeSelect.disabled = !chatSettings.available;
+  }
+  ensureValue(byId("chat-settings-model"), chatSettings.modelPath || "");
+  ensureTitle(byId("chat-settings-model"), chatSettings.modelPath || "");
+  setText("chat-settings-model-state", chatSettings.modelText);
+  setText("chat-settings-state", chatSettings.available ? "Chat is available. " + chatSettings.modeLabel : (chatSettings.disabledReason || "Chat is unavailable."));
+
+  renderReadonly("readonly-writing", ["writing.", "inference."]);
+  renderReadonly("readonly-models", ["models."]);
+}
+
+function renderDownloads(state) {
+  const model = downloadModel(state);
+  for (const [kind, entries] of [["backend", model.backends], ["model", model.models]]) {
+    const select = byId("download-" + kind);
+    if (!select) continue;
+    if (signature("download-" + kind + "-catalog", entries)) {
+      const previous = select.value;
+      select.replaceChildren();
+      if (!entries.length) select.append(new Option("Catalog unavailable", ""));
+      for (const entry of entries) select.append(new Option(String(entry.name || entry.id) + " · " + downloadSize(entry.bytes), entry.id));
+      select.value = entries.some(function (entry) { return entry.id === previous; }) ? previous
+        : (entries[0] || {}).id || "";
+    }
+    select.disabled = !model.canStart || !entries.length;
+    const button = byId("download-" + kind + "-start");
+    if (button) {
+      button.disabled = select.disabled;
+      button.title = model.reason || (!entries.length ? "The host has not supplied a download catalog." : "Download, verify and save this file selection.");
+    }
+  }
+  function licenses(id, entries) {
+    const target = byId(id);
+    if (!target) return;
+    target.replaceChildren();
+    for (const item of entries) {
+      if (!item || typeof item.url !== "string") continue;
+      let url;
+      try { url = new URL(item.url); } catch (_) { continue; }
+      if (url.protocol !== "https:" || !url.hostname || url.username || url.password) continue;
+      const link = el("a", "", String(item.name || "Licence"));
+      link.href = url.href; link.target = "_blank"; link.rel = "noopener noreferrer";
+      target.append(link, " ");
+    }
+  }
+  const backend = model.backends.find(function (entry) { return entry.id === byId("download-backend")?.value; });
+  licenses("download-backend-licenses", backend?.licenses || []);
+  const selected = model.models.find(function (entry) { return entry.id === byId("download-model")?.value; });
+  licenses("download-model-license", selected ? [{ name: selected.license, url: selected.licenseUrl }] : []);
+  const preset = selected?.samplingPreset;
+  setText("download-model-note", "Suggested model. Download size is not a speed or quality ranking."
+    + (preset ? " Sampling starting point: temperature " + preset.temperature + ", top-k " + preset.top_k + ", top-p " + preset.top_p + ". Correction quality still requires evaluation." : ""));
+  const presetButton = byId("download-model-preset");
+  if (presetButton) presetButton.disabled = !preset || state.busy === true || state.chat?.busy === true || Boolean(state.downloadBlockedReason);
+  setText("download-status", model.text);
+  const progress = byId("download-progress");
+  if (progress) { progress.hidden = !model.active; progress.max = model.total || 1; progress.value = Math.min(model.received, model.total); }
+  const cancel = byId("download-cancel");
+  if (cancel) { cancel.hidden = !model.active; cancel.disabled = !model.canCancel; }
+}
+
+function buildAboutMount(mount) {
+  mount.replaceChildren();
+  const hostWarning = el("p", "error-line");
+  hostWarning.dataset.role = "host-warning";
+  hostWarning.hidden = true;
+  mount.append(hostWarning);
+  const section = function (title) {
+    const block = el("section", "about-section");
+    block.append(el("h3", null, title));
+    mount.append(block);
+    return block;
+  };
+
+  const application = section("Application");
+  const versionRow = el("p", "about-row");
+  versionRow.append(el("span", "rule-label", "Version"), el("span", "about-value", undefined));
+  versionRow.lastChild.dataset.role = "version";
+  application.append(versionRow);
+  const updateLine = el("p", "about-note");
+  updateLine.dataset.role = "update-line";
+  application.append(updateLine);
+  const updateActions = el("div", "btn-row");
+  const check = el("button", "btn compact", "Check for updates");
+  check.type = "button";
+  check.dataset.action = "update-check";
+  const stage = el("button", "btn compact", "Stage local archive\u2026");
+  stage.type = "button";
+  stage.dataset.action = "update-stage";
+  const install = el("button", "btn compact", "Install staged update");
+  install.type = "button";
+  install.dataset.action = "update-install";
+  const restart = el("button", "btn compact", "Restart Stet");
+  restart.type = "button";
+  restart.dataset.action = "update-restart";
+  const rollback = el("button", "btn compact", "Roll back");
+  rollback.type = "button";
+  rollback.dataset.action = "update-rollback";
+  const recover = el("button", "btn compact", "Refresh recovery report");
+  recover.type = "button";
+  recover.dataset.action = "update-recover";
+  updateActions.append(check, stage, install, restart, rollback, recover);
+  application.append(updateActions);
+  const updateError = el("p", "error-line");
+  updateError.dataset.role = "update-error";
+  application.append(updateError);
+
+  const diagnostics = section("Diagnostics");
+  const toggle = el("label", "toggle-line");
+  const checkbox = el("input");
+  checkbox.type = "checkbox";
+  checkbox.dataset.role = "diagnostics";
+  toggle.append(checkbox, el("span", null, "Save diagnostic text until this app exits"));
+  diagnostics.append(toggle);
+  diagnostics.append(el("p", "about-note", "Off on every launch. Opt-in per session and bounded to 3 x 2 MiB; text is stored only while this switch is on."));
+  const diagnosticsError = el("p", "error-line");
+  diagnosticsError.dataset.role = "diagnostics-error";
+  diagnostics.append(diagnosticsError);
+  const diagnosticActions = el("div", "btn-row");
+  const logs = el("button", "btn compact", "Open log folder");
+  logs.type = "button";
+  logs.dataset.action = "open-logs";
+  const exported = el("button", "btn compact", "Export redacted report\u2026");
+  exported.type = "button";
+  exported.dataset.action = "export-diagnostics";
+  diagnosticActions.append(logs, exported);
+  diagnostics.append(diagnosticActions);
+
+  const importer = section("Import from Stet V1");
+  importer.append(el("p", "about-note", "Reads the V1 profile you choose. Existing V2 settings stay unless you explicitly replace them. V1 is never modified."));
+  const sourceRow = el("p", "about-row");
+  sourceRow.append(el("span", "rule-label", "Source"), el("span", "about-value"));
+  sourceRow.lastChild.dataset.role = "import-source";
+  importer.append(sourceRow);
+  const importActions = el("div", "btn-row");
+  const pick = el("button", "btn compact", "Choose V1 profile folder\u2026");
+  pick.type = "button";
+  pick.dataset.action = "import-pick";
+  const preview = el("button", "btn compact", "Preview import");
+  preview.type = "button";
+  preview.dataset.action = "import-preview";
+  importActions.append(pick, preview);
+  importer.append(importActions);
+  const consentLabel = el("label", "toggle-line");
+  const consent = el("input");
+  consent.type = "checkbox";
+  consent.dataset.role = "import-consent";
+  consentLabel.append(consent, el("span", null, "Import the selected V1 settings into V2."));
+  importer.append(consentLabel);
+  const carryLabel = el("label", "toggle-line");
+  const carry = el("input");
+  carry.type = "checkbox";
+  carry.dataset.role = "import-carry";
+  carryLabel.append(carry, el("span", null, "Include V1 history records"));
+  importer.append(carryLabel);
+  const replaceLabel = el("label", "toggle-line");
+  const replace = el("input");
+  replace.type = "checkbox";
+  replace.dataset.role = "import-replace";
+  replaceLabel.append(replace, el("span", null, "Replace existing V2 settings with the selected V1 settings."));
+  importer.append(replaceLabel);
+  const run = el("button", "btn compact primary", "Run import");
+  run.type = "button";
+  run.dataset.action = "import-run";
+  importer.append(run);
+  const report = el("div", "import-report");
+  report.dataset.role = "import-report";
+  importer.append(report);
+
+  const support = section("Support");
+  const supportNote = el("p", "about-note");
+  supportNote.dataset.role = "support";
+  support.append(supportNote);
+  const limitations = section("Known limitations");
+  const limitationList = el("ul", "limitation-list");
+  limitationList.dataset.role = "limitations";
+  limitations.append(limitationList);
+}
+
+function renderAboutMount(mount, state) {
+  const about = aboutModel(state);
+  const update = about.update;
+  const hostWarning = mount.querySelector('[data-role="host-warning"]');
+  if (hostWarning) {
+    hostWarning.hidden = !about.hostWarning;
+    hostWarning.textContent = about.hostWarning ? "Host notice: " + about.hostWarning : "";
+  }
+  const version = mount.querySelector('[data-role="version"]');
+  if (version) version.textContent = about.version;
+  const line = mount.querySelector('[data-role="update-line"]');
+  if (line) {
+    var updateLine = update.stagedText + " \u00b7 " + update.signatureText;
+    if (update.installedVersion) updateLine += " \u00b7 installed " + update.installedVersion;
+    if (update.restartRequired) updateLine += " \u00b7 restart required";
+    if (update.pointerPartial) updateLine += " \u00b7 retained pointer entry " + update.pointerPartial;
+    line.textContent = updateLine;
+  }
+  const installControl = mount.querySelector('[data-action="update-install"]');
+  if (installControl) installControl.disabled = !update.canInstall;
+  const restartControl = mount.querySelector('[data-action="update-restart"]');
+  if (restartControl) restartControl.disabled = !update.canRestart;
+  const rollbackControl = mount.querySelector('[data-action="update-rollback"]');
+  if (rollbackControl) rollbackControl.disabled = update.busy || !update.installedVersion;
+  const recoverControl = mount.querySelector('[data-action="update-recover"]');
+  if (recoverControl) recoverControl.disabled = update.busy;
+  const updateError = mount.querySelector('[data-role="update-error"]');
+  if (updateError) {
+    updateError.hidden = !update.error;
+    updateError.textContent = update.error || "";
+  }
+  const diagnostics = diagnosticsModel(state);
+  const checkbox = mount.querySelector('[data-role="diagnostics"]');
+  if (checkbox) ensureChecked(checkbox, diagnostics.enabled);
+  const diagnosticsError = mount.querySelector('[data-role="diagnostics-error"]');
+  if (diagnosticsError) {
+    diagnosticsError.hidden = !diagnostics.error;
+    diagnosticsError.textContent = diagnostics.error || "";
+  }
+  const imported = importModel(state);
+  const sourceKey = imported.sourcePath || "";
+  if (mount.dataset.importSource !== sourceKey) {
+    mount.dataset.importSource = sourceKey;
+    for (const role of ["import-consent", "import-carry", "import-replace"]) {
+      const input = mount.querySelector('[data-role="' + role + '"]');
+      if (input) input.checked = false;
+    }
+  }
+  const source = mount.querySelector('[data-role="import-source"]');
+  if (source) source.textContent = imported.sourcePath || "No V1 profile chosen";
+  const consent = mount.querySelector('[data-role="import-consent"]');
+  const run = mount.querySelector('[data-action="import-run"]');
+  if (run && consent) run.disabled = !consent.checked || imported.busy || !imported.sourcePath;
+  const report = mount.querySelector('[data-role="import-report"]');
+  if (report) {
+    report.replaceChildren();
+    if (imported.busy) report.append(el("p", "about-note", "Import running\u2026"));
+    if (imported.lastOutcome) {
+      report.append(el("p", "about-note", imported.summary));
+      if (imported.countLines.length) {
+        const counts = el("ul", "count-list");
+        for (const lineText of imported.countLines) counts.append(el("li", null, lineText));
+        report.append(counts);
+      }
+      if (imported.warnings.length) {
+        const warnings = el("ul", "warning-list");
+        for (const warning of imported.warnings) warnings.append(el("li", null, warning));
+        report.append(warnings);
+      }
+    } else {
+      report.append(el("p", "about-note", imported.summary));
+    }
+  }
+  const support = mount.querySelector('[data-role="support"]');
+  if (support) support.textContent = about.support;
+  const limitations = mount.querySelector('[data-role="limitations"]');
+  if (limitations) {
+    if (limitations.childElementCount !== about.limitations.length) {
+      limitations.replaceChildren();
+      for (const lineText of about.limitations) limitations.append(el("li", null, lineText));
+    }
+  }
+}
+
+function renderChat(state) {
+  const input = byId("chat-input");
+  const model = chatModel(state, input ? input.value : "");
+  setText("chat-state", model.busy ? "Waiting for the model\u2026" : (model.error || model.modelState));
+  const lamp = byId("chat-lamp");
+  if (lamp) lamp.className = "lamp lamp-" + (model.available ? (model.busy ? "info" : "ok") : "bad");
+  setText("chat-mode", model.modeLabel);
+  setText("chat-help", model.copyAction === null ? "Enter sends while the message field is focused. Chat never pastes into another app." : "");
+  setText("chat-model", model.modelLine);
+  const sendButton = byId("chat-send");
+  if (sendButton) {
+    sendButton.disabled = chatSubmitting || !model.canSend;
+    sendButton.title = model.available ? (model.busy ? "Waiting for the current answer." : "Send this message.") : (model.disabledReason || "");
+  }
+  if (input) {
+    input.disabled = !model.available;
+    // The empty transcript already states the reason; repeating it in the
+    // disabled composer's placeholder adds a second competing sentence.
+    input.placeholder = model.available ? "Ask about the selected text" : "";
+    input.title = model.available ? "" : (model.disabledReason || "Chat is unavailable");
+  }
+  const cancel = byId("chat-cancel");
+  if (cancel) cancel.hidden = !model.canCancel;
+  const clear = byId("chat-clear");
+  if (clear) clear.disabled = !model.canClear;
+
+  if (signature("chat-turns", [model.turns, model.stream, model.error, model.empty, model.emptyTitle, model.emptyBody, state.chat ? state.chat.available : null])) {
+    const surface = byId("chat-surface");
+    surface.classList.toggle("compact-empty", model.empty);
+    surface.replaceChildren();
+    if (model.empty) {
+      const empty = el("div", "chat-empty");
+      empty.append(el("h3", null, model.emptyTitle), el("p", null, model.emptyBody));
+      surface.append(empty);
+    }
+    for (const turn of model.turns) {
+      const block = el("div", "chat-turn " + turn.role);
+      block.append(el("strong", null, turn.label), el("div", null, turn.text));
+      surface.append(block);
+    }
+    if (model.stream) {
+      const partial = el("div", "chat-turn assistant");
+      partial.append(el("strong", null, "Stet · writing"), el("div", null, model.stream));
+      surface.append(partial);
+    }
+    if (model.error) surface.append(el("p", "about-note", model.error));
+    if (currentView === "chat") surface.scrollTop = surface.scrollHeight;
+  }
+}
+
+function buildWelcomeSample() {
+  const holder = byId("welcome-sample");
+  if (!holder || holder.dataset.built === "1") return;
+  holder.dataset.built = "1";
+  const sample = welcomeModel(data).sample;
+  for (const segment of sample.segments) {
+    if (typeof segment === "string") {
+      holder.append(document.createTextNode(segment));
+      continue;
+    }
+    const change = el("span", "change light");
+    change.append(el("del", null, segment.del), el("ins", null, segment.ins));
+    holder.append(change);
+  }
+}
+
+function renderWelcome(state) {
+  const model = welcomeModel(state);
+  const availability = availabilityModel(state);
+  const welcomeLamp = byId("welcome-lamp");
+  if (welcomeLamp) welcomeLamp.className = "lamp lamp-" + availability.level;
+  setText("welcome-state", availability.text + (availability.reason ? " \u00b7 " + availability.reason : ""));
+  const operation = modelOperationModel(state, Date.now());
+  setText("welcome-model-status", operation.status || state.modelStatus || availability.reason || "");
+  setHidden("welcome-model-failure", !operation.failure);
+  setText("welcome-model-failure", operation.failure || "");
+  setHidden("welcome-model-cancel", !operation.cancellable);
+  if (byId("welcome-model-cancel")) byId("welcome-model-cancel").disabled = !operation.cancellable || state.cancelled === true;
+  buildWelcomeSample();
+  setText("welcome-shortcuts", model.shortcuts.length
+    ? model.shortcuts.map(function (row) { return row.binding + " \u00b7 " + row.modeLabel + " \u00b7 " + row.taskName; }).join("  \u00b7  ")
+    : "No shortcuts are reported by the host.");
+  ensureChecked(byId("welcome-history"), model.historyEnabled);
+}
+
+// A failed read is stated once, with a retry, and never replaces the views: the
+// owner keeps whatever already rendered and can still open every surface.
+function bootFailure(message) {
+  setHidden("boot-state", true);
+  setHidden("boot-error", false);
+  setText("boot-error-text", "Stet could not read its own state: " + (message || "the host did not answer"));
+  document.body.dataset.boot = "error";
+}
+
+function retryBoot() {
+  setHidden("boot-error", true);
+  setText("boot-error-text", "");
+  setText("boot-state", "Reconnecting to Stet\u2026");
+  setHidden("boot-state", false);
+  document.body.dataset.boot = "loading";
+  runPoll();
+}
+
+// A stopped worker is permanent for this session: no action can run, and the only
+// honest recovery is to keep the text and restart Stet. There is no "restart" button
+// here because the host exposes no such command.
+function renderBanners(state) {
+  const stopped = state.workerStopped === true;
+  setHidden("worker-stopped", !stopped);
+  // The host's own sentence is repeated only when it adds something; the banner
+  // never invents a restart button because the host exposes no restart command.
+  const hostText = typeof state.status === "string" && state.status !== "" && !/worker/i.test(state.status)
+    ? " " + state.status
+    : "";
+  setText("worker-stopped-text", stopped
+    ? "Stet's operation worker stopped, so no button in this window can run." + hostText
+      + " Copy the text you need, then restart Stet. To report it, open About & Diagnostics and choose Export diagnostics."
+    : "");
+}
+
+function render(state) {
+  if (!state || typeof state !== "object") return;
+  data = state;
+  setHidden("boot-state", true);
+  setHidden("boot-error", true);
+  renderBanners(state);
+  if (!booted) {
+    booted = true;
+    document.body.dataset.boot = "ready";
+    if (!navigationTouched) {
+      const target = initialView(state, welcomeDismissedLocally);
+      showView(target.view, target.settingsPage, { dispatch: false });
+    }
+    if (historySelection.id !== null) send("history_open", { id: historySelection.id }, { quiet: true });
+  }
+  if (localStatus && localStatus.serverStatus !== state.status) localStatus = null;
+  renderReview(state);
+  renderHistory(state);
+  renderSettings(state);
+  renderChat(state);
+  renderWelcome(state);
+  for (const id of ["about-mount", "settings-about-mount"]) {
+    const mount = byId(id);
+    if (!mount) continue;
+    if (mount.dataset.built !== "1") {
+      buildAboutMount(mount);
+      mount.dataset.built = "1";
+      aboutMounts.push(mount);
+    }
+    renderAboutMount(mount, state);
+  }
+  const aboutVersion = byId("about-version");
+  if (aboutVersion) aboutVersion.textContent = "Version " + aboutModel(state).version;
+}
+
+async function poll() {
+  if (pollInFlight) return;
+  pollInFlight = true;
+  try {
+    if (!invokeNative) throw new Error("Native bridge is unavailable. Open the app, or use web/dev.html for the mock.");
+    const state = await invokeNative("inspect");
+    render(state);
+  } catch (error) {
+    console.error("inspect/render failed", error);
+    setText("status", "Application unavailable: " + messageOf(error));
+    bootFailure(messageOf(error));
+  } finally {
+    pollInFlight = false;
+  }
+}
+
+/* --------------------------------------------------------------- polling */
+/* A run streams token by token, so the old fixed 400 ms tick showed output in
+   lumps. The tick follows the state: fast only while a run is producing output,
+   slow while idle so an idle window does no meaningful work. */
+const POLL_IDLE_MS = 400;
+const POLL_STREAM_MS = 50;
+
+let pollTimer = null;
+
+function pollDelay(state) {
+  const streaming = state
+    && state.busy === true
+    && state.corrected === null
+    && Number(state.job) !== 0;
+  return streaming ? POLL_STREAM_MS : POLL_IDLE_MS;
+}
+
+function schedulePoll(delay) {
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(runPoll, delay);
+}
+
+async function runPoll() {
+  pollTimer = null;
+  await poll();
+  schedulePoll(pollDelay(data));
+}
+
+/* ------------------------------------------------------------- streaming */
+/* The host emits the provisional preview between polls. It carries text only:
+   it is display state, never authority, and it must not revive a stale job. */
+function applyStreamEvent(payload) {
+  try {
+    if (!data || !payload || typeof payload !== "object") return;
+    if (data.busy !== true || data.corrected !== null) return;
+    const job = Number(payload.job);
+    if (!Number.isFinite(job) || job === 0 || job !== Number(data.job)) return;
+    if (streamRendered.job !== job) {
+      streamRendered.job = job;
+      streamRendered.revision = 0;
+    }
+    const revision = Number(payload.revision);
+    if (Number.isFinite(revision) && revision < Number(data.revision || 0)) return;
+    if (Number.isFinite(revision) && revision < streamRendered.revision) return;
+    if (Number.isFinite(revision)) streamRendered.revision = revision;
+    const stream = typeof payload.stream === "string" ? payload.stream : null;
+    if (stream === null || stream === String(data.stream || "")) return;
+    data.stream = stream;
+    if (reviewModel(data).documentKind === "streaming") renderReview(data);
+  } catch (error) {
+    console.warn("stet://stream ignored", error);
+  }
+}
+
+/* ------------------------------------------------------------- UI actions */
+
+function openHelp() {
+  showView("about", null, { dispatch: false });
+  send("open_help", {}, { quiet: true });
+  const mount = byId("about-mount");
+  if (mount) mount.scrollIntoView({ block: "start" });
+}
+
+function fieldValue(id) {
+  const node = byId(id);
+  return node ? node.value : "";
+}
+
+function editSegment(id) {
+  const segment = (data.segments || []).find(function (item) { return item && item.id === Number(id); });
+  if (!segment) return;
+  openEditor(segment);
+}
+
+async function applyToCurrentProof(args) {
+  if (data && (data.busy || data.chat?.busy)) {
+    notice("The current operation is still running.", "error");
+    renderReviewControls(data);
+    return false;
+  }
+  if (!data || Number(data.job) === 0) {
+    const template = args && args.templateId;
+    const accepted = await send(template ? "template_select" : "strength_select", { id: template || args.strengthId });
+    if (accepted) notice("Default saved for the next capture.");
+    else if (data) renderReviewControls(data);
+    return accepted;
+  }
+  const accepted = await send("rerun", args);
+  if (accepted) notice("Reran the current correction with the selected " + (args && args.templateId ? "template" : "strength") + ".");
+  else renderReviewControls(data);
+  return accepted;
+}
+
+const CLICK_ACTIONS = {
+  "open-help": function () { openHelp(); },
+  "boot-retry": function () { retryBoot(); },
+  "ask": function () { showView("chat", null, { dispatch: true }); },
+  "copy-original": function () { copy("original"); },
+  "copy-corrected": function () { copy("corrected"); },
+  "replace": function () { send("replace", { revision: data.revision }); },
+  "keep-all": function () { send("keep_all", { revision: data.revision }); },
+  "clipboard-restore": function () { send("clipboard_restore", {}); },
+  "clipboard-keep": function () { send("clipboard_keep", {}); },
+  "rerun": function () { send("rerun", { revision: data.revision }); },
+  "retry": function () { send("retry", { revision: data.revision }); },
+  "undo": function () { send("undo", { revision: data.revision }); },
+  "discard": function () { send("discard", { revision: data.revision }); },
+  "cancel": function () { send("cancel", { operation: data.operation }); },
+  "keep-original": function () { if (menuContext) send("edit", { id: menuContext.id, restore: true, revision: menuContext.revision }, { snapshot: menuContext }); closeMenu(false); },
+  "edit-replacement": function () {
+    const context = menuContext;
+    closeMenu(false);
+    if (!context) return;
+    if (context.job !== data.job || context.revision !== data.revision) {
+      notice("The correction changed. Open the change again before editing.", "error");
+      return;
+    }
+    editSegment(context.id);
+  },
+  "copy-change": function () {
+    if (!menuContext) return;
+    const context = menuContext;
+    const segment = (data.segments || []).find(function (item) { return item && item.id === menuContext.id; });
+    closeMenu(false);
+    if (segment && typeof segment.text === "string") copy("corrected", segment.text, context);
+  },
+  "protect-term": function () {
+    if (!menuContext) return;
+    const context = menuContext;
+    const segment = (data.segments || []).find(function (item) { return item && item.id === menuContext.id; });
+    closeMenu(false);
+    if (context.job !== data.job || context.revision !== data.revision) {
+      notice("The correction changed. Open the change again before protecting a term.", "error");
+      return;
+    }
+    const term = protectableTerm(segment && segment.original);
+    if (term) send("protected_term_add", { term: term });
+  },
+  "reset-section": function (control) { send("settings_reset", { section: control.dataset.section }); },
+  "shortcut-edit": function (control) {
+    const row = shortcutRows(data).find(function (entry) { return entry.id === control.dataset.id; });
+    if (!row) return;
+    shortcutEditing = row;
+    setText("shortcut-editor-title", "Edit shortcut");
+    byId("shortcut-key").value = row.binding;
+    byId("shortcut-mode").value = row.mode;
+    const taskSelect = byId("shortcut-task");
+    taskSelect.replaceChildren();
+    let current = false;
+    for (const choice of shortcutChoices(data)) {
+      const suffix = choice.kind === "strength" ? " (custom strength)" : (choice.kind === "template" ? " (custom template)" : "");
+      const option = new Option(choice.name + suffix + (choice.available ? "" : " - unavailable"), choice.id);
+      option.disabled = !choice.available;
+      if (choice.reason) option.title = choice.reason;
+      if (choice.id === row.taskId) current = true;
+      taskSelect.append(option);
+    }
+    if (!current) {
+      // A deleted or ambiguous stored selection stays visible instead of silently
+      // becoming the first option.
+      const option = new Option(row.taskName + " - unavailable", row.taskId);
+      option.disabled = true;
+      if (row.taskReason) option.title = row.taskReason;
+      taskSelect.append(option);
+    }
+    taskSelect.value = row.taskId;
+    byId("shortcut-editor").hidden = false;
+    byId("shortcut-key").focus();
+  },
+  "shortcut-save": async function () {
+    if (!shortcutEditing || shortcutEditing.saving) return;
+    const editing = shortcutEditing;
+    editing.saving = true;
+    const accepted = await send("shortcut_set", {
+      id: shortcutEditing.id,
+      binding: fieldValue("shortcut-key").trim(),
+      mode: fieldValue("shortcut-mode"),
+      taskId: fieldValue("shortcut-task"),
+    });
+    editing.saving = false;
+    if (!accepted || shortcutEditing !== editing) return;
+    byId("shortcut-editor").hidden = true;
+    shortcutEditing = null;
+  },
+  "shortcut-cancel": function () { byId("shortcut-editor").hidden = true; shortcutEditing = null; },
+  "shortcut-reset": function (control) { send("shortcut_reset", { id: control.dataset.id }); },
+  "apply-template": function (control) { return applyToCurrentProof({ templateId: control.dataset.id }); },
+  "apply-strength": function (control) { return applyToCurrentProof({ strengthId: control.dataset.id }); },
+  "strength-select": async function (control) {
+    if (await send("strength_select", { id: control.dataset.id })) {
+      notice("Strength saved. The next capture uses it; an open review must be rerun from the original.");
+    }
+  },
+  "strength-new": function () {
+    strengthEditing = { id: null };
+    setText("strength-editor-title", "Add custom strength");
+    byId("strength-name").value = "";
+    byId("strength-instructions").value = "";
+    byId("strength-instructions").disabled = false;
+    byId("strength-task").disabled = false;
+    const taskSelect = byId("strength-task");
+    taskSelect.replaceChildren();
+    for (const task of (data.surfaces && data.surfaces.tasks) || []) taskSelect.append(new Option(task.name || task.id, task.id));
+    byId("strength-editor").hidden = false;
+    byId("strength-name").focus();
+  },
+  "strength-edit": function (control) {
+    const row = strengthRows(data).find(function (entry) { return entry.id === control.dataset.id; });
+    if (!row) return;
+    strengthEditing = { id: row.id, builtin: row.builtin };
+    setText("strength-editor-title", row.builtin ? "Rename built-in strength" : "Edit custom strength");
+    byId("strength-name").value = row.name;
+    byId("strength-instructions").value = row.instructions;
+    byId("strength-instructions").disabled = row.builtin;
+    const taskSelect = byId("strength-task");
+    taskSelect.replaceChildren();
+    for (const task of (data.surfaces && data.surfaces.tasks) || []) taskSelect.append(new Option(task.name || task.id, task.id));
+    taskSelect.value = row.taskId;
+    taskSelect.disabled = row.builtin;
+    byId("strength-editor").hidden = false;
+    byId("strength-name").focus();
+  },
+  "strength-save": async function () {
+    if (!strengthEditing || strengthEditing.saving) return;
+    const editing = strengthEditing;
+    const name = fieldValue("strength-name").trim();
+    if (!name) { notice("A strength needs a name.", "error"); return; }
+    const args = { name: name, taskId: fieldValue("strength-task"), instructions: fieldValue("strength-instructions") };
+    if (strengthEditing.id) args.id = strengthEditing.id;
+    editing.saving = true;
+    const accepted = await send("strength_upsert", args);
+    editing.saving = false;
+    if (!accepted || strengthEditing !== editing) return;
+    byId("strength-editor").hidden = true;
+    strengthEditing = null;
+  },
+  "strength-cancel": function () { byId("strength-editor").hidden = true; strengthEditing = null; },
+  "template-select": async function (control) {
+    if (await send("template_select", { id: control.dataset.id })) {
+      notice("Template saved. The next capture uses it; an open review must be rerun from the original.");
+    }
+  },
+  "template-new": function () {
+    templateEditing = { id: null };
+    setText("template-editor-title", "Add custom template");
+    byId("template-name").value = "";
+    byId("template-instructions").value = "";
+    byId("template-editor").hidden = false;
+    byId("template-name").focus();
+  },
+  "template-edit": function (control) {
+    const row = templateRows(data).find(function (entry) { return entry.id === control.dataset.id; });
+    if (!row || !row.editable) return;
+    templateEditing = { id: row.id };
+    setText("template-editor-title", "Edit custom template");
+    byId("template-name").value = row.name;
+    byId("template-instructions").value = row.instructions;
+    byId("template-editor").hidden = false;
+    byId("template-name").focus();
+  },
+  "template-save": async function () {
+    if (!templateEditing || templateEditing.saving) return;
+    const editing = templateEditing;
+    const name = fieldValue("template-name").trim();
+    if (!name) { notice("A template needs a name.", "error"); return; }
+    const args = { name: name, instructions: fieldValue("template-instructions") };
+    if (templateEditing.id) args.id = templateEditing.id;
+    editing.saving = true;
+    const accepted = await send("template_upsert", args);
+    editing.saving = false;
+    if (!accepted || templateEditing !== editing) return;
+    byId("template-editor").hidden = true;
+    templateEditing = null;
+  },
+  "template-cancel": function () { byId("template-editor").hidden = true; templateEditing = null; },
+  "protected-term-add": async function () {
+    const input = byId("term-input");
+    const draft = input.value;
+    const term = input.value.trim();
+    if (!term) { notice("Enter a term to protect.", "error"); input.focus(); return; }
+    if (await send("protected_term_add", { term: term }) && input.value === draft) input.value = "";
+  },
+  "protected-term-remove": function (control) { send("protected_term_remove", { term: control.dataset.term }); },
+  "additional-instructions-save": function () { send("additional_instructions_set", { text: fieldValue("additional-instructions") }); },
+  "choose-server": function () { send("choose_server"); },
+  "choose-model": function () { send("choose_model"); },
+  "download-backend": function () { send("download_start", { kind: "backend", id: fieldValue("download-backend") }); },
+  "download-model": function () { send("download_start", { kind: "model", id: fieldValue("download-model") }); },
+  "model-sampling-preset": function () { send("sampling_preset", { scope: "writing", id: fieldValue("download-model") }); },
+  "paths-save": function () {
+    send("paths_set", { server: fieldValue("model-server").trim(), model: fieldValue("model-path").trim() });
+  },
+  "load": function () {
+    if (fieldValue("model-server").trim() !== String(data.server || "") || fieldValue("model-path").trim() !== String(data.model || "")) {
+      notice("Save the changed file paths before loading the model.", "error");
+      return;
+    }
+    send("load", {});
+  },
+  "model-unload": function () { send("model_unload", {}); },
+  "model-restart": function () { send("model_restart", {}); },
+  "chat-model-save": function () {
+    const path = fieldValue("chat-settings-model").trim();
+    send("chat_model_set", { path: path || null });
+  },
+  "chat-model-inherit": function () {
+    byId("chat-settings-model").value = "";
+    send("chat_model_set", { path: null });
+  },
+  "history-clear": function () {
+    askConfirm("Clear history?", "This removes every stored record and the in-memory undo. The history file is kept.", "Clear history", function () {
+      closeHistoryDetail();
+      send("history_clear", {});
+    });
+  },
+  "chat-send": function () { sendChat(); },
+  "chat-cancel": function () { send("chat_cancel", {}); },
+  "chat-clear": function () { send("chat_clear", {}); },
+  "welcome-dismiss": function () {
+    welcomeDismissedLocally = true;
+    send("welcome_dismiss", {});
+    showView("review", null, { dispatch: true });
+  },
+  "update-check": function () { send("update_check", {}); },
+  "update-stage": async function () {
+    const archive = await command("choose_update_archive");
+    if (typeof archive === "string" && archive) send("update_stage", { archive: archive });
+  },
+  "update-install": function () { send("update_install", {}); },
+  "update-restart": function () { send("update_restart", {}); },
+  "update-rollback": function () { send("update_rollback", {}); },
+  "update-recover": function () { send("update_recover", {}); },
+  "diagnostics-toggle": function (control) { setDiagnostics(!control.checked); },
+  "open-logs": function () { command("open_logs"); },
+  "export-diagnostics": function () { command("export_diagnostics"); },
+  "import-pick": async function () {
+    const path = await command("choose_import_source");
+    if (typeof path === "string" && path) send("import_pick", { path: path });
+  },
+  "import-preview": function () { send("import_preview", {}); },
+  "import-run": function (control) {
+    const mount = control.closest(".about-mount");
+    const carry = mount && mount.querySelector('[data-role="import-carry"]');
+    const replace = mount && mount.querySelector('[data-role="import-replace"]');
+    const consent = mount && mount.querySelector('[data-role="import-consent"]');
+    send("import_run", { consent: Boolean(consent && consent.checked), carryHistory: Boolean(carry && carry.checked), replaceSettings: Boolean(replace && replace.checked) });
+  },
+};
+
+async function setDiagnostics(enabled) {
+  try {
+    if (invokeNative) await invokeNative("set_diagnostics", { enabled: enabled });
+    await poll();
+  } catch (error) {
+    notice(messageOf(error), "error");
+  }
+}
+
+async function sendChat() {
+  const input = byId("chat-input");
+  if (!input) return;
+  const draft = input.value;
+  const text = draft.trim();
+  if (!text) { input.focus(); return; }
+  if (chatSubmitting || !chatModel(data, draft).canSend) return;
+  chatSubmitting = true;
+  try {
+    const accepted = await send("chat_send", { text: text });
+    if (accepted && input.value === draft) input.value = "";
+  } finally {
+    chatSubmitting = false;
+    if (data) renderChat(data);
+  }
+}
+
+/* ----------------------------------------------------------- event wiring */
+
+document.addEventListener("click", function (event) {
+  const control = event.target.closest("[data-action]");
+  if (control) {
+    const handler = CLICK_ACTIONS[control.dataset.action];
+    if (typeof handler === "function") {
+      event.preventDefault();
+      handler(control, event);
+    }
+    return;
+  }
+  const rowToggle = event.target.closest("[data-row-toggle]");
+  if (rowToggle) {
+    const item = rowToggle.closest(".row-item");
+    const description = item ? item.querySelector(".row-desc") : null;
+    if (description) {
+      const clamped = description.classList.toggle("clamped");
+      rowToggle.textContent = clamped ? "View instructions" : "Hide instructions";
+      rowToggle.setAttribute("aria-expanded", String(!clamped));
+    }
+    return;
+  }
+  const settingsLink = event.target.closest("[data-settings]");
+  if (settingsLink) {
+    navigationTouched = true;
+    showView("settings", settingsLink.dataset.settings);
+    return;
+  }
+  const viewTarget = event.target.closest("[data-view-target]");
+  if (viewTarget) {
+    navigationTouched = true;
+    showView(viewTarget.dataset.viewTarget, viewTarget.dataset.settingsPage || null);
+    return;
+  }
+  const historyRow = event.target.closest("[data-history-id]");
+  if (historyRow) {
+    openHistoryDetail(historyRow.dataset.historyId);
+    return;
+  }
+  const historyCopy = event.target.closest("[data-history-copy]");
+  if (historyCopy) {
+    const model = historyModel(data, { selectedId: historySelection.id, query: historySelection.query });
+    if (!model.detail) return;
+    const source = historyCopy.dataset.historyCopy === "original" ? "history-original" : "history-corrected";
+    copy(source, undefined, data, model.detail.id);
+    return;
+  }
+  const change = event.target.closest(".change");
+  if (change) {
+    if (event.detail > 1 || !window.getSelection() || !window.getSelection().isCollapsed) { closeMenu(false); return; }
+    const rect = change.getBoundingClientRect();
+    openMenu(change, rect.left, rect.bottom, false);
+    return;
+  }
+  if (!event.target.closest("#actions")) closeMenu(false);
+});
+
+document.addEventListener("input", function (event) {
+  if (event.target.id === "chat-input" && data) renderChat(data);
+  const search = event.target.closest("#history-search");
+  if (search) {
+    historySelection.query = search.value;
+    signatures["history-rows"] = "";
+    renderHistory(data);
+  }
+});
+
+document.addEventListener("change", async function (event) {
+  if (["download-backend", "download-model"].includes(event.target.id)) { renderDownloads(data); return; }
+  const target = event.target;
+  if (target.matches("#history-enabled")) {
+    const wanted = target.checked;
+    if (wanted) {
+      target.checked = false;
+      askConfirm("Store corrections locally?", "History saves the original and corrected text on this device for your own records. It is off by default and you can clear it at any time.", "Enable history", function () {
+        send("history_enable", { enabled: true });
+      }, function () { ensureChecked(target, false); });
+    } else {
+      send("history_enable", { enabled: false });
+    }
+    return;
+  }
+  if (target.matches("[data-setting]")) {
+    send("settings_set", { path: target.dataset.setting, value: target.checked });
+    return;
+  }
+  if (target.matches("[data-sampling-key]")) {
+    const value = Number(target.value);
+    if (!Number.isFinite(value)) { notice("Sampling values must be numbers.", "error"); return; }
+    send("sampling_set", { scope: target.dataset.samplingScope, key: target.dataset.samplingKey, value: value });
+    return;
+  }
+  if (target.matches("[data-backend-device]")) {
+    if (target.value) send("hardware_set", { key: "device", value: target.value });
+    return;
+  }
+  if (target.matches("[data-hardware-key]")) {
+    const raw = target.value;
+    const value = target.dataset.hardwareKey === "flash_attn" ? flashAttentionPayload(raw)
+      : target.dataset.hardwareKey === "gpu_layers" && raw.trim() === "" ? null : Number(raw);
+    if (value !== null && target.dataset.hardwareKey !== "flash_attn" && !Number.isFinite(value)) { notice("Hardware values must be numbers.", "error"); return; }
+    send("hardware_set", { key: target.dataset.hardwareKey, value: value });
+    return;
+  }
+  if (target.matches("#strength-select")) {
+    if (!target.value) return;
+    if (data && Number(data.job) !== 0) {
+      await applyToCurrentProof({ strengthId: target.value });
+    } else if (await send("strength_select", { id: target.value })) {
+      notice("Strength saved. The next capture uses it.");
+    }
+    return;
+  }
+  if (target.matches("#chat-settings-mode")) {
+    send("chat_mode_set", { conversation: target.value === "conversation" });
+    return;
+  }
+  if (target.matches("#model-recents")) {
+    if (target.value) send("recents_use", { path: target.value, kind: "correction" });
+    return;
+  }
+  if (target.matches("#welcome-history")) {
+    const wanted = target.checked;
+    if (wanted) {
+      target.checked = false;
+      askConfirm("Store corrections locally?", "History saves the original and corrected text on this device for your own records. It is off by default and you can clear it at any time.", "Enable history", function () {
+        send("history_enable", { enabled: true });
+      }, function () { ensureChecked(target, false); });
+    } else {
+      send("history_enable", { enabled: false });
+    }
+    return;
+  }
+  if (target.matches('[data-role="diagnostics"]')) {
+    setDiagnostics(target.checked);
+    return;
+  }
+  if (target.matches('[data-role="import-consent"]')) {
+    const mount = target.closest(".about-mount");
+    renderAboutMount(mount, data);
+    return;
+  }
+});
+
+document.getElementById("chat-input").addEventListener("keydown", function (event) {
+  if (shouldSendOnEnter({ key: event.key, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, altKey: event.altKey, metaKey: event.metaKey, isComposing: event.isComposing, targetIsComposer: true })) {
+    event.preventDefault();
+    sendChat();
+  }
+});
+
+document.getElementById("chat-form").addEventListener("submit", function (event) {
+  event.preventDefault();
+  sendChat();
+});
+
+byId("original-toggle").addEventListener("click", function () {
+  const panel = byId("original-panel");
+  panel.hidden = !panel.hidden;
+  const toggle = byId("original-toggle");
+  toggle.setAttribute("aria-expanded", String(!panel.hidden));
+  toggle.textContent = panel.hidden ? "Captured original" : "Hide captured original";
+});
+
+byId("editor").addEventListener("close", function () {
+  const dialog = byId("editor");
+  if (dialog.returnValue === "save" && editorContext) {
+    const text = byId("replacement").value;
+    send("edit", { id: editorContext.id, text: text, revision: editorContext.revision }, { quiet: false, snapshot: editorContext });
+  } else if (editorContext && editorContext.returnFocus && editorContext.returnFocus.isConnected) {
+    editorContext.returnFocus.focus();
+  }
+  editorContext = null;
+});
+
+byId("save").addEventListener("click", function (event) {
+  const text = byId("replacement").value;
+  if (!text.trim()) {
+    event.preventDefault();
+    byId("editor-error").hidden = false;
+    byId("replacement").focus();
+  }
+});
+
+byId("replacement").addEventListener("keydown", function (event) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    byId("save").click();
+  }
+});
+
+byId("confirm-dialog").addEventListener("close", function () {
+  const dialog = byId("confirm-dialog");
+  const pending = pendingConfirm;
+  pendingConfirm = null;
+  if (!pending) return;
+  if (dialog.returnValue === "confirm") {
+    if (typeof pending.onAccept === "function") pending.onAccept();
+  } else if (typeof pending.onCancel === "function") {
+    pending.onCancel();
+  }
+});
+
+document.getElementById("actions").addEventListener("keydown", function (event) {
+  const buttons = Array.prototype.slice.call(byId("actions").querySelectorAll("button:not([hidden])"));
+  if (event.key === "Escape") { event.preventDefault(); closeMenu(); }
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    if (buttons.length === 0) return;
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const index = buttons.indexOf(document.activeElement);
+    const next = index < 0 ? (step > 0 ? 0 : buttons.length - 1) : (index + step + buttons.length) % buttons.length;
+    buttons[next].focus();
+  }
+  if (event.key === "Tab") closeMenu(false);
+});
+
+byId("review").addEventListener("contextmenu", function (event) {
+  const target = event.target.closest(".change");
+  if (!target) return;
+  event.preventDefault();
+  openMenu(target, event.clientX, event.clientY);
+});
+
+byId("review").addEventListener("keydown", function (event) {
+  if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu" || event.key === "Enter") {
+    const target = event.target.closest(".change");
+    if (target) {
+      event.preventDefault();
+      const rect = target.getBoundingClientRect();
+      openMenu(target, rect.left, rect.bottom);
+    }
+  }
+});
+
+document.addEventListener("pointerdown", function (event) {
+  const menu = byId("actions");
+  if (menu && !menu.hidden && !menu.contains(event.target)) closeMenu(false);
+});
+
+document.addEventListener("keydown", function (event) {
+  if (event.key === "Escape" && currentView === "chat" && !byId("editor").open && !byId("confirm-dialog").open) {
+    if (event.target === byId("chat-input")) return;
+    event.preventDefault();
+    showView("review", null, { dispatch: true });
+    return;
+  }
+  if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.repeat) return;
+  if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+  if (byId("editor").open || byId("confirm-dialog").open) return;
+  if (byId("actions").hidden === false) return;
+  if (currentView !== "review" || !data) return;
+  if (event.target !== document.body && event.target !== byId("review")) return;
+  const actions = reviewModel(data).actions;
+  if (!actions.replace.available) return;
+  event.preventDefault();
+  send("replace", { revision: data.revision });
+});
+
+document.addEventListener("copy", function (event) {
+  const active = document.activeElement;
+  if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) return;
+  const selection = window.getSelection();
+  const review = byId("review");
+  if (!selection || !selection.rangeCount || !review.contains(selection.anchorNode) || !review.contains(selection.focusNode)) return;
+  event.preventDefault();
+  const range = selection.getRangeAt(0);
+  const walker = document.createTreeWalker(review, NodeFilter.SHOW_TEXT);
+  let text = "";
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (node.parentElement.closest("del") || !range.intersectsNode(node)) continue;
+    text += node.textContent.slice(range.startContainer === node ? range.startOffset : 0, range.endContainer === node ? range.endOffset : node.length);
+  }
+  copy("corrected", text);
+});
+
+/* ------------------------------------------------------------------- boot */
+
+if (typeof listenNative === "function") {
+  listenNative("stet://navigate", function (event) {
+    const payload = event && event.payload ? event.payload : {};
+    const target = resolveHostView(payload.view);
+    showView(target.view, target.settingsPage, { dispatch: false });
+  }).catch(function () { /* older host: polling state still carries view on boot */ });
+  listenNative("stet://notice", function (event) {
+    const payload = event && event.payload ? event.payload : {};
+    if (payload.text) notice(String(payload.text));
+  }).catch(function () {});
+  listenNative("stet://stream", function (event) {
+    applyStreamEvent(event && event.payload ? event.payload : null);
+  }).catch(function () { /* an older host simply keeps polling */ });
+}
+
+if (!invokeNative) {
+  notice("Native bridge unavailable. This is the design preview; open the app for real state.", "error");
+}
+
+runPoll();

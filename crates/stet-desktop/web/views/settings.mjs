@@ -1,0 +1,711 @@
+// Settings render models. Every value comes from the inspect settings document,
+// surfaces or host state; this module never reads files or calls the host.
+import { formatCount, operationLine, availabilityReasonLabel } from "./format.mjs";
+
+export const SETTINGS_PAGE_IDS = ["general", "shortcuts", "writing", "models", "chat", "about"];
+
+const SAMPLING_KEYS = ["temperature", "top_k", "top_p", "min_p"];
+const SAMPLING_LABELS = { temperature: "Temperature", top_k: "Top-K", top_p: "Top-P", min_p: "Min-P" };
+const HARDWARE_FIELDS = [
+  { key: "gpu_layers", label: "GPU layers" },
+  { key: "context_size", label: "Context size" },
+  { key: "flash_attn", label: "Flash attention" },
+];
+const READONLY_REASON = "Read-only here; the stored value is kept and cannot be changed on this screen.";
+const DEVICE_VALUES = ["auto", "cpu", "cuda"];
+
+function object(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function array(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function get(root, path) {
+  var cursor = root;
+  var parts = String(path || "").split(".");
+  for (var index = 0; index < parts.length; index += 1) {
+    if (!cursor || typeof cursor !== "object") return undefined;
+    cursor = cursor[parts[index]];
+  }
+  return cursor;
+}
+
+// Imported hardware/sampling values may be wrapped as {v1_value, ...}; the raw
+// value is displayed with its provenance instead of pretending it was requested.
+function unwrap(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    if ("v1_value" in value) return { value: value.v1_value, source: "v1_value" };
+    if ("resolved" in value) return { value: value.resolved, source: "resolved" };
+  }
+  return { value: value, source: "requested" };
+}
+
+function sentence(text) {
+  return /[.!?]$/.test(text) ? text : text + ".";
+}
+
+function idOf(value) {
+  if (typeof value === "string" && value.trim() !== "") return value;
+  if (value && typeof value === "object") {
+    var keys = ["resolved", "v1_value", "id", "value"];
+    for (var index = 0; index < keys.length; index += 1) {
+      if (typeof value[keys[index]] === "string" && value[keys[index]].trim() !== "") return value[keys[index]];
+    }
+  }
+  return null;
+}
+
+export function availabilityModel(state) {
+  var availability = typeof state?.availability === "string" ? state.availability : null;
+  var reason = availabilityReasonLabel(typeof state?.availabilityReason === "string" ? state.availabilityReason : null);
+  if (reason === "") reason = null;
+  if (availability === null) {
+    var legacy = typeof state?.modelState === "string" ? state.modelState : "";
+    if (legacy === "Ready") return { level: "ok", text: "Model ready", reason: reason };
+    if (legacy === "Loading") return { level: "info", text: "Model loading", reason: reason };
+    if (legacy === "Error") return { level: "bad", text: "Model error", reason: reason };
+    if (legacy === "") return { level: "info", text: "Model state unknown", reason: reason };
+    return { level: "warn", text: "Model unloaded", reason: reason };
+  }
+  var table = {
+    Missing: { level: "bad", text: "Model unavailable" },
+    Unloaded: { level: "warn", text: "Model unloaded" },
+    Loading: { level: "info", text: "Model loading" },
+    Ready: { level: "ok", text: "Model ready" },
+    Stopping: { level: "info", text: "Model stopping" },
+    Error: { level: "bad", text: "Model error" },
+  };
+  var entry = table[availability] || { level: "info", text: "Model state: " + availability };
+  return { level: entry.level, text: entry.text, reason: reason };
+}
+
+// One sentence for a first run: the two choices the owner has to make, in the
+// order the Models page makes them.
+export const SETUP_SENTENCE = "Choose a local server and a GGUF model, then press Load model.";
+
+// The host publishes operationPhase (a finished name) and operationStartedAt
+// (epoch ms). This model only adds measured elapsed time and the last failure;
+// it never invents a percentage, a phase name, or a remaining-time estimate.
+export function modelOperationModel(state, now) {
+  var data = state || {};
+  var phase = typeof data.operationPhase === "string" && data.operationPhase !== "" ? data.operationPhase : null;
+  var status = operationLine(phase, data.operationStartedAt, now);
+  var failure = null;
+  var record = data.lastFailure && typeof data.lastFailure === "object" && !Array.isArray(data.lastFailure) ? data.lastFailure : null;
+  // A successful operation states its result in modelStatus; an old failure
+  // underneath it would contradict the status line.
+  if (record && typeof record.reason === "string" && record.reason !== "" && availabilityModel(data).level !== "ok") {
+    failure = record.reason;
+  }
+  return {
+    phase: phase,
+    status: status,
+    failure: failure,
+    cancellable: phase !== null && data.busy === true,
+  };
+}
+
+function nameMaps(state) {
+  var tasks = new Map();
+  array(state?.surfaces?.tasks).forEach(function (item) {
+    if (item && item.id) tasks.set(String(item.id), String(item.name || item.id));
+  });
+  return tasks;
+}
+
+// writing.default_strength is the persisted selection (UI-CONTRACT section 14 G4);
+// writing.default_task is importer provenance and must never drive this.
+export function currentStrengthId(state) {
+  return idOf(get(state?.settings, "writing.default_strength"));
+}
+
+export function currentTemplateId(state) {
+  return idOf(get(state?.settings, "writing.default_template"));
+}
+
+export function shortcutRows(state) {
+  var tasks = nameMaps(state);
+  return array(state?.shortcuts).filter(function (row) { return row && typeof row === "object"; }).map(function (row) {
+    var mode = String(row.mode || "panel");
+    var taskId = String(row.taskId || "");
+    var taskName = typeof row.taskName === "string" && row.taskName !== "" ? row.taskName : (tasks.get(taskId) || (taskId || "Unknown task"));
+    return {
+      id: String(row.id || ""),
+      binding: String(row.binding || ""),
+      mode: mode,
+      modeLabel: mode === "silent" ? "Copy corrected text silently" : "Open review",
+      taskId: taskId,
+      taskName: taskName,
+      taskKind: typeof row.taskKind === "string" ? row.taskKind : "",
+      // The host publishes availability; an absent flag keeps older payloads usable.
+      taskAvailable: row.taskAvailable !== false,
+      taskReason: typeof row.taskReason === "string" && row.taskReason !== "" ? row.taskReason : null,
+      conflict: typeof row.conflict === "string" && row.conflict !== "" ? row.conflict : null,
+    };
+  });
+}
+
+// The Correction select lists built-in task ids plus custom strengths/templates. A
+// built-in strength/template id is already a task id and appears once; an id shared by
+// both custom lists is refused rather than silently choosing one.
+export function shortcutChoices(state) {
+  var choices = [];
+  var seen = new Set();
+  function add(id, name, kind, available, reason) {
+    var value = String(id || "");
+    if (!value || seen.has(value)) return;
+    seen.add(value);
+    choices.push({
+      id: value,
+      name: String(name || value),
+      kind: kind,
+      available: available !== false,
+      reason: typeof reason === "string" && reason !== "" ? reason : null,
+    });
+  }
+  array(state?.surfaces?.tasks).forEach(function (row) {
+    if (!row || !row.id) return;
+    // Built-in task options stay selectable exactly as before; the capture/save gate
+    // publishes a policy reason instead of silently removing an existing id.
+    add(row.id, row.name, "task", true, null);
+  });
+  var strengths = array(state?.surfaces?.strengths).filter(function (row) {
+    return row && row.builtin !== true && row.id;
+  });
+  var templates = array(state?.surfaces?.templates).filter(function (row) {
+    return row && row.builtin !== true && row.id;
+  });
+  strengths.forEach(function (row) {
+    var id = String(row.id);
+    if (seen.has(id)) return;
+    var shared = templates.some(function (template) { return String(template.id) === id; });
+    if (shared) {
+      add(id, row.name, "ambiguous", false,
+        "This id names both a custom strength and a custom template. Rename one in Settings \u00b7 Writing before using it in a shortcut.");
+      return;
+    }
+    add(id, row.name, "strength", row.available === true,
+      typeof row.reason === "string" && row.reason !== "" ? row.reason : (row.available === true ? null : "the host did not report availability"));
+  });
+  templates.forEach(function (row) {
+    add(row.id, row.name, "template", row.available === true,
+      typeof row.reason === "string" && row.reason !== "" ? row.reason : (row.available === true ? null : "the host did not report availability"));
+  });
+  return choices;
+}
+
+// Footer summary: the actual keys when every binding is usable, otherwise the
+// honest count so an unbound, conflicted or unrunnable shortcut is never hidden.
+export function shortcutFooter(state) {
+  var rows = shortcutRows(state);
+  if (rows.length === 0) return "";
+  var usable = rows.filter(function (row) {
+    return row.binding !== "" && row.conflict === null && row.taskAvailable !== false;
+  });
+  if (usable.length === rows.length) {
+    return usable.map(function (row) { return row.binding + " " + (row.id || row.taskId); }).join(" \u00b7 ");
+  }
+  return usable.length + " of " + rows.length + " shortcuts configured";
+}
+
+// A long host reason is shown as its first complete clause so the row stays
+// readable at the shipped window size; the full text remains the row's tooltip
+// and is never shortened in the Review unavailable-surface line.
+export function conciseReason(reason, limit) {
+  var text = typeof reason === "string" ? reason.trim() : "";
+  if (text === "") return "";
+  var max = typeof limit === "number" && limit >= 30 ? limit : 110;
+  var end = text.search(/[.!?;:](?:\s|$)/);
+  var first = end >= 24 ? text.slice(0, end + 1) : text;
+  if (/[:;]$/.test(first)) first = first.slice(0, -1) + ".";
+  if (first.length > max) {
+    var clipped = first.slice(0, max - 1);
+    var space = clipped.lastIndexOf(" ");
+    if (space >= 24) clipped = clipped.slice(0, space);
+    first = clipped.replace(/[.,;:!?]$/, "") + "\u2026";
+  }
+  return first;
+}
+
+function reasonOf(row, fallback) {
+  return typeof row.reason === "string" && row.reason !== ""
+    ? row.reason
+    : fallback;
+}
+
+export function strengthRows(state) {
+  var selected = currentStrengthId(state);
+  var tasks = nameMaps(state);
+  return array(state?.surfaces?.strengths).filter(function (row) { return row && typeof row === "object"; }).map(function (row) {
+    var id = String(row.id || "");
+    var taskId = String(row.taskId || "");
+    var reason = reasonOf(row, row.available === false
+      ? "the host reports this strength cannot run"
+      : "the host did not report availability");
+    return {
+      id: id,
+      name: String(row.name || id || "Unnamed strength"),
+      builtin: row.builtin === true,
+      editable: row.builtin !== true,
+      taskId: taskId,
+      taskName: tasks.get(taskId) || (taskId || "Unknown task"),
+      instructions: typeof row.instructions === "string" ? row.instructions : "",
+      // UI-CONTRACT section 3: the host publishes availability. A missing flag is
+      // not permission to run it (G6: placeholder + disabled).
+      available: row.available === true,
+      reason: reason,
+      reasonShort: conciseReason(reason),
+      // The host publishes the selection; the settings leaf is the G6 fallback.
+      selected: typeof row.selected === "boolean" ? row.selected : (selected !== null && id === selected),
+    };
+  });
+}
+
+export function templateRows(state) {
+  var selected = currentTemplateId(state);
+  var tasks = nameMaps(state);
+  return array(state?.surfaces?.templates).filter(function (row) { return row && typeof row === "object"; }).map(function (row) {
+    var id = String(row.id || "");
+    var taskId = String(row.taskId || "");
+    var reason = reasonOf(row, row.available === false
+      ? "the host reports this template cannot run"
+      : "the host did not report availability");
+    return {
+      id: id,
+      name: String(row.name || id || "Unnamed template"),
+      builtin: row.builtin === true,
+      editable: row.builtin !== true,
+      taskId: taskId,
+      taskName: taskId ? (tasks.get(taskId) || taskId) : "",
+      instructions: typeof row.instructions === "string" ? row.instructions : "",
+      available: row.available === true,
+      reason: reason,
+      reasonShort: conciseReason(reason),
+      selected: typeof row.selected === "boolean" ? row.selected : (selected !== null && id === selected),
+    };
+  });
+}
+
+// Every surface the host reports as unavailable, with its reason, so Review can
+// show the reason without a hover-only tooltip.
+export function unavailableSurfaces(state) {
+  var out = [];
+  strengthRows(state).forEach(function (row) {
+    if (!row.available) out.push({ kind: "strength", name: row.name, reason: row.reason });
+  });
+  templateRows(state).forEach(function (row) {
+    if (!row.available) out.push({ kind: "template", name: row.name, reason: row.reason });
+  });
+  return out;
+}
+
+// Flash attention is stored as true/false/"auto" but presented as on/off/auto.
+export function flashAttentionChoice(value) {
+  if (value === true || value === "on" || value === "true") return "on";
+  if (value === false || value === "off" || value === "false") return "off";
+  return "auto";
+}
+
+export function hardwareDisplayValue(key, value) {
+  if (key === "flash_attn") return flashAttentionChoice(value);
+  return value === null || value === undefined ? "" : String(value);
+}
+
+export function flashAttentionPayload(choice) {
+  if (choice === "on") return true;
+  if (choice === "off") return false;
+  return "auto";
+}
+
+// Read-only settings split into live values and absent leaves; absent leaves are
+// collapsed by the UI instead of filling the page.
+export function splitReadonly(rows) {
+  var list = Array.isArray(rows) ? rows : [];
+  return {
+    present: list.filter(function (row) { return row.value !== null && row.value !== undefined; }),
+    absent: list.filter(function (row) { return row.value === null || row.value === undefined; }),
+  };
+}
+
+export function protectedTerms(state) {
+  return array(get(state?.settings, "writing.protected_terms")).filter(function (term) { return typeof term === "string"; });
+}
+
+export function additionalInstructions(state) {
+  var value = get(state?.settings, "writing.additional_instructions");
+  return typeof value === "string" ? value : "";
+}
+
+// inspect.sampling[scope] = {requested, effective|null, note?}. effective holds what
+// the engine actually applied on the last completed run; requested is what the user
+// asked for. The settings document is the G6 fallback for requested only.
+export function samplingRows(state, scope) {
+  var target = scope === "chat" ? "chat" : "writing";
+  var published = object(state?.sampling && state.sampling[target]);
+  var requested = object(published.requested);
+  var documentSampling = object(get(state?.settings, target + ".sampling"));
+  var effective = object(published.effective);
+  var note = typeof published.note === "string" && published.note !== "" ? published.note : "";
+  return SAMPLING_KEYS.map(function (key) {
+    var unwrapped = unwrap(key in requested ? requested[key] : documentSampling[key]);
+    var effectiveValue = typeof effective[key] === "number" ? effective[key] : null;
+    return {
+      key: key,
+      label: SAMPLING_LABELS[key],
+      value: typeof unwrapped.value === "number" ? unwrapped.value : null,
+      source: unwrapped.source,
+      effective: effectiveValue,
+      measured: effectiveValue !== null,
+      effectiveText: effectiveValue !== null
+        ? "Last measured: " + String(effectiveValue)
+        : sentence("Not yet measured" + (note ? " \u2014 " + note : "")),
+    };
+  });
+}
+
+// One group-level sentence replaces four identical per-field "Not yet measured"
+// helpers. Per-field measured values still render beside their input.
+export function samplingNote(state, scope) {
+  var rows = samplingRows(state, scope);
+  if (rows.length === 0 || rows.some(function (row) { return row.measured; })) return "";
+  var target = scope === "chat" ? "chat" : "writing";
+  var published = object(state?.sampling && state.sampling[target]);
+  var note = typeof published.note === "string" && published.note !== "" ? published.note : "";
+  return sentence("Not yet measured" + (note ? " \u2014 " + note : ""));
+}
+
+// Device is shared by correction and chat; GPU layers/flash stay per-model leaves. The three
+// states are deliberately distinct: saved request, resolved launch flags, and backend report.
+export function backendDeviceModel(state) {
+  var raw = get(state?.settings, "backend.device");
+  if (raw === undefined) raw = "auto";
+  var requested = typeof raw === "string" && DEVICE_VALUES.includes(raw) ? raw : null;
+  var hardware = object(state?.hardware);
+  var launched = object(hardware.launched);
+  var observed = object(hardware.observed);
+  var error = typeof hardware.error === "string" && hardware.error !== "" ? hardware.error : null;
+  var notes = {
+    auto: "Auto lets the server choose. Requested layers and Flash Attention are sent; no GPU use is claimed.",
+    cpu: "CPU launches the server with no offload (0 GPU layers) and Flash Attention off. Your stored GPU-layer and Flash Attention requests stay saved.",
+    cuda: "CUDA uses a device the server actually reports. If none is available, loading stops with an explanation and the request stays saved.",
+  };
+  var requestedText = requested === null
+    ? "Unsupported stored value: " + String(raw)
+    : requested.toUpperCase();
+  var note = requested === null
+    ? "This build does not understand the stored device value, so it is preserved and no device is launched from it."
+    : notes[requested];
+  var launchedText = launched.status === "launched"
+    ? "Server launch: " + (typeof launched.device === "string" ? launched.device : "Auto")
+      + ", GPU layers " + (launched.gpu_layers === null || launched.gpu_layers === undefined ? "Auto" : String(launched.gpu_layers))
+      + ", Flash Attention " + (typeof launched.flash_attention === "string" ? launched.flash_attention : "unknown") + "."
+    : "Local server launch: not reported.";
+  var observedText;
+  if (observed.status === "observed") {
+    var facts = [];
+    if (observed.layers_on_gpu !== null && observed.layers_on_gpu !== undefined) {
+      facts.push(String(observed.layers_on_gpu) + (observed.total_layers !== null && observed.total_layers !== undefined ? "/" + String(observed.total_layers) : "") + " layers on GPU");
+    }
+    if (typeof observed.device === "string") facts.push("device " + observed.device);
+    else if (observed.mixed === true && Array.isArray(observed.devices) && observed.devices.length > 0) {
+      facts.push("mixed devices " + observed.devices.join(", "));
+    }
+    if (typeof observed.flash_attention === "string") facts.push("Flash Attention " + observed.flash_attention);
+    if (typeof observed.flash_note === "string" && observed.flash_note !== "") facts.push(observed.flash_note);
+    observedText = "Local server reported: " + (facts.length ? facts.join("; ") : "startup hardware facts") + ".";
+  } else {
+    observedText = "Local server report: unknown. No GPU execution or Flash Attention use is claimed.";
+  }
+  return {
+    requested: requested,
+    rawRequested: typeof raw === "string" ? raw : null,
+    requestedText: requestedText,
+    launched: launched,
+    observed: observed,
+    launchedText: launchedText,
+    observedText: observedText,
+    error: error,
+    note: error ? sentence(note + " " + error) : sentence(note),
+  };
+}
+
+export function hardwareRows(state) {
+  var hardware = object(get(state?.settings, "models.shared_hardware"));
+  var device = backendDeviceModel(state);
+  return HARDWARE_FIELDS.map(function (field) {
+    var unwrapped = unwrap(hardware[field.key]);
+    var value = unwrapped.value === undefined ? null : unwrapped.value;
+    var note = field.key === "context_size" ? "Requested context; the server reports its measured capacity."
+      : "Sent on the next model load. Actual GPU execution has not been measured.";
+    if (unwrapped.source === "v1_value") {
+      if (field.key === "gpu_layers" && (value === 99 || value === 999)) {
+        note = "Imported " + value + " is preserved; V2 requests Auto on the next load.";
+        value = null;
+      } else if (field.key === "flash_attn" && value === true) {
+        note = "Imported true is preserved; V1 requested Auto, so V2 requests Auto on the next load.";
+        value = "auto";
+      } else {
+        note = "Imported value preserved. " + note;
+      }
+    }
+    if (device.requested === "cpu" && (field.key === "gpu_layers" || field.key === "flash_attn")) {
+      note = "Stored request; the CPU launch applies " + (field.key === "gpu_layers" ? "0 GPU layers" : "Flash Attention Off") + ". The saved value stays here for a later device change.";
+    }
+    return {
+      key: field.key,
+      label: field.label,
+      value: value,
+      source: unwrapped.source,
+      note: note,
+    };
+  });
+}
+
+export function modelPaths(state) {
+  var executable = get(state?.settings, "backend.executable");
+  var server = typeof executable === "string" ? executable : typeof executable?.path === "string" ? executable.path : "";
+  var serverUnavailable = executable && typeof executable === "object" ? executable.unavailable === true : false;
+  var correction = object(get(state?.settings, "models.correction"));
+  var chatModel = object(get(state?.settings, "models.chat"));
+  var preference = object(get(state?.settings, "backend.preference"));
+  return {
+    server: server,
+    serverUnavailable: serverUnavailable,
+    model: typeof correction.path === "string" ? correction.path : "",
+    modelUnavailable: correction.unavailable === true,
+    chatModel: typeof chatModel.path === "string" ? chatModel.path : "",
+    chatModelUnavailable: chatModel.unavailable === true,
+    recents: array(get(state?.settings, "models.recents")).map(function (row) {
+      return {
+        path: typeof row === "string" ? row : String(row?.path || ""),
+        unavailable: row && typeof row === "object" ? row.unavailable === true : false,
+      };
+    }),
+    preference: (function () {
+      var requestedValue = typeof preference.requested === "string" && preference.requested !== ""
+        ? preference.requested
+        : null;
+      var active = preference.active_on_this_platform === true;
+      var detail = typeof preference.detail === "string" ? preference.detail : "";
+      var requestedText = requestedValue === null ? "not set (default)" : requestedValue;
+      var effectiveText;
+      if (requestedValue === null) effectiveText = "not set (default)";
+      else if (active) effectiveText = requestedValue + " (active on this platform)";
+      else effectiveText = requestedValue + " (inactive on this platform" + (detail ? ": " + detail : ": this setting is inert on Windows") + ")";
+      return {
+        requested: requestedValue,
+        active: active,
+        detail: detail,
+        requestedText: requestedText,
+        effectiveText: effectiveText,
+        text: "Requested: " + requestedText + "\nEffective: " + effectiveText,
+      };
+    })(),
+  };
+}
+
+export const MODEL_CONTROL_ACTIONS = { load: "load", "model-unload": "unload", "model-restart": "restart" };
+
+export function modelControlState(state) {
+  var paths = modelPaths(state);
+  var ready = availabilityModel(state).level === "ok";
+  var usable = paths.server !== "" && paths.model !== "" && !paths.serverUnavailable && !paths.modelUnavailable;
+  var blocked = state?.busy === true || state?.chat?.busy === true || ["Loading", "Stopping"].includes(state?.availability);
+  if (blocked) {
+    var unavailable = { enabled: false, reason: "Wait for the current operation to finish or cancel it." };
+    return { load: unavailable, unload: unavailable, restart: unavailable };
+  }
+  var reviewing = Number(state?.job || 0) !== 0;
+  return {
+    load: reviewing ? { enabled: false, reason: "Close the open review before loading another model." } : usable
+      ? { enabled: true, reason: "" }
+      : { enabled: false, reason: SETUP_SENTENCE },
+    unload: ready
+      ? { enabled: true, reason: "" }
+      : { enabled: false, reason: "The model is not loaded." },
+    restart: reviewing ? { enabled: false, reason: "Close the open review before restarting the model." } : ready
+      ? { enabled: true, reason: "" }
+      : { enabled: false, reason: "No model is loaded; press Load model." },
+  };
+}
+
+export function isSettable(state, path) {
+  return Array.isArray(state?.settingsPaths) && state.settingsPaths.includes(path);
+}
+
+function readableLabel(segment) {
+  var text = String(segment || "").replace(/_/g, " ").trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "Value";
+}
+
+export function readonlyRows(state) {
+  var paths = array(state?.settingsReadonlyPaths);
+  return paths.filter(function (path) { return typeof path === "string" && path !== ""; }).map(function (path) {
+    var parts = path.split(".");
+    var unwrapped = unwrap(get(state?.settings, path));
+    return {
+      path: path,
+      group: parts.slice(0, -1).join(".") || "settings",
+      label: readableLabel(parts[parts.length - 1]),
+      value: unwrapped.value === undefined ? null : unwrapped.value,
+      source: unwrapped.source,
+      reason: READONLY_REASON,
+    };
+  });
+}
+
+export function generalModel(state) {
+  var history = object(state?.history);
+  var startup = object(state?.startup);
+  var count = Number.isFinite(Number(history.count)) ? Number(history.count) : 0;
+  var cap = Number.isFinite(Number(history.cap)) ? Number(history.cap) : 0;
+  return {
+    showWelcome: get(state?.settings, "general.show_welcome") === true,
+    startupRequested: get(state?.settings, "general.startup_requested") === true,
+    startupChecked: startup.effective === true,
+    startupReason: typeof startup.reason === "string" ? startup.reason : "Windows startup has not been checked.",
+    historyEnabled: history.enabled === true,
+    historySummary: history.enabled === true
+      ? formatCount(count) + " of " + formatCount(cap) + " corrections stored locally"
+      : "Recording is off; " + formatCount(count) + " of " + formatCount(cap) + " records retained locally.",
+    welcomeSettable: isSettable(state, "general.show_welcome"),
+    startupSettable: isSettable(state, "general.startup_requested") && ["enabled", "disabled"].includes(startup.status),
+  };
+}
+
+export function chatSettingsModel(state) {
+  var chat = object(state?.chat);
+  var sessionMode = get(state?.settings, "chat.session_mode");
+  var modelPath = typeof chat.modelPath === "string" && chat.modelPath !== "" ? chat.modelPath : null;
+  var fallbackPath = get(state?.settings, "models.chat.path");
+  if (modelPath === null && typeof fallbackPath === "string" && fallbackPath !== "") modelPath = fallbackPath;
+  return {
+    available: chat.available === true,
+    disabledReason: typeof chat.disabledReason === "string" ? chat.disabledReason : null,
+    conversation: sessionMode !== "single",
+    modeLabel: sessionMode === "single" ? "Single response \u00b7 each message starts fresh" : "Conversation \u00b7 remembers earlier messages",
+    modelPath: modelPath,
+    modelText: modelPath === null ? "Uses the correction model (inherit)" : "Chat model: " + modelPath,
+    sampling: samplingRows(state, "chat"),
+    pastingNote: "Chat never pastes or replaces text in another app; Copy is the only way its answer leaves this window.",
+  };
+}
+
+export function importModel(state) {
+  var data = object(state?.import);
+  var counts = data.counts && typeof data.counts === "object" ? data.counts : null;
+  var countLines = counts
+    ? Object.keys(counts).map(function (key) { return key + ": " + String(counts[key]); })
+    : [];
+  return {
+    sourcePath: typeof data.sourcePath === "string" && data.sourcePath !== "" ? data.sourcePath : null,
+    lastOutcome: typeof data.lastOutcome === "string" ? data.lastOutcome : null,
+    busy: data.busy === true,
+    counts: counts,
+    countLines: countLines,
+    warnings: array(data.warnings).filter(function (warning) { return typeof warning === "string"; }),
+    summary: data.lastOutcome
+      ? "Last import: " + data.lastOutcome + (countLines.length ? " \u00b7 " + countLines.join(" \u00b7 ") : "")
+      : "No import has run in this session.",
+  };
+}
+
+export function updateModel(state) {
+  var update = object(state?.update);
+  var signature = typeof update.signatureStatus === "string" ? update.signatureStatus : "unknown";
+  var phase = typeof update.phase === "string" ? update.phase : "idle";
+  var staged = typeof update.stagedVersion === "string" ? update.stagedVersion : null;
+  return {
+    phase: phase,
+    currentVersion: typeof update.currentVersion === "string" ? update.currentVersion : "unknown",
+    installedVersion: typeof update.installedVersion === "string" ? update.installedVersion : null,
+    availableVersion: typeof update.availableVersion === "string" ? update.availableVersion : null,
+    stagedVersion: staged,
+    signatureStatus: signature,
+    signatureText: signature === "unsigned"
+      ? "Unsigned build. Windows may warn on first launch; a staged archive is not release-verified."
+      : signature === "unknown"
+        ? "Signature status: no staged payload has been verified in this session."
+        : "Signature status: " + signature,
+    error: typeof update.error === "string" ? update.error : null,
+    busy: update.busy === true,
+    restartRequired: update.restartRequired === true || phase === "restart-required",
+    canInstall: staged !== null && phase === "staged" && update.busy !== true,
+    canRestart: update.restartRequired === true || phase === "restart-required",
+    pendingStaging: array(update.pendingStaging).filter(function (item) { return typeof item === "string"; }),
+    pointerPartial: typeof update.pointerPartial === "string" ? update.pointerPartial : null,
+    stagedText: staged !== null && staged !== ""
+      ? "Staged update: " + staged + " \u00b7 verified; ready to install."
+      : array(update.pendingStaging).length > 0
+        ? "Unverified staging folders present: " + array(update.pendingStaging).join(", ") + " (not a staged update)."
+        : "No staged update payload.",
+  };
+}
+
+export function diagnosticsModel(state) {
+  return {
+    enabled: state?.diagnostics === true,
+    error: typeof state?.diagnosticError === "string" ? state.diagnosticError
+      : typeof state?.routineLogError === "string" ? state.routineLogError : null,
+    sessionOnly: true,
+  };
+}
+
+export function aboutModel(state) {
+  var update = updateModel(state);
+  var warning = typeof state?.hostWarning === "string" && state.hostWarning !== "" ? state.hostWarning : null;
+  return {
+    version: update.currentVersion,
+    update: update,
+    hostWarning: warning,
+    // G10: local text only. No URL, nothing clickable, no network request.
+    support: "Stet is a local-first writing tool. Support and release notes are described in the project README next to the installer.",
+    limitations: [
+      "Screen reader support is deferred; controls are keyboard reachable but not announced beyond native roles.",
+      "Builds are unsigned, so Windows may warn on first launch.",
+      "Development builds keep WebView data under the workspace .runtime directory; production uses %LOCALAPPDATA%.",
+      "Custom templates can be added and edited, but not deleted yet.",
+    ],
+  };
+}
+
+export function downloadSize(value) {
+  var bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes < 0) return "size unknown";
+  if (bytes >= 1e9) return (bytes / 1e9).toFixed(2) + " GB";
+  if (bytes >= 1e6) return (bytes / 1e6).toFixed(1) + " MB";
+  if (bytes >= 1e3) return (bytes / 1e3).toFixed(1) + " KB";
+  return String(bytes) + " B";
+}
+
+export function downloadModel(state) {
+  state = object(state);
+  var catalog = object(state.downloadCatalog);
+  var transfer = object(state.download);
+  var entries = function (value) { return Array.isArray(value) ? value.filter(function (item) { return item && typeof item.id === "string"; }) : []; };
+  var active = state.busy === true && ["starting", "downloading", "extracting", "verified"].includes(transfer.status);
+  var reason = typeof state.downloadBlockedReason === "string" && state.downloadBlockedReason ? state.downloadBlockedReason
+    : state.busy === true || object(state.chat).busy === true ? "Wait for the current operation to finish."
+    : Number(state.job || 0) !== 0 ? "Close the open review before selecting other files."
+    : ["Ready", "Loading", "Stopping"].includes(state.availability) ? "Unload the model before selecting other files." : "";
+  var received = Number(transfer.receivedBytes);
+  var total = Number(transfer.totalBytes);
+  received = Number.isFinite(received) && received >= 0 ? received : 0;
+  total = Number.isFinite(total) && total > 0 ? total : 0;
+  var text = "Choose a local server or a model to download. Large models need enough free disk space for the download and the files kept afterwards.";
+  if (active) {
+    text = transfer.status === "extracting" ? "Extracting " + String(transfer.name || "local server") + ". Completed and partial files are kept if cancelled."
+      : transfer.status === "verified" ? "Files verified. Saving the selection…"
+      : transfer.status === "starting" ? "Preparing the download…"
+      : "Receiving and checking " + String(transfer.name || "file") + ": " + downloadSize(received) + " / " + downloadSize(total) + ".";
+    if (state.cancelled === true) text = "Cancellation requested. Waiting for the download to stop; files will be kept and not selected.";
+  } else if (transfer.status === "complete") text = "Files verified and selected. Load the model to check compatibility.";
+  else if (transfer.status === "cancelled") text = "Download cancelled. Files were kept; the selection was not changed.";
+  else if (transfer.status === "error") text = "Download stopped. " + String(transfer.error || "Try again or choose a local file.");
+  else if (!active && reason) text = reason;
+  return { backends: entries(catalog.backends), models: entries(catalog.models), active: active,
+    canStart: !reason, reason: reason, canCancel: active && state.cancelled !== true,
+    received: received, total: total, text: text };
+}

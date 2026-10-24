@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shipment id="s-4471">
+  <carrier>Blue Line</carrier>
+  <note>The pallet was recieved on 2026-10-15.</note>
+</shipment>

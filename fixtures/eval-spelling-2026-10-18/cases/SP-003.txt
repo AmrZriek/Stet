@@ -1,0 +1,3 @@
+The deploy window is still open, but the staging address in the runbook is mispelled. Replace it with https://status.example.net/incidents/2026-10-18 before the next handoff.
+
+Mira said the rollback steps are sencible, and I agree; nothing else in the plan needs changing.

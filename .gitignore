@@ -1,82 +1,62 @@
-# Python
-venv/
-venv_old/
-.coverage
+# Rust build output (large; excluded from the local baseline)
+target/
+/spikes/p3-shell/gen/
+
+# Local fixture dependencies (package-2 Electron target downloads Electron here)
+node_modules/
+
+# Isolated development/evaluation Python tooling caches
 __pycache__/
-.vscode/
-.ruff_cache/
 *.pyc
-*.log
 
-# App state
-app_debug.log
-server_log.txt
-config.json
-.claude/settings.local.json
-.qwen/
+# Development profiles, history, logs and model/backend staging
+# Keep these local; documentation and fixture data remain visible.
+/.runtime/
+/crates/stet-desktop/gen/
 
-# AI agent files (not for GitHub)
-CLAUDE.md
-context.md
-NEXT_BATCH_ROADMAP.md
-NEXT_BATCH.md
-AGENTS.md
-archive/
-.tmp/
-.opencode/
-.gemini/
-.codex/
-GEMINI.md
+# Probe run output. Every run writes its own evidence directory, and the
+# committed record of a run is its report under docs/evidence, not the raw
+# output. Anchored so docs/evidence/ (the reports) stays tracked.
+/evidence/
+/spikes/p0-native/evidence/
 
-# AI agent worktrees
-.claude/worktrees/
+# ... except the note that explains what the directory is for
+!/spikes/p0-native/evidence/README.md
 
-# Model files — too large for git
-/.stet-runtime/
-/Models/
-/backends/
-/downloads/
-/logs/
-/config.json
-llama_cpp/
-llama-*/
-*.gguf
-*.onnx
-*.safetensors
+# Scratch dumps written while tracing the clipboard by hand
+/spikes/p0-native/clip-*.json
 
+# Scratch build directory used to verify a fix while a live session held the
+# normal target directory's binaries open
+/spikes/p0-native/target-verify/
+.firecrawl/
 
-# Build artifacts
-build/
-dist/
-Stet_Release/
-.graphify/
-graphify-out/
-*.spec
-*.zip
-artifacts/
-out/
+# Semantic index build products (local, regenerable). The index README,
+# search.cmd and rebuild.cmd stay tracked; the database, reports and the
+# recycle manifest do not.
+/.semantic-index/*.sqlite
+/.semantic-index/*.json
+/.semantic-index/*.txt
 
-# Tests — centralized cache dir (pytest.ini sets cache_dir = .pytest_cache)
-.pytest
-.pytest_cache/
-tests/.artifacts/
-tests/temp_e2e_launch/
-scripts/ci_checks/temp_e2e_launch/
+# Published builds. dist/README.md is the tracked document; the build directories are
+# generated artifacts (executables, MANIFEST.json, staging) and the current build is named
+# by the mutable current.json pointer. Identity lives with the artifact it describes, and
+# the committed evidence records the desktop digest it verified, so publishing a build never
+# leaves uncommitted source behind.
+/dist/build-*/
+/dist/current.json
+/dist/.current.json.tmp
 
-# AI agent files (local development workflows)
-.agents/
-.superpowers/
-.learned/
-.opencodeignore
+# Scratch copy of docs/TODO.md; not a project document
+.todo_base.md
 
-# Documentation and markdown files (local-only)
-docs/
-*.md
-!README.md
-!docs/platforms/
-!docs/platforms/macos.md
-marketing/
+# Local source/profile archives, Git bundles and migration receipts may contain
+# private data. Only the portable archive index belongs in the working tree.
+/archive/*
+!/archive/README.md
 
-# Deepwork session state
-.slim/deepwork/
-
+# Probe screenshots and run dumps are disposable; keep written reports visible.
+/spikes/p0-ui-hotkey/evidence/*
+!/spikes/p0-ui-hotkey/evidence/*.md
+!/spikes/p0-ui-hotkey/evidence/*.sha256
+

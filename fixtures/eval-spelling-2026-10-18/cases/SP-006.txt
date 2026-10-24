@@ -1,0 +1,3 @@
+First pass: the cache warmer finished at 06:12, and the dashboard at https://metrics.example.org/d/cache shows no gaps. Second pass: the `warm_cache` job stalled on the 14th, but it recovered withot an alert. No pages were recieved during the stall.
+
+We are not changing the schedule. The "cold start" wording in the summary is intentional, and the runbook owner wants it kept.

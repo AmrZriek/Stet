@@ -1,0 +1,292 @@
+{
+  "archived": [
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\README.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\README.md",
+      "sha256": "1C44504C1225F5B971C3912C4D55B9D81CAB70F16C6EE6E73E8862165C151523"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\README.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\README.md",
+      "sha256": "939F6EE90985DE3DA36EB26D87F610FB56B52D199A3143B779A03E9C500C41F8"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\IMPLEMENTATION-PLAN.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\IMPLEMENTATION-PLAN.md",
+      "sha256": "A9F568D394E4DF22364DAD6D0A746C31520F976FBF7B64774E15B171F5A95902"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\DECISIONS.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\DECISIONS.md",
+      "sha256": "0EED254E851094A8AD781074F441A2A5AC1F6708B7708650CC64787A49DE3189"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\STATUS.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\STATUS.md",
+      "sha256": "F83EF6B51923D07CB7321A5FE9C6E37203859D4E8E7509319F650E9E9F454AB7"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\TODO.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\TODO.md",
+      "sha256": "3989192CED1849520CA3DE76D662621AB805BB2A8B2405A46450BEA720A4C863"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\REUSE-STRATEGY.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\REUSE-STRATEGY.md",
+      "sha256": "C7641B32F9E6CCFB7F4D4BBC12196C3B8B4BF95988BD835C73DD28425E6DCF9C"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\P2-SCOPE.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\P2-SCOPE.md",
+      "sha256": "E076183EA607F75B59590EC396C00F8A7C6317AF32771AA332C3D67C93DA44B9"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\P2-CORRECTNESS-PLAN.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\P2-CORRECTNESS-PLAN.md",
+      "sha256": "99B64A55853DDF5F06940C0157D76CB4D9612C40FA0745C762B73C06569F24D3"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\docs\\P2-CORRECTNESS-CHECKPOINT.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\docs\\P2-CORRECTNESS-CHECKPOINT.md",
+      "sha256": "64F1BD3293E34CCE5DCACD5D38503614FE295E3A219EE57814980F233963F427"
+    },
+    {
+      "action": "copy",
+      "original": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\README.md",
+      "archived": "D:\\Projects\\Software\\Stet v2\\docs\\archive\\2026-09-30-consolidation\\pre-edit\\spikes\\p0-ui-hotkey\\README.md",
+      "sha256": "C527B233ADB75D8C5F8157F5AE51FF74CEC4CE4D1CBAA98589C413F3F50FDAAB"
+    }
+  ],
+  "protected": [
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\tools\\p2-regression.ps1",
+      "sha256": "28885CB5ACA1B961895A4D9D7220DB69843C540812736E3F15F03AB7B0813ABB"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\window-survey.ps1",
+      "sha256": "44EB824B5D940D63490BF1B49733962A2F49347E507578BC559C0A74630ADEEC"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\showwin-child.ps1",
+      "sha256": "CCA85D294B7F0A5E9981BFE782EC0DAE48714DE285796DF9DA25447BE32F2911"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\row-profile.ps1",
+      "sha256": "D4BCD7603510D71DDCE1E6E3F9B6357587E2D96949829B361530633DD89D5F93"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\monitor-layout.ps1",
+      "sha256": "38CD00933AF9E24EB6ADC9EA4826127471C5A42B63B8E3DFEA841698B35E120B"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\minsize-check.ps1",
+      "sha256": "9C5455F4A170ABD85A37B97601E97DD0EAE121B1C89EEDDAAEA4C6C84C37FB1A"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\minmax-probe.ps1",
+      "sha256": "569B921EA2C77ECD768CA7629782825445A1419373ADD7CD05A0EDEB731EB01C"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\maximize-repro.ps1",
+      "sha256": "5CA6A1D9CF7D313056A1C8C040549FA436E6DC724001BA7153F1543E3CC34D02"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\uia-sidecar\\src\\uia.rs",
+      "sha256": "1AB26DF0D80AF4669FF8FBAD3A1F928A572F87A04E1697C84FFD833845B9AC57"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\uia-sidecar\\src\\sha256.rs",
+      "sha256": "435C301A386492B16CB80CBC80B1334A828F41EE593480BA70BDD419EA2EA577"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\uia-sidecar\\src\\proto.rs",
+      "sha256": "90FDD32AB0FD6140AFF21D56B53A4D366DCB2F531C1F84190F5DC1E0C553DE82"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\uia-sidecar\\src\\outcomes.rs",
+      "sha256": "FA87F51DC862E1D7E1C36BBE267891EB94B5A3788EC554E3786097FAA38CC07C"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\uia-sidecar\\src\\main.rs",
+      "sha256": "83413CBD359D2BC1AFCD4D6F13D76CA59C0FD2DD1FE6DD24B8A4E7535465E4B0"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\uia-sidecar\\src\\com.rs",
+      "sha256": "8FAF883FD0DBFBCA91BF749A1D14E2997FCF121CE349E7243F445F8ED665E5F5"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\uia-sidecar\\Cargo.toml",
+      "sha256": "0C59F8940BA1F36FB7E42C150E2F33CE29F0B0246E0F3CD2B677A0A18A555833"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\drag-timeline.ps1",
+      "sha256": "74897321EC6EAF7A208AEE7AB0F8795D4A66635B245CDF91186E9E719698FD83"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tools\\crossing-smoke.ps1",
+      "sha256": "69FB17F5DC6F347A98F44B9AD90416EC0979B2B12FE9E4CF379E2ADF077C8892"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\tools\\p2-runbook.ps1",
+      "sha256": "8F387F0647050C3D7D860156FE9A26161A4C5777D3F975AD41EA693161C35D0D"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\tools\\p2-regression.ps1",
+      "sha256": "C293289060C61B9E7DD53F3D9377F355A674374FB66A5922D3893AAE966F8217"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\tools\\p2-automated.ps1",
+      "sha256": "AE235014C7F8C22AE3465A813BA70A3EF5B11FF83A7A4F547115FAD790C0853E"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\rust-toolchain.toml",
+      "sha256": "A7A23801522D469E93021507FC88E9F5651056FCE0E6AA22B3D3157C5F3DC6FE"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\tests\\proof_state.rs",
+      "sha256": "AB4046F268109C7FBA654F741C573E250FC8CC4A4FA556741FE615979585C8D3"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\src\\proof.rs",
+      "sha256": "92E9B638B007ADFBBFB0E7C1AF80123E989B1BB5A714912A2AAA4E77C09DDD36"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\Cargo.toml",
+      "sha256": "CCB736F2EE5ABE11BAD8DE45A8266A0D9ECFC48D1755B622A8C255129DB572DF"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\Cargo.lock",
+      "sha256": "AF18B4652733AC7323FBF1030613DE23BDB9A25A20CBF7CE4997F1961E2FD4F0"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\src\\hotkeys.rs",
+      "sha256": "114402BE4CA4B31CB19B58AFDF0FB6DED80CDDA651026AF73584CF56802DD4D4"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\rust-toolchain.toml",
+      "sha256": "A7A23801522D469E93021507FC88E9F5651056FCE0E6AA22B3D3157C5F3DC6FE"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-ui-hotkey\\src\\main.rs",
+      "sha256": "D4CB97F633BFBFC2BDB6611782BC2B2742BC88D13A983BC7A5B602FC075DF26C"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\Cargo.lock",
+      "sha256": "5A0C69BA3CD4F3EB693A26AEE30828437647A324ED0EB2E8634ACFB9FF1712E8"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\Cargo.toml",
+      "sha256": "D5B500560566CEBC5A26B93B9D8B2FD1EE0EB1F5F55503C1342FE074AF3BA74E"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\cli.rs",
+      "sha256": "B3D9BB685EDA75EBC5506162E6C8C8457DFF9E52D5DE1766CD1B4E286AE9F0D8"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\clip.rs",
+      "sha256": "F84B5DD0C98D1B48543B2A505B389867910C89FDBEC4F955CE7EB698B7CA8885"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\clip_materialize.rs",
+      "sha256": "4E3041AEDC1756DADE2E0EA678505F0B30D4F17BBA0EFED6985421AA0029F3C2"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\report.rs",
+      "sha256": "EA5BCFC6BEE43C9484F5D9404DCEA74E4200FF4BC95839F8150A843837306BDB"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\listen.rs",
+      "sha256": "6CD3EAD57BDA8855E185C91465F969550D54A175BD20F84EC96096C6903C11F3"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\regression.rs",
+      "sha256": "587F165CC7F39FAD47EA69A9DE2533715EFC86DE3F24F75BD0DE0F060C3B02CF"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\main.rs",
+      "sha256": "F886A953C5187EC8E1EE1F101D1A542A0B66982972678785923573816E0AE41A"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\sha256.rs",
+      "sha256": "6900E70EAD162C04E06F45E2ED0744C330C88268503A824B82BCC0D67DE3CE7C"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\json.rs",
+      "sha256": "5089781320A60ED4E8A764B7DB52A100A17F2510DD841DBFE55D026E107D6615"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\scenario.rs",
+      "sha256": "5F9300021A75F49531CC4B7D717E1EF28FAD22BCBF264918D302FEF28025E98C"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\inject.rs",
+      "sha256": "04A411C82173E2F8CE88072E99801EE95CE6D246B27D032E890EAAFD523C7EF5"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\sidecar.rs",
+      "sha256": "06B45A5F4167536808E2AFDBEBAD922DAECD703BD64A0953C58CE34267826126"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\hotkey.rs",
+      "sha256": "4C4B021172B95B283B1AA7A4F9CC6BB9E97DA1BD3A9FB5261505E59883FA85B2"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\state.rs",
+      "sha256": "86F7F871116C0D27E406EC0E3782ECA35B54780FF07DFBAD9F9B55CFC1C8C5C0"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\focus.rs",
+      "sha256": "335CE381313A8F41F7A2F30C1A360E3A1D3E701A29A1B000FEA30EF2B8D974F0"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\token.rs",
+      "sha256": "014BA37857D223AA43C3B3DC377FDB966582CFAF2F90528C18305C591FF7DBA8"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\src\\verify.rs",
+      "sha256": "C17FD4CEAD968045866FDFDD77BB0BCE8EB9A801BE75AB12A3F53F469067F61B"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\host\\Cargo.toml",
+      "sha256": "87D61C88F1D18B0207EA517A10C740AE60ECBB9FC00610CAF5BF4ECEEE995F0D"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\fixtures\\browser-scratch.html",
+      "sha256": "48FA812F5993ED2999D0D59A28E192358348D75CFC4DD242E68E082F622BBC59"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\fake-target\\Cargo.toml",
+      "sha256": "961F972715D608296466F7FF8880424DB3C670C2AC0B4E99224E8D453A99D73A"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\fixtures\\electron\\main.js",
+      "sha256": "677B6A6FA00E2212B1209EC4E5FF57761A6467B9D1D8374F88CCC44325BAA9AD"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\fixtures\\electron\\index.html",
+      "sha256": "F6862B292C41C3DA938590C533CB09BD21402A25B83BAD4AAB845CE9EEDE41ED"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\fake-target\\src\\main.rs",
+      "sha256": "1FEF6B5703C6E725935D85387BFA2A5D3C4F1A8F15D43572DF7BB7C7813AE471"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\fake-target\\src\\controls.rs",
+      "sha256": "828597999683F81440BE14D7AECFB6505B3FD4DD1AED52B2E580F62DF2B0D662"
+    },
+    {
+      "path": "D:\\Projects\\Software\\Stet v2\\spikes\\p0-native\\fake-target\\src\\cmd.rs",
+      "sha256": "D8380D4014B20A09833FB39417B59F107AB538877EE5C9407379A68193906BDB"
+    }
+  ]
+}
