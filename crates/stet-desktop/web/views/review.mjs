@@ -128,7 +128,7 @@ export function reviewModel(state, now) {
   var hint;
   if (workerStopped) hint = "Stet's operation worker stopped, so no action can run. Copy the original if you need it, then restart Stet.";
   else if (data.retryArmed === true) hint = "Reselect the original text in your editor, then press F9 to retry.";
-  else if (delivery && delivery.outcome === "verified") hint = "Replacement verified. Select new text in your editor and press F9.";
+  else if (delivery && delivery.outcome === "verified") hint = (data.operationName === "undo" ? "Undo" : "Replacement") + " verified. Select new text in your editor and press F9.";
   else if (busy && (availability === "Loading" || modelState === "Loading" || isLoadPhase(phase))) {
     hint = "Loading the model, then correcting your selection. Keep the text selected; cancel is available.";
   } else if (busy) hint = (phase ? phase + "\u2026 " : "Working\u2026 ") + "The text shown now is provisional and cannot be copied or replaced.";
@@ -169,7 +169,7 @@ export function reviewModel(state, now) {
     statusLine: statusLine,
     refusal: refusal,
     hint: hint,
-    delivery: delivery ? deliveryProse(delivery.outcome, delivery.clipboard) : "",
+    delivery: delivery ? deliveryProse(delivery.outcome, delivery.clipboard, data.operationName) : "",
     chunkNote: job === 0 ? "" : "Chunking: " + chunkCount + " " + plural(chunkCount, "chunk", "chunks") + chunkReason,
     modelHint: modelHint,
     actions: {

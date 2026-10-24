@@ -79,16 +79,17 @@ export function operationLine(phase, startedAt, now) {
 // Host delivery verdicts are internal tokens ("refused(target_mismatch)",
 // "untouched"). Every surface renders prose instead; the token itself only ever
 // reaches the routine log.
-export function deliveryProse(outcome, clipboard) {
+export function deliveryProse(outcome, clipboard, operation) {
   var verdict = String(outcome == null ? "" : outcome);
   var clip = String(clipboard == null ? "" : clipboard);
+  var action = operation === "undo" ? "Undo" : "Replacement";
   var line;
-  if (verdict === "verified") line = "Replacement verified.";
-  else if (verdict === "failed") line = "Replacement attempted; the result could not be verified.";
-  else if (verdict.indexOf("refused(target_mismatch)") === 0) line = "Replacement refused: the selection changed.";
-  else if (verdict.indexOf("refused(unsupported)") === 0) line = "Replacement refused: the editor selection could not be read again.";
-  else if (verdict.indexOf("refused(") === 0) line = "Replacement refused before any text was inserted.";
-  else line = "Replacement outcome unverified.";
+  if (verdict === "verified") line = action + " verified.";
+  else if (verdict === "failed") line = action + " attempted; the result could not be verified.";
+  else if (verdict.indexOf("refused(target_mismatch)") === 0) line = action + " refused: the selection changed.";
+  else if (verdict.indexOf("refused(unsupported)") === 0) line = action + " refused: the editor selection could not be read again.";
+  else if (verdict.indexOf("refused(") === 0) line = action + " refused before any text was inserted.";
+  else line = action + " outcome unverified.";
   var clipLine;
   if (clip === "untouched") clipLine = "the clipboard was not changed";
   else if (clip === "restored") clipLine = "the previous clipboard was restored";

@@ -33,6 +33,9 @@ pub use focus::Epochs as NativeEpochs;
 pub use sidecar::{SidecarClient, SidecarConfig, SidecarError};
 pub use transaction::{Cancellation, CapturedTarget, Delivery, NativeSession, copy_to_clipboard};
 
+/// Windows uptime clock shared with native undo deadlines; never a Unix timestamp.
+pub use clip::now_ms as monotonic_ms;
+
 /// Clipboard restore decision surface, re-exported so the physical-gate tests
 /// can assert the newer-copy / same-text attribution rule against a live
 /// clipboard. Production callers use `NativeSession`; tests use these.

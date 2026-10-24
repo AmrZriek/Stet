@@ -1,6 +1,20 @@
 # Stet V2 status
 
-Updated 2026-10-24. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
+Updated 2026-10-25. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
+
+**2026-10-25 UI and real-editor review.** The broader live pass found and repaired
+panel captures leaving Settings visible and Undo expiring immediately because the
+host mixed Unix time with native uptime. It also fixed the narrow Settings label
+overflow and Undo's replacement wording. Gates pass: **934 Rust tests / 19 ignored**,
+**209 frontend tests**, strict Clippy, formatting and a Windows release build.
+The final candidate completed a real cold F9 load/capture, automatic Review,
+Enter replacement and handler-driven native Undo in an owned Notepad fixture.
+All 11 UI routes were swept at the default and emulated small sizes. This is
+bounded native/UI evidence, not full acceptance: tray routes, the native minimum-size
+discrepancy, broader editor/input/hardware coverage, hang diagnosis, model quality
+and installed release/update qualification remain open. Exact candidate hash,
+screenshots, method distinctions and the remaining matrix are in the
+[current UI review](evidence/ui-review-2026-10-25.md). No build was published.
 
 **2026-10-24 workspace consolidation.** The active Stet V2 implementation has been
 consolidated into the canonical repository root `D:/Projects/Software/Stet`, merging

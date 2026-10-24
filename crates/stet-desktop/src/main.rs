@@ -812,7 +812,8 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn expire_undo(view: &mut Value, now: u64) {
+fn expire_undo(view: &mut Value) {
+    let now = stet_v2_native::monotonic_ms();
     if view["undoAvailable"] == true
         && view["undoExpiresAt"]
             .as_u64()
@@ -857,7 +858,7 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
         .shared
         .lock()
         .map_err(|_| "Application state unavailable")?;
-    expire_undo(&mut shared.view, now_ms());
+    expire_undo(&mut shared.view);
     // A dead worker latches "busy" forever, so every later trigger would be refused or turned
     // into a cancellation nobody can observe. Detect an explicitly dead worker and recover.
     if shared.view["workerAlive"] == false {
@@ -1184,7 +1185,7 @@ fn inspect_snapshot(app: tauri::AppHandle, state: &Arc<Mutex<Shared>>) -> Result
     let command = startup_command();
     let registration = startup::SystemRegistry.read();
     let mut shared = state.lock().map_err(|_| "Application state unavailable")?;
-    expire_undo(&mut shared.view, now_ms());
+    expire_undo(&mut shared.view);
     if let Some(host) = shared.host.as_mut() {
         host.startup = startup::status(
             host.settings.boolean("general.startup_requested"),
@@ -1539,6 +1540,19 @@ fn show(app: &tauri::AppHandle) {
         let _ = window.show();
         let _ = window.set_focus();
     }
+}
+
+fn capture_view(shared: &Arc<Mutex<Shared>>, silent: bool) -> Option<&'static str> {
+    if silent {
+        return None;
+    }
+    if let Ok(mut state) = shared.lock() {
+        if let Some(host) = state.host.as_mut() {
+            host.view = "review".into();
+        }
+        state.view["view"] = json!("review");
+    }
+    Some("review")
 }
 
 fn show_status_without_focus(app: &tauri::AppHandle) {
@@ -2385,7 +2399,8 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     });
                     // The panel flow brings Review forward before correcting. Silent mode
                     // must leave the editor focused; its notice appears after the copy.
-                    if !silent {
+                    if let Some(view) = capture_view(&shared, silent) {
+                        let _ = app.emit("stet://navigate", json!({"view": view}));
                         show(&app);
                     }
                     correct(
@@ -3914,6 +3929,76 @@ mod window_tests {
 mod operation_tests {
     use super::*;
     use stet_v2_engine::BackendDevice;
+
+    #[test]
+    fn undo_enqueue_uses_the_native_monotonic_expiry_clock() {
+        for expired in [false, true] {
+            let (controller, receiver) = fixture(initial_view("review"));
+            let now = stet_v2_native::monotonic_ms();
+            set(&controller.shared, |view| {
+                view["job"] = json!(17);
+                view["revision"] = json!(2);
+                view["undoAvailable"] = json!(true);
+                view["undoExpiresAt"] = json!(if expired {
+                    now.saturating_sub(1)
+                } else {
+                    now.saturating_add(5 * 60 * 1000)
+                });
+            });
+            let result = enqueue(
+                &controller,
+                Request {
+                    name: "undo".into(),
+                    job: 17,
+                    args: json!({"revision":2}),
+                },
+            );
+            if expired {
+                assert!(result.unwrap_err().contains("No live undo"));
+                assert_eq!(
+                    controller.shared.lock().unwrap().view["undoCopyOriginal"],
+                    true
+                );
+            } else {
+                result.expect("a newly verified native undo grant must remain live");
+                assert_eq!(receiver.try_recv().unwrap().name, "undo");
+                assert_eq!(
+                    controller.shared.lock().unwrap().view["undoAvailable"],
+                    true
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn panel_capture_selects_review_but_silent_capture_keeps_the_current_view() {
+        for previous in ["settings.models", "welcome", "chat", "history", "about"] {
+            for silent in [false, true] {
+                let (controller, _) = fixture(initial_view(previous));
+                let root = std::env::temp_dir().join(format!(
+                    "stet-capture-view-{}-{}-{}",
+                    std::process::id(),
+                    previous,
+                    silent
+                ));
+                let mut host = Host::open(root, Some(previous.into()));
+                host.view = previous.into();
+                controller.shared.lock().unwrap().host = Some(host);
+                set(&controller.shared, |view| {
+                    view["job"] = json!(17);
+                    view["original"] = json!("The captured original.");
+                });
+                let target = capture_view(&controller.shared, silent);
+                assert_eq!(target, if silent { None } else { Some("review") });
+                let state = controller.shared.lock().unwrap();
+                let expected = if silent { previous } else { "review" };
+                assert_eq!(state.view["view"], expected);
+                assert_eq!(state.host.as_ref().unwrap().view, expected);
+                assert_eq!(state.view["job"], 17);
+                assert_eq!(state.view["original"], "The captured original.");
+            }
+        }
+    }
 
     #[test]
     fn a_fresh_load_after_cancel_has_a_fresh_cancellation_latch() {
