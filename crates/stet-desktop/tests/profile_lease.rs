@@ -111,15 +111,28 @@ fn spawn_child(mode: &str, root: &Path, result: &str) -> ChildGuard {
     }
 }
 
-fn wait_for(path: &Path, deadline: Duration) -> String {
+/// The child writes its marker with a create-then-write pair, so an existing file is not
+/// yet proof of the content. Read until the expected token appears.
+fn wait_for(path: &Path, expected: &str, deadline: Duration) {
     let end = Instant::now() + deadline;
+    let mut observed: Option<String> = None;
     while Instant::now() < end {
         if let Ok(bytes) = fs::read(path) {
-            return String::from_utf8_lossy(&bytes).into_owned();
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            if text == expected {
+                return;
+            }
+            observed = Some(text);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("child did not produce {} within the bound", path.display());
+    match observed {
+        Some(text) => panic!(
+            "child wrote {text:?} to {}, expected {expected:?}",
+            path.display()
+        ),
+        None => panic!("child did not produce {} within the bound", path.display()),
+    }
 }
 
 fn child_finish(child: ChildGuard) {
@@ -179,20 +192,18 @@ fn same_root_excludes_another_process_and_drop_reacquires() {
     let root = fixture("same-root");
     let lease = ProfileLease::acquire(&root).unwrap();
     let child = spawn_child("probe", &root, "child-result-first.txt");
-    let result = wait_for(
+    wait_for(
         &root.join("child-result-first.txt"),
+        "busy",
         Duration::from_secs(10),
     );
-    assert_eq!(result, "busy");
     child_finish(child);
     drop(lease);
     let second = spawn_child("probe", &root, "child-result-second.txt");
-    assert_eq!(
-        wait_for(
-            &root.join("child-result-second.txt"),
-            Duration::from_secs(10)
-        ),
-        "acquired"
+    wait_for(
+        &root.join("child-result-second.txt"),
+        "acquired",
+        Duration::from_secs(10),
     );
     child_finish(second);
     // Reacquire after an ordinary release.
@@ -208,12 +219,10 @@ fn case_variant_path_uses_the_same_physical_identity() {
     let lease = ProfileLease::acquire(&mixed).unwrap();
     let alias = PathBuf::from(mixed.to_string_lossy().to_ascii_lowercase());
     let child = spawn_child("probe", &alias, "child-result-case.txt");
-    assert_eq!(
-        wait_for(
-            &mixed.join("child-result-case.txt"),
-            Duration::from_secs(10)
-        ),
-        "busy"
+    wait_for(
+        &mixed.join("child-result-case.txt"),
+        "busy",
+        Duration::from_secs(10),
     );
     child_finish(child);
     drop(lease);
@@ -225,12 +234,10 @@ fn different_profiles_are_independent() {
     let second = fixture("different-second");
     let lease = ProfileLease::acquire(&first).unwrap();
     let child = spawn_child("probe", &second, "child-result-different.txt");
-    assert_eq!(
-        wait_for(
-            &second.join("child-result-different.txt"),
-            Duration::from_secs(10)
-        ),
-        "acquired"
+    wait_for(
+        &second.join("child-result-different.txt"),
+        "acquired",
+        Duration::from_secs(10),
     );
     child_finish(child);
     drop(lease);
@@ -252,10 +259,7 @@ fn missing_root_creates_only_directories() {
 fn abrupt_child_exit_releases_an_abandoned_lease() {
     let root = fixture("abrupt");
     let child = spawn_child("hold", &root, "unused.txt");
-    assert_eq!(
-        wait_for(&root.join(CHILD_READY), Duration::from_secs(10)),
-        "ready"
-    );
+    wait_for(&root.join(CHILD_READY), "ready", Duration::from_secs(10));
     child.kill_and_wait();
     let lease = wait_for_release(&root);
     drop(lease);
@@ -265,10 +269,7 @@ fn abrupt_child_exit_releases_an_abandoned_lease() {
 fn abandoned_child_exit_releases_the_lease() {
     let root = fixture("abandoned-process");
     let child = spawn_child("abandon", &root, "unused.txt");
-    assert_eq!(
-        wait_for(&root.join(CHILD_READY), Duration::from_secs(10)),
-        "ready"
-    );
+    wait_for(&root.join(CHILD_READY), "ready", Duration::from_secs(10));
     child_finish(child);
     let lease = wait_for_release(&root);
     drop(lease);
