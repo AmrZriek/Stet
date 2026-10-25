@@ -314,7 +314,7 @@ fn notes_prose_can_generate_structure_while_corrections_keep_their_layout_contra
     let document = full_correction(source, &[]).unwrap();
     assert_eq!(
         document.reconstruct(draft),
-        Err(ProtectionError::MarkerMismatch)
+        Err(ProtectionError::LayoutMismatch)
     );
     assert_eq!(document.original(), source);
     assert_eq!(document.reconstruct(document.masked()).unwrap(), source);

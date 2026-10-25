@@ -1337,16 +1337,17 @@ function render(state) {
   renderRequests("requests-writing", state.modelRequests?.writing);
   renderRequests("requests-chat", state.modelRequests?.chat);
   renderWelcome(state);
-  const aboutMount = byId("about-mount");
-  if (aboutMount) {
-    if (aboutMount.dataset.built !== "1") {
-      buildAboutMount(aboutMount);
-      aboutMount.dataset.built = "1";
+  // Both the Help surface and Settings -> About own the full panel. The Settings page is
+  // the primary one; neither may collapse into a redirect to the other.
+  for (const id of ["about-mount", "settings-about-mount"]) {
+    const mount = byId(id);
+    if (!mount) continue;
+    if (mount.dataset.built !== "1") {
+      buildAboutMount(mount);
+      mount.dataset.built = "1";
     }
-    renderAboutMount(aboutMount, state);
+    renderAboutMount(mount, state);
   }
-  const aboutVersion = byId("about-version");
-  if (aboutVersion) aboutVersion.textContent = "Version " + aboutModel(state).version;
 }
 
 function renderRequests(containerId, requests) {

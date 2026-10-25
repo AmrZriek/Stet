@@ -57,7 +57,7 @@ pub(crate) fn restore_trailing<'a>(
     if breaks(&output[content.len()..]) > breaks(trailing) {
         return Err(EngineError::Admission(
             stet_v2_core::correction::CorrectionError::Protection(
-                stet_v2_core::protection::ProtectionError::MarkerMismatch,
+                stet_v2_core::protection::ProtectionError::LayoutMismatch,
             ),
         ));
     }

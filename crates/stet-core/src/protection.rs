@@ -11,6 +11,8 @@ pub enum ProtectionError {
     InvalidSpan,
     InvalidTerms,
     MarkerMismatch,
+    LayoutMismatch,
+    SyntaxMismatch,
     EmptyOutput,
     AmbiguousEdit,
     UnsupportedSyntax,
@@ -206,7 +208,7 @@ impl ProtectedDocument {
                 xml_signature(edited)? == xml_signature(&self.original)?
             };
             if !matches {
-                return Err(ProtectionError::MarkerMismatch);
+                return Err(ProtectionError::SyntaxMismatch);
             }
         }
         Ok(())
@@ -258,12 +260,12 @@ impl ProtectedDocument {
             let original_tail = &self.original[self.original.trim_end().len()..];
             let result_tail = result.trim_end().len();
             if line_breaks(&result[result_tail..]) > line_breaks(original_tail) {
-                return Err(ProtectionError::MarkerMismatch);
+                return Err(ProtectionError::LayoutMismatch);
             }
             result.truncate(result_tail);
             result.push_str(original_tail);
             if break_runs(&result) != break_runs(&self.original) {
-                return Err(ProtectionError::MarkerMismatch);
+                return Err(ProtectionError::LayoutMismatch);
             }
         }
         if let Some(expected) = &self.syntax {
@@ -273,7 +275,7 @@ impl ProtectedDocument {
                 xml_signature(&result)? == xml_signature(&self.original)?
             };
             if !matches {
-                return Err(ProtectionError::MarkerMismatch);
+                return Err(ProtectionError::SyntaxMismatch);
             }
         }
         Ok(result)

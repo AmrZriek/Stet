@@ -208,7 +208,7 @@ fn a_custom_instruction_cannot_authorize_new_structure() {
     );
     assert_eq!(
         job.complete(id(), draft, "stop", false),
-        Err(CorrectionError::Protection(ProtectionError::MarkerMismatch))
+        Err(CorrectionError::Protection(ProtectionError::LayoutMismatch))
     );
     assert_eq!(
         job.take_replacement(id()),
@@ -369,7 +369,7 @@ fn an_evaluation_candidate_keeps_ordinary_structural_refusal() {
             CorrectionJob::with_options(id(), full_correction(source, &[]).unwrap(), options);
         assert_eq!(
             job.complete(id(), draft, "stop", false),
-            Err(CorrectionError::Protection(ProtectionError::MarkerMismatch))
+            Err(CorrectionError::Protection(ProtectionError::LayoutMismatch))
         );
         assert_eq!(
             job.take_replacement(id()),

@@ -489,7 +489,7 @@ async fn overflow_never_trims_away_added_chunk_line_breaks() {
             .await
             .map(|_| ()),
         Err(EngineError::Admission(CorrectionError::Protection(
-            stet_v2_core::protection::ProtectionError::MarkerMismatch,
+            stet_v2_core::protection::ProtectionError::LayoutMismatch,
         )))
     );
     assert_eq!(job.corrected(), None);

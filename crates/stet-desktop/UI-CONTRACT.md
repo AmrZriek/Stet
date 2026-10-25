@@ -120,7 +120,10 @@ New keys:
   "operationStartedAt": <epoch ms when the current operation began> | null,
   "lastFailure": {"operation": "<operation code>", "reason": "<owner-facing sentence>"} | null,
   "workerStopped": false,
-  "rejected": {"job": 1, "code": "admission_marker_mismatch", "reason": "<owner-facing sentence>", "text": "<provisional model output>"} | null,
+  "rejected": {"job": 1, "code": "admission_layout_mismatch", "reason": "<owner-facing sentence>", "text": "<provisional model output>"} | null,
+  // code is the typed admission subtype: _marker_ (a protected atom changed), _layout_
+  // (line breaks changed), _syntax_ (formatted markup changed), and the remaining
+  // protection/engine subtypes. The prose never contains the code.
   "routineLogError": "<bounded routine logging failure>" | null,
   "view": "review",                       // host's last-requested view (tray/startup)
   "settings": { /* the config.v2.json document, minus "migration" */ },
