@@ -191,8 +191,9 @@ fn launch_args(
         "--reasoning-budget".into(),
         "0".into(),
         "--no-webui".into(),
-        // b10944 hides startup hardware facts at its default verbosity. Keep a
-        // stable plain format for the bounded filter; never enable file logging.
+        // The reviewed builds hide startup hardware facts at their default
+        // verbosity. Keep a stable plain format for the bounded filter; never
+        // enable file logging.
         "--log-verbosity".into(),
         "4".into(),
         "--no-log-prefix".into(),

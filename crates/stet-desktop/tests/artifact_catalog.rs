@@ -130,10 +130,10 @@ fn reviewed_provenance_anchors_match_the_retained_receipts() {
         "866773b0d68f09a1db9733555e92daff85b617f9a2e601773dff494c5ca2bbf2"
     );
     let cpu = backend(BACKEND_CPU_ID).expect("CPU");
-    assert_eq!(cpu.expected_bytes, 18_426_343);
+    assert_eq!(cpu.expected_bytes, 19_537_886);
     assert_eq!(
         cpu.expected_sha256,
-        "5965cb7c66a16526d1d1c3a0e7a6acd942f87415f6dc14b6a9fa528ad67f276a"
+        "37b3efcf962847ca869745fd4ccf7f5e7e8dacfeff9fa3523b4ca8cdc66d632b"
     );
     let runtime = backend(BACKEND_CUDART12_ID).expect("CUDA runtime");
     assert_eq!(runtime.expected_bytes, 391_443_627);
@@ -171,7 +171,7 @@ fn unknown_ids_are_typed_and_never_fall_back_to_another_artifact() {
         Err(CatalogError::UnknownArtifact)
     );
     assert_eq!(
-        backend("llama-b10944-cuda-x64"),
+        backend("llama-b11669-cuda-x64"),
         Err(CatalogError::UnknownArtifact)
     );
     assert_eq!(

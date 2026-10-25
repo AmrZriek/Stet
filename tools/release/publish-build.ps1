@@ -51,7 +51,7 @@ param(
   [string] $Branch = "",
   [string] $ProfileRelease = "%LOCALAPPDATA%/Stet/V2",
   [string] $ProfileDevelopment = ".runtime/profiles/p3-desktop",
-  [string] $BackendCatalogId = "llama-b10944-cuda-12.4-x64",
+  [string] $BackendCatalogId = "llama-b11669-cuda-12.4-x64",
   [string] $Verified = "not verified",
   [switch] $AllowDirty,
   [switch] $DryRun
