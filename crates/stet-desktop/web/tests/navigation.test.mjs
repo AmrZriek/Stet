@@ -30,6 +30,14 @@ test("settings navigation lists the six frozen sub-views and follows the request
   assert.deepEqual(model.settingsPages.filter((page) => page.selected).map((page) => page.id), ["writing"]);
 });
 
+test("settings About renders the panel instead of redirecting to another surface", () => {
+  const settings = viewMarkup("settings");
+  assert.match(settings, /id="settings-about-mount"/, "Settings - About owns the full panel");
+  assert.ok(!/data-view-target="about"/.test(settings), "Settings - About must not be a redirect stub");
+  const appSource = readFileSync(join(web, "app.js"), "utf8");
+  assert.match(appSource, /for \(const id of \["about-mount", "settings-about-mount"\]\)/, "both surfaces must render the panel");
+});
+
 test("the navigation model carries no tab strip", () => {
   const model = navigationModel("history", "general");
   assert.equal("tabs" in model, false);

@@ -163,7 +163,7 @@ fn line_breaks_are_literal_and_the_structure_must_survive() {
     ] {
         assert_eq!(
             document.reconstruct(bad),
-            Err(ProtectionError::MarkerMismatch),
+            Err(ProtectionError::LayoutMismatch),
             "{bad}"
         );
     }
@@ -195,7 +195,7 @@ fn line_breaks_are_literal_and_the_structure_must_survive() {
     // Breaks the model adds to the tail are its own structure change and stay refused.
     assert_eq!(
         tail.reconstruct("The cat sat.\nThe dog ran fast.\n\n"),
-        Err(ProtectionError::MarkerMismatch)
+        Err(ProtectionError::LayoutMismatch)
     );
 
     // A CRLF source corrected with LF breaks is admitted: the delivery layer owns the
@@ -216,14 +216,20 @@ fn markers_cannot_be_dropped_duplicated_reordered_changed_or_invented() {
         "__STET_0_1__ __STET_0_0__",
         "__STET_0_0__ __STET_0_2__",
         "__STET_0_0__ __STET_0_1__ __STET_0_9__",
-        "__STET_0_0__ __STET_0_1__ __STET_7_9__",
         "__stet_0_0__ __STET_0_1__",
     ] {
         assert_eq!(
             document.reconstruct(bad),
-            Err(ProtectionError::MarkerMismatch)
+            Err(ProtectionError::MarkerMismatch),
+            "{bad}"
         );
     }
+    // A marker-shaped invention in a foreign namespace is not this document's marker. It
+    // reaches admission as new text and is refused by the syntax check instead.
+    assert_eq!(
+        document.reconstruct("__STET_0_0__ __STET_0_1__ __STET_7_9__"),
+        Err(ProtectionError::SyntaxMismatch)
+    );
 }
 
 #[test]
@@ -492,7 +498,7 @@ fn logical_breaks_and_paragraph_separator_order_are_preserved() {
     let doc = full_correction("first line.\nsecond line.", &[]).unwrap();
     assert_eq!(
         doc.reconstruct("first line.\r\r\nsecond line."),
-        Err(ProtectionError::MarkerMismatch)
+        Err(ProtectionError::LayoutMismatch)
     );
     let doc = full_correction("first line.\rsecond line.", &[]).unwrap();
     assert_eq!(
@@ -502,6 +508,6 @@ fn logical_breaks_and_paragraph_separator_order_are_preserved() {
     let doc = full_correction("one.\n\ntwo.\nthree.", &[]).unwrap();
     assert_eq!(
         doc.reconstruct("one.\ntwo.\n\nthree."),
-        Err(ProtectionError::MarkerMismatch)
+        Err(ProtectionError::LayoutMismatch)
     );
 }

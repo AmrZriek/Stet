@@ -346,6 +346,9 @@ fn engine_reason(error: &EngineError) -> String {
             SamplingError::TopP => "The stored sampling top_p is outside 0.0–1.0. Set a valid value in Settings · Writing or Chat; the correction was refused before anything was sent.".into(),
             SamplingError::MinP => "The stored sampling min_p is outside 0.0–1.0. Set a valid value in Settings · Writing or Chat; the correction was refused before anything was sent.".into(),
         },
+        EngineError::Admission(CorrectionError::Protection(ProtectionError::LayoutMismatch)) => {
+            "The model changed the document's line breaks or layout. Nothing was replaced and your original is retained. Choose a different model or strength, or correct a smaller selection.".into()
+        }
         EngineError::Admission(error) => format!(
             "The model's output was rejected: {}. Nothing was replaced and your original is retained. Rerun from the original, or choose a different strength or model.",
             admission_phrase(error)
@@ -371,7 +374,13 @@ fn engine_reason(error: &EngineError) -> String {
 fn admission_phrase(error: &CorrectionError) -> &'static str {
     match error {
         CorrectionError::Protection(ProtectionError::MarkerMismatch) => {
-            "it changed text that must stay exactly as written (protected markers or the document's layout)"
+            "it changed or dropped text that must stay exactly as written (a protected term, link, code span or marker)"
+        }
+        CorrectionError::Protection(ProtectionError::LayoutMismatch) => {
+            "it changed the document's line breaks or layout"
+        }
+        CorrectionError::Protection(ProtectionError::SyntaxMismatch) => {
+            "it changed the document's formatted syntax or markup"
         }
         CorrectionError::Protection(ProtectionError::EmptyOutput) => "it returned no text",
         CorrectionError::Protection(ProtectionError::EmptySelection) => {
@@ -408,6 +417,8 @@ fn protection_phrase(error: ProtectionError) -> &'static str {
         ProtectionError::InvalidSpan => "the selection bounds are not valid",
         ProtectionError::InvalidTerms => "a protected term is not valid",
         ProtectionError::MarkerMismatch => "the protected structure changed",
+        ProtectionError::LayoutMismatch => "the line breaks changed",
+        ProtectionError::SyntaxMismatch => "the formatted syntax changed",
         ProtectionError::EmptyOutput => "the text is empty",
         ProtectionError::AmbiguousEdit => "the edit is ambiguous",
         ProtectionError::UnsupportedSyntax => "the protected syntax is not supported",
@@ -4288,10 +4299,24 @@ mod operation_tests {
             now_ms()
         ));
         controller.shared.lock().unwrap().host = Some(Host::open(root.clone(), None));
-        let error =
-            EngineError::Admission(CorrectionError::Protection(ProtectionError::MarkerMismatch));
-        let reason = reported_engine_reason(&controller.shared, "correction_failed", &error);
-        assert!(!reason.is_empty());
+        let cases = [
+            (ProtectionError::MarkerMismatch, "admission_marker_mismatch"),
+            (ProtectionError::LayoutMismatch, "admission_layout_mismatch"),
+            (ProtectionError::SyntaxMismatch, "admission_syntax_mismatch"),
+        ];
+        for (subtype, code) in &cases {
+            let error = EngineError::Admission(CorrectionError::Protection(subtype.clone()));
+            let reason = reported_engine_reason(&controller.shared, "correction_failed", &error);
+            assert!(!reason.is_empty());
+            assert!(reason.contains("original is retained"), "{reason}");
+            if matches!(subtype, ProtectionError::LayoutMismatch) {
+                assert!(reason.contains("line breaks"), "{reason}");
+            }
+            assert!(
+                !reason.contains(code),
+                "the code stays in the log, not the prose"
+            );
+        }
         drop(controller);
         let log = std::fs::read_to_string(root.join("logs/events.jsonl"))
             .expect("an admission refusal must persist a typed reason");
@@ -4299,13 +4324,14 @@ mod operation_tests {
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert!(
-            events
-                .iter()
-                .any(|entry| entry["event"] == "correction_failed"
-                    && entry["reason"] == "admission_marker_mismatch"),
-            "the routine log must distinguish the admission subtype, not just 'admission'"
-        );
+        for (_, code) in &cases {
+            assert!(
+                events
+                    .iter()
+                    .any(|entry| entry["event"] == "correction_failed" && entry["reason"] == *code),
+                "the routine log must persist {code}"
+            );
+        }
     }
 
     #[test]
@@ -4344,6 +4370,8 @@ mod operation_tests {
     fn admission_reasons_are_owner_readable_and_never_expose_internal_enums() {
         let subtypes = [
             CorrectionError::Protection(ProtectionError::MarkerMismatch),
+            CorrectionError::Protection(ProtectionError::LayoutMismatch),
+            CorrectionError::Protection(ProtectionError::SyntaxMismatch),
             CorrectionError::Protection(ProtectionError::EmptyOutput),
             CorrectionError::Protection(ProtectionError::UnsupportedSyntax),
             CorrectionError::IncompleteOutput,
@@ -4358,7 +4386,15 @@ mod operation_tests {
             assert!(!reason.contains("Admission("), "{reason}");
             assert!(!reason.contains("Protection("), "{reason}");
             assert!(reason.contains("original is retained"), "{reason}");
-            assert!(reason.contains("Rerun"), "{reason}");
+            if matches!(
+                subtype,
+                CorrectionError::Protection(ProtectionError::LayoutMismatch)
+            ) {
+                assert!(reason.contains("line breaks"), "{reason}");
+                assert!(reason.contains("different model"), "{reason}");
+            } else {
+                assert!(reason.contains("Rerun"), "{reason}");
+            }
         }
     }
 

@@ -198,6 +198,8 @@ pub fn admission_code(error: &CorrectionError) -> &'static str {
             ProtectionError::InvalidSpan => "admission_invalid_span",
             ProtectionError::InvalidTerms => "admission_invalid_terms",
             ProtectionError::MarkerMismatch => "admission_marker_mismatch",
+            ProtectionError::LayoutMismatch => "admission_layout_mismatch",
+            ProtectionError::SyntaxMismatch => "admission_syntax_mismatch",
             ProtectionError::EmptyOutput => "admission_empty_output",
             ProtectionError::AmbiguousEdit => "admission_ambiguous_edit",
             ProtectionError::UnsupportedSyntax => "admission_unsupported_syntax",
@@ -223,6 +225,8 @@ mod admission_code_tests {
             CorrectionError::Protection(ProtectionError::InvalidSpan),
             CorrectionError::Protection(ProtectionError::InvalidTerms),
             CorrectionError::Protection(ProtectionError::MarkerMismatch),
+            CorrectionError::Protection(ProtectionError::LayoutMismatch),
+            CorrectionError::Protection(ProtectionError::SyntaxMismatch),
             CorrectionError::Protection(ProtectionError::EmptyOutput),
             CorrectionError::Protection(ProtectionError::AmbiguousEdit),
             CorrectionError::Protection(ProtectionError::UnsupportedSyntax),
@@ -237,5 +241,17 @@ mod admission_code_tests {
             );
         }
         assert_eq!(codes.len(), cases.len());
+        assert_eq!(
+            admission_code(&CorrectionError::Protection(
+                ProtectionError::LayoutMismatch
+            )),
+            "admission_layout_mismatch"
+        );
+        assert_eq!(
+            admission_code(&CorrectionError::Protection(
+                ProtectionError::SyntaxMismatch
+            )),
+            "admission_syntax_mismatch"
+        );
     }
 }

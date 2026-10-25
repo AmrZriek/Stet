@@ -42,6 +42,22 @@ fn refused(document: &ProtectedDocument, reply: &str) {
     );
 }
 
+fn refused_layout(document: &ProtectedDocument, reply: &str) {
+    assert_eq!(
+        document.reconstruct(reply),
+        Err(ProtectionError::LayoutMismatch),
+        "{reply:?}"
+    );
+}
+
+fn refused_syntax(document: &ProtectedDocument, reply: &str) {
+    assert_eq!(
+        document.reconstruct(reply),
+        Err(ProtectionError::SyntaxMismatch),
+        "{reply:?}"
+    );
+}
+
 #[test]
 fn frontmatter_at_document_start_is_one_exact_block() {
     let source = "---\ntitle: Teh Note\nid: ab_12\n---\nteh body here.";
@@ -265,8 +281,8 @@ fn xml_and_html_syntax_is_preserved_without_reserializing_text() {
         escaped.reconstruct(&apply(&escaped, "helo", "hello")),
         Ok("<p>teh &amp; hello</p>".into())
     );
-    refused(&escaped, &apply(&escaped, "helo", "helo &amp; bye"));
-    refused(&escaped, &escaped.masked().replace("teh ", "teh &lt; "));
+    refused_syntax(&escaped, &apply(&escaped, "helo", "helo &amp; bye"));
+    refused_syntax(&escaped, &escaped.masked().replace("teh ", "teh &lt; "));
     // Comments, CDATA, declarations, processing instructions and self-closing tags are
     // source syntax, not text the model may rewrite.
     for source in [
@@ -370,7 +386,7 @@ fn admitted_normalization_is_provably_content_preserving() {
     }
     // The fingerprint folds only whitespace between tokens, never a token itself: text the
     // model adds as fresh syntax is refused.
-    refused(&document, &apply(&document, "teh helo", "the helo &amp;"));
+    refused_syntax(&document, &apply(&document, "teh helo", "the helo &amp;"));
     // Trailing whitespace is restored from the original's known bytes, never invented.
     let tail = full_correction("teh cat sat. \nThe dog ran fast.\n ", &[]).unwrap();
     assert_eq!(tail.masked(), "teh cat sat. \nThe dog ran fast.\n ");
@@ -439,7 +455,7 @@ fn merged_split_and_added_line_breaks_are_refused() {
         format!("{good}\n"),
         good.replace("\n\n", "\n"),
     ] {
-        refused(&document, &reply);
+        refused_layout(&document, &reply);
     }
 }
 

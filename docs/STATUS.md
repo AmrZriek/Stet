@@ -11,6 +11,21 @@ that made Rerun and Discard unreachable once a request payload was expanded. The
 `revision` is what advances), not a product hang. Computer Use remains stopped;
 Codex Enter/Retry is still a manual owner check.
 
+**2026-10-25 refusal codes and Settings About.** Correction refusals now report the
+contract that actually failed instead of one shared code: `admission_marker_mismatch`,
+`admission_layout_mismatch` and `admission_syntax_mismatch`. The owner's captured refusal
+was a three-paragraph selection returned as one paragraph, so the log now says layout
+rather than implying a lost marker; a layout refusal also stops recommending Rerun first.
+The checks are unchanged. Settings -> About & Diagnostics also shows the full panel again;
+`41f9ad9` had replaced it with a redirect button to the separate About view. Both the Help
+surface and Settings render the same panel from role-scoped mounts, and a navigation test
+blocks the redirect from returning. The full gate also exposed a race in the profile-lease
+test helper: it accepted the child's marker file the moment it existed, so a loaded run
+could read it empty. `wait_for` now polls for the expected token. Gates after that fix:
+**952 Rust / 19 ignored**, **226 frontend**, clippy `-D warnings` and `cargo fmt --check`
+clean.
+Details: [refusal and About record](evidence/diagnostics-and-about-2026-10-25.md).
+
 **2026-10-25 owner follow-ups, in verification.** Added pressed-key shortcut recording,
 fresh idle capture supersession, recovery word/full-text editing without renewed paste
 authority, readable Writing instructions with profile Edit/Reset, gray `#383e46` logo divider,
