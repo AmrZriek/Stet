@@ -11,6 +11,17 @@ that made Rerun and Discard unreachable once a request payload was expanded. The
 `revision` is what advances), not a product hang. Computer Use remains stopped;
 Codex Enter/Retry is still a manual owner check.
 
+**2026-10-26 V1 retired; shortcuts follow the published build.** The owner's V1 install
+copy (`D:/Projects/Software/Installed Copies/Stet`, 419 files, 1,249.3 MB, last `b10639`
+backend) went to the Recycle Bin after its `config.json`, `history.jsonl`, `startup.vbs`
+and `VERSION` were copied to `.runtime/archive/v1-install-backup-20261026/`. The dead
+`StetV2` Run entry, which pointed at a deleted `Stet v2/target/release` path, was exported
+to a `.reg` file and removed; no other Run value changed. `tools/release/point-shortcuts.ps1`
+now writes the desktop and Start-menu shortcuts from `dist/current.json` after validating
+the build, and both were verified by launching the app from the desktop shortcut alone
+(`build_identity` `b7f6f3fe…`, history still 8, backend `b11669`). No product code changed.
+Details: [cleanup record](evidence/owner-machine-cleanup-2026-10-26.md).
+
 **2026-10-25 backend consolidated to `b11669`; first installer built.** llama.cpp stable
 v0.7.0 (`b11669`, commit `620d2225c`) is now the only backend on this machine. The owner
 profile points at `.runtime/backends/llama-b11669-bin-win-cuda-12.4-x64`; the live worker

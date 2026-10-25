@@ -45,6 +45,22 @@ installer assembled by `tools/packaging/build-installer.ps1`:
 `docs/evidence/`. An unsigned setup is not a release: sign it, re-run
 `build-installer.ps1 -VerifyOnly`, and publish the signed file with its new digest.
 
+## Shortcuts
+
+A `.lnk` holds one literal path, but every publish creates a new build directory, so the
+shortcuts have to be moved onto the new one. `point-shortcuts.ps1` does that from the
+pointer; it validates the build first and writes only the two shortcut files:
+
+```bat
+pwsh -NoProfile -File tools/release/point-shortcuts.ps1 -DryRun
+pwsh -NoProfile -File tools/release/point-shortcuts.ps1
+```
+
+It writes `Desktop\Stet.lnk` and `Start Menu\Programs\Stet.lnk` for the current user, both
+targeting the build `current.json` names, with that build directory as the working
+directory. Run it again after each publish; nothing re-points them automatically. The
+installer's own Start-menu shortcut is separate and follows the installed version.
+
 ## Data and profiles
 
 | Use | Location | How it is selected |
