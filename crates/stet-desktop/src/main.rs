@@ -1298,6 +1298,35 @@ fn shortcut_recording(
         .set_recording(session, active, hwnd)
 }
 
+/// Actions forwarded to the single worker queue after the surface path declines them.
+///
+/// This is a literal allowlist, not a prefix rule: a name missing here is rejected as
+/// `Unknown action` before admission runs, so the control looks present but does nothing.
+/// `download_start` was absent from both this list and [`Host::is_surface_action`], which
+/// made both Settings download buttons fail that way. Every action the page sends must be
+/// routed by one of the two lists; `every_action_the_page_sends_reaches_a_route` enforces it.
+fn is_queued_action(name: &str) -> bool {
+    matches!(
+        name,
+        "choose_server"
+            | "choose_model"
+            | "load"
+            | "capture"
+            | "rerun"
+            | "edit"
+            | "keep_all"
+            | "replace"
+            | "retry"
+            | "retry_capture"
+            | "discard"
+            | "cancel"
+            | "undo"
+            | "clipboard_restore"
+            | "clipboard_keep"
+            | "download_start"
+    )
+}
+
 #[tauri::command]
 fn action(
     app: tauri::AppHandle,
@@ -1428,24 +1457,7 @@ fn action(
             Some(Deferred::ChatCancel) | None => Ok(()),
         };
     }
-    if !matches!(
-        name.as_str(),
-        "choose_server"
-            | "choose_model"
-            | "load"
-            | "capture"
-            | "rerun"
-            | "edit"
-            | "keep_all"
-            | "replace"
-            | "retry"
-            | "retry_capture"
-            | "discard"
-            | "cancel"
-            | "undo"
-            | "clipboard_restore"
-            | "clipboard_keep"
-    ) {
+    if !is_queued_action(&name) {
         return Err("Unknown action".into());
     }
     enqueue(&state, Request { name, job, args })
@@ -3936,6 +3948,58 @@ mod download_tests {
         let reopened = Host::open(host.root.clone(), None);
         assert_eq!(reopened.settings.correction_path().as_deref(), new.to_str());
         assert_eq!(std::fs::read(old).unwrap(), b"old-local-file");
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+
+    /// Literal action names the page passes to `send(...)`. Dynamic call sites are not
+    /// included, so this is a floor on coverage, not a proof of every path.
+    fn actions_the_page_sends() -> Vec<&'static str> {
+        const APP: &str = include_str!("../web/app.js");
+        let mut names = Vec::new();
+        let mut rest = APP;
+        while let Some(index) = rest.find("send(\"") {
+            let after = &rest[index + "send(\"".len()..];
+            match after.find('"') {
+                Some(end) => names.push(&after[..end]),
+                None => break,
+            }
+            rest = after;
+        }
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    #[test]
+    fn download_start_reaches_the_worker_queue() {
+        assert!(is_queued_action("download_start"));
+        assert!(!is_queued_action("download"));
+        assert!(
+            !is_queued_action("settings_set"),
+            "surface actions take their own path"
+        );
+    }
+
+    #[test]
+    fn every_action_the_page_sends_reaches_a_route() {
+        let names = actions_the_page_sends();
+        assert!(
+            names.len() >= 40,
+            "the parser found only {} actions, so it is no longer reading the page",
+            names.len()
+        );
+        let unrouted = names
+            .into_iter()
+            .filter(|name| !is_queued_action(name) && !Host::is_surface_action(name))
+            .collect::<Vec<_>>();
+        assert!(
+            unrouted.is_empty(),
+            "the page sends actions with no native route: {unrouted:?}"
+        );
     }
 }
 
