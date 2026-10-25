@@ -38,6 +38,13 @@ control matrix against the last committed pin. The active profile still runs its
 acquired `b10944` backend; the new pin applies to future acquisitions until the owner
 re-downloads.
 
+The same pass found that `download_start` reached neither action route, so both Settings
+download buttons answered `Unknown action` without a request. It is now routed through the
+worker queue, and a routing test fails if any literal `send` in `web/app.js` has no native
+route. A scratch-profile run of the real button downloaded the CPU archive, verified it,
+extracted it and selected `llama-server.exe`, which reports `0.7.0-dev (build 11669, commit
+620d2225c)`. Details: [backend pin record](evidence/backend-pin-2026-10-25.md).
+
 Updated 2026-10-25. **Phase 3 remains unaccepted; phases 0-2 are closed at their demonstrated probe scope.**
 
 **2026-10-25 Ling nine-case reproduction.** The selected Ling model was re-run through the
