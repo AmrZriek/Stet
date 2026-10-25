@@ -114,8 +114,10 @@ test("app modules are local ES modules only", () => {
   }
 });
 
-test("built-in rename copy cannot contradict the enabled Rename button", () => {
-  assert.ok(html.includes("Built-in names are editable; their instructions are read-only."));
+test("built-in editors explain profile overrides and a saved reset", () => {
+  assert.ok(html.includes("Reset to default restores the shipped text in the editor; Save applies it."));
+  assert.ok(html.includes('id="strength-default"'));
+  assert.ok(html.includes('id="template-default"'));
 });
 
 test("draft-only controls never ship", () => {
@@ -165,4 +167,20 @@ test("review keeps its keyboard menu and focus return behaviour", () => {
   assert.ok(app.includes("ContextMenu"));
   assert.ok(app.includes("ArrowDown") && app.includes("ArrowUp"));
   assert.ok(app.includes("menuContext.returnFocus.focus()"));
+});
+
+test("the request-disclosure cap matches the card that owns it", () => {
+  // Regression: this rule was `.view > .model-requests[open]`, but every disclosure is a
+  // grandchild of .view (inside .window), so it matched nothing. Computed max-height stayed
+  // `none` and a real payload pushed Rerun/Discard below a viewport that has no scroll
+  // container, leaving them unreachable.
+  const rule = css.match(/([^{}\n]+)\{[^}]*max-height:30vh[^}]*\}/);
+  assert.ok(rule, "the tall-payload cap must exist");
+  const selector = rule[1].trim();
+  assert.ok(!/\.view\s*>/.test(selector), "the disclosure is a grandchild of .view, so a child combinator cannot match");
+  assert.match(selector, /^\.window\s*>\s*\.model-requests\[open\]$/);
+  assert.match(rule[0], /overflow:auto/, "a capped payload must scroll instead of pushing the footer away");
+  const disclosure = html.indexOf('<details class="model-requests"');
+  const foot = html.indexOf('<div class="window-foot">');
+  assert.ok(disclosure > 0 && foot > disclosure, "the disclosure sits in the card above the footer it must not displace");
 });

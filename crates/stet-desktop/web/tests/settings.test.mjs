@@ -159,7 +159,7 @@ test("the footer does not present an unavailable custom choice as active", () =>
 
 test("strength rows use surface instructions and mark the persisted selection", () => {
   const rows = strengthRows(inspect());
-  assert.equal(rows[0].editable, false);
+  assert.equal(rows[0].editable, true);
   assert.equal(rows[1].instructions, "Correct grammar and punctuation.");
   assert.equal(rows[1].selected, true);
   assert.equal(rows[0].selected, false);
@@ -228,21 +228,21 @@ test("read-only rows split live values from absent leaves", () => {
   assert.equal(split.absent.length, 2);
 });
 
-test("custom strengths are editable, built-ins are not", () => {
+test("built-in and custom strengths are editable", () => {
   const rows = strengthRows(inspect({ surfaces: { strengths: [
     { id: "full", name: "Full Correction", builtin: true, taskId: "full", instructions: "Correct grammar." },
     { id: "custom-1", name: "Tighten", builtin: false, taskId: "custom-1", instructions: "Cut filler." },
   ] } }));
-  assert.equal(rows[0].editable, false);
+  assert.equal(rows[0].editable, true);
   assert.equal(rows[1].editable, true);
   assert.equal(rows[1].instructions, "Cut filler.");
 });
 
-test("template rows use published instructions and are upsertable only when custom", () => {
+test("template rows use published instructions and allow profile overrides", () => {
   const rows = templateRows(inspect());
   assert.deepEqual(rows.map((row) => row.name), ["Dictation Cleanup", "Notes", "Professional Tone", "Memo"]);
   assert.equal(rows[0].instructions, "Clean dictated text.");
-  assert.ok(rows.slice(0, 3).every((row) => row.editable === false));
+  assert.ok(rows.slice(0, 3).every((row) => row.editable === true));
   assert.equal(rows[3].editable, true);
   const custom = templateRows(inspect({ surfaces: { templates: [{ id: "custom-1", name: "Email", builtin: false, instructions: "Shorten." }] } }));
   assert.equal(custom[0].editable, true);
@@ -261,7 +261,7 @@ test("sampling rows separate requested values from last measured values", () => 
   assert.equal(writing[0].value, 0);
   assert.equal(writing[0].effective, null);
   assert.equal(writing[0].measured, false);
-  assert.match(writing[0].effectiveText, /not yet measured/i);
+  assert.match(writing[0].effectiveText, /No request sent yet/i);
   const chat = samplingRows(inspect(), "chat");
   assert.equal(chat[0].value, 0.8);
   const measured = samplingRows(inspect({ sampling: {
@@ -270,13 +270,13 @@ test("sampling rows separate requested values from last measured values", () => 
   } }), "writing");
   assert.equal(measured[0].effective, 0.2);
   assert.equal(measured[0].measured, true);
-  assert.match(measured[0].effectiveText, /Last measured: 0\.2/);
+  assert.match(measured[0].effectiveText, /Last sent: 0\.2/);
   assert.equal(measured[1].measured, false);
   const noted = samplingRows(inspect({ sampling: {
     writing: { requested: { temperature: 0 }, effective: null, note: "this build does not vary temperature" },
     chat: { requested: {}, effective: null },
   } }), "writing");
-  assert.match(noted[0].effectiveText, /Not yet measured/);
+  assert.match(noted[0].effectiveText, /No request sent yet/);
   assert.match(noted[0].effectiveText, /does not vary temperature/);
 });
 
@@ -284,17 +284,17 @@ test("unmeasured sampling is stated once per group, measured values stay per fie
   const state = inspect({ sampling: { chat: {
     requested: { temperature: 0.8, top_k: 40, top_p: 0.95, min_p: 0.05 },
     effective: null,
-    note: "Effective is null until a chat turn has been measured.",
+    note: "Backend effective sampler values are not reported.",
   } } });
-  assert.match(samplingNote(state, "chat"), /not yet measured/i);
-  assert.match(samplingNote(state, "chat"), /chat turn/i);
+  assert.match(samplingNote(state, "chat"), /No request sent yet/i);
+  assert.match(samplingNote(state, "chat"), /Backend effective sampler values are not reported/i);
   assert.doesNotMatch(samplingNote(state, "chat"), /\.\.$/);
   const measured = inspect({ sampling: { chat: {
     requested: { temperature: 0.8, top_k: 40, top_p: 0.95, min_p: 0.05 },
     effective: { temperature: 0.2, top_k: 40, top_p: 0.95, min_p: 0.05 },
   } } });
   assert.equal(samplingNote(measured, "chat"), "");
-  assert.equal(samplingNote(inspect({ sampling: {} }), "chat").includes("Not yet measured"), true);
+  assert.equal(samplingNote(inspect({ sampling: {} }), "chat").includes("No request sent yet"), true);
 });
 
 test("long refusal reasons stay concise while the full host text is kept", () => {

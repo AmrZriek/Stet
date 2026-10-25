@@ -7,6 +7,9 @@ Where it disagrees with a document it links, that document wins.
 Start implementation at [README](README.md). This map answers "what is that file and
 do I need it", not "what should I do next".
 
+Current paused owner follow-ups: [DeepSeek handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md)
+records pending changes, final test counts, runtime identities and resume boundaries.
+
 The 2026-10-24 workspace consolidation moved the active implementation from
 `Stet v2` to `D:/Projects/Software/Stet`. The [workspace archive](../archive/README.md)
 owns local V1/reference retention; the [consolidation record](evidence/workspace-consolidation-2026-10-24.md)
@@ -64,6 +67,7 @@ Everything here is current. Nothing here is superseded.
 | File | What it is | Open it when |
 |---|---|---|
 | [../README.md](../README.md) | Repository front door: state, next step, build and test commands | First. Then `docs/README.md` |
+| [../DESIGN.md](../DESIGN.md) | Desktop surface/color roles and the owner's neutral-gray palette amendment | Editing UI colors, borders, document/field surfaces or Review behavior |
 | [../dist/README.md](../dist/README.md) | **The one runnable build.** Published build layout, the three required helper executables, profile paths and the never-rebuild-in-place rule | Launching or testing Stet |
 | [../archive/README.md](../archive/README.md) | Workspace archive layout: V1 source/profile reference, superseded V2 handoffs/reviews and migration records | Locating retained pre-consolidation material |
 
@@ -120,7 +124,7 @@ task list or permission.
 | [evidence/rewrite-review-2026-10-18.md](evidence/rewrite-review-2026-10-18.md) | Comprehensive Package 4–9 review, repaired safety/integration defects, evaluator provenance, final checks and engineering-versus-owner requirement matrix; supersedes the claim that only owner verification remains |
 | [evidence/phase4-audit-2026-10-23.md](evidence/phase4-audit-2026-10-23.md) | Original Phase 4–9 audit, with a correction to its initial hotkey fixture; companion JSON preserves original results |
 | [evidence/phase4-repairs-2026-10-23.md](evidence/phase4-repairs-2026-10-23.md) | Repairs, regression evidence, independent final review, isolated candidate identity and remaining hang/model/physical acceptance limits; companion JSON preserves command receipts |
-| [evidence/ui-review-2026-10-25.md](evidence/ui-review-2026-10-25.md) | Broader UI/native review, repaired capture navigation and Undo clock, exact final candidate, observed editor journeys and remaining verification matrix |
+| [evidence/ui-review-2026-10-25.md](evidence/ui-review-2026-10-25.md) | UI/native review and owner follow-ups: capture/Undo, instruction editing, request transparency, shortcuts, history boundary, exact candidates and remaining verification matrix |
 | [evidence/capture-workbench-final-2026-10-24.md](evidence/capture-workbench-final-2026-10-24.md) | Capture/UI/import-removal completion gates, release candidate hash, isolated live window checks and remaining acceptance limits |
 | [evidence/mega-review-verification-2026-10-24.md](evidence/mega-review-verification-2026-10-24.md) | Independent claim-by-claim verification of the supplied consolidated Gemini review, bounded repairs, rejected prescriptions, regression evidence and architectural assessment |
 | [evidence/workspace-consolidation-2026-10-24.md](evidence/workspace-consolidation-2026-10-24.md) | V1/V2 Git consolidation, retained local archive, obsolete artifact cleanup, path mappings and verification |

@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reviewModel, reviewSegments, protectableTerm } from "../views/review.mjs";
+import { reviewModel, reviewSegments, protectableTerm, mergeReviewSnapshot } from "../views/review.mjs";
+
+test("late polls cannot rewind a pushed preview or restore the previous rerun output", () => {
+  const current = {job: 7, revision: 9, busy: true, corrected: null, stream: "newest text", streamSequence: 12};
+  const stalePoll = {...current, stream: "new", streamSequence: 7};
+  assert.equal(mergeReviewSnapshot(current, stalePoll).stream, "newest text");
+  assert.equal(mergeReviewSnapshot(current, {...stalePoll, revision: 8, corrected: "old correction"}), null);
+  assert.equal(mergeReviewSnapshot(current, {...stalePoll, streamSequence: 13, stream: ""}).stream, "");
+  const completed = {...current, revision: 10, corrected: "final text", busy: false};
+  assert.equal(mergeReviewSnapshot(current, completed), completed);
+});
 import { inspect } from "./fixtures.mjs";
 
 const complete = inspect({
@@ -18,6 +28,13 @@ test("contextual term protection accepts only one identifiable original term", (
   }
   for (const original of ["", " ", "two words", "foo,", "!", "😀", "a".repeat(61)]) {
     assert.equal(protectableTerm(original), null, original);
+  }
+});
+
+test("recovery and fresh-selection hints use the saved review binding", () => {
+  for (const extra of [{}, {retryArmed: true}, {delivery: {outcome: "verified"}}]) {
+    const model = reviewModel({...complete, reviewBinding: "Ctrl+Alt+F9", ...extra});
+    assert.match(model.hint, /Ctrl\+Alt\+F9/);
   }
 });
 

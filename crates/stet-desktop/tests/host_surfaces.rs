@@ -46,6 +46,189 @@ fn empty_custom_instructions_are_refused_before_creating_a_selectable_row() {
 }
 
 #[test]
+fn built_in_instruction_overrides_run_exactly_and_reset_after_reopening() {
+    let (mut host, mut view) = host("builtin-instruction-overrides");
+    for (action, id, task_id, group) in [
+        ("strength_upsert", "full", "full", "strengths"),
+        ("template_upsert", "notes", "notes_prose", "templates"),
+    ] {
+        let body = "  My exact instructions é 👩🏽‍💻.\n";
+        host.action(
+            &mut view,
+            action,
+            &json!({"id":id,"name":"My name","taskId":task_id,"instructions":body}),
+        )
+        .unwrap();
+        host.sync(&mut view, "Unloaded", None);
+        let row = view["surfaces"][group]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        assert_eq!(row["instructions"], body);
+        let default = row["defaultInstructions"].as_str().unwrap().to_owned();
+        assert_ne!(default, body);
+        let reopened = Host::open(host.root.clone(), Some("review".into()));
+        let selection = reopened.run_selection(Some(task_id)).unwrap();
+        assert_eq!(selection.instructions.as_deref(), Some(body));
+        let proof = CorrectionJob::with_options(
+            Identity {
+                job: 1,
+                model: 1,
+                config: 1,
+            },
+            full_correction("teh text", &[]).unwrap(),
+            selection.options().unwrap(),
+        );
+        assert!(proof.messages().system.starts_with(body));
+        assert_eq!(proof.structured_notes(), task_id == "notes_prose");
+        host.action(
+            &mut view,
+            action,
+            &json!({"id":id,"name":"Default","taskId":task_id,"instructions":default}),
+        )
+        .unwrap();
+        let reopened = Host::open(host.root.clone(), Some("review".into()));
+        assert!(
+            reopened
+                .run_selection(Some(task_id))
+                .unwrap()
+                .instructions
+                .is_none()
+        );
+        assert_eq!(models::task_route(task_id).unwrap().body(), default);
+    }
+}
+
+#[test]
+fn template_reruns_keep_the_selected_body_and_original_line_breaks() {
+    let (host, mut view) = host("template-rerun");
+    let original = "teh first line.\n\nSecond line.\nThird line.\n\n\n";
+    let mut previous = CorrectionJob::new(
+        Identity {
+            job: 1,
+            model: 1,
+            config: 1,
+        },
+        full_correction(original, &[]).unwrap(),
+    );
+    previous
+        .complete(previous.identity(), original, "stop", false)
+        .unwrap();
+    for (template_id, _, task_id) in models::TEMPLATES {
+        let selection = host
+            .rerun_selection(&view, &json!({"templateId":template_id}))
+            .unwrap();
+        assert_eq!(selection.task_id, task_id);
+        let mut rerun = selection.prepare_rerun(&previous, 2).unwrap();
+        assert!(
+            rerun
+                .messages()
+                .system
+                .starts_with(models::task_route(task_id).unwrap().body())
+        );
+        assert!(rerun.messages().user.contains(original));
+        view["capturedTask"] = json!(task_id);
+        view["capturedTemplate"] = json!(template_id);
+        view["capturedStrength"] = json!("full");
+        let repeated = host.rerun_selection(&view, &json!({})).unwrap();
+        assert_eq!(repeated.task_id, task_id);
+        assert_eq!(repeated.template_id.as_deref(), Some(template_id));
+        if task_id != "notes_prose" {
+            assert!(
+                rerun
+                    .complete(
+                        rerun.identity(),
+                        "the first line. Second line. Third line.",
+                        "stop",
+                        false
+                    )
+                    .is_err()
+            );
+            let mut retry = repeated.prepare_rerun(&previous, 3).unwrap();
+            retry
+                .complete(
+                    retry.identity(),
+                    &original.replacen("teh", "the", 1),
+                    "stop",
+                    false,
+                )
+                .unwrap();
+            assert_eq!(retry.corrected().unwrap().matches('\n').count(), 6);
+        }
+    }
+    // An explicit strength overrides a saved template, rather than silently using it.
+    let mut host = host;
+    host.settings.set_template(Some("notes")).unwrap();
+    let selection = host
+        .rerun_selection(&view, &json!({"strengthId":"full"}))
+        .unwrap();
+    assert_eq!(selection.task_id, "full");
+    assert!(selection.template_id.is_none());
+    view["job"] = json!(1);
+    view["capturedTask"] = json!("dictation");
+    view["capturedTemplate"] = json!("dictation");
+    view["capturedStrength"] = json!("full");
+    host.action(
+        &mut view,
+        "additional_instructions_set",
+        &json!({"text":"Keep the owner's vocabulary."}),
+    )
+    .unwrap();
+    assert_eq!(
+        host.rerun_selection(&view, &json!({})).unwrap().task_id,
+        "dictation",
+        "editing instructions must not switch a captured template to the saved default"
+    );
+    host.action(&mut view, "strength_select", &json!({"id":"rewrite"}))
+        .unwrap();
+    assert_eq!(
+        host.rerun_selection(&view, &json!({})).unwrap().task_id,
+        "rewrite",
+        "explicit Settings selection changes remain effective"
+    );
+}
+
+#[test]
+fn request_traces_are_live_separate_ram_views_and_chat_clear_releases_them() {
+    let (mut host, mut view) = host("request-inspection");
+    let writing = std::sync::Arc::new(std::sync::Mutex::new(vec![
+        json!({"body":{"messages":[{"role":"user","content":"é 🧪"}]}}),
+    ]));
+    host.writing_requests = Some(writing.clone());
+    host.chat_requests = Some(std::sync::Arc::new(std::sync::Mutex::new(vec![
+        json!({"body":"chat only"}),
+    ])));
+    host.sync(&mut view, "Ready", None);
+    assert_eq!(
+        view["modelRequests"]["writing"][0]["body"]["messages"][0]["content"],
+        "é 🧪"
+    );
+    writing
+        .lock()
+        .unwrap()
+        .push(json!({"endpoint":"/tokenize"}));
+    host.sync(&mut view, "Ready", None);
+    assert_eq!(
+        view["modelRequests"]["writing"].as_array().unwrap().len(),
+        2
+    );
+    host.action(&mut view, "chat_clear", &json!({})).unwrap();
+    host.sync(&mut view, "Ready", None);
+    assert!(view["modelRequests"]["chat"].is_null());
+    assert_eq!(
+        view["modelRequests"]["writing"].as_array().unwrap().len(),
+        2
+    );
+    assert!(
+        Host::open(host.root.clone(), None)
+            .writing_requests
+            .is_none()
+    );
+}
+
+#[test]
 fn the_inspect_document_carries_every_frozen_surface_key() {
     let (_host, view) = host("keys");
     for key in [

@@ -80,11 +80,10 @@ fn original_restoration_never_revives_missing_cancelled_or_consumed_proofs() {
         .complete(id(), "the package", "stop", false)
         .unwrap();
     consumed.take_replacement(id()).unwrap();
-    assert_eq!(
-        consumed.restore_original_proof(id()),
-        Err(CorrectionError::AlreadyAttempted)
-    );
-    assert_eq!(consumed.corrected(), Some("the package"));
+    consumed.edit_proof(id(), "the parcel").unwrap();
+    assert_eq!(consumed.corrected(), Some("the parcel"));
+    consumed.restore_original_proof(id()).unwrap();
+    assert_eq!(consumed.corrected(), Some("teh package"));
     assert_eq!(
         consumed.take_replacement(id()),
         Err(CorrectionError::AlreadyAttempted)

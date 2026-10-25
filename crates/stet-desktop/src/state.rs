@@ -80,7 +80,7 @@ impl RunSelection {
     /// wrapper and reconstruction path as a built-in body.
     pub fn options(&self) -> Result<Options, String> {
         let base = match &self.instructions {
-            Some(text) => Options::custom(text).map_err(|_| {
+            Some(text) => (if self.task_id == "custom" { Options::custom(text) } else { Options::override_instructions(self.task, text) }).map_err(|_| {
                 format!(
                     "The custom instruction for {} is empty. Add instruction text in Settings · Writing before running.",
                     self.task_id
@@ -132,6 +132,9 @@ pub struct Host {
     /// Last measured effective sampling per scope (null until a run is measured).
     pub writing_effective: Option<Value>,
     pub chat_effective: Option<Value>,
+    pub writing_requests: Option<std::sync::Arc<std::sync::Mutex<Vec<Value>>>>,
+    pub chat_requests: Option<std::sync::Arc<std::sync::Mutex<Vec<Value>>>>,
+    pub chat_runtime: Option<Value>,
     /// Exact launch flags for the owned backend and what it reported at startup. These are
     /// deliberately separate from the requested settings leaf.
     pub hardware_launched: Option<Value>,
@@ -295,6 +298,9 @@ impl Host {
             startup: json!({"effective":null,"status":"unchecked","reason":"Windows startup has not been checked."}),
             writing_effective: None,
             chat_effective: None,
+            writing_requests: None,
+            chat_requests: None,
+            chat_runtime: None,
             hardware_launched: None,
             hardware_observed: None,
             hardware_error: None,
@@ -306,6 +312,36 @@ impl Host {
     /// overrides the persisted selection for that one invocation (contract §14 G4/G11).
     pub fn run_selection(&self, task_override: Option<&str>) -> Result<RunSelection, String> {
         self.run_selection_with(task_override, None, None)
+    }
+
+    pub fn rerun_selection(&self, view: &Value, args: &Value) -> Result<RunSelection, String> {
+        let task = args["taskId"].as_str();
+        let template = args["templateId"].as_str();
+        let strength = args["strengthId"].as_str();
+        if task.is_some() || template.is_some() || strength.is_some() {
+            return self.run_selection_with(task, template, strength);
+        }
+        if view["taskChanged"] == true && view["rerunSelection"].is_object() {
+            return self.run_selection_with(
+                None,
+                view["rerunSelection"]["template"].as_str(),
+                view["rerunSelection"]["strength"].as_str(),
+            );
+        }
+        if let Some(template) = view["capturedTemplate"].as_str() {
+            return self.run_selection_with(
+                None,
+                Some(template),
+                view["capturedStrength"].as_str(),
+            );
+        }
+        if let Some(task) = view["capturedTask"]
+            .as_str()
+            .filter(|task| *task != "custom")
+        {
+            return self.run_selection(Some(task));
+        }
+        self.run_selection_with(None, None, view["capturedStrength"].as_str())
     }
 
     /// Resolve a capture or rerun with transient overrides. Review chips and the correction
@@ -333,7 +369,7 @@ impl Host {
                     task_id: id.to_owned(),
                     strength_id: models::strength_task(id).unwrap_or("full").to_owned(),
                     template_id: None,
-                    instructions: None,
+                    instructions: models::builtin_override(&self.settings, id),
                     additional,
                     terms,
                 });
@@ -366,7 +402,13 @@ impl Host {
         }
         let default_template = self.settings.default_template();
         let default_strength = self.settings.default_strength();
-        let template = template_override.or(default_template.as_deref());
+        let template = template_override.or_else(|| {
+            if strength_override.is_none() {
+                default_template.as_deref()
+            } else {
+                None
+            }
+        });
         let strength = strength_override.unwrap_or(default_strength.as_str());
         let (task_id, task, instructions) = if let Some(template_id) = template {
             match models::template_task(template_id) {
@@ -377,7 +419,11 @@ impl Host {
                     let task = models::task_route(task_id).ok_or_else(|| {
                         format!("The {task_id} task is not available in this build.")
                     })?;
-                    (task_id.to_owned(), task, None)
+                    (
+                        task_id.to_owned(),
+                        task,
+                        models::builtin_override(&self.settings, task_id),
+                    )
                 }
                 None => {
                     // A custom template body runs verbatim through the same protection path.
@@ -418,7 +464,11 @@ impl Host {
             let task = models::task_route(strength_task).ok_or_else(|| {
                 format!("The {strength_task} task is not available in this build.")
             })?;
-            (strength_task.to_owned(), task, None)
+            (
+                strength_task.to_owned(),
+                task,
+                models::builtin_override(&self.settings, strength_task),
+            )
         } else {
             // A custom strength body runs verbatim through the same protection path.
             let entry = self
@@ -524,6 +574,13 @@ impl Host {
             .view(chat_disabled.is_none(), chat_disabled, chat_path.as_deref());
         view["update"] = self.update.view();
         view["tray"] = json!({"available": self.tray_available});
+        view["reviewBinding"] = self
+            .settings
+            .bindings()
+            .iter()
+            .find(|binding| binding["id"] == "review")
+            .map(|binding| binding["binding"].clone())
+            .unwrap_or_else(|| json!("your Review shortcut"));
         view["startup"] = self.startup.clone();
         view["startup"]["requested"] = json!(self.settings.boolean("general.startup_requested"));
         view["hostWarning"] = self
@@ -539,14 +596,23 @@ impl Host {
             "writing": {
                 "requested": self.settings.body()["writing"]["sampling"].clone(),
                 "effective": self.writing_effective,
-                "note": "Requested values are sent with each correction request; effective is what the last completed run applied."
+                "source": "request-json",
+                "note": "Last sent values come from the actual request JSON; backend effective sampler values are not reported."
             },
             "chat": {
                 "requested": self.settings.body()["chat"]["sampling"].clone(),
                 "effective": self.chat_effective,
-                "note": "Effective is null until a chat turn has been measured."
+                "source": "request-json",
+                "note": "Last sent values come from the actual request JSON; backend effective sampler values are not reported."
             }
         });
+        let requests = |trace: &Option<std::sync::Arc<std::sync::Mutex<Vec<Value>>>>| {
+            trace
+                .as_ref()
+                .and_then(|trace| trace.lock().ok().map(|trace| json!(*trace)))
+                .unwrap_or(Value::Null)
+        };
+        view["modelRequests"] = json!({"writing": requests(&self.writing_requests), "chat": requests(&self.chat_requests)});
         // Requested settings, resolved launch flags, and backend-reported startup facts stay
         // separate. No field here is synthesized from another.
         view["hardware"] = json!({
@@ -558,6 +624,7 @@ impl Host {
             "launched": self.hardware_launched.clone(),
             "observed": self.hardware_observed.clone(),
             "error": self.hardware_error.clone(),
+            "chat": self.chat_runtime.clone(),
         });
     }
 
@@ -798,20 +865,24 @@ impl Host {
                             .as_str()
                             .is_some_and(|requested| requested != task)
                         {
-                            return Err(
-                                "A built-in strength keeps its task; only its name can change."
-                                    .into(),
-                            );
+                            return Err("A built-in strength keeps its base task.".into());
                         }
-                        if !instructions.is_empty() {
-                            return Err(
-                                "A built-in strength keeps its reviewed instructions; only its name can change."
-                                    .into(),
-                            );
+                        let default = models::task_route(task).expect("built-in task").body();
+                        let instructions = if instructions.is_empty() {
+                            default
+                        } else {
+                            &instructions
+                        };
+                        if instructions.trim().is_empty() {
+                            return Err("Strength instructions must not be empty.".into());
                         }
                         tasks.retain(|entry| entry["id"].as_str() != Some(builtin));
-                        tasks.push(json!({"id": builtin, "name": name,
-                            "builtin_class": "builtin", "task": task}));
+                        let mut entry = json!({"id": builtin, "name": name,
+                            "builtin_class": "builtin", "task": task});
+                        if instructions != default {
+                            entry["prompt"] = json!(instructions);
+                        }
+                        tasks.push(entry);
                     }
                     _ => {
                         if instructions.trim().is_empty() {
@@ -893,14 +964,6 @@ impl Host {
                     return Err("Template instructions are limited to 8000 characters.".into());
                 }
                 let id = args["id"].as_str().map(str::to_owned);
-                if let Some(builtin) = id.as_deref()
-                    && models::template_task(builtin).is_some()
-                {
-                    return Err(
-                        "Built-in templates are read-only in this pass; only custom templates can be edited."
-                            .into(),
-                    );
-                }
                 let creating = id.is_none();
                 let custom = id.unwrap_or_else(|| slug(&name));
                 if custom.is_empty() {
@@ -910,8 +973,9 @@ impl Host {
                 if instructions.trim().is_empty() {
                     return Err("Custom template instructions must not be empty.".into());
                 }
-                if models::template_task(&custom).is_some()
-                    || (creating && templates.iter().any(|entry| entry["id"] == custom))
+                if creating
+                    && (models::template_task(&custom).is_some()
+                        || templates.iter().any(|entry| entry["id"] == custom))
                 {
                     return Err("That template name is already in use; choose another name.".into());
                 }
@@ -922,8 +986,23 @@ impl Host {
                     .unwrap_or_else(|| json!({}));
                 entry["id"] = json!(custom);
                 entry["name"] = json!(name);
-                entry["builtin_class"] = json!("custom");
-                entry["prompt"] = json!(instructions);
+                let builtin = models::template_task(&custom);
+                entry["builtin_class"] = json!(if builtin.is_some() {
+                    "builtin"
+                } else {
+                    "custom"
+                });
+                if builtin
+                    .and_then(models::task_route)
+                    .is_some_and(|task| task.body() == instructions)
+                {
+                    entry
+                        .as_object_mut()
+                        .expect("instruction row")
+                        .remove("prompt");
+                } else {
+                    entry["prompt"] = json!(instructions);
+                }
                 templates.retain(|entry| entry["id"].as_str() != Some(custom.as_str()));
                 templates.push(entry);
                 self.settings.set_templates(templates)?;
@@ -1116,6 +1195,7 @@ impl Host {
             }
             "chat_clear" => {
                 self.chat.clear();
+                self.chat_requests = None;
                 Ok(None)
             }
             "chat_send" => {
@@ -1254,6 +1334,9 @@ impl Host {
     fn after_selection_change(&mut self, view: &mut Value, change: &str) {
         if view["job"].as_u64().unwrap_or(0) == 0 {
             return;
+        }
+        if matches!(change, "Strength" | "Template") {
+            view["rerunSelection"] = json!({"strength":self.settings.default_strength(),"template":self.settings.default_template()});
         }
         let captured = view["capturedTask"]
             .as_str()

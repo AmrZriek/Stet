@@ -86,6 +86,7 @@ pub enum BackendLauncher {
 /// Actual capability evidence from the selected executable.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capability {
+    pub help: String,
     /// First exact `CUDA<n>` entry returned by `--list-devices`, if any.
     pub cuda_device: Option<String>,
     /// The executable's help advertises every launch flag this host emits.
@@ -192,7 +193,7 @@ fn probe_launch_surface(executable: &Path) -> Result<(String, BackendLauncher), 
 /// The probe is finite and the child is owned by the same kill-on-close process boundary.
 #[cfg(windows)]
 pub fn probe_backend(executable: &Path, probe_devices: bool) -> Result<Capability, EngineError> {
-    let (_help_text, launcher) = probe_launch_surface(executable)?;
+    let (help, launcher) = probe_launch_surface(executable)?;
     let cuda_device = if probe_devices {
         let mut args = vec!["--list-devices".to_owned()];
         if launcher == BackendLauncher::UnifiedServe {
@@ -210,6 +211,7 @@ pub fn probe_backend(executable: &Path, probe_devices: bool) -> Result<Capabilit
         None
     };
     Ok(Capability {
+        help,
         cuda_device,
         supports_launch_flags: true,
         launcher,
@@ -282,7 +284,7 @@ pub(crate) async fn probe_backend_async(
     probe_devices: bool,
     deadline: Instant,
 ) -> Result<Capability, EngineError> {
-    let (_help_text, launcher) = probe_launch_surface_async(executable, deadline).await?;
+    let (help, launcher) = probe_launch_surface_async(executable, deadline).await?;
     let cuda_device = if probe_devices {
         if Instant::now() >= deadline {
             return Err(EngineError::LoadingDeadline);
@@ -304,6 +306,7 @@ pub(crate) async fn probe_backend_async(
         None
     };
     Ok(Capability {
+        help,
         cuda_device,
         supports_launch_flags: true,
         launcher,
@@ -364,6 +367,7 @@ mod tests {
 
     fn capability(cuda: Option<&str>) -> Capability {
         Capability {
+            help: String::new(),
             cuda_device: cuda.map(str::to_owned),
             supports_launch_flags: true,
             launcher: BackendLauncher::Direct,

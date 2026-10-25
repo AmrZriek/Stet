@@ -10,6 +10,83 @@ The earlier read-back-floor and replay-root-cause explanations were incorrect;
 the G1–G5 evidence claims have been replaced with checks that reach their named paths.
 Full product/release acceptance remains separate from these repairs.
 
+## Current owner follow-ups — 2026-10-25
+
+**Resumed 2026-10-25:** [the handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md) remains the
+checkpoint for automated/native results and running processes. The template/rerun,
+stream-order and disclosure-reachability items below were closed in this pass.
+Unchecked items below include partial verification; they do not mean no fix exists.
+
+These requests supersede conflicting older UI restrictions below. Keep the full
+verification objective active; a source edit or passing unit test is not live acceptance.
+
+### Review interaction and recovery — first priority
+
+- [x] Template buttons send their own task bodies and plain Rerun preserves the chosen
+      template (2026-10-25: Notes, Existing Notes, Professional and Dictation each put
+      their own system prompt on the wire; plain Rerun with no template argument kept
+      the captured `professional`). Explicit strength changes override a saved template
+      through `rerunSelection`; that is covered by host tests and was not re-proven
+      natively in this pass. **Open:** multiline rerun coverage still needs a captured
+      original that contains blank lines — do not weaken line-break/protected-content
+      admission to create one.
+- [x] Older poll snapshots cannot overwrite newer token previews or repaint the previous
+      correction while a rerun streams (2026-10-25: first accepted live rerun recording,
+      80 ms sampling across revision 29 -> 30, zero revision/sequence/prefix violations;
+      see `docs/evidence/ui-review-2026-10-25.md`).
+- [x] Keep the window footer reachable while the request disclosure is expanded
+      (2026-10-25: the `30vh` cap used `.view >` but the disclosure is inside `.window`,
+      so it matched nothing and a real payload pushed Rerun/Discard below a viewport with
+      no scroll container; capped to `.window >`, verified natively, regression-tested).
+
+- [ ] Fix and verify click/right-click on changed words and the review surface:
+      Keep original/revert and Edit must be reachable and behave correctly.
+- [ ] Diagnose Enter and Retry replacement against the owner's Codex report.
+      The observed refusal was `target_mismatch`, with zero paste events and the
+      clipboard untouched. Preserve fresh target validation and no replay.
+      The owner has restored the review shortcut to **F9**; the old verification
+      binding Ctrl+Alt+F8 is not an explanation for the current failure.
+- [ ] A new shortcut press with a fresh selection must start a new review without
+      requiring an action on the previous idle review. Preserve busy/cancel handling,
+      stale-job rejection and one replacement attempt per captured authority.
+- [ ] Show the configured binding in recovery instructions instead of hard-coded F9.
+
+### Prompts and model settings
+
+- [ ] Expand the Writing instruction content into a readable full-width area;
+      do not squeeze expanded prompts into a narrow grid column.
+- [ ] Add **Edit** and **Reset to default** for shipped instructions as well as
+      custom editing. Store profile overrides; retain the actual shipped default
+      separately and verify edit/save/cancel/reset/persistence.
+- [ ] Expose every prompt/message actually sent to the model, including system
+      text, task/template instructions, extra instructions, protected-text wrappers,
+      selected text and Chat conversation/reference messages. Verify exact bytes
+      against the real request path; do not substitute a shortened preview.
+- [ ] Expose the context window and shared/overridden launch settings on Chat,
+      including Flash Attention, MTP and preserved advanced settings. Show defaults,
+      requested/forced values and measured effective values distinctly; explain
+      unsupported, unset and backend-controlled settings instead of hiding them.
+
+### Other controls and edge cases
+
+- [x] Verify protected-term matching is case-insensitive: `Amr` matches `AMR`/`amr`,
+      retains each original occurrence exactly, and does not match `AMRish`.
+- [x] Verify History at 200/201 entries and reopen: recording continues, oldest whole
+      entry is evicted, newest 200 remain, and long Unicode text is not truncated.
+- [ ] Shortcut Edit records a pressed combination instead of requiring manual typing.
+      Dedicated agent implementation/tests are ready; native GUI acceptance remains
+      pending, including existing registered F9/F10, cancel/blur/stale events and conflicts.
+- [ ] Resolve the startup conflict clearly. Diagnosis: `StetV2` still points to the
+      missing `D:/Projects/Software/Stet v2/target/release/stet-v2-desktop.exe`.
+      Explain the actual/expected command and prepare an explicit safe ownership
+      transfer; no Windows startup registry change has been made in this review.
+- [ ] Apply the owner's corrected color requirement: logo divider uses border gray
+      `#383e46`. Consolidate canvas/surface/control colors in root `DESIGN.md` and
+      verify the new neutral palette in the rebuilt app. Blue remains a diff/focus color.
+
+The remaining native/browser, hardware, reliability, model-quality and release
+qualification matrix stays in [the UI review](evidence/ui-review-2026-10-25.md).
+
 ## UI and real-editor review — 2026-10-25
 
 Record: [current UI review](evidence/ui-review-2026-10-25.md).

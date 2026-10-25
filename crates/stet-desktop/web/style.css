@@ -4,11 +4,11 @@
    no external assets, no inline styles (CSP is self-only). */
 :root{
   color-scheme:dark;
-  --base:#0a0b0d;--frame:#111317;--panel:#181b20;--raised:#22262c;--field:#0e1013;
-  --rule:#383e46;--rule-soft:#2b3037;--ink:#f0efeb;--sub:#c4c3bf;--muted:#a6a8a6;
-  --bone:#d9d2c4;--amber:#e0ad78;--focus:#f5c28c;--warning:#f0ca86;
+  --base:#111317;--frame:#1a1d22;--panel:#1a1d22;--raised:#252a31;--field:#111317;
+  --rule:#383e46;--rule-soft:#2b3037;--ink:#f0f1f3;--sub:#c7cbd1;--muted:#a5adb8;
+  --bone:#d9dce2;--amber:#c4cbd4;--focus:#9bb7d0;--warning:#f0ca86;
   --red:#ee9b91;--green:#a8d5a2;--blue:#a7c7e8;--red-bg:#382725;--green-bg:#26352b;--blue-bg:#253441;
-  --document:#1a1b1b;--document-rule:#52504b;--on-bone-muted:#4c4b48;
+  --document:#1a1d22;--document-rule:#383e46;--on-bone-muted:#454c56;
   --shadow:0 4px 14px rgba(0,0,0,.45);
   font-family:"Segoe UI",Arial,sans-serif;
 }
@@ -101,6 +101,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .param{display:block;font-size:11px;color:var(--sub);min-width:0}
 .param small{display:block;color:var(--muted);font-size:10px;margin-bottom:2px}
 .param small[hidden]{display:none}
+#shortcut-recording-status{min-height:5em}
 .param .field{margin-top:3px}
 .toggle-line{display:flex;align-items:center;gap:8px;min-height:26px;color:var(--ink);font-size:12px}
 .toggle-line input{accent-color:var(--amber);width:15px;height:15px;flex:none}
@@ -114,7 +115,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .template-chip{border:1px solid var(--rule);background:var(--panel);color:var(--sub);padding:3px 8px;font-size:11px}
 .template-chip:hover,.template-chip.selected{border-color:var(--bone);color:var(--ink)}
 .template-chip.selected{background:var(--raised)}
-.document-heading{display:flex;align-items:center;gap:10px;padding:7px 14px 0;color:var(--sub);font-size:11px;flex:none}
+.document-heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:7px 14px 0;color:var(--sub);font-size:11px;flex:none}
 .document-heading strong{color:var(--ink)}
 .review-document{background:var(--document);box-shadow:inset 0 0 0 1px var(--document-rule);margin:6px 14px 0;padding:11px 15px;min-height:0;overflow:auto;flex:1;scrollbar-color:var(--rule) var(--document);font-family:Georgia,"Iowan Old Style",serif;font-size:15px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
 .review-meta{display:flex;align-items:center;gap:10px;padding:4px 14px 0;color:var(--muted);font-size:11px;flex:none;min-height:16px}
@@ -178,12 +179,20 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 #model-availability-reason{color:var(--muted);font-size:11px}
 #backend-preference{white-space:pre-line;font-size:11px;color:var(--sub);margin:0}
 .row-list{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--rule-soft)}
-.row-item{display:grid;grid-template-columns:minmax(196px,.95fr) minmax(0,1.05fr) auto;gap:9px;align-items:start;padding:7px 0;border-bottom:1px solid var(--rule-soft)}
+.row-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;align-items:start;padding:7px 0;border-bottom:1px solid var(--rule-soft)}
 .row-name-line{display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;white-space:nowrap}
 .row-item .row-name{font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis}
 .row-desc.clamped{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.row-item .row-detail{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.row-item .row-detail{grid-column:1/-1;grid-row:2;min-width:0;white-space:pre-wrap;color:var(--sub);font-size:12px;overflow-wrap:anywhere}
 .row-item .btn-row{margin:0}
+.model-requests{margin:8px 0;min-width:0;max-width:100%;font-size:12px}
+.model-requests summary{cursor:pointer;color:var(--blue);padding:4px 0}
+/* Cap tall request payloads inside the card that owns them. The disclosure is a
+   child of .window, not of .view: a .view > child selector matches nothing here,
+   which let an expanded payload push Rerun/Discard below a non-scrolling viewport. */
+.window>.model-requests[open]{max-height:30vh;overflow:auto;flex-shrink:0}
+.model-request{margin:6px 0}
+.request-text{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:100%;margin:6px 0;padding:8px;background:var(--field);color:var(--sub);font:12px/1.5 "Consolas",monospace;user-select:text}
 .row-item.selected .row-name{color:var(--amber)}
 .row-unavailable{display:block;color:var(--warning);font-size:10px;margin-top:2px}
 .row-tag{font-size:10px;color:var(--muted);border:1px solid var(--rule);padding:0 4px;margin-left:5px;white-space:nowrap;display:inline-block}

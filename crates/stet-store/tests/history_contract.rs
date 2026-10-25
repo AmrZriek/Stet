@@ -160,6 +160,34 @@ fn the_hard_cap_can_never_be_widened() {
 }
 
 #[test]
+fn entry_201_keeps_recording_and_retains_whole_text_after_restart() {
+    let root = temp_root("history-201");
+    let mut history = enabled_history(&root);
+    let original = "Long original é 👩🏽‍💻 مرحبا. ".repeat(400);
+    let corrected = original.replace("original", "correction");
+    for index in 0..=HISTORY_CAP {
+        let mut record = entry(&format!("id-{index}"), DeliveryState::Generated);
+        if index == HISTORY_CAP {
+            record.original = original.clone();
+            record.corrected = Some(corrected.clone());
+        }
+        assert!(history.record(record).unwrap());
+    }
+    assert_eq!(history.entries().len(), HISTORY_CAP);
+    assert_eq!(history.entries()[0].id, "id-1");
+    assert_eq!(history.entries().last().unwrap().id, "id-200");
+
+    let mut restarted = History::new(&root).unwrap();
+    restarted.load().unwrap();
+    assert_eq!(restarted.entries().len(), HISTORY_CAP);
+    assert_eq!(restarted.entries()[0].id, "id-1");
+    assert_eq!(restarted.entries().last().unwrap().id, "id-200");
+    let latest = restarted.entries().last().unwrap();
+    assert_eq!(latest.original, original);
+    assert_eq!(latest.corrected.as_deref(), Some(corrected.as_str()));
+}
+
+#[test]
 fn disabling_stops_recording_and_retains_the_records_visibly() {
     let root = temp_root("history-disable");
     let mut history = enabled_history(&root);

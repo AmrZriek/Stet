@@ -21,6 +21,7 @@ use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stet_v2_core::correction::{CorrectionError, CorrectionJob, Identity, Messages};
 pub use tokio_util::sync::CancellationToken;
@@ -361,6 +362,11 @@ fn valid_conversation(messages: &Value) -> bool {
 /// No constructor accepts an arbitrary external endpoint.
 #[cfg(windows)]
 pub struct OwnedBackend {
+    /// Current run's outbound JSON and template renderings, in RAM only.
+    pub requests: Arc<Mutex<Vec<Value>>>,
+    backend_help: String,
+    arguments: Vec<String>,
+    startup_requests: Vec<Value>,
     process: Option<process::OwnedProcess>,
     state: BackendState,
     _model_file: Option<std::fs::File>,
@@ -469,6 +475,7 @@ impl OwnedBackend {
             deadline,
         )
         .await?;
+        let backend_help = capability.help.clone();
         let resolved = hardware::resolve(request, capability)?;
         let model = config.model.clone();
         let offline = tokio::task::spawn_blocking(move || metadata::read(&model))
@@ -490,6 +497,10 @@ impl OwnedBackend {
         )?;
         let client = backend_client(config.request_budget)?;
         let mut backend = Self {
+            requests: Arc::new(Mutex::new(Vec::new())),
+            backend_help,
+            arguments: args,
+            startup_requests: Vec::new(),
             process: Some(process),
             state: BackendState::Loading,
             _model_file: Some(offline.file),
@@ -592,11 +603,17 @@ impl OwnedBackend {
             process.stop_retaining_hardware();
         }
         backend.state = BackendState::Ready;
+        backend.startup_requests = backend
+            .requests
+            .lock()
+            .map(|requests| requests.clone())
+            .unwrap_or_default();
         Ok(backend)
     }
 
     async fn get(&self, endpoint: &'static str) -> Result<Value, EngineError> {
-        bounded_json(
+        self.trace_request(endpoint, &Value::Null);
+        let response = bounded_json(
             self.client
                 .get(format!("{}{endpoint}", self.url))
                 .bearer_auth(&self.secret)
@@ -605,11 +622,18 @@ impl OwnedBackend {
                 .map_err(|_| EngineError::Http)?,
             endpoint,
         )
-        .await
+        .await?;
+        if let Ok(mut requests) = self.requests.lock()
+            && let Some(last) = requests.last_mut()
+        {
+            last["response"] = response.clone();
+        }
+        Ok(response)
     }
 
     async fn post(&self, endpoint: &'static str, body: &Value) -> Result<Value, EngineError> {
-        bounded_json(
+        self.trace_request(endpoint, body);
+        let response = bounded_json(
             self.client
                 .post(format!("{}{endpoint}", self.url))
                 .bearer_auth(&self.secret)
@@ -619,7 +643,27 @@ impl OwnedBackend {
                 .map_err(|_| EngineError::Http)?,
             endpoint,
         )
-        .await
+        .await?;
+        if endpoint == "/apply-template"
+            && let Some(prompt) = response["prompt"].as_str()
+            && let Ok(mut requests) = self.requests.lock()
+            && let Some(last) = requests.last_mut()
+        {
+            last["rendered_prompt"] = json!(prompt);
+        }
+        Ok(response)
+    }
+
+    fn trace_request(&self, endpoint: &str, body: &Value) {
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.push(json!({"endpoint": endpoint, "body": body}));
+        }
+    }
+
+    fn clear_requests(&self) {
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.clear();
+        }
     }
 
     /// Renders the user message through the owned server's own template and counts the
@@ -685,15 +729,17 @@ impl OwnedBackend {
         sampling: Sampling,
         display: &mut impl FnMut(&str) -> bool,
     ) -> Result<stream::Output, EngineError> {
+        let body = with_sampling(
+            json!({"messages":turns, "stream":true,
+            "max_tokens":output_tokens, "stream_options":{"include_usage":true}}),
+            sampling,
+        );
+        self.trace_request("/v1/chat/completions", &body);
         let response = self
             .client
             .post(format!("{}/v1/chat/completions", self.url))
             .bearer_auth(&self.secret)
-            .json(&with_sampling(
-                json!({"messages":turns, "stream":true,
-                    "max_tokens":output_tokens, "stream_options":{"include_usage":true}}),
-                sampling,
-            ))
+            .json(&body)
             .send()
             .await
             .map_err(|_| EngineError::Http)?;
@@ -804,6 +850,7 @@ impl OwnedBackend {
         // backend state table. An invalid sampler value is reported, never clamped.
         sampling.validate().map_err(EngineError::Sampling)?;
         self.last_run = None;
+        self.clear_requests();
         if !valid_conversation(messages) {
             return Err(EngineError::Protocol);
         }
@@ -867,14 +914,16 @@ impl OwnedBackend {
                 "admission":"context_overflow","raw_output":null,"finish_reason":null}));
             return Err(EngineError::ContextOverflow);
         }
+        let body = with_sampling(
+            json!({"messages":messages, "stream":true, "max_tokens":output_tokens}),
+            sampling,
+        );
+        self.trace_request("/v1/chat/completions", &body);
         let response = self
             .client
             .post(format!("{}/v1/chat/completions", self.url))
             .bearer_auth(&self.secret)
-            .json(&with_sampling(
-                json!({"messages":messages, "stream":true, "max_tokens":output_tokens}),
-                sampling,
-            ))
+            .json(&body)
             .send()
             .await
             .map_err(|_| EngineError::Http)?;
@@ -977,7 +1026,8 @@ impl OwnedBackend {
     }
     /// The exact requested flags resolved for this owned launch. Still not an observation.
     pub fn launch_report(&self) -> Value {
-        self.process
+        let mut report = self
+            .process
             .as_ref()
             .and_then(process::OwnedProcess::launch_report)
             .unwrap_or_else(|| {
@@ -988,7 +1038,14 @@ impl OwnedBackend {
                     "gpu_layers": Value::Null,
                     "flash_attention": Value::Null,
                 })
-            })
+            });
+        report["context_size"] = json!(self.config.context);
+        report["executable"] = json!(self.config.executable);
+        report["backend_options"] = json!(self.backend_help);
+        report["arguments"] = json!(self.arguments);
+        report["backend_properties"] = self.properties.clone();
+        report["startup_requests"] = json!(self.startup_requests);
+        report
     }
     /// Only facts the backend itself reported at startup; unknown is preserved as null.
     pub fn hardware_observation(&self) -> Value {
@@ -1017,6 +1074,7 @@ impl OwnedBackend {
     pub fn begin_stop(&mut self) {
         self.state = BackendState::Stopping;
         self.last_run = None;
+        self.clear_requests();
     }
     /// Reap the owned child and the model handle; the backend is then Unloaded.
     pub fn finish_stop(&mut self) {
@@ -1071,6 +1129,7 @@ impl OwnedBackend {
         // cannot invalidate an existing proof, reach the wire or move the state table.
         sampling.validate().map_err(EngineError::Sampling)?;
         self.last_run = None;
+        self.clear_requests();
         job.begin_generation(identity)
             .map_err(EngineError::Admission)?;
         self.retries = 0;
@@ -1705,6 +1764,10 @@ mod correction_tests {
         .unwrap();
         (
             OwnedBackend {
+                requests: Arc::new(Mutex::new(Vec::new())),
+                backend_help: String::new(),
+                arguments: Vec::new(),
+                startup_requests: Vec::new(),
                 process: Some(process),
                 state: BackendState::Ready,
                 _model_file: None,

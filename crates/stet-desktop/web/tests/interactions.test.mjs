@@ -11,6 +11,7 @@ import * as review from "../views/review.mjs";
 import * as history from "../views/history.mjs";
 import * as navigation from "../views/navigation.mjs";
 import * as welcome from "../views/welcome.mjs";
+import * as shortcutRecorder from "../views/shortcut-recorder.mjs";
 import { inspect } from "./fixtures.mjs";
 
 function harness(invoke = async () => {}) {
@@ -55,10 +56,15 @@ function harness(invoke = async () => {}) {
     return nodes.get(id);
   }
   const calls = [];
+  const recordingCalls = [];
+  const nativeHandlers = new Map();
+  const windowHandlers = new Map();
   const documentHandlers = new Map();
   const context = vm.createContext({
-    ...actions, ...settings, ...chat, ...review, ...history, ...navigation, ...welcome,
+    ...actions, ...settings, ...chat, ...review, ...history, ...navigation, ...welcome, ...shortcutRecorder,
     console, URL, setInterval() {}, setTimeout() {}, clearTimeout() {},
+    window: {innerWidth: 760, innerHeight: 560},
+    addEventListener(name, handler) { windowHandlers.set(name, handler); },
     Option: function (name, value, defaultSelected, selected) {
       return { text: name, value, selected: selected === true || defaultSelected === true };
     },
@@ -72,8 +78,12 @@ function harness(invoke = async () => {}) {
       querySelectorAll() { return []; },
       querySelector() { return null; },
     },
-    __TAURI__: { core: { async invoke(name, payload) {
+    __TAURI__: { event: { async listen(name, handler) { nativeHandlers.set(name, handler); } }, core: { async invoke(name, payload) {
       if (name === "inspect") return new Promise(() => {});
+      if (name === "shortcut_recording") {
+        recordingCalls.push(payload);
+        return invoke(name, payload);
+      }
       calls.push({ name, payload });
       return invoke(name, payload);
     } } },
@@ -84,12 +94,12 @@ function harness(invoke = async () => {}) {
     setState(value) { data = value; }, getState() { return data; }, applyStreamEvent,
     sendChat, askConfirm, openEditor, openMenu, pollDelay, renderAboutMount, renderReview,
     renderChat, renderSettings, renderWelcome, renderHistory, descriptionRow, copy,
-    renderBanners, bootFailure, retryBoot,
+    renderBanners, bootFailure, retryBoot, renderRequests,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
     selectHistory(id) { historySelection.id = id; }
   };`, context);
   context.testApi.setState(inspect());
-  return { api: context.testApi, node, calls, documentHandlers };
+  return { api: context.testApi, node, calls, documentHandlers, recordingCalls, nativeHandlers, windowHandlers };
 }
 
 test("the app-bar lamp follows backend availability on every review render", () => {
@@ -100,10 +110,76 @@ test("the app-bar lamp follows backend availability on every review render", () 
   }
 });
 
+test("Chat mode can be configured before loading but is locked during a reply or worker failure", () => {
+  for (const [extra, disabled] of [
+    [{ chat: { available: false, busy: false }, availability: "Unloaded" }, false],
+    [{ chat: { available: true, busy: true } }, true],
+    [{ workerAlive: false, chat: { busy: false } }, true],
+  ]) {
+    const { api, node } = harness();
+    api.renderSettings(inspect(extra));
+    assert.equal(node("chat-settings-mode").disabled, disabled);
+  }
+});
+
 test("a stale change target with absent segments cannot crash the context menu", () => {
   const { api } = harness();
   api.setState(inspect({ segments: null, eligible: true }));
   assert.doesNotThrow(() => api.openMenu({ dataset: { id: "1" } }, 0, 0));
+});
+
+test("a refused delivery keeps word editing available without enabling replacement", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 4, revision: 2, corrected: "the text", eligible: false,
+    delivery: {outcome: "refused(target_mismatch)"}, segments: [{id: 1, original: "teh", text: "the"}] });
+  api.setState(state);
+  node("actions").style = {};
+  assert.equal(review.reviewModel(state).actions.replace.available, false);
+  api.openMenu({dataset: {id: "1"}}, 30, 40, false);
+  assert.equal(node("actions").hidden, false);
+  api.click["edit-replacement"]();
+  assert.equal(node("editor").open, true);
+  assert.equal(node("replacement").value, "the");
+});
+
+test("the document editor sends a whole correction tied to the current revision", async () => {
+  const { api, node, calls } = harness();
+  api.setState(inspect({job: 4, revision: 9, corrected: "the text", eligible: true}));
+  api.click["edit-correction"]();
+  node("replacement").value = "the revised text";
+  await node("editor").close("save");
+  assert.equal(calls[0].payload.name, "edit");
+  assert.deepEqual({...calls[0].payload.args}, {id: null, whole: true, text: "the revised text", revision: 9});
+});
+
+test("built-in edits and reset keep the actual default separate from the draft", async () => {
+  const { api, node, calls } = harness();
+  api.setState(inspect({surfaces: {strengths: [{id: "full", name: "Mine", builtin: true,
+    taskId: "full", instructions: "My override.", defaultInstructions: "Shipped body.", defaultName: "Full Correction"}]}}));
+  api.click["strength-edit"]({dataset: {id: "full"}});
+  assert.equal(node("strength-instructions").disabled, false);
+  assert.equal(node("strength-default").hidden, false);
+  node("strength-instructions").value = "Unsaved edit.";
+  api.click["strength-cancel"]();
+  assert.equal(calls.length, 0);
+  api.click["strength-edit"]({dataset: {id: "full"}});
+  api.click["strength-default"]();
+  assert.equal(node("strength-instructions").value, "Shipped body.");
+  assert.equal(calls.length, 0);
+  await api.click["strength-save"]();
+  assert.equal(calls[0].payload.args.instructions, "Shipped body.");
+  assert.equal(calls[0].payload.args.name, "Full Correction");
+});
+
+test("request inspection renders complete literal messages and clears the prior content", () => {
+  const { api, node } = harness();
+  const text = "é 👩🏽‍💻 مرحبا <script>literal</script>\n".repeat(300);
+  api.renderRequests("requests-writing", [{endpoint: "/v1/chat/completions", body: {messages: [{role: "user", content: text}], temperature: 0}}]);
+  const details = node("requests-writing").children[0];
+  assert.equal(details.children[2].textContent, text);
+  api.renderRequests("requests-writing", null);
+  assert.equal(node("requests-writing").children.length, 1);
+  assert.match(node("requests-writing").children[0].textContent, /No request/);
 });
 
 test("menu arrows enter at the first or last button when focus is outside the menu", async () => {
@@ -460,6 +536,70 @@ test("a rejected shortcut edit keeps its draft open", async () => {
   assert.equal(node("shortcut-key").value, "F9");
 });
 
+test("shortcut key presses and registered native hotkeys record drafts until Save", async () => {
+  const { api, node, calls, recordingCalls, nativeHandlers } = harness();
+  api.click["shortcut-edit"]({ dataset: { id: "review" } });
+  await new Promise(setImmediate);
+  const session = recordingCalls.find((call) => call.active).session;
+  await node("shortcut-key").fire("keydown", { key: "K", code: "KeyK", ctrlKey: true, shiftKey: true,
+    preventDefault() {}, stopPropagation() {} });
+  assert.equal(node("shortcut-key").value, "Ctrl+Shift+K");
+  assert.equal(calls.length, 0);
+  nativeHandlers.get("stet://shortcut-recorded")({ payload: { session, binding: "F10" } });
+  assert.equal(node("shortcut-key").value, "F10");
+  assert.equal(calls.length, 0, "recording F10 never dispatches correction or cancellation");
+  await api.click["shortcut-save"]();
+  assert.equal(calls[0].payload.name, "shortcut_set");
+  assert.equal(calls[0].payload.args.binding, "F10");
+  assert.equal(recordingCalls.at(-1).active, false);
+});
+
+test("shortcut blur and cancel ignore late native presses and preserve the saved binding", async () => {
+  const { api, node, calls, recordingCalls, nativeHandlers, windowHandlers } = harness();
+  api.click["shortcut-edit"]({ dataset: { id: "review" } });
+  await new Promise(setImmediate);
+  const first = recordingCalls.find((call) => call.active).session;
+  await node("shortcut-key").fire("blur");
+  nativeHandlers.get("stet://shortcut-recorded")({ payload: { session: first, binding: "F11" } });
+  assert.equal(node("shortcut-key").value, "F9");
+  await node("shortcut-key").fire("focus");
+  const second = recordingCalls.at(-1).session;
+  nativeHandlers.get("stet://shortcut-recorded")({ payload: { session: first, binding: "F12" } });
+  assert.equal(node("shortcut-key").value, "F9");
+  windowHandlers.get("blur")();
+  nativeHandlers.get("stet://shortcut-recorded")({ payload: { session: second, binding: "F10" } });
+  api.click["shortcut-cancel"]();
+  assert.equal(calls.length, 0);
+  assert.equal(api.getState().shortcuts[0].binding, "F9");
+});
+
+test("unsupported and modifier-only presses leave the shortcut draft unchanged", async () => {
+  const { api, node } = harness();
+  api.click["shortcut-edit"]({ dataset: { id: "review" } });
+  await new Promise(setImmediate);
+  for (const key of ["Control", "Delete"]) await node("shortcut-key").fire("keydown", { key, preventDefault() {}, stopPropagation() {} });
+  assert.equal(node("shortcut-key").value, "F9");
+  assert.match(node("shortcut-recording-status").textContent, /Use F1/);
+});
+
+test("a recording acknowledgement after Cancel cannot arm or change the next editor", async () => {
+  let release;
+  const { api, node, recordingCalls, nativeHandlers } = harness((name, payload) => {
+    if (name === "shortcut_recording" && payload.active) return new Promise((resolve) => { release = resolve; });
+  });
+  api.click["shortcut-edit"]({ dataset: { id: "review" } });
+  await Promise.resolve(); await Promise.resolve();
+  await new Promise(setImmediate);
+  const session = recordingCalls[0].session;
+  api.click["shortcut-cancel"]();
+  release();
+  await Promise.resolve(); await Promise.resolve();
+  nativeHandlers.get("stet://shortcut-recorded")({ payload: { session, binding: "F11" } });
+  assert.equal(node("shortcut-editor").hidden, true);
+  assert.equal(node("shortcut-key").value, "F9");
+  assert.equal(recordingCalls.at(-1).active, false);
+});
+
 test("the shortcut editor offers custom strengths/templates and dispatches the chosen id", async () => {
   const { api, node, calls } = harness();
   api.click["shortcut-edit"]({ dataset: { id: "silent" } });
@@ -568,7 +708,7 @@ test("Settings Chat states unmeasured sampling once and keeps measured values pe
   api.setState(unmeasured);
   api.renderSettings(unmeasured);
   assert.equal(node("sampling-chat-note").hidden, false);
-  assert.match(node("sampling-chat-note").textContent, /Not yet measured/i);
+  assert.match(node("sampling-chat-note").textContent, /No request sent yet/i);
   assert.equal(node("sampling-chat").children.length, 4);
   for (const label of node("sampling-chat").children) {
     const effective = label.children.find((child) => child.dataset && child.dataset.effective === "1");
@@ -585,7 +725,7 @@ test("Settings Chat states unmeasured sampling once and keeps measured values pe
   const effective = measuredHarness.node("sampling-chat").children[0].children
     .find((child) => child.dataset && child.dataset.effective === "1");
   assert.equal(effective.hidden, false);
-  assert.match(effective.textContent, /Last measured: 0\.2/);
+  assert.match(effective.textContent, /Last sent: 0\.2/);
 });
 
 test("stored model paths expose their full value as a tooltip", () => {

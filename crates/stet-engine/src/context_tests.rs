@@ -267,6 +267,10 @@ fn backend(address: SocketAddr) -> OwnedBackend {
     )
     .unwrap();
     OwnedBackend {
+        requests: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+        backend_help: String::new(),
+        arguments: Vec::new(),
+        startup_requests: Vec::new(),
         process: Some(process),
         state: BackendState::Ready,
         _model_file: None,
@@ -441,7 +445,7 @@ async fn overflow_splits_sequentially_and_reassembles_byte_exact() {
 }
 
 #[tokio::test]
-async fn overflow_splits_standalone_cr_lines_and_preserves_separators() {
+async fn overflow_splits_standalone_cr_lines_and_preserves_logical_breaks() {
     let original = "I recieved teh package yesterday.\r".repeat(500);
     let mut job = job(1, &original);
     let server = Server::start(2000, Tokens::Quarter, fixed, None, None);
@@ -457,15 +461,19 @@ async fn overflow_splits_standalone_cr_lines_and_preserves_separators() {
         "standalone CR lines were refused: {result:?}"
     );
     assert!(completions > 1);
-    assert_eq!(
-        job.corrected(),
-        Some(
-            original
-                .replace("recieved", "received")
-                .replace("teh", "the")
-                .as_str()
-        )
-    );
+    // Model-facing chunks use LF; untouched separators between chunks retain CR.
+    let corrected = job
+        .corrected()
+        .unwrap()
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let expected = original
+        .replace("recieved", "received")
+        .replace("teh", "the")
+        .replace('\r', "\n");
+    assert_eq!(corrected, expected);
+    assert_eq!(job.original(), original);
+    assert_eq!(corrected.matches('\n').count(), 500);
 }
 
 #[tokio::test]

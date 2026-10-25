@@ -1,5 +1,29 @@
 # Stet V2 status
 
+**Resumed 2026-10-25 with DeepSeek; verification complete, publish and owner restart pending.**
+The checkpoint before this pass is [the owner follow-up handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md);
+resume results are at the end of [the UI review](evidence/ui-review-2026-10-25.md).
+Final automated gates pass **950 Rust / 19 ignored**, **225 frontend**, strict Clippy
+and formatting. This pass established the template/rerun routes and the first accepted
+live stream-order recording, and found and fixed a disclosure/footer reachability defect
+that made Rerun and Discard unreachable once a request payload was expanded. The earlier
+45 s template-loop timeout was a harness wait bug (`inspect.job` is stable across reruns;
+`revision` is what advances), not a product hang. Computer Use remains stopped;
+Codex Enter/Retry is still a manual owner check.
+
+**2026-10-25 owner follow-ups, in verification.** Added pressed-key shortcut recording,
+fresh idle capture supersession, recovery word/full-text editing without renewed paste
+authority, readable Writing instructions with profile Edit/Reset, gray `#383e46` logo divider,
+Chat context/Flash Attention controls and exact in-memory request/launch inspection.
+Startup now explains the preserved registered/current commands; the stale Windows entry
+has not been changed. Protected-term case-insensitivity and newest-200 whole-entry
+history retention/reopening passed focused checks. Current gates: **950 Rust tests /
+19 ignored**, **225 frontend tests**, strict workspace Clippy, Windows release candidate.
+The separate synthetic candidate is undergoing native verification; the owner's active
+session and F9 are preserved. The reported Codex replacement remains **unverified**;
+target mismatch checks were not relaxed. See the follow-up section of
+[the UI review](evidence/ui-review-2026-10-25.md#owner-follow-ups--2026-10-25).
+
 Updated 2026-10-25. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
 
 **2026-10-25 Ling nine-case reproduction.** The selected Ling model was re-run through the

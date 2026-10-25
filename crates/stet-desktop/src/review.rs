@@ -99,6 +99,14 @@ impl Review {
             .collect()
     }
 
+    pub fn edited(original: &str, corrected: &str) -> Self {
+        let mut review = Self::new(original, corrected);
+        for segment in &mut review.segments {
+            segment.edited = segment.changed;
+        }
+        review
+    }
+
     pub fn change(&mut self, id: usize, replacement: Option<String>) -> Result<(), String> {
         let segment = id
             .checked_sub(1)

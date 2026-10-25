@@ -25,6 +25,33 @@ fn messages_for(source: &str, options: Options) -> stet_v2_core::correction::Mes
 }
 
 #[test]
+fn windows_line_endings_are_canonical_only_on_the_model_wire() {
+    for separator in ["\r", "\r\n", "\n"] {
+        let source = format!("teh first{separator}{separator}second `literal`.{separator}");
+        let document = full_correction(&source, &[]).unwrap();
+        let masked: String = stet_v2_wire::logical_chars(document.masked()).collect();
+        let mut job = CorrectionJob::new(id(), document);
+        let messages = job.messages();
+        assert!(!messages.user.contains('\r'));
+        assert!(messages.user.contains("teh first\n\nsecond"));
+        assert_eq!(job.original(), source);
+        assert!(
+            job.complete(id(), &masked.replace('\n', " "), "stop", false)
+                .is_err()
+        );
+        job.complete(id(), &masked.replacen("teh", "the", 1), "stop", false)
+            .unwrap();
+        assert_eq!(
+            stet_v2_wire::logical_chars(job.corrected().unwrap())
+                .filter(|ch| *ch == '\n')
+                .count(),
+            3
+        );
+        assert_eq!(job.original(), source);
+    }
+}
+
+#[test]
 fn built_in_routes_are_byte_identical_to_the_frozen_composition() {
     let source = "teh quick note";
     for task in Task::ALL {
