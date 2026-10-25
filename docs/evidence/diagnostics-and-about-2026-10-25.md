@@ -70,6 +70,20 @@ behaviour, the refusal checks and the product code are untouched. Five consecuti
 - Core layout tests cover merged, split and added breaks, reordered paragraph
   separators and a foreign marker-shaped invention.
 
+## Published build
+
+`dist/build-6b00959-20261025T223022` is built from `6b00959` and is the current build.
+Desktop SHA-256 `b7f6f3fe335a96fce2f5b9deb4c706b3f8a6b6f170b42fa30afd24c717c99499`; the
+three helper hashes are in the build `MANIFEST.json` and `dist/current.json`. The tree was
+dirty only at `crates/stet-core/prompts/base-v1-full.txt`, an inherited edit that is not
+part of this work, and the MANIFEST records exactly that one path.
+
+The owner profile (`%LOCALAPPDATA%/Stet/V2`) logged `build_identity` with that hash on its
+first start, kept its 8 history entries and its unchanged `config.v2.json`, and reached
+`model_ready`. Settings -> About & Diagnostics was opened in that instance through UI
+Automation and showed the full panel (Application, Diagnostics, Support, Known limitations)
+with no redirect button. Screenshots: `.runtime/scratch/owner-build-6b00959/`.
+
 ## Limits
 
 - The exact owner selection was not re-run through the model for this record. Its

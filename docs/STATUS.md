@@ -23,7 +23,9 @@ blocks the redirect from returning. The full gate also exposed a race in the pro
 test helper: it accepted the child's marker file the moment it existed, so a loaded run
 could read it empty. `wait_for` now polls for the expected token. Gates after that fix:
 **952 Rust / 19 ignored**, **226 frontend**, clippy `-D warnings` and `cargo fmt --check`
-clean.
+clean. Current build: `dist/build-6b00959-20261025T223022` (desktop SHA-256
+`B7F6F3FE335A96FCE2F5B9DEB4C706B3F8A6B6F170B42FA30AFD24C717C99499`), now running on the
+owner profile with its history and config intact.
 Details: [refusal and About record](evidence/diagnostics-and-about-2026-10-25.md).
 
 **2026-10-25 owner follow-ups, in verification.** Added pressed-key shortcut recording,
