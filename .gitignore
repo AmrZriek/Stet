@@ -47,6 +47,10 @@ __pycache__/
 /dist/current.json
 /dist/.current.json.tmp
 
+# Installer and updater artifacts assembled from a published build. Distributables are
+# binaries; the release notes and digests inside are the tracked evidence.
+/dist/release-*/
+
 # Scratch copy of docs/TODO.md; not a project document
 .todo_base.md
 
