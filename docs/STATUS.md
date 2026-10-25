@@ -1,15 +1,28 @@
 # Stet V2 status
 
-**Resumed 2026-10-25 with DeepSeek; verification complete, publish and owner restart pending.**
+**Resumed 2026-10-25 with DeepSeek; the published build now runs on the owner profile.**
 The checkpoint before this pass is [the owner follow-up handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md);
 resume results are at the end of [the UI review](evidence/ui-review-2026-10-25.md).
-Final automated gates pass **950 Rust / 19 ignored**, **225 frontend**, strict Clippy
+Gates at the start of this pass were **950 Rust / 19 ignored**, **225 frontend**, strict Clippy
 and formatting. This pass established the template/rerun routes and the first accepted
 live stream-order recording, and found and fixed a disclosure/footer reachability defect
 that made Rerun and Discard unreachable once a request payload was expanded. The earlier
 45 s template-loop timeout was a harness wait bug (`inspect.job` is stable across reruns;
 `revision` is what advances), not a product hang. Computer Use remains stopped;
 Codex Enter/Retry is still a manual owner check.
+
+**2026-10-25 backend consolidated to `b11669`; first installer built.** llama.cpp stable
+v0.7.0 (`b11669`, commit `620d2225c`) is now the only backend on this machine. The owner
+profile points at `.runtime/backends/llama-b11669-bin-win-cuda-12.4-x64`; the live worker
+reports `0.7.0-dev (build 11669)` and a real Full Correction through the engine returned
+`I received the package.` from `I recieved teh package.`. The superseded `b10944`,
+`b10909` and `b11554` CPU/CUDA trees and three stale ZIPs went to the Recycle Bin (~3.5 GB
+plus 59 MB), leaving V1's `b10639` untouched. The first distributable,
+`dist/release-0.1.0/stet-v2-0.1.0-x64-unsigned.exe` (5,710,828 bytes, SHA-256
+`424D983D20A7F7480A14E09C132421F9240921799A0A0FACEFEA5FC0FE8AE14F`), packages source
+`e1b506a`; its updater archive is beside it. It is unsigned and not clean-machine tested,
+so it is not a public release until those owner steps are done.
+Details: [release record](evidence/release-0.1.0-2026-10-25.md).
 
 **2026-10-25 refusal codes and Settings About.** Correction refusals now report the
 contract that actually failed instead of one shared code: `admission_marker_mismatch`,

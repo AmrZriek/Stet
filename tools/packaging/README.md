@@ -99,6 +99,13 @@ show no dialog and, without logging, no failure text.
   SHA-256 `9d7d5f5b26dcde7a04430729aa08f7e40799ffaa908e01cad3c1afbf397d44ac`.
   The earlier build-02 compile is retained in the review evidence. Later source changes
   require another build.
+- **Installer compiled again on 2026-10-25.** `build-installer.ps1 -Version 0.1.0`
+  packaged source `e1b506a` (backend pin `b11669`) into a 5,710,828-byte setup, SHA-256
+  `424d983d20a7f7480a14e09c132421f9240921799a0a0facefea5fc0fe8ae14f`, and a
+  6,341,680-byte update archive, SHA-256
+  `58016ca6e92efcbd5797f84878463b377e0c2d1a7364bdd1975383c1196a6681`. It is unsigned and
+  has had no product install or clean-machine run. See
+  [the release record](../docs/evidence/release-0.1.0-2026-10-25.md).
 - **Uninstall startup reconciliation is not physically accepted here.** The product
   setup has not been executed, and no Stet startup registry value was written. The exact-value match, retarget,
   delete, foreign-value preservation and failure logging require a disposable install

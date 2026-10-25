@@ -29,6 +29,22 @@ The model backend (`llama`) is **not** shipped here. The application resolves it
 artifact catalog into the profile runtime directory at first load, and a development
 instance may point at a separately installed llama build.
 
+## What to hand out
+
+`dist/build-*/` is for running the current build on this machine. The distributable is the
+installer assembled by `tools/packaging/build-installer.ps1`:
+
+| File | Role |
+|---|---|
+| `dist/release-<version>/stet-v2-<version>-x64-unsigned.exe` | per-user installer — the file to publish |
+| `dist/release-<version>/stet-v2-<version>.zip` | updater payload for `stet-v2-update.exe install` |
+| `dist/release-<version>/SHA256SUMS.txt` | digests for both |
+| `dist/release-<version>/RELEASE-NOTES.md` | what changed and what is still missing |
+
+`release-*` folders are git-ignored; the tracked identity is the digest recorded in
+`docs/evidence/`. An unsigned setup is not a release: sign it, re-run
+`build-installer.ps1 -VerifyOnly`, and publish the signed file with its new digest.
+
 ## Data and profiles
 
 | Use | Location | How it is selected |
