@@ -216,8 +216,8 @@
   state.download = {status:"idle",receivedBytes:0,totalBytes:0};
   state.downloadCatalog = {
     backends:[
-      {id:"llama-b10944-cpu-x64",name:"CPU",bytes:18426343,licenses:[{name:"MIT (llama.cpp)",url:"https://raw.githubusercontent.com/ggml-org/llama.cpp/b10944/LICENSE"}]},
-      {id:"llama-b10944-cuda-12.4-x64",name:"NVIDIA CUDA 12",bytes:645508378,licenses:[{name:"NVIDIA CUDA Toolkit 12.4 EULA",url:"https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html"}]}
+      {id:"llama-b11669-cpu-x64",name:"CPU",bytes:19537886,licenses:[{name:"MIT (llama.cpp)",url:"https://raw.githubusercontent.com/ggml-org/llama.cpp/b11669/LICENSE"}]},
+      {id:"llama-b11669-cuda-12.4-x64",name:"NVIDIA CUDA 12",bytes:658026325,licenses:[{name:"NVIDIA CUDA Toolkit 12.4 EULA",url:"https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html"}]}
     ],
     models:[
       {id:"qwen2b-family",name:"Qwen3.8-2B-Q8_0.gguf",bytes:2076674432,candidate:true,license:"Apache 2.0",licenseUrl:"https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/blob/f4f73582d0b149595450c719b9a7521a03894f9c/README.md",samplingPreset:{temperature:0.6,top_k:20,top_p:0.95,min_p:0}},

@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn pinned_b10944_hardware_messages_use_enabled_and_disabled() {
+    fn reviewed_hardware_messages_use_enabled_and_disabled() {
         let observed = observe(&[
             "load_tensors: offloaded 12/34 layers to GPU",
             "llama_context: flash_attn            = enabled",

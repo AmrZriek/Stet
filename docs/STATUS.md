@@ -24,7 +24,21 @@ session and F9 are preserved. The reported Codex replacement remains **unverifie
 target mismatch checks were not relaxed. See the follow-up section of
 [the UI review](evidence/ui-review-2026-10-25.md#owner-follow-ups--2026-10-25).
 
-Updated 2026-10-25. **Phase 3 remains unaccepted; phases 0–2 are closed at their demonstrated probe scope.**
+**2026-10-25 backend pin `b10944` -> `b11669`.** The artifact catalog now pins llama.cpp
+release v0.7.0 (`b11669`, commit `620d2225c`, build `0.7.0-dev11669`) for CPU, CUDA 12.4 and
+the CUDA 12.4 runtime archive; the runtime archive is byte-identical to the previous pin.
+Every release check passed, and the control matrix passed 55/55 across 16 scenarios,
+including CUDA on an RTX 3060 with 6/6 layers offloaded. All 13 launch flags and 7 required
+capability flags are present; against `b10944` three options were added and none removed.
+The only code change the bump required was the ZIP extraction policy, because the new
+archives have larger entries and totals. The repeatable pipeline lives in `tools/backend/`:
+`check-backend-release.ps1` returns `CURRENT`, `UPDATE_AVAILABLE`, `CODE_CHANGE_REQUIRED` or
+`BLOCKED`, and `verify-backend-release.ps1` downloads, hashes, extracts and runs the whole
+control matrix against the last committed pin. The active profile still runs its previously
+acquired `b10944` backend; the new pin applies to future acquisitions until the owner
+re-downloads.
+
+Updated 2026-10-25. **Phase 3 remains unaccepted; phases 0-2 are closed at their demonstrated probe scope.**
 
 **2026-10-25 Ling nine-case reproduction.** The selected Ling model was re-run through the
 prescribed public-engine smoke three times (greedy outputs byte-identical) with Qwen4B as a

@@ -7,7 +7,7 @@ const state = inspect({ job: 7, revision: 3 });
 
 const SAMPLES = {
   sampling_preset: { scope: "writing", id: "qwen2b-family" },
-  download_start: { kind: "backend", id: "llama-b10944-cpu-x64" },
+  download_start: { kind: "backend", id: "llama-b11669-cpu-x64" },
   settings_set: { path: "general.show_welcome", value: true },
   settings_reset: { section: "writing" },
   shortcut_set: { id: "review", binding: "F9", mode: "panel", taskId: "full" },

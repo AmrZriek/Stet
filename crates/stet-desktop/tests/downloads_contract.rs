@@ -211,9 +211,9 @@ async fn live_cpu_download_composes_catalog_transport_and_extraction() {
     assert_eq!(std::fs::metadata(&selected).unwrap().len(), 9216);
     assert_eq!(events.last().unwrap().status, "verified");
     assert!(events.iter().any(
-        |event| event.status == "downloading" && event.progress.received_bytes() == 18_426_343
+        |event| event.status == "downloading" && event.progress.received_bytes() == 19_537_886
     ));
     assert!(events.iter().any(|event| event.status == "extracting"));
-    assert_eq!(events.last().unwrap().completed_bytes, 18_426_343);
+    assert_eq!(events.last().unwrap().completed_bytes, 19_537_886);
     println!("SELECTED={}", selected.display());
 }
