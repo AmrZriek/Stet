@@ -4,11 +4,11 @@
    no external assets, no inline styles (CSP is self-only). */
 :root{
   color-scheme:dark;
-  --base:#111317;--frame:#1a1d22;--panel:#1a1d22;--raised:#252a31;--field:#111317;
+  --base:#0a0b0d;--frame:#111317;--panel:#181b20;--raised:#22262c;--field:#0e1013;
   --rule:#383e46;--rule-soft:#2b3037;--ink:#f0f1f3;--sub:#c7cbd1;--muted:#a5adb8;
-  --bone:#d9dce2;--amber:#c4cbd4;--focus:#9bb7d0;--warning:#f0ca86;
+  --bone:#d9d2c4;--amber:#e0ad78;--focus:#f5c28c;--warning:#f0ca86;
   --red:#ee9b91;--green:#a8d5a2;--blue:#a7c7e8;--red-bg:#382725;--green-bg:#26352b;--blue-bg:#253441;
-  --document:#1a1d22;--document-rule:#383e46;--on-bone-muted:#454c56;
+  --document:#1a1b1b;--document-rule:#52504b;--on-bone-muted:#4c4b48;
   --shadow:0 4px 14px rgba(0,0,0,.45);
   font-family:"Segoe UI",Arial,sans-serif;
 }
@@ -186,7 +186,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .row-item .row-detail{grid-column:1/-1;grid-row:2;min-width:0;white-space:pre-wrap;color:var(--sub);font-size:12px;overflow-wrap:anywhere}
 .row-item .btn-row{margin:0}
 .model-requests{margin:8px 0;min-width:0;max-width:100%;font-size:12px}
-.model-requests summary{cursor:pointer;color:var(--blue);padding:4px 0}
+.model-requests summary{cursor:pointer;color:var(--sub);padding:4px 0}
 /* Cap tall request payloads inside the card that owns them. The disclosure is a
    child of .window, not of .view: a .view > child selector matches nothing here,
    which let an expanded payload push Rerun/Discard below a non-scrolling viewport. */

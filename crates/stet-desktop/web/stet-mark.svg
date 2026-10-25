@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26" role="img" aria-labelledby="stet-mark-title">
   <title id="stet-mark-title">Stet</title>
-  <rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="#d9d2c4" stroke-width="1.5"/>
-  <g transform="translate(13 11.9125) scale(1.0456612) translate(-13 -11.96)"><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="#d9d2c4" stroke-width="4.6" stroke-linecap="butt" stroke-linejoin="bevel"/></g>
+  <rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="#f0f1f3" stroke-width="1.5"/>
+  <g transform="translate(13 11.9125) scale(1.0456612) translate(-13 -11.96)"><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="#f0f1f3" stroke-width="4.6" stroke-linecap="butt" stroke-linejoin="bevel"/></g>
 </svg>

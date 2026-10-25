@@ -1,6 +1,6 @@
 # Package 3 application host
 
-The single 40 px app bar uses `web/stet-lockup.svg`: the framed-caret mark (bone frame and caret, amber rule) locked up with the constructed STET caps at 22 px tall. `web/stet-mark.svg` is the same mark alone. The reference mark is [logo.svg](../../logo.svg), and the warm palette follows the approved [Proof Workbench draft](../../docs/design/ui-draft-proof-workbench.html). The Windows executable uses `icons/stet.ico` at 16, 24, 32, 48, 64, 128 and 256 px. Build a fresh candidate before evaluating the rendered app.
+The single 40 px app bar uses `web/stet-lockup.svg`: the framed-caret mark and constructed STET caps at 22 px tall, both in the main text colour `#f0f1f3`, separated by the ordinary border rule `#383e46`. `web/stet-mark.svg` is the same mark alone. The reference mark is [logo.svg](../../logo.svg), and the warm palette follows the approved [Proof Workbench draft](../../docs/design/ui-draft-proof-workbench.html). The Windows executable uses `icons/stet.ico` at 16, 24, 32, 48, 64, 128 and 256 px. Build a fresh candidate before evaluating the rendered app.
 
 This is the Full Correction application composition under qualification. The Tauri/WebView2 shell remains a candidate until its required desktop gates pass; the Iced probe is preserved. It uses the approved Proof Workbench appearance and contains no fixture correction seeds or native test commands.
 
