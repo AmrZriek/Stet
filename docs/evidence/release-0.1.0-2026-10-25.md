@@ -60,8 +60,10 @@ Roughly 3.5 GB of installed trees plus 59 MB of archives. Kept on purpose:
 
 - `.runtime/scratch/backend-verify/b11669/assets` — the verified archives the installed
   tree came from, and the evidence behind the pin.
-- `D:/Projects/Software/Installed Copies/Stet/llama-b10639-...` — belongs to V1, which the
-  owner's desktop shortcut still launches.
+- `D:/Projects/Software/Installed Copies/Stet/llama-b10639-...` — belonged to V1, which was
+  the shortcut target when this pass ran. *Update 2026-10-26: the owner retired that copy
+  and repointed the shortcuts; see
+  [the cleanup record](owner-machine-cleanup-2026-10-26.md).*
 
 The dated verification profiles under `%LOCALAPPDATA%/Stet/Verification/*` keep their own
 `config.v2.json` pointing at the removed `b10944` tree, so reopening one of those would
