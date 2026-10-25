@@ -11,6 +11,37 @@ Authority: `docs/contracts/DECISION-BRIEF.md` decisions 12–23, `docs/contracts
 The purpose of this contract is that two lanes can build the app at the same time without
 inventing different names for the same thing. Every name below is frozen.
 
+### Owner amendment — 2026-10-25
+
+The owner's current requests supersede older read-only instruction and retained-review
+restrictions in this document:
+
+- Built-in strengths and templates support profile-owned name/instruction overrides.
+  Their surfaces publish `defaultName` and `defaultInstructions` separately. Reset fills
+  those defaults into the editor; Save persists the reset, Cancel leaves the profile alone.
+  Built-in base tasks and their protection/layout policies remain fixed.
+- Shortcut Edit records pressed keys in a short-lived focused-main-window session.
+  Native registered shortcuts are intercepted during that session, including queued
+  presses; Save/Cancel/blur never turn a recorded press into a later correction.
+- A fresh idle capture supersedes the prior review and releases its native/undo
+  authority before capture. Busy presses retain cancellation behavior. Explicit Retry
+  still requires a new capture whose original exactly matches the saved original.
+- Complete reviews remain editable after a refused delivery. An edit cannot renew
+  spent replacement authority. Verified delivery records remain immutable. Whole-text
+  editing uses `edit` with `{whole:true,text,revision}`; word edits retain their ids.
+- `inspect.reviewBinding` supplies recovery wording. `modelRequests.{writing,chat}`
+  exposes complete outbound JSON and server-rendered prompts in RAM, separately per
+  run. Discard/Clear releases the corresponding view; no content logging is enabled.
+  Hardware launch reports include exact non-secret arguments, actual server help,
+  properties and startup probe requests. Chat exposes shared context/Flash Attention
+  settings too; MTP and other preserved-only options are explicitly labelled unapplied.
+  Sampling's legacy `effective` field represents the last request JSON, labelled
+  **Last sent**, not backend-measured sampler behavior.
+- `delivery.checks` contains content-free target comparison booleans to diagnose a
+  replacement refusal. It grants no authority and never weakens target validation.
+- Frameless client bounds use no native shadow inset, and the main window may toggle
+  maximize through Tauri's window permission. Native verification remains separately recorded.
+
 ---
 
 ## 1. Application shape
@@ -203,9 +234,9 @@ New actions (names frozen; host returns `Result<(), String>`):
 | `shortcut_set` | `{id, binding, mode, taskId}` | validate binding syntax and conflict; a conflict is **reported in `conflict` and not applied** |
 | `shortcut_reset` | `{id}` | restore the built-in tuple |
 | `strength_select` | `{id}` | writes `writing.default_strength` = that strength's id and clears `writing.default_template`; next capture uses it |
-| `strength_upsert` | `{id?, name, taskId, instructions}` | built-ins are read-only except their name; custom strengths may be created/edited |
+| `strength_upsert` | `{id?, name, taskId, instructions}` | built-in profile overrides and custom strengths; built-in task id stays fixed |
 | `template_select` | `{id}` | writes `writing.default_template`; effective task = the template's task when set, else the strength's task |
-| `template_upsert` | `{id?, name, instructions}` | custom templates only; built-ins read-only; no delete in this pass (documented limitation) |
+| `template_upsert` | `{id?, name, instructions}` | built-in profile overrides and custom templates; no delete |
 | `chat_model_set` | `{path: string\|null}` | writes `models.chat.path` (null = inherit the correction model); validates existence |
 | `protected_term_add` / `protected_term_remove` | `{term}` / `{term}` | one protected-term list; trims, refuses empty |
 | `additional_instructions_set` | `{text}` | `writing.additional_instructions` |

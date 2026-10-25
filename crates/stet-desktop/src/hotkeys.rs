@@ -324,25 +324,174 @@ pub struct HotkeyEvent {
     pub id: String,
     pub binding: String,
     pub received_at: Instant,
+    /// Stamped on the pump thread so a delayed recorded press can never run a correction.
+    pub recording: Option<u64>,
 }
 
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Recording {
+    generation: u64,
+    active: Option<(u64, usize, u32)>,
+    // Only pending registered hotkey presses, never text or general keyboard input.
+    pending: Vec<(u32, u32, Option<u64>)>,
+    closed: Vec<(u64, u32, u32)>,
+}
+
+#[cfg(any(windows, test))]
+impl Recording {
+    fn close(&mut self, now: u32) {
+        if let Some((session, _, start)) = self.active.take() {
+            self.closed.push((session, start, now));
+        }
+    }
+
+    fn set(&mut self, session: u64, active: bool, window: usize, now: u32) {
+        if active && session > self.generation {
+            self.close(now);
+            self.generation = session;
+            self.active = Some((session, window, now));
+        } else if !active && session >= self.generation {
+            self.generation = session;
+            self.close(now);
+        }
+    }
+
+    fn stamp(&mut self, time: u32, key: u32, foreground: usize) {
+        if self
+            .active
+            .is_some_and(|(_, window, _)| window != foreground || window == 0)
+        {
+            self.close(time);
+        }
+        self.pending
+            .push((time, key, self.active.map(|(session, _, _)| session)));
+    }
+
+    fn message_session(&mut self, time: u32, key: u32) -> Option<u64> {
+        // WM_HOTKEY is posted at the queue head. Match the newest identical input stamp.
+        if let Some(index) = self
+            .pending
+            .iter()
+            .rposition(|(pressed_at, pressed_key, _)| *pressed_at == time && *pressed_key == key)
+        {
+            return self.pending.remove(index).2;
+        }
+        // Assistive tools can post WM_HOTKEY without a low-level key callback.
+        // Unattributed input inside a recording interval must never become capture.
+        if let Some((session, _, _)) = self
+            .closed
+            .iter()
+            .rev()
+            .find(|(_, start, end)| time.wrapping_sub(*start) <= end.wrapping_sub(*start))
+        {
+            return Some(*session);
+        }
+        self.active
+            .filter(|(_, _, start)| time.wrapping_sub(*start) < i32::MAX as u32)
+            .map(|(session, _, _)| session)
+    }
+}
+
+#[cfg(test)]
+mod recording_tests {
+    use super::Recording;
+
+    #[test]
+    fn posted_hotkeys_without_a_hook_stamp_cannot_escape_recording() {
+        let mut recording = Recording::default();
+        recording.set(1, true, 10, 100);
+        assert_eq!(recording.message_session(110, 0x7f0000), Some(1));
+        recording.set(1, false, 0, 120);
+        assert_eq!(recording.message_session(115, 0x7f0000), Some(1));
+        assert_eq!(recording.message_session(121, 0x7f0000), None);
+        recording.set(2, true, 10, 130);
+        recording.stamp(135, 0x7f0000, 20);
+        assert_eq!(
+            recording.message_session(135, 0x7f0000),
+            None,
+            "an observed external key is immediately usable"
+        );
+    }
+
+    #[test]
+    fn stopped_or_stale_sessions_cannot_restart_or_stop_a_new_recorder() {
+        let mut recording = Recording::default();
+        recording.set(2, false, 0, 0);
+        recording.set(2, true, 10, 0);
+        assert_eq!(recording.active, None);
+        recording.set(3, true, 10, 0);
+        recording.set(2, false, 0, 0);
+        recording.set(1, true, 10, 0);
+        assert_eq!(recording.active, Some((3, 10, 0)));
+        recording.set(3, false, 0, 0);
+        assert_eq!(recording.active, None);
+    }
+
+    #[test]
+    fn queued_recorded_press_keeps_provenance_after_foreground_changes_before_blur() {
+        let mut recording = Recording::default();
+        recording.set(1, true, 10, 0);
+        recording.stamp(100, 0x780000, 10);
+        // The hook sees the next external press before Stop/blur runs.
+        recording.stamp(101, 0x780000, 20);
+        assert_eq!(recording.active, None);
+        assert_eq!(recording.message_session(101, 0x780000), None);
+        assert_eq!(recording.message_session(100, 0x780000), Some(1));
+    }
+
+    #[test]
+    fn stop_retains_only_already_stamped_presses_and_wrap_needs_no_heuristic() {
+        let mut recording = Recording::default();
+        recording.set(1, true, 10, u32::MAX - 1);
+        recording.stamp(u32::MAX, 0x780000, 10);
+        recording.set(1, false, 0, u32::MAX);
+        recording.set(2, true, 10, 0);
+        recording.stamp(0, 0x790002, 10);
+        assert_eq!(recording.message_session(u32::MAX, 0x780000), Some(1));
+        assert_eq!(recording.message_session(0, 0x790002), Some(2));
+        assert_eq!(recording.message_session(0, 0x790002), Some(2));
+        assert!(recording.pending.is_empty());
+    }
+
+    #[test]
+    fn equal_timestamps_keep_key_modifiers_and_newest_queue_order_separate() {
+        let mut recording = Recording::default();
+        recording.set(1, true, 10, 0);
+        recording.stamp(100, 0x780000, 10);
+        recording.set(2, true, 10, 100);
+        recording.stamp(100, 0x780000, 10);
+        recording.stamp(100, 0x780004, 10);
+        assert_eq!(recording.message_session(100, 0x780004), Some(2));
+        assert_eq!(recording.message_session(100, 0x780000), Some(2));
+        assert_eq!(recording.message_session(100, 0x780000), Some(1));
+    }
+}
 #[cfg(windows)]
 mod imp {
     use super::{
-        BindingRequest, BindingStatus, BindingUpdate, HotkeyEvent, Registrar, Registrations,
-        matches_message,
+        BindingRequest, BindingStatus, BindingUpdate, HotkeyEvent, Recording, Registrar,
+        Registrations, matches_message,
     };
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
     use std::sync::{Arc, Mutex};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::Foundation::{GetLastError, HWND};
+    use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
+        VK_SHIFT,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetMessageW, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
-        WM_HOTKEY, WM_QUIT, WM_TIMER,
+        CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, KillTimer, MSG,
+        PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW,
+        UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
+        WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
     };
 
     /// The last published registration outcome: one status line plus per-binding results.
@@ -369,12 +518,226 @@ mod imp {
     struct Completion {
         cancelled: bool,
         result: Option<BindingUpdate>,
+        recording_result: Option<Result<(), String>>,
     }
 
     struct Command {
         bindings: Vec<BindingRequest>,
         completion: Arc<Mutex<Completion>>,
         notify: Sender<()>,
+        recording: Option<RecordingChange>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum RecordingChange {
+        Set {
+            session: u64,
+            active: bool,
+            window: usize,
+        },
+        Clear,
+    }
+
+    struct HookInput {
+        recording: Rc<RefCell<Recording>>,
+        keys: Vec<crate::shortcuts::Key>,
+        pressed: [bool; 256],
+    }
+
+    thread_local! {
+        static HOOK_INPUT: RefCell<Option<HookInput>> = const { RefCell::new(None) };
+    }
+
+    // The current key is not a modifier; these held modifiers precede its input event.
+    fn held_modifiers() -> u32 {
+        let down = |key| unsafe { GetAsyncKeyState(key as i32) } < 0;
+        (u32::from(down(VK_MENU)) * crate::shortcuts::MOD_ALT)
+            | (u32::from(down(VK_CONTROL)) * crate::shortcuts::MOD_CONTROL)
+            | (u32::from(down(VK_SHIFT)) * crate::shortcuts::MOD_SHIFT)
+            | (u32::from(down(VK_LWIN) || down(VK_RWIN)) * crate::shortcuts::MOD_WIN)
+    }
+
+    unsafe extern "system" fn record_key(code: i32, message: WPARAM, parameter: LPARAM) -> LRESULT {
+        if code == 0
+            && matches!(
+                message as u32,
+                WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
+            )
+        {
+            let key = unsafe { &*(parameter as *const KBDLLHOOKSTRUCT) };
+            HOOK_INPUT.with(|input| {
+                let mut input = input.borrow_mut();
+                let Some(input) = input.as_mut() else {
+                    return;
+                };
+                let index = key.vkCode as usize;
+                if index >= input.pressed.len()
+                    || !input
+                        .keys
+                        .iter()
+                        .any(|known| known.virtual_key == key.vkCode)
+                {
+                    return;
+                }
+                let down = matches!(message as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                if down && !input.pressed[index] {
+                    let modifiers = held_modifiers();
+                    if input.keys.iter().any(|known| {
+                        known.virtual_key == key.vkCode
+                            && known.modifiers & !crate::shortcuts::MOD_NOREPEAT == modifiers
+                    }) {
+                        input.recording.borrow_mut().stamp(
+                            key.time,
+                            (key.vkCode << 16) | modifiers,
+                            unsafe { GetForegroundWindow() } as usize,
+                        );
+                    }
+                }
+                input.pressed[index] = down;
+            });
+        }
+        // Recording never consumes input or changes another hook's behavior.
+        unsafe { CallNextHookEx(core::ptr::null_mut(), code, message, parameter) }
+    }
+
+    #[derive(Default)]
+    struct KeyHook {
+        handle: HHOOK,
+    }
+
+    impl KeyHook {
+        fn sync_keys(&self, registered: &Registrations) {
+            HOOK_INPUT.with(|input| {
+                if let Some(input) = input.borrow_mut().as_mut() {
+                    input.keys = registered
+                        .active
+                        .iter()
+                        .map(|entry| entry.key.clone())
+                        .collect();
+                }
+            });
+        }
+
+        fn start(
+            &mut self,
+            recording: Rc<RefCell<Recording>>,
+            registered: &Registrations,
+        ) -> Result<(), String> {
+            if !self.handle.is_null() {
+                self.sync_keys(registered);
+                return Ok(());
+            }
+            let mut input = HookInput {
+                recording,
+                keys: registered
+                    .active
+                    .iter()
+                    .map(|entry| entry.key.clone())
+                    .collect(),
+                pressed: [false; 256],
+            };
+            for key in &input.keys {
+                input.pressed[key.virtual_key as usize] =
+                    unsafe { GetAsyncKeyState(key.virtual_key as i32) } < 0;
+            }
+            HOOK_INPUT.with(|slot| *slot.borrow_mut() = Some(input));
+            self.handle = unsafe {
+                SetWindowsHookExW(
+                    WH_KEYBOARD_LL,
+                    Some(record_key),
+                    GetModuleHandleW(core::ptr::null()),
+                    0,
+                )
+            };
+            if self.handle.is_null() {
+                let error = unsafe { GetLastError() };
+                HOOK_INPUT.with(|slot| *slot.borrow_mut() = None);
+                return Err(format!(
+                    "Shortcut recording could not start (Win32 error {error})."
+                ));
+            }
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<(), String> {
+            if !self.handle.is_null() {
+                if unsafe { UnhookWindowsHookEx(self.handle) } == 0 {
+                    return Err(format!(
+                        "Shortcut recording could not stop (Win32 error {}).",
+                        unsafe { GetLastError() }
+                    ));
+                }
+                self.handle = core::ptr::null_mut();
+            }
+            HOOK_INPUT.with(|slot| *slot.borrow_mut() = None);
+            Ok(())
+        }
+    }
+
+    impl Drop for KeyHook {
+        fn drop(&mut self) {
+            let _ = self.stop();
+        }
+    }
+
+    fn apply_recording_command(
+        command: Command,
+        registered: &Registrations,
+        recording: &Rc<RefCell<Recording>>,
+        hook: &mut KeyHook,
+    ) {
+        if let Ok(mut completion) = command.completion.lock()
+            && !completion.cancelled
+        {
+            let result = (|| {
+                match command.recording.expect("recording command") {
+                    RecordingChange::Set {
+                        session,
+                        active: true,
+                        window,
+                    } => {
+                        if session <= recording.borrow().generation {
+                            return Ok(());
+                        }
+                        if window == 0 || unsafe { GetForegroundWindow() } as usize != window {
+                            return Err("Focus the Stet window before recording a shortcut.".into());
+                        }
+                        hook.start(recording.clone(), registered)?;
+                        recording.borrow_mut().set(
+                            session,
+                            true,
+                            window,
+                            stet_v2_native::monotonic_ms() as u32,
+                        );
+                    }
+                    RecordingChange::Set {
+                        session,
+                        active: false,
+                        ..
+                    } => {
+                        if session < recording.borrow().generation {
+                            return Ok(());
+                        }
+                        recording.borrow_mut().set(
+                            session,
+                            false,
+                            0,
+                            stet_v2_native::monotonic_ms() as u32,
+                        );
+                        hook.stop()?;
+                    }
+                    RecordingChange::Clear => {
+                        recording
+                            .borrow_mut()
+                            .close(stet_v2_native::monotonic_ms() as u32);
+                        hook.stop()?;
+                    }
+                }
+                Ok(())
+            })();
+            completion.recording_result = Some(result);
+        }
+        let _ = command.notify.send(());
     }
 
     /// Publish a registration outcome to the shared snapshot. An unchanged outcome is not
@@ -451,6 +814,52 @@ mod imp {
     }
 
     impl HotkeyController {
+        pub fn set_recording(
+            &self,
+            session: u64,
+            active: bool,
+            window: usize,
+        ) -> Result<(), String> {
+            if self.thread_id == 0 {
+                return Err("The global hotkey pump is unavailable.".into());
+            }
+            let completion = Arc::new(Mutex::new(Completion::default()));
+            let (notify, ready) = mpsc::channel();
+            self.commands
+                .send(Command {
+                    bindings: Vec::new(),
+                    recording: Some(RecordingChange::Set {
+                        session,
+                        active,
+                        window,
+                    }),
+                    completion: completion.clone(),
+                    notify,
+                })
+                .map_err(|_| "Shortcut recording is unavailable.")?;
+            if unsafe { PostThreadMessageW(self.thread_id, WM_RECONFIGURE, 0, 0) } != 0 {
+                let _ = ready.recv_timeout(READY_TIMEOUT);
+            }
+            let mut completion = completion
+                .lock()
+                .map_err(|_| "Shortcut recording failed.")?;
+            if let Some(result) = completion.recording_result.take() {
+                return result;
+            }
+            completion.cancelled = true;
+            Err("Shortcut recording did not start or stop; try focusing the field again.".into())
+        }
+
+        pub fn clear_recording(&self) {
+            let (notify, _) = mpsc::channel();
+            let _ = self.commands.send(Command {
+                bindings: Vec::new(),
+                recording: Some(RecordingChange::Clear),
+                completion: Arc::new(Mutex::new(Completion::default())),
+                notify,
+            });
+            unsafe { PostThreadMessageW(self.thread_id, WM_RECONFIGURE, 0, 0) };
+        }
         /// The current registration outcome, readable from any thread.
         pub fn registration(&self) -> RegistrationReport {
             self.report
@@ -475,6 +884,7 @@ mod imp {
             self.commands
                 .send(Command {
                     bindings,
+                    recording: None,
                     completion: completion.clone(),
                     notify,
                 })
@@ -631,6 +1041,8 @@ mod imp {
             return;
         }
         let mut retry_timer = 0;
+        let recording = Rc::new(RefCell::new(Recording::default()));
+        let mut key_hook = KeyHook::default();
         arm_retry_timer(&registered, &mut retry_timer, &report);
         let mut msg = MSG::default();
         loop {
@@ -640,6 +1052,9 @@ mod imp {
             }
             if msg.message == WM_HOTKEY {
                 let slot = msg.wParam as i32;
+                let recorded = recording
+                    .borrow_mut()
+                    .message_session(msg.time, msg.lParam as u32);
                 if let Some(binding) = registered
                     .active
                     .iter()
@@ -649,18 +1064,29 @@ mod imp {
                         id: binding.request.id.clone(),
                         binding: binding.request.binding.clone(),
                         received_at: Instant::now(),
+                        recording: recorded,
                     });
                 }
             } else if msg.message == WM_RECONFIGURE {
                 while let Ok(command) = commands.try_recv() {
-                    apply_command(command, &mut registered, &mut registrar, &report);
+                    if command.recording.is_some() {
+                        apply_recording_command(command, &registered, &recording, &mut key_hook);
+                    } else {
+                        apply_command(command, &mut registered, &mut registrar, &report);
+                        key_hook.sync_keys(&registered);
+                    }
                     arm_retry_timer(&registered, &mut retry_timer, &report);
                 }
             } else if msg.message == WM_TIMER && retry_timer != 0 && msg.wParam == retry_timer {
                 if let Some(update) = registered.retry_missing(&mut registrar) {
                     publish(&report, &update);
+                    key_hook.sync_keys(&registered);
                 }
                 arm_retry_timer(&registered, &mut retry_timer, &report);
+            }
+            let mut queued = MSG::default();
+            if unsafe { PeekMessageW(&mut queued, hwnd, WM_HOTKEY, WM_HOTKEY, PM_NOREMOVE) } == 0 {
+                recording.borrow_mut().closed.clear();
             }
         }
         if retry_timer != 0 {
@@ -690,6 +1116,53 @@ mod imp {
     mod tests {
         use super::*;
 
+        #[test]
+        fn native_recorder_hook_installs_and_unhooks_without_registering_or_consuming_input() {
+            let recording = Rc::new(RefCell::new(Recording::default()));
+            let mut hook = KeyHook::default();
+            hook.start(recording.clone(), &Registrations::default())
+                .unwrap();
+            assert!(!hook.handle.is_null());
+            assert!(recording.borrow().active.is_none());
+            assert!(recording.borrow().pending.is_empty());
+            hook.stop().unwrap();
+            assert!(hook.handle.is_null());
+            HOOK_INPUT.with(|input| assert!(input.borrow().is_none()));
+        }
+
+        #[test]
+        fn recorder_start_is_refused_without_foreground_and_expired_starts_are_noops() {
+            for cancelled in [false, true] {
+                let completion = Arc::new(Mutex::new(Completion {
+                    cancelled,
+                    ..Completion::default()
+                }));
+                let (notify, ready) = mpsc::channel();
+                let command = Command {
+                    bindings: Vec::new(),
+                    recording: Some(RecordingChange::Set {
+                        session: 1,
+                        active: true,
+                        window: 0,
+                    }),
+                    completion: completion.clone(),
+                    notify,
+                };
+                let recording = Rc::new(RefCell::new(Recording::default()));
+                let mut hook = KeyHook::default();
+                apply_recording_command(command, &Registrations::default(), &recording, &mut hook);
+                ready.recv().unwrap();
+                assert!(hook.handle.is_null());
+                assert!(recording.borrow().active.is_none());
+                let completion = completion.lock().unwrap();
+                if cancelled {
+                    assert!(completion.recording_result.is_none());
+                } else {
+                    assert!(completion.recording_result.as_ref().unwrap().is_err());
+                }
+            }
+        }
+
         struct NoRegistration;
         impl Registrar for NoRegistration {
             fn register(&mut self, _: i32, _: &crate::shortcuts::Key) -> Result<(), String> {
@@ -705,9 +1178,11 @@ mod imp {
             let completion = Arc::new(Mutex::new(Completion {
                 cancelled: true,
                 result: None,
+                recording_result: None,
             }));
             let (notify, ready) = mpsc::channel();
             let command = Command {
+                recording: None,
                 bindings: vec![BindingRequest {
                     id: "review".into(),
                     binding: "F11".into(),
@@ -744,6 +1219,10 @@ mod imp {
     #[derive(Clone)]
     pub struct HotkeyController;
     impl HotkeyController {
+        pub fn set_recording(&self, _: u64, _: bool, _: usize) -> Result<(), String> {
+            Err("Global hotkeys require Windows.".into())
+        }
+        pub fn clear_recording(&self) {}
         pub fn reconfigure(&self, _: Vec<BindingRequest>) -> Result<BindingUpdate, String> {
             Err("Global hotkeys require Windows.".into())
         }

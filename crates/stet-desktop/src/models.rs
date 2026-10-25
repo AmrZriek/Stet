@@ -246,6 +246,30 @@ fn instructions_for(task_id: &str) -> String {
         .unwrap_or_default()
 }
 
+pub fn builtin_override(settings: &SettingsDocument, task_id: &str) -> Option<String> {
+    STRENGTHS
+        .iter()
+        .find(|(_, _, task)| *task == task_id)
+        .and_then(|(id, _, _)| {
+            settings
+                .tasks()
+                .into_iter()
+                .find(|row| row["id"] == *id && row["builtin_class"] == "builtin")
+        })
+        .or_else(|| {
+            TEMPLATES
+                .iter()
+                .find(|(_, _, task)| *task == task_id)
+                .and_then(|(id, _, _)| {
+                    settings
+                        .templates()
+                        .into_iter()
+                        .find(|row| row["id"] == *id && row["builtin_class"] == "builtin")
+                })
+        })
+        .and_then(|row| row["prompt"].as_str().map(str::to_owned))
+}
+
 /// The complete surfaces block: built-ins plus stored custom entries, with exact body text
 /// so editors never blank an owner's text, and an honest availability/reason per entry.
 pub fn surfaces(settings: &SettingsDocument) -> Value {
@@ -276,7 +300,8 @@ pub fn surfaces(settings: &SettingsDocument) -> Value {
         .map(|(id, name, task)| {
             let name = name_override(id, name);
             json!({"id": id, "name": name, "builtin": true, "taskId": task,
-                "instructions": instructions_for(task),
+                "instructions": builtin_override(settings, task).unwrap_or_else(|| instructions_for(task)),
+                "defaultInstructions": instructions_for(task), "defaultName": STRENGTHS.iter().find(|(known, _, _)| known == id).map(|(_, name, _)| *name),
                 "available": task_available(task),
                 "reason": task_reason(task),
                 "selected": selected_template.is_none() && selected_strength == *id})
@@ -300,8 +325,10 @@ pub fn surfaces(settings: &SettingsDocument) -> Value {
     let mut templates: Vec<Value> = TEMPLATES
         .iter()
         .map(|(id, name, task)| {
-            json!({"id": id, "name": name, "builtin": true, "taskId": task,
-                "instructions": instructions_for(task),
+            let stored = settings.templates().into_iter().find(|entry| entry["id"] == *id && entry["builtin_class"] == "builtin");
+            json!({"id": id, "name": stored.as_ref().and_then(|row| row["name"].as_str()).unwrap_or(name), "builtin": true, "taskId": task,
+                "instructions": builtin_override(settings, task).unwrap_or_else(|| instructions_for(task)),
+                "defaultInstructions": instructions_for(task), "defaultName": name,
                 "available": task_available(task),
                 "reason": task_reason(task),
                 "selected": selected_template.as_deref() == Some(*id)})

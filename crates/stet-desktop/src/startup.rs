@@ -612,10 +612,10 @@ pub fn status(
             "enabled",
             "Registered to start in the tray with Windows.".to_owned(),
         ),
-        Ok(RegistryEntry::String(_)) => (
+        Ok(RegistryEntry::String(value)) => (
             Some(false),
             "conflict",
-            "Another command owns the Stet V2 startup entry; it was preserved.".to_owned(),
+            format!("The StetV2 startup entry points to a different command and was preserved. Registered: {value}. Current: {}. An older Stet folder or build can leave this entry behind.", command.render()),
         ),
         Ok(RegistryEntry::TypeMismatch { .. } | RegistryEntry::InvalidString { .. }) => (
             None,

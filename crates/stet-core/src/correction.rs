@@ -202,6 +202,7 @@ pub struct Options {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Body {
     Builtin(Task),
+    Override(Task, String),
     Custom(String),
     /// Exact archived body bytes for one task; development evaluation only.
     #[cfg(feature = "evaluation")]
@@ -215,6 +216,16 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Profile-owned body with the built-in task's protection and layout policy.
+    pub fn override_instructions(task: Task, text: &str) -> Result<Self, BodyError> {
+        if text.trim().is_empty() {
+            return Err(BodyError::Empty);
+        }
+        Ok(Self {
+            body: Body::Override(task, text.to_owned()),
+            additional: None,
+        })
+    }
     /// A reviewed built-in body. The bytes are the frozen body of `task`.
     pub fn builtin(task: Task) -> Self {
         Self {
@@ -272,6 +283,7 @@ impl Options {
     fn body(&self) -> &str {
         match &self.body {
             Body::Builtin(task) => task.body(),
+            Body::Override(_, text) => text,
             Body::Custom(text) => text,
             #[cfg(feature = "evaluation")]
             Body::Evaluation(_, text) => text,
@@ -295,7 +307,7 @@ impl Options {
     }
     fn structured_notes(&self) -> bool {
         match self.body {
-            Body::Builtin(Task::NotesProse) => true,
+            Body::Builtin(Task::NotesProse) | Body::Override(Task::NotesProse, _) => true,
             #[cfg(feature = "evaluation")]
             Body::Evaluation(Task::NotesProse, _) => true,
             _ => false,
@@ -347,7 +359,12 @@ fn compose(
     }
     Messages {
         system,
-        user: format!("{delimiter}_BEGIN\n{}\n{delimiter}_END", document.masked()),
+        // UIA may return standalone CR. Give the model conventional line breaks;
+        // original bytes and logical-break admission remain unchanged.
+        user: format!(
+            "{delimiter}_BEGIN\n{}\n{delimiter}_END",
+            stet_v2_wire::logical_chars(document.masked()).collect::<String>()
+        ),
     }
 }
 
@@ -442,7 +459,7 @@ impl CorrectionJob {
         Ok(())
     }
     pub fn edit_proof(&mut self, identity: Identity, visible: &str) -> Result<(), CorrectionError> {
-        self.check(identity)?;
+        self.check_review(identity)?;
         let previous = self.corrected.take().ok_or(CorrectionError::NotComplete)?;
         let admission = if self.options.structured_notes() {
             self.document.validate_notes_edit(&previous, visible)
@@ -453,12 +470,12 @@ impl CorrectionJob {
         self.corrected = Some(visible.to_owned());
         Ok(())
     }
-    /// Keep every captured original byte in an already complete, unattempted
+    /// Keep every captured original byte in an already complete
     /// review. This accepts no caller text: exact source restoration cannot
     /// confuse repeated visible protected atoms with newly supplied edits.
-    /// It never revives an incomplete, cancelled or consumed proof.
+    /// Editing never revives replacement authority on a consumed proof.
     pub fn restore_original_proof(&mut self, identity: Identity) -> Result<(), CorrectionError> {
-        self.check(identity)?;
+        self.check_review(identity)?;
         let corrected = self
             .corrected
             .as_mut()
@@ -478,14 +495,19 @@ impl CorrectionJob {
     }
 
     fn check(&self, identity: Identity) -> Result<(), CorrectionError> {
+        self.check_review(identity)?;
+        if self.attempted {
+            return Err(CorrectionError::AlreadyAttempted);
+        }
+        Ok(())
+    }
+
+    fn check_review(&self, identity: Identity) -> Result<(), CorrectionError> {
         if identity != self.identity {
             return Err(CorrectionError::StaleResult);
         }
         if self.cancelled {
             return Err(CorrectionError::Cancelled);
-        }
-        if self.attempted {
-            return Err(CorrectionError::AlreadyAttempted);
         }
         Ok(())
     }

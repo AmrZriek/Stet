@@ -28,4 +28,4 @@ stet-v2-update = { path = "../stet-update" }
 similar = { version = "=3.2.0", features = ["unicode"] }
 reqwest = { workspace = true, features = ["native-tls"] }
 rfd = "=0.16.0"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_Registry"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_Registry"] }

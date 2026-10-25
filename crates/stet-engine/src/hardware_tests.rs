@@ -27,6 +27,7 @@ fn resolved(hardware: LaunchHardware, device: BackendDevice) -> ResolvedLaunch {
     resolve(
         LaunchRequest { hardware, device },
         Capability {
+            help: String::new(),
             cuda_device: Some("CUDA0".into()),
             supports_launch_flags: true,
             launcher: BackendLauncher::Direct,

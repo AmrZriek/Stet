@@ -652,8 +652,22 @@ impl Drop for OwnedProcess {
 mod tests {
     use super::*;
     use std::io::Write;
-    use windows_sys::Win32::Foundation::{GENERIC_WRITE, GetHandleInformation};
+    use windows_sys::Win32::Foundation::GENERIC_WRITE;
     use windows_sys::Win32::Storage::FileSystem::CREATE_ALWAYS;
+
+    fn file_identity(raw: HANDLE) -> Option<String> {
+        let mut info =
+            windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION::default();
+        (unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(raw, &mut info)
+        } != 0)
+            .then(|| {
+                format!(
+                    "{}:{}:{}",
+                    info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow
+                )
+            })
+    }
 
     #[test]
     #[ignore = "spawned only as an owned handle fixture"]
@@ -662,9 +676,14 @@ mod tests {
             .expect("ambient handle value")
             .parse::<usize>()
             .expect("ambient handle number");
-        let mut flags = 0_u32;
-        let inherited = unsafe { GetHandleInformation(raw as HANDLE, &mut flags) };
-        assert_eq!(inherited, 0, "ambient inheritable handle reached the child");
+        // Handle numbers are process-local and may be reused by the child's test
+        // runtime. Only the same file identity proves actual inheritance.
+        let expected = std::env::var("STET_AMBIENT_IDENTITY").expect("ambient identity");
+        assert_ne!(
+            file_identity(raw as HANDLE).as_deref(),
+            Some(expected.as_str()),
+            "ambient inheritable handle reached the child"
+        );
     }
 
     #[test]
@@ -882,12 +901,16 @@ mod tests {
         };
         assert_ne!(raw, INVALID_HANDLE_VALUE);
         let _sentinel = Handle(raw);
+        let identity = file_identity(raw).expect("sentinel is an open file");
         let handle = (raw as usize).to_string();
         let process = OwnedProcess::spawn_with_env(
             &executable,
             &fixture_args("process::tests::ambient_handle_fixture"),
             "test-secret",
-            &[("STET_AMBIENT_HANDLE", handle.as_str())],
+            &[
+                ("STET_AMBIENT_HANDLE", handle.as_str()),
+                ("STET_AMBIENT_IDENTITY", identity.as_str()),
+            ],
         )
         .unwrap();
         let output = process.run_probe(Duration::from_secs(10)).unwrap();

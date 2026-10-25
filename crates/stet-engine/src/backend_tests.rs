@@ -218,6 +218,10 @@ fn test_backend(address: SocketAddr, state: BackendState, budget: Duration) -> O
     )
     .unwrap();
     OwnedBackend {
+        requests: Arc::new(std::sync::Mutex::new(Vec::new())),
+        backend_help: String::new(),
+        arguments: Vec::new(),
+        startup_requests: Vec::new(),
         process: Some(process),
         state,
         _model_file: None,
@@ -270,7 +274,30 @@ async fn structured_notes_reaches_the_same_complete_stream_and_native_authority_
         notes.take_replacement(identity),
         Err(CorrectionError::AlreadyAttempted)
     );
-    assert_eq!(fixture.requests(), 5);
+    let trace = backend.requests.lock().unwrap().clone();
+    let bodies = fixture.bodies();
+    assert_eq!(bodies.len(), 5);
+    // GET /slots has no body; every outgoing POST is captured from the same value
+    // handed to reqwest, including all exact message and tokenization text.
+    let posted: Vec<_> = bodies.into_iter().filter(|body| !body.is_null()).collect();
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|request| !request["body"].is_null())
+            .map(|request| request["body"].clone())
+            .collect::<Vec<_>>(),
+        posted
+    );
+    assert!(
+        trace[0]["rendered_prompt"]
+            .as_str()
+            .unwrap()
+            .contains(source)
+    );
+    assert_eq!(
+        trace.last().unwrap()["body"]["stream_options"]["include_usage"],
+        true
+    );
     backend.stop();
 }
 
@@ -533,6 +560,10 @@ fn ready_reports_an_owned_child_exit_and_never_reattaches() {
     )
     .unwrap();
     let mut backend = OwnedBackend {
+        requests: Arc::new(std::sync::Mutex::new(Vec::new())),
+        backend_help: String::new(),
+        arguments: Vec::new(),
+        startup_requests: Vec::new(),
         process: Some(process),
         state: BackendState::Ready,
         _model_file: None,

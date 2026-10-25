@@ -3,7 +3,7 @@
 // dispatches frozen action names. No file access, no native API outside the bridge,
 // no delivery verdicts computed here.
 import { actionRequest } from "./views/actions.mjs";
-import { reviewModel, reviewSegments, protectableTerm } from "./views/review.mjs";
+import { reviewModel, reviewSegments, protectableTerm, mergeReviewSnapshot } from "./views/review.mjs";
 import { historyModel } from "./views/history.mjs";
 import {
   availabilityModel, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
@@ -15,6 +15,7 @@ import {
 import { chatModel, shouldSendOnEnter } from "./views/chat.mjs";
 import { resolveHostView, initialView, navigationModel } from "./views/navigation.mjs";
 import { welcomeModel } from "./views/welcome.mjs";
+import { recordedShortcut } from "./views/shortcut-recorder.mjs";
 
 const byId = function (id) { return document.getElementById(id); };
 const native = globalThis.__TAURI__ || {};
@@ -73,6 +74,8 @@ let menuContext = null;
 let editorContext = null;
 let historySelection = { id: null, query: "" };
 let shortcutEditing = null;
+let shortcutRecording = null;
+let shortcutSession = Date.now() * 1000;
 let strengthEditing = null;
 let templateEditing = null;
 let chatSubmitting = false;
@@ -170,6 +173,7 @@ function showView(view, page, options) {
   const target = view === "settings"
     ? { view: "settings", settingsPage: page || settingsPage || "general" }
     : { view: view, settingsPage: null };
+  if (target.view !== "settings" || target.settingsPage !== "shortcuts") stopShortcutRecording();
   if (currentView === "history" && target.view !== "history") closeHistoryDetail();
   currentView = target.view;
   if (target.settingsPage) settingsPage = target.settingsPage;
@@ -231,6 +235,7 @@ function openEditor(segment) {
     returnFocus: document.activeElement,
   };
   byId("replacement").value = segment.text;
+  setText("editor-title", segment.id === null ? "Edit correction" : "Edit replacement");
   byId("editor-error").hidden = true;
   byId("editor").returnValue = "";
   byId("editor").showModal();
@@ -252,19 +257,19 @@ function closeMenu(focus) {
 
 function openMenu(target, x, y, focus) {
   const model = reviewModel(data);
-  if (!model.actions.replace.available && data.busy) return;
-  if (data.eligible !== true) return;
-  const segment = (Array.isArray(data.segments) ? data.segments : []).find(function (item) { return item && item.id === Number(target.dataset.id); });
+  if (!model.actions.edit.available) return;
+  const id = target.dataset.id ? Number(target.dataset.id) : null;
+  const segment = id === null ? { original: data.original, text: data.corrected } : (Array.isArray(data.segments) ? data.segments : []).find(function (item) { return item && item.id === id; });
   if (!segment) return;
   menuContext = {
-    id: Number(target.dataset.id),
+    id: id,
     job: data.job,
     revision: data.revision,
     returnFocus: target,
   };
   const menu = byId("actions");
   const protect = byId("protect-term");
-  if (protect) protect.hidden = protectableTerm(segment.original) === null;
+  if (protect) protect.hidden = id === null || protectableTerm(segment.original) === null;
   menu.hidden = false;
   menu.style.left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4)) + "px";
   menu.style.top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4)) + "px";
@@ -338,8 +343,11 @@ function renderReview(state) {
   applyButton(model.actions.discard, "discard");
   applyButton(model.actions.cancel, "cancel");
   applyButton(model.actions.ask, "ask-about-text");
+  applyButton(model.actions.edit, "edit-correction");
+  setHidden("replacement-checks", !state.delivery?.checks);
+  setText("replacement-checks-text", state.delivery?.checks ? JSON.stringify(state.delivery.checks, null, 2) : "");
   const keepAll = byId("keep-all");
-  if (keepAll) keepAll.disabled = !model.actions.replace.available || model.changes === 0;
+  if (keepAll) keepAll.disabled = !model.actions.edit.available || model.changes === 0;
 
   // An empty review has nothing to explain; the first-run hint already says what to
   // do. A reason line belongs to a correction that exists and cannot be replaced.
@@ -473,6 +481,9 @@ function renderReviewControls(state) {
   const controlsLocked = state.busy === true || state.chat?.busy === true || (hasProof && state.delivery !== null && state.delivery !== undefined);
   const capturedStrength = hasProof && typeof state.capturedStrength === "string" ? state.capturedStrength : null;
   const proofTemplate = hasProof ? (typeof state.capturedTemplate === "string" ? state.capturedTemplate : null) : undefined;
+  const applied = proofTemplate ? templateRows(state).find(function (row) {return row.id === proofTemplate;})
+    : ((state.surfaces?.tasks || []).find(function (row) {return row.id === state.capturedTask;}) || strengthRows(state).find(function (row) {return row.id === capturedStrength;}));
+  setText("applied-instructions", hasProof && applied ? "Using: " + applied.name : "");
   const strengths = strengthRows(state).map(function (row) {
     return capturedStrength === null ? row : Object.assign({}, row, { selected: row.id === capturedStrength });
   });
@@ -662,8 +673,8 @@ function buildSampling(containerId, scope, noteId) {
   }
 }
 
-function buildHardware() {
-  const container = byId("hardware-fields");
+function buildHardware(containerId = "hardware-fields") {
+  const container = byId(containerId);
   if (!container || container.dataset.built === "1" || !data) return;
   container.dataset.built = "1";
   const deviceLabel = el("label", "param");
@@ -822,7 +833,7 @@ function renderSettings(state) {
       select.disabled = row.selected || !row.available;
       select.title = row.selected ? "This strength is already selected." : (row.available ? "" : (row.reason || "This strength is unavailable."));
       actions.append(select);
-      const edit = el("button", "btn compact", row.builtin ? "Rename" : "Edit");
+      const edit = el("button", "btn compact", "Edit");
       edit.type = "button";
       edit.dataset.action = "strength-edit";
       edit.dataset.id = row.id;
@@ -954,6 +965,7 @@ function renderSettings(state) {
   }
   setText("backend-preference", paths.preference.text);
   buildHardware();
+  buildHardware("chat-hardware-fields");
   const hardwareLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Ready", "Loading", "Stopping"].includes(state.availability);
   for (const id of ["model-server", "model-path", "model-recents"]) {
     const field = byId(id);
@@ -965,15 +977,14 @@ function renderSettings(state) {
   }
   const deviceLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Loading", "Stopping"].includes(state.availability);
   const device = backendDeviceModel(state);
-  const deviceSelect = document.querySelector("[data-backend-device]");
-  if (deviceSelect) {
+  for (const deviceSelect of document.querySelectorAll("[data-backend-device]")) {
     if (device.requested === null) deviceSelect.selectedIndex = -1;
     else deviceSelect.value = device.requested;
     deviceSelect.disabled = deviceLocked;
     deviceSelect.title = deviceLocked
       ? "Wait for the current operation to finish before changing the device."
       : "Shared by correction and chat. A loaded model reloads with the new device; the saved request is kept even when CUDA is unavailable.";
-    const deviceNote = document.querySelector("[data-backend-device-note]");
+    const deviceNote = deviceSelect.parentElement?.querySelector("[data-backend-device-note]");
     if (deviceNote) deviceNote.textContent = device.note + " " + device.launchedText + " " + device.observedText;
   }
   for (const input of document.querySelectorAll("[data-hardware-key]")) {
@@ -990,7 +1001,7 @@ function renderSettings(state) {
   const modeSelect = byId("chat-settings-mode");
   if (modeSelect) {
     modeSelect.value = chatSettings.conversation ? "conversation" : "single";
-    modeSelect.disabled = !chatSettings.available;
+    modeSelect.disabled = !chatSettings.canChangeMode;
   }
   ensureValue(byId("chat-settings-model"), chatSettings.modelPath || "");
   ensureTitle(byId("chat-settings-model"), chatSettings.modelPath || "");
@@ -999,6 +1010,15 @@ function renderSettings(state) {
 
   renderReadonly("readonly-writing", ["writing.", "inference."]);
   renderReadonly("readonly-models", ["models."]);
+  renderReadonly("readonly-chat-model", ["models.shared_hardware.", "models.chat.hardware_overrides", "inference."]);
+  for (const id of ["model-runtime", "chat-runtime"]) {
+    const launched = id === "chat-runtime" && state.hardware?.chat ? state.hardware.chat : state.hardware;
+    const detail = launched ? JSON.parse(JSON.stringify(launched)) : null;
+    if (detail?.launched) delete detail.launched.backend_options;
+    setText(id, detail ? JSON.stringify(detail, null, 2) : "No server launch has been measured yet.");
+    setText(id + "-options", launched?.launched?.backend_options || "Load the selected server to read its advertised options and defaults.");
+  }
+  setText("chat-stored-model-settings", JSON.stringify({shared_hardware: state.settings?.models?.shared_hardware, chat_overrides: state.settings?.models?.chat?.hardware_overrides, inference: state.settings?.inference}, null, 2));
 }
 
 function renderDownloads(state) {
@@ -1294,6 +1314,8 @@ function renderBanners(state) {
 
 function render(state) {
   if (!state || typeof state !== "object") return;
+  state = mergeReviewSnapshot(data, state);
+  if (!state) return;
   data = state;
   setHidden("boot-state", true);
   setHidden("boot-error", true);
@@ -1312,6 +1334,8 @@ function render(state) {
   renderHistory(state);
   renderSettings(state);
   renderChat(state);
+  renderRequests("requests-writing", state.modelRequests?.writing);
+  renderRequests("requests-chat", state.modelRequests?.chat);
   renderWelcome(state);
   const aboutMount = byId("about-mount");
   if (aboutMount) {
@@ -1323,6 +1347,35 @@ function render(state) {
   }
   const aboutVersion = byId("about-version");
   if (aboutVersion) aboutVersion.textContent = "Version " + aboutModel(state).version;
+}
+
+function renderRequests(containerId, requests) {
+  const container = byId(containerId);
+  if (!container || !signature(containerId, requests || null)) return;
+  container.replaceChildren();
+  if (!Array.isArray(requests) || requests.length === 0) {
+    container.append(el("p", "helper", "No request in this session. Requests appear here as they are sent and stay in memory until this review or conversation is cleared."));
+    return;
+  }
+  requests.forEach(function (request, index) {
+    const item = el("details", "model-request");
+    item.append(el("summary", null, (index + 1) + ". " + request.endpoint));
+    for (const message of request.body?.messages || []) {
+      item.append(el("h3", null, message.role));
+      item.append(el("pre", "request-text", message.content));
+    }
+    item.append(el("h3", null, "Complete JSON payload"));
+    item.append(el("pre", "request-text", JSON.stringify(request.body, null, 2)));
+    if (request.response !== undefined) {
+      item.append(el("h3", null, "Server response"));
+      item.append(el("pre", "request-text", JSON.stringify(request.response, null, 2)));
+    }
+    if (typeof request.rendered_prompt === "string") {
+      item.append(el("h3", null, "Server-rendered prompt"));
+      item.append(el("pre", "request-text", request.rendered_prompt));
+    }
+    container.append(item);
+  });
 }
 
 async function poll() {
@@ -1387,6 +1440,9 @@ function applyStreamEvent(payload) {
     if (Number.isFinite(revision) && revision < streamRendered.revision) return;
     if (Number.isFinite(revision)) streamRendered.revision = revision;
     const stream = typeof payload.stream === "string" ? payload.stream : null;
+    const sequence = Number(payload.streamSequence || 0);
+    if (sequence < Number(data.streamSequence || 0)) return;
+    data.streamSequence = sequence;
     if (stream === null || stream === String(data.stream || "")) return;
     data.stream = stream;
     if (reviewModel(data).documentKind === "streaming") renderReview(data);
@@ -1442,6 +1498,7 @@ const CLICK_ACTIONS = {
   "copy-corrected": function () { copy("corrected"); },
   "replace": function () { send("replace", { revision: data.revision }); },
   "keep-all": function () { send("keep_all", { revision: data.revision }); },
+  "edit-correction": function () { if (reviewModel(data).actions.edit.available) openEditor({ id: null, text: data.corrected }); },
   "clipboard-restore": function () { send("clipboard_restore", {}); },
   "clipboard-keep": function () { send("clipboard_keep", {}); },
   "rerun": function () { send("rerun", { revision: data.revision }); },
@@ -1449,7 +1506,7 @@ const CLICK_ACTIONS = {
   "undo": function () { send("undo", { revision: data.revision }); },
   "discard": function () { send("discard", { revision: data.revision }); },
   "cancel": function () { send("cancel", { operation: data.operation }); },
-  "keep-original": function () { if (menuContext) send("edit", { id: menuContext.id, restore: true, revision: menuContext.revision }, { snapshot: menuContext }); closeMenu(false); },
+  "keep-original": function () { if (menuContext) send("edit", { id: menuContext.id, whole: menuContext.id === null, restore: true, revision: menuContext.revision }, { snapshot: menuContext }); closeMenu(false); },
   "edit-replacement": function () {
     const context = menuContext;
     closeMenu(false);
@@ -1458,12 +1515,13 @@ const CLICK_ACTIONS = {
       notice("The correction changed. Open the change again before editing.", "error");
       return;
     }
-    editSegment(context.id);
+    if (context.id === null) openEditor({ id: null, text: data.corrected });
+    else editSegment(context.id);
   },
   "copy-change": function () {
     if (!menuContext) return;
     const context = menuContext;
-    const segment = (data.segments || []).find(function (item) { return item && item.id === menuContext.id; });
+    const segment = context.id === null ? { text: data.corrected } : (data.segments || []).find(function (item) { return item && item.id === context.id; });
     closeMenu(false);
     if (segment && typeof segment.text === "string") copy("corrected", segment.text, context);
   },
@@ -1483,7 +1541,8 @@ const CLICK_ACTIONS = {
   "shortcut-edit": function (control) {
     const row = shortcutRows(data).find(function (entry) { return entry.id === control.dataset.id; });
     if (!row) return;
-    shortcutEditing = row;
+    stopShortcutRecording();
+    shortcutEditing = { ...row };
     setText("shortcut-editor-title", "Edit shortcut");
     byId("shortcut-key").value = row.binding;
     byId("shortcut-mode").value = row.mode;
@@ -1509,10 +1568,12 @@ const CLICK_ACTIONS = {
     taskSelect.value = row.taskId;
     byId("shortcut-editor").hidden = false;
     byId("shortcut-key").focus();
+    startShortcutRecording();
   },
   "shortcut-save": async function () {
     if (!shortcutEditing || shortcutEditing.saving) return;
     const editing = shortcutEditing;
+    stopShortcutRecording();
     editing.saving = true;
     const accepted = await send("shortcut_set", {
       id: shortcutEditing.id,
@@ -1525,7 +1586,7 @@ const CLICK_ACTIONS = {
     byId("shortcut-editor").hidden = true;
     shortcutEditing = null;
   },
-  "shortcut-cancel": function () { byId("shortcut-editor").hidden = true; shortcutEditing = null; },
+  "shortcut-cancel": function () { stopShortcutRecording(); byId("shortcut-editor").hidden = true; shortcutEditing = null; },
   "shortcut-reset": function (control) { send("shortcut_reset", { id: control.dataset.id }); },
   "apply-template": function (control) { return applyToCurrentProof({ templateId: control.dataset.id }); },
   "apply-strength": function (control) { return applyToCurrentProof({ strengthId: control.dataset.id }); },
@@ -1540,6 +1601,7 @@ const CLICK_ACTIONS = {
     byId("strength-name").value = "";
     byId("strength-instructions").value = "";
     byId("strength-instructions").disabled = false;
+    byId("strength-default").hidden = true;
     byId("strength-task").disabled = false;
     const taskSelect = byId("strength-task");
     taskSelect.replaceChildren();
@@ -1551,10 +1613,11 @@ const CLICK_ACTIONS = {
     const row = strengthRows(data).find(function (entry) { return entry.id === control.dataset.id; });
     if (!row) return;
     strengthEditing = { id: row.id, builtin: row.builtin };
-    setText("strength-editor-title", row.builtin ? "Rename built-in strength" : "Edit custom strength");
+    setText("strength-editor-title", "Edit " + row.name);
     byId("strength-name").value = row.name;
     byId("strength-instructions").value = row.instructions;
-    byId("strength-instructions").disabled = row.builtin;
+    byId("strength-instructions").disabled = false;
+    byId("strength-default").hidden = !row.builtin;
     const taskSelect = byId("strength-task");
     taskSelect.replaceChildren();
     for (const task of (data.surfaces && data.surfaces.tasks) || []) taskSelect.append(new Option(task.name || task.id, task.id));
@@ -1577,6 +1640,12 @@ const CLICK_ACTIONS = {
     byId("strength-editor").hidden = true;
     strengthEditing = null;
   },
+  "strength-default": function () {
+    const row = strengthRows(data).find(function (entry) { return entry.id === strengthEditing?.id; });
+    if (!row || row.defaultInstructions === null) return;
+    byId("strength-name").value = row.defaultName || row.name;
+    byId("strength-instructions").value = row.defaultInstructions;
+  },
   "strength-cancel": function () { byId("strength-editor").hidden = true; strengthEditing = null; },
   "template-select": async function (control) {
     if (await send("template_select", { id: control.dataset.id })) {
@@ -1588,6 +1657,7 @@ const CLICK_ACTIONS = {
     setText("template-editor-title", "Add custom template");
     byId("template-name").value = "";
     byId("template-instructions").value = "";
+    byId("template-default").hidden = true;
     byId("template-editor").hidden = false;
     byId("template-name").focus();
   },
@@ -1595,7 +1665,8 @@ const CLICK_ACTIONS = {
     const row = templateRows(data).find(function (entry) { return entry.id === control.dataset.id; });
     if (!row || !row.editable) return;
     templateEditing = { id: row.id };
-    setText("template-editor-title", "Edit custom template");
+    setText("template-editor-title", "Edit " + row.name);
+    byId("template-default").hidden = !row.builtin;
     byId("template-name").value = row.name;
     byId("template-instructions").value = row.instructions;
     byId("template-editor").hidden = false;
@@ -1614,6 +1685,12 @@ const CLICK_ACTIONS = {
     if (!accepted || templateEditing !== editing) return;
     byId("template-editor").hidden = true;
     templateEditing = null;
+  },
+  "template-default": function () {
+    const row = templateRows(data).find(function (entry) { return entry.id === templateEditing?.id; });
+    if (!row || row.defaultInstructions === null) return;
+    byId("template-name").value = row.defaultName || row.name;
+    byId("template-instructions").value = row.defaultInstructions;
   },
   "template-cancel": function () { byId("template-editor").hidden = true; templateEditing = null; },
   "protected-term-add": async function () {
@@ -1705,6 +1782,63 @@ async function sendChat() {
 }
 
 /* ----------------------------------------------------------- event wiring */
+
+function stopShortcutRecording() {
+  const recording = shortcutRecording;
+  shortcutRecording = null;
+  if (!recording) return;
+  setText("shortcut-recording-status", "Focus the shortcut field to record again. Save applies the displayed shortcut.");
+  if (invokeNative) invokeNative("shortcut_recording", { session: recording.session, active: false }).catch(function (error) {
+    notice(messageOf(error), "error");
+  });
+}
+
+async function startShortcutRecording() {
+  if (!shortcutEditing || shortcutEditing.saving || shortcutRecording || document.activeElement !== byId("shortcut-key")) return;
+  const recording = { session: ++shortcutSession, editing: shortcutEditing, ready: false };
+  shortcutRecording = recording;
+  setText("shortcut-recording-status", "Preparing to record…");
+  try {
+    if (!invokeNative || !await shortcutListenerReady) throw new Error("Shortcut recording requires the desktop app.");
+    // Await native interception before accepting keys, including currently registered F9/F10.
+    if (shortcutRecording !== recording) return;
+    await invokeNative("shortcut_recording", { session: recording.session, active: true });
+    if (shortcutRecording !== recording) return;
+    recording.ready = true;
+    setText("shortcut-recording-status", "Press your shortcut now. Use F1–F24, a letter or a number, with optional modifiers. Tab moves on; Escape cancels.");
+  } catch (error) {
+    if (shortcutRecording !== recording) return;
+    stopShortcutRecording();
+    setText("shortcut-recording-status", "Recording unavailable: " + messageOf(error));
+  }
+}
+
+function applyRecordedShortcut(payload) {
+  const recording = shortcutRecording;
+  if (!recording || !recording.ready || recording.editing !== shortcutEditing ||
+      payload?.session !== recording.session || document.activeElement !== byId("shortcut-key")) return;
+  if (typeof payload.binding !== "string") return;
+  byId("shortcut-key").value = payload.binding;
+  setText("shortcut-recording-status", "Recorded " + payload.binding + ". Press another combination to change it, or Save to apply. Some system shortcuts are reserved; conflicts are checked on Save.");
+}
+
+byId("shortcut-key").addEventListener("focus", startShortcutRecording);
+byId("shortcut-key").addEventListener("blur", stopShortcutRecording);
+byId("shortcut-key").addEventListener("keydown", function (event) {
+  if (event.key === "Tab") return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === "Escape") { CLICK_ACTIONS["shortcut-cancel"](); return; }
+  if (!shortcutRecording?.ready) return;
+  const result = recordedShortcut(event);
+  if (result?.error) setText("shortcut-recording-status", result.error);
+  if (result?.binding) applyRecordedShortcut({ session: shortcutRecording.session, binding: result.binding });
+});
+globalThis.addEventListener?.("blur", stopShortcutRecording);
+globalThis.addEventListener?.("focus", function () {
+  if (document.activeElement === byId("shortcut-key")) startShortcutRecording();
+});
+globalThis.addEventListener?.("pagehide", stopShortcutRecording);
 
 document.addEventListener("click", function (event) {
   const control = event.target.closest("[data-action]");
@@ -1868,7 +2002,7 @@ byId("editor").addEventListener("close", function () {
   const dialog = byId("editor");
   if (dialog.returnValue === "save" && editorContext) {
     const text = byId("replacement").value;
-    send("edit", { id: editorContext.id, text: text, revision: editorContext.revision }, { quiet: false, snapshot: editorContext });
+    send("edit", { id: editorContext.id, whole: editorContext.id === null, text: text, revision: editorContext.revision }, { quiet: false, snapshot: editorContext });
   } else if (editorContext && editorContext.returnFocus && editorContext.returnFocus.isConnected) {
     editorContext.returnFocus.focus();
   }
@@ -1918,8 +2052,7 @@ document.getElementById("actions").addEventListener("keydown", function (event) 
 });
 
 byId("review").addEventListener("contextmenu", function (event) {
-  const target = event.target.closest(".change");
-  if (!target) return;
+  const target = event.target.closest(".change") || byId("review");
   event.preventDefault();
   openMenu(target, event.clientX, event.clientY);
 });
@@ -2000,6 +2133,12 @@ byId("app-close").addEventListener("click", function () {
 });
 
 /* ------------------------------------------------------------------- boot */
+
+const shortcutListenerReady = typeof listenNative === "function"
+  ? listenNative("stet://shortcut-recorded", function (event) {
+    applyRecordedShortcut(event?.payload);
+  }).then(function () { return true; }, function () { return false; })
+  : Promise.resolve(false);
 
 if (typeof listenNative === "function") {
   listenNative("stet://navigate", function (event) {

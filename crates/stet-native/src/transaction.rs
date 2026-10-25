@@ -335,7 +335,22 @@ fn witnessed_slice(document: &str, range: crate::token::SelectionRange) -> Optio
     String::from_utf16(&units[start..end]).ok()
 }
 
+fn target_check(token: &TargetToken, observed: &LiveObservation) -> serde_json::Value {
+    serde_json::json!({"phase":"before_paste",
+        "window_exists":observed.window_exists,
+        "process_alive":observed.process_alive,
+        "process_lifetime_matches":observed.pid_start_time == Some(token.pid_start_time),
+        "foreground_window_matches":observed.foreground_hwnd == token.hwnd,
+        "foreground_process_matches":observed.foreground_pid == token.pid,
+        "control_signature_matches":observed.focused_control.as_ref() == Some(&token.control_signature),
+        "runtime_identity_matches":observed.element_runtime_id.as_deref() == Some(token.element_runtime_id.as_slice()),
+        "selection_range_matches":observed.selection_range == Some(token.selection_range),
+        "selected_text_matches":observed.live_text.as_deref() == Some(token.original_text.as_str()),
+        "document_matches":observed.live_document_sha256.as_deref() == Some(token.original_document_sha256.as_str())})
+}
+
 pub struct NativeSession {
+    replacement_check: serde_json::Value,
     sidecar: SidecarClient,
     epochs: Arc<crate::focus::Epochs>,
     focus: crate::focus::FocusPoller,
@@ -357,6 +372,7 @@ impl NativeSession {
         let epochs = crate::focus::Epochs::new();
         let focus = crate::focus::start_poller(Arc::clone(&epochs))?;
         Ok(Self {
+            replacement_check: serde_json::Value::Null,
             sidecar: SidecarClient::start(config).map_err(|e| e.to_string())?,
             epochs,
             focus,
@@ -750,6 +766,7 @@ impl NativeSession {
             o.live_text = data.text;
         }
         self.refresh(t, captured.trigger, &mut o);
+        self.replacement_check = target_check(t, &o);
         Ok(o)
     }
 
@@ -773,6 +790,10 @@ impl NativeSession {
             return Err("refused(ambiguous)".into());
         }
         let document = read.document_text.as_deref().ok_or("refused(ambiguous)")?;
+        self.replacement_check = serde_json::json!({"phase":"fallback_range",
+            "selected_text_matches":read.text.as_deref() == Some(t.original_text.as_str()),
+            "runtime_identity_matches":read.element_runtime_id == t.element_runtime_id,
+            "control_signature_matches":read.control_signature.as_ref() == Some(&t.control_signature)});
         if read.text.as_deref() != Some(t.original_text.as_str())
             || read.element_runtime_id != t.element_runtime_id
             || read.control_signature.as_ref() != Some(&t.control_signature)
@@ -783,6 +804,11 @@ impl NativeSession {
             .sidecar
             .focused_signature(t.hwnd, t.pid, 1000)
             .ok_or("refused(target_mismatch)")?;
+        self.replacement_check["phase"] = "fallback_focus".into();
+        self.replacement_check["focused_runtime_identity_matches"] =
+            (identity.element_runtime_id == t.element_runtime_id).into();
+        self.replacement_check["focused_control_signature_matches"] =
+            (identity.signature == t.control_signature).into();
         if identity.element_runtime_id != t.element_runtime_id
             || identity.signature != t.control_signature
         {
@@ -795,7 +821,13 @@ impl NativeSession {
         observation.element_runtime_id = Some(identity.element_runtime_id);
         observation.live_text = read.text;
         self.refresh(t, captured.trigger, &mut observation);
+        self.replacement_check = target_check(t, &observation);
         Ok(observation)
+    }
+
+    /// Content-free comparison facts; never includes either editor's text or identity values.
+    pub fn replacement_check(&self) -> serde_json::Value {
+        self.replacement_check.clone()
     }
 
     /// Consumes authority even on refusal. No retry can replay an uncertain edit.
@@ -818,6 +850,7 @@ impl NativeSession {
         restore_focus: bool,
         undo_expires_at: Option<u64>,
     ) -> Delivery {
+        self.replacement_check = serde_json::Value::Null;
         let stopped = |outcome: &str| Delivery {
             outcome: outcome.into(),
             clipboard: "untouched".into(),
@@ -1226,6 +1259,39 @@ impl NativeSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_check_distinguishes_identity_failures_without_exposing_text() {
+        let token = TargetToken::new(
+            42,
+            100,
+            123,
+            vec![1, 2],
+            crate::token::ControlSignature::new("Edit", "Edit", "main"),
+            crate::token::SelectionRange::new(0, 7),
+            "private",
+            "private document",
+            CaptureMethod::Uia,
+            0,
+            0,
+            0,
+        );
+        let mut observed = LiveObservation::unknown();
+        observed.focused_control = Some(token.control_signature.clone());
+        observed.element_runtime_id = Some(vec![1, 3]);
+        observed.live_text = Some(token.original_text.clone());
+        let check = target_check(&token, &observed);
+        assert_eq!(check["control_signature_matches"], true);
+        assert_eq!(check["runtime_identity_matches"], false);
+        assert_eq!(check["selected_text_matches"], true);
+        assert!(!check.to_string().contains("private"));
+        assert_eq!(
+            crate::token::verify_before_injection(&token, &observed)
+                .unwrap_err()
+                .reason_code(),
+            "target_lost"
+        );
+    }
 
     #[test]
     fn windows_keys_block_injection_and_reach_the_release_deadline() {

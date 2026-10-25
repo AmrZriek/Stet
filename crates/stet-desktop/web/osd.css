@@ -1,9 +1,9 @@
 :root {
     color-scheme: dark;
-    --surface: #181b20;
+    --surface: #1a1d22;
     --border: #383e46;
-    --label: #a6a8a6;
-    --text: #f0efeb;
+    --label: #a5adb8;
+    --text: #f0f1f3;
     --dot: #a7c7e8;
     --mono: "IBM Plex Mono", "Consolas", ui-monospace, monospace;
   }

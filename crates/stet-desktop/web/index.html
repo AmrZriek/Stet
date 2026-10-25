@@ -57,6 +57,7 @@
         </span>
         <span class="grow"></span>
         <span id="changes">No correction yet</span>
+        <span id="applied-instructions"></span>
       </div>
       <div class="review-document" id="review" tabindex="0" aria-label="Selectable inline changes" dir="auto"></div>
       <div class="refusal" id="review-refusal" role="status" hidden>
@@ -69,7 +70,9 @@
         </div>
       </div>
       <div class="review-meta"><span id="chunk-note"></span><span class="grow"></span><span id="size"></span></div>
+      <details class="model-requests"><summary>Model request inspection</summary><p class="helper">Complete payloads for this run, including attempts that failed before a reply.</p><div id="requests-writing"></div></details>
       <p class="action-reason" id="action-reason" role="status" hidden></p>
+      <details class="model-requests" id="replacement-checks" hidden><summary>Replacement target checks</summary><pre class="request-text" id="replacement-checks-text"></pre></details>
       <div class="review-actions" id="review-actions">
         <button class="btn quiet compact" type="button" id="ask-about-text" data-action="ask">Ask about this text</button>
         <span class="grow"></span>
@@ -82,6 +85,7 @@
       </div>
       <div class="window-foot">
         <button class="foot-link" type="button" id="original-toggle" aria-expanded="false" aria-controls="original-panel">Captured original</button>
+        <button class="foot-link" type="button" id="edit-correction" data-action="edit-correction">Edit correction</button>
         <button class="foot-link" type="button" id="keep-all" data-action="keep-all" disabled>Keep all original</button>
         <button class="foot-link" type="button" id="rerun" data-action="rerun">Rerun</button>
         <button class="foot-link" type="button" id="discard" data-action="discard">Discard</button>
@@ -156,10 +160,11 @@
           <div class="inline-editor" id="shortcut-editor" hidden>
             <h3 id="shortcut-editor-title">Edit shortcut</h3>
             <div class="param-grid">
-              <label class="param" for="shortcut-key">Key<input class="field" id="shortcut-key" spellcheck="false" placeholder="F9"></label>
+              <label class="param" for="shortcut-key">Press shortcut<input class="field" id="shortcut-key" readonly spellcheck="false" aria-describedby="shortcut-recording-status" placeholder="Press a key combination"></label>
               <label class="param" for="shortcut-mode">Action<select class="field" id="shortcut-mode"><option value="panel">Open review</option><option value="silent">Copy corrected text silently</option></select></label>
               <label class="param" for="shortcut-task">Correction<select class="field" id="shortcut-task"></select></label>
             </div>
+            <p class="helper" id="shortcut-recording-status" role="status">Focus the shortcut field and press your key combination. Save applies it.</p>
             <div class="btn-row"><button class="btn compact primary" type="button" data-action="shortcut-save">Save shortcut</button><button class="btn compact" type="button" data-action="shortcut-cancel">Cancel</button></div>
           </div>
           <div class="btn-row section-actions"><button class="btn compact" type="button" data-action="reset-section" data-section="shortcuts">Reset shortcuts to defaults</button></div>
@@ -168,7 +173,7 @@
         <div class="setting-page" id="settings-writing" aria-label="Writing settings">
           <h2>Writing</h2><p class="page-lead">Correction strengths, reusable templates, protected terms and sampling.</p>
           <h3>Correction strengths</h3>
-          <p class="helper">Built-in names are editable; their instructions are read-only.</p>
+          <p class="helper">Edit names and instructions for your profile. Reset to default restores the shipped text in the editor; Save applies it.</p>
           <div id="strength-list" class="row-list"></div>
           <div class="btn-row"><button class="btn compact" type="button" data-action="strength-new">Add custom strength</button></div>
           <div class="inline-editor" id="strength-editor" hidden>
@@ -176,20 +181,20 @@
             <label class="param" for="strength-name">Name<input class="field" id="strength-name"></label>
             <label class="param" for="strength-task">Base task<select class="field" id="strength-task"></select></label>
             <label class="param" for="strength-instructions">Instructions<textarea class="field" id="strength-instructions" rows="4"></textarea></label>
-            <div class="btn-row"><button class="btn compact primary" type="button" data-action="strength-save">Save strength</button><button class="btn compact" type="button" data-action="strength-cancel">Cancel</button></div>
+            <div class="btn-row"><button class="btn compact primary" type="button" data-action="strength-save">Save strength</button><button class="btn compact" type="button" id="strength-default" data-action="strength-default" hidden>Reset to default</button><button class="btn compact" type="button" data-action="strength-cancel">Cancel</button></div>
           </div>
           <h3>Templates</h3>
-          <p class="helper">Templates appear in Review and the tray. Built-ins are read-only; custom templates can be added and edited, but not deleted yet.</p>
+          <p class="helper">Templates appear in Review and the tray. Built-in instructions can be edited in your profile and reset to the shipped default.</p>
           <div id="template-list" class="row-list"></div>
           <div class="btn-row"><button class="btn compact" type="button" data-action="template-new">Add custom template</button></div>
           <div class="inline-editor" id="template-editor" hidden>
             <h3 id="template-editor-title">Custom template</h3>
             <label class="param" for="template-name">Name<input class="field" id="template-name"></label>
             <label class="param" for="template-instructions">Instructions<textarea class="field" id="template-instructions" rows="4"></textarea></label>
-            <div class="btn-row"><button class="btn compact primary" type="button" data-action="template-save">Save template</button><button class="btn compact" type="button" data-action="template-cancel">Cancel</button></div>
+            <div class="btn-row"><button class="btn compact primary" type="button" data-action="template-save">Save template</button><button class="btn compact" type="button" id="template-default" data-action="template-default" hidden>Reset to default</button><button class="btn compact" type="button" data-action="template-cancel">Cancel</button></div>
           </div>
           <h3>Protected terms</h3>
-          <p class="helper">Names and phrases Stet should leave unchanged. One term per entry.</p>
+          <p class="helper">Names and phrases Stet should leave unchanged. Matching ignores capitalization and preserves each occurrence's original spelling. One term per entry.</p>
           <ul class="term-list" id="term-list"></ul>
           <div class="field-row"><input class="field" id="term-input" aria-label="New protected term" placeholder="Add a term"><button class="btn compact" type="button" data-action="protected-term-add">Add term</button></div>
           <h3>Additional instructions</h3>
@@ -228,6 +233,7 @@
           <h3>Requested hardware</h3>
           <p class="helper">Requested values only; the effective hardware state is reported by the running local server.</p>
           <div class="param-grid" id="hardware-fields"></div>
+          <details class="model-requests"><summary>Actual launch, measured state and server defaults</summary><pre class="request-text" id="model-runtime"></pre><h3>All options advertised by this server</h3><pre class="request-text" id="model-runtime-options"></pre></details>
           <h3>Preserved read-only settings</h3>
           <p class="helper">Advanced values stored by an earlier profile are kept and displayed, never changed here.</p>
           <div class="readonly-groups" id="readonly-models"></div>
@@ -239,9 +245,17 @@
           <div class="setting-row"><label class="label" for="chat-settings-mode">Session mode</label><div><select class="field" id="chat-settings-mode"><option value="conversation">Conversation · remembers earlier messages</option><option value="single">Single response · starts fresh each message</option></select></div></div>
           <div class="setting-row"><label class="label" for="chat-settings-model">Chat model</label><div><div class="field-row"><input class="field" id="chat-settings-model" spellcheck="false" placeholder="Empty inherits correction"><button class="btn compact" type="button" data-action="chat-model-save">Save</button><button class="btn compact" type="button" data-action="chat-model-inherit">Inherit correction model</button></div><p class="helper" id="chat-settings-model-state"></p></div></div>
           <h3>Requested sampling for chat</h3>
-          <p class="helper">Independent of correction sampling. Effective values are not reported.</p>
+          <p class="helper">Independent of correction sampling. Unset Temperature and Top-K send Stet's defaults of 0 and 1. Unset Top-P and Min-P are omitted; the backend chooses them.</p>
           <div class="param-grid" id="sampling-chat"></div>
           <p class="helper" id="sampling-chat-note" hidden></p>
+          <h3>Shared model and context settings</h3>
+          <p class="helper">Chat uses these shared launch settings too. The shipped context request is 8192 tokens; the saved request appears below. The running server reports its actual capacity in the launch details and request accounting.</p>
+          <div class="param-grid" id="chat-hardware-fields"></div>
+          <p class="helper">MTP / speculative decoding: Stet sends no draft-model or MTP options. Preserved MTP values are not applied. Other server options use the server's defaults unless the actual launch or JSON payload below sets them.</p>
+          <details class="model-requests"><summary>Actual launch, measured state and server defaults</summary><pre class="request-text" id="chat-runtime"></pre><h3>All options advertised by this server</h3><pre class="request-text" id="chat-runtime-options"></pre></details>
+          <h3>Preserved advanced values</h3>
+          <div class="readonly-groups" id="readonly-chat-model"></div>
+          <details class="model-requests"><summary>All stored model and inference settings</summary><pre class="request-text" id="chat-stored-model-settings"></pre></details>
           <p class="helper">Chat never pastes or replaces text; Copy is the only way an answer leaves this window.</p>
         </div>
 
@@ -259,6 +273,7 @@
     <div class="window">
       <div class="chat-surface" id="chat-surface" aria-live="polite" aria-label="Chat messages"></div>
       <div class="chat-meta"><span id="chat-state"></span><span id="chat-mode"></span><span class="grow"></span><button class="btn quiet compact" type="button" id="chat-clear" data-action="chat-clear">Clear conversation</button><button class="btn compact" type="button" id="chat-cancel" data-action="chat-cancel" hidden>Cancel</button></div>
+      <details class="model-requests"><summary>Model request inspection</summary><p class="helper">Complete payloads for the latest turn, including attempts that failed before a reply.</p><div id="requests-chat"></div></details>
       <form class="chat-compose" id="chat-form">
         <label class="sr-only" for="chat-input">Message about the selected text</label>
         <input class="field" id="chat-input" type="text" autocomplete="off" spellcheck="false" placeholder="Ask about the selected text">
@@ -314,9 +329,9 @@
 <dialog id="editor" aria-labelledby="editor-title">
   <form method="dialog">
     <h2 id="editor-title">Edit replacement</h2>
-    <p class="dialog-help">Change only this insertion. Enter saves; Shift+Enter adds a line; Esc cancels.</p>
+    <p class="dialog-help">Protected text stays exact. Enter saves; Shift+Enter adds a line; Esc cancels.</p>
     <label class="label" for="replacement">Replacement text</label>
-    <textarea id="replacement" dir="auto" spellcheck="false"></textarea>
+    <textarea class="field" id="replacement" dir="auto" spellcheck="false"></textarea>
     <p class="error-line" id="editor-error" role="alert" hidden>Replacement cannot be empty. Keep the original instead.</p>
     <div class="dialog-actions"><button value="cancel">Cancel</button><button id="save" value="save" class="primary">Save</button></div>
   </form>

@@ -248,7 +248,9 @@ export function strengthRows(state) {
       id: id,
       name: String(row.name || id || "Unnamed strength"),
       builtin: row.builtin === true,
-      editable: row.builtin !== true,
+      editable: true,
+      defaultInstructions: typeof row.defaultInstructions === "string" ? row.defaultInstructions : null,
+      defaultName: typeof row.defaultName === "string" ? row.defaultName : null,
       taskId: taskId,
       taskName: tasks.get(taskId) || (taskId || "Unknown task"),
       instructions: typeof row.instructions === "string" ? row.instructions : "",
@@ -276,7 +278,9 @@ export function templateRows(state) {
       id: id,
       name: String(row.name || id || "Unnamed template"),
       builtin: row.builtin === true,
-      editable: row.builtin !== true,
+      editable: true,
+      defaultInstructions: typeof row.defaultInstructions === "string" ? row.defaultInstructions : null,
+      defaultName: typeof row.defaultName === "string" ? row.defaultName : null,
       taskId: taskId,
       taskName: taskId ? (tasks.get(taskId) || taskId) : "",
       instructions: typeof row.instructions === "string" ? row.instructions : "",
@@ -359,8 +363,8 @@ export function samplingRows(state, scope) {
       effective: effectiveValue,
       measured: effectiveValue !== null,
       effectiveText: effectiveValue !== null
-        ? "Last measured: " + String(effectiveValue)
-        : sentence("Not yet measured" + (note ? " \u2014 " + note : "")),
+        ? "Last sent: " + String(effectiveValue) + ". Backend effective value is not reported."
+        : sentence("No request sent yet" + (note ? " \u2014 " + note : "")),
     };
   });
 }
@@ -373,7 +377,7 @@ export function samplingNote(state, scope) {
   var target = scope === "chat" ? "chat" : "writing";
   var published = object(state?.sampling && state.sampling[target]);
   var note = typeof published.note === "string" && published.note !== "" ? published.note : "";
-  return sentence("Not yet measured" + (note ? " \u2014 " + note : ""));
+  return sentence("No request sent yet" + (note ? " \u2014 " + note : ""));
 }
 
 // Device is shared by correction and chat; GPU layers/flash stay per-model leaves. The three
@@ -551,7 +555,9 @@ export function readonlyRows(state) {
       label: readableLabel(parts[parts.length - 1]),
       value: unwrapped.value === undefined ? null : unwrapped.value,
       source: unwrapped.source,
-      reason: READONLY_REASON,
+      reason: path.startsWith("models.shared_hardware.") || path === "models.chat.hardware_overrides" || path.startsWith("inference.")
+        ? "Preserved only; this advanced value is not applied. The actual launch and request payload show every value Stet sends."
+        : READONLY_REASON,
     };
   });
 }
@@ -583,6 +589,7 @@ export function chatSettingsModel(state) {
   if (modelPath === null && typeof fallbackPath === "string" && fallbackPath !== "") modelPath = fallbackPath;
   return {
     available: chat.available === true,
+    canChangeMode: chat.busy !== true && state?.workerAlive !== false,
     disabledReason: typeof chat.disabledReason === "string" ? chat.disabledReason : null,
     conversation: sessionMode !== "single",
     modeLabel: sessionMode === "single" ? "Single response \u00b7 each message starts fresh" : "Conversation \u00b7 remembers earlier messages",

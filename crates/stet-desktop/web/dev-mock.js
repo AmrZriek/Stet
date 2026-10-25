@@ -401,6 +401,7 @@
       return text ? [...text].length : 0;
     }
     if (command === "set_diagnostics") { state.diagnostics = payload.enabled === true; return null; }
+    if (command === "shortcut_recording") return null; // DOM recording only; no OS hotkeys in the preview.
     if (command === "choose_update_archive") return "C:/mock/stet-v2-0.2.0.zip";
     if (command === "export_diagnostics") { emitNotice("Mock redacted report written by a native save dialog."); return null; }
     if (command === "open_logs") { emitNotice("Mock: the native app would open the log folder."); return null; }

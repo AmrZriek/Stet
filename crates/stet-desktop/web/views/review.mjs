@@ -2,6 +2,20 @@
 // are live. Pure; the caller only applies DOM. Terminology: "correction" is the text,
 // "review" is this surface; "proof" is an internal word and never reaches a string.
 import { clipLabel, plural, operationLine, isLoadPhase, deliveryProse } from "./format.mjs";
+
+// Poll snapshots and pushed token frames travel independently. A late snapshot
+// must not repaint an older proof or roll a preview back between tokens.
+export function mergeReviewSnapshot(current, incoming) {
+  if (!current || !incoming) return incoming;
+  if (Number(incoming.revision) < Number(current.revision)) return null;
+  if (incoming.job === current.job && incoming.revision === current.revision &&
+      incoming.busy === true && incoming.corrected === null &&
+      Number(incoming.streamSequence || 0) < Number(current.streamSequence || 0)) {
+    return Object.assign({}, incoming, {stream: current.stream,
+      streamSequence: current.streamSequence, streamSegments: current.streamSegments});
+  }
+  return incoming;
+}
 // Operation codes that produce (or re-produce) the correction currently in review.
 var CORRECTION_OPERATIONS = [
   "capture", "retry_capture", "rerun", "edit", "keep_all", "replace",
@@ -52,12 +66,14 @@ function failureForReview(lastFailure) {
 
 export function reviewModel(state, now) {
   var data = state && typeof state === "object" ? state : {};
+  var binding = typeof data.reviewBinding === "string" ? data.reviewBinding : (Array.isArray(data.shortcuts) ? data.shortcuts : []).find(function (row) { return row.id === "review"; })?.binding || "your Review shortcut";
   var busy = data.busy === true;
   var job = Number.isFinite(Number(data.job)) ? Number(data.job) : 0;
   var corrected = typeof data.corrected === "string" ? data.corrected : null;
   var original = textOr(data.original);
   var delivery = object(data.delivery);
   var eligible = data.eligible === true;
+  var editable = !busy && corrected !== null && data.workerAlive !== false && delivery?.outcome !== "verified" && data.taskChanged !== true;
   var undoAvailable = data.undoAvailable === true;
   var chat = object(data.chat) || {};
   var changes = countChanges(data);
@@ -127,17 +143,17 @@ export function reviewModel(state, now) {
 
   var hint;
   if (workerStopped) hint = "Stet's operation worker stopped, so no action can run. Copy the original if you need it, then restart Stet.";
-  else if (data.retryArmed === true) hint = "Reselect the original text in your editor, then press F9 to retry.";
-  else if (delivery && delivery.outcome === "verified") hint = (data.operationName === "undo" ? "Undo" : "Replacement") + " verified. Select new text in your editor and press F9.";
+  else if (data.retryArmed === true) hint = "Reselect the original text in your editor, then press " + binding + " to retry.";
+  else if (delivery && delivery.outcome === "verified") hint = (data.operationName === "undo" ? "Undo" : "Replacement") + " verified. Select new text in your editor and press " + binding + ".";
   else if (busy && (availability === "Loading" || modelState === "Loading" || isLoadPhase(phase))) {
     hint = "Loading the model, then correcting your selection. Keep the text selected; cancel is available.";
   } else if (busy) hint = (phase ? phase + "\u2026 " : "Working\u2026 ") + "The text shown now is provisional and cannot be copied or replaced.";
-  else if (job !== 0 && corrected !== null) hint = "Review the correction, then Replace selection. Discard review to capture new text.";
+  else if (job !== 0 && corrected !== null) hint = "Review the correction, then Replace selection. Select new text and press " + binding + " to start a fresh review.";
   else if (job !== 0 && availability !== "Ready") {
     hint = "The model is not ready" + (availabilityReason ? ": " + availabilityReason : "")
       + ". Copy the original if needed, then discard this review and load the model before capturing again.";
   } else if (job !== 0) hint = "Nothing was applied. Rerun from original, or discard to capture new text.";
-  else hint = availability === "Ready" ? "Select text in an editor, then press F9." : "Choose a local server and a GGUF model, then press Load model.";
+  else hint = availability === "Ready" ? "Select text in an editor, then press " + binding + "." : "Choose a local server and a GGUF model, then press Load model.";
 
   var chunkCount = Number(data.chunks && data.chunks.count) || 1;
   var chunkReason = data.chunks && data.chunks.reason ? " \u00b7 " + data.chunks.reason : "";
@@ -173,6 +189,7 @@ export function reviewModel(state, now) {
     chunkNote: job === 0 ? "" : "Chunking: " + chunkCount + " " + plural(chunkCount, "chunk", "chunks") + chunkReason,
     modelHint: modelHint,
     actions: {
+      edit: action(editable, busy ? busyReason : "No editable correction is available."),
       replace: action(
         !busy && eligible && corrected !== null,
         busy ? busyReason : corrected === null
