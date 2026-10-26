@@ -51,7 +51,9 @@ verification objective active; a source edit or passing unit test is not live ac
 - [ ] A new shortcut press with a fresh selection must start a new review without
       requiring an action on the previous idle review. Preserve busy/cancel handling,
       stale-job rejection and one replacement attempt per captured authority.
-- [ ] Show the configured binding in recovery instructions instead of hard-coded F9.
+- [x] Show the configured binding in recovery instructions instead of hard-coded F9.
+      Capture, delivery and discard recovery sentences now all pass through the configured
+      Review binding; the discard status was the remaining unwrapped path.
 
 ### Prompts and model settings
 
@@ -78,13 +80,14 @@ verification objective active; a source edit or passing unit test is not live ac
 - [ ] Shortcut Edit records a pressed combination instead of requiring manual typing.
       Dedicated agent implementation/tests are ready; native GUI acceptance remains
       pending, including existing registered F9/F10, cancel/blur/stale events and conflicts.
-- [ ] Resolve the startup conflict clearly. Diagnosis: `StetV2` still points to the
-      missing `D:/Projects/Software/Stet v2/target/release/stet-v2-desktop.exe`.
-      Explain the actual/expected command and prepare an explicit safe ownership
-      transfer; no Windows startup registry change has been made in this review.
-- [ ] Apply the owner's corrected color requirement: logo divider uses border gray
-      `#383e46`. Consolidate canvas/surface/control colors in `docs/DESIGN.md` and
-      verify the new neutral palette in the rebuilt app. Blue remains a diff/focus color.
+- [x] Resolve the startup conflict clearly. The dead `StetV2` Run value pointed at the
+      missing `D:/Projects/Software/Stet v2/target/release/stet-v2-desktop.exe`; its exact
+      value was backed up and the value removed on 2026-10-26. Startup now shows the
+      registered and expected commands, and the explicit toggle owns the registration.
+      [Cleanup record](evidence/owner-machine-cleanup-2026-10-26.md).
+- [x] Apply the owner's corrected color requirement: the logo divider uses border gray
+      `#383e46`, and [DESIGN.md](DESIGN.md) records the neutral palette with blue kept as
+      the diff/focus color.
 
 The remaining native/browser, hardware, reliability, model-quality and release
 qualification matrix stays in [the UI review](evidence/ui-review-2026-10-25.md).
@@ -98,8 +101,12 @@ Record: [current UI review](evidence/ui-review-2026-10-25.md).
       verify one cold F9, visible correction, Enter replacement and native Undo on the rebuilt candidate.
       Undo's button handler was invoked through CDP after the window hid; physical tray access is separate.
 - [x] Wrap the narrow Settings navigation label and label Undo correctly in Review.
-- [ ] Resolve/requalify the native 604 x 471 minimum observed at scale 1 versus the
-      documented 620 x 480 client minimum; complete large-content and mixed-DPI reachability.
+- [x] Resolve the native 604 x 471 minimum observed at scale 1 versus the
+      documented 620 x 480 client minimum. A direct `WM_GETMINMAXINFO` measurement found
+      a 620 x 480 track size and a 620 x 480 WebView at that size; the smaller figure
+      was the emulated harness viewport. See
+      [the measurement record](evidence/min-window-measurement-2026-10-26.md).
+- [ ] Complete large-content and mixed-DPI minimum-size reachability.
 - [ ] Complete the remaining UI/native/editor, reliability, model-quality and release
       matrix in the current review. No whole-checklist or product acceptance is claimed.
 
@@ -195,11 +202,18 @@ Record: [evidence/owner-defects-review-2026-10-22.md](evidence/owner-defects-rev
 - [ ] Build and hash a fresh release binary once the development instance is closed, then qualify
       the shortcut, replace, rerun and streaming paths on real hardware. **Nothing above is
       hardware-accepted.**
-- [ ] Worker restart after a dead worker (today it unlatches and reports, but needs an app restart).
-- [ ] Parent the model/server file dialog or give it a timeout so an unanswered dialog cannot hold
-      `busy` for its lifetime.
-- [ ] `state.rs refresh_shortcut_status` clears every conflict to `None`; unreachable from the
-      desktop action path today, so latent only.
+- [x] Worker restart after a dead worker. The next queued action starts a fresh channel and
+      thread, resets the worker-owned model/review surfaces, and keeps the captured original
+      visible; the frontend banner now describes that recovery instead of a full app restart.
+- [x] File picker holds `busy`. The dialog has been parented to the main window since
+      `34fd5a1` and is brought to the front before it opens. The remaining defect was the
+      Cancel control: it was offered during the modal picker, where the worker cannot answer
+      it. That phase now publishes no Cancel, and the status says to close or cancel the
+      picker. The frontend keys off the published operation name and "Choosing a file" phase,
+      not the internal `file_picker` code. A modal picker holding the worker until it closes
+      is the intended behavior.
+- [x] `state.rs refresh_shortcut_status` preserves a conflict for a binding that was not
+      edited; only a changed binding starts with a fresh verdict.
 
 ## DeepSeek takeover — 2026-10-20
 
@@ -540,10 +554,12 @@ observation. The tray popup itself now has rendered evidence (`.runtime/verify/t
       consent and read-only detail, About & Diagnostics with update staging, and the runtime data
       root (`%LOCALAPPDATA%\Stet\V2` in release, `.runtime/p3-desktop` in development — `settings_store.rs:85`).
       Product observation stays owner-side in OWNER-VERIFICATION; the label-vs-output judgement is OV-SET-WRI-01/02.
-- [ ] Release hygiene (2026-10-18): the release build is not byte-reproducible — `crates/stet-desktop/build.rs:2`
-      re-embeds a Windows resource timestamp, so three rebuilds of unchanged source produced three different
-      hashes. Capture the evidence on the exact shipping binary, do not rebuild it afterwards, and treat a build
-      hash as identifying one captured artifact only (not the source tree).
+- [x] Release hygiene (2026-10-18): the release build was not byte-reproducible - `tauri_build::build()`
+      let the MSVC linker write the current time into the PE header. `build.rs` now passes `/Brepro`;
+      two release relinks of unchanged source produced identical bytes
+      (`684E3078...0707A1`). See
+      [the reproducibility record](evidence/reproducible-build-2026-10-26.md). A hash still identifies
+      one captured artifact, because a different target directory can embed different paths.
 - [ ] Packaging: unsigned setup artifact now compiled (2026-10-19,
       `.runtime/remaining-2026-10-18/installer-compile-01/`); clean-machine Windows 10/11 x64 proof,
       real Authenticode signing, physical install/uninstall and a real interrupted-update rehearsal

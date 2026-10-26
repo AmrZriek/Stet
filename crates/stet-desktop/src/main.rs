@@ -179,7 +179,7 @@ impl Drop for WorkerGuard {
             state.view["workerStopped"] = true.into();
             state.view["busy"] = false.into();
             state.view["eligible"] = false.into();
-            let message = "The operation worker stopped. Copy the original if needed, then restart Stet to continue.";
+            let message = WORKER_STOPPED;
             state.view["availability"] = "Error".into();
             state.view["modelState"] = "Error".into();
             state.view["availabilityReason"] = message.into();
@@ -195,9 +195,151 @@ struct Request {
     job: u64,
     args: Value,
 }
+
+/// Starts a replacement worker on the receiver the controller just created. Production attaches
+/// the Tauri worker; tests attach a recorder so the restart path is exercised without an app.
+type WorkerSpawn = Arc<dyn Fn(mpsc::Receiver<Request>) + Send + Sync>;
+
+/// One worker channel plus the spawn point a replacement needs. Cloned controllers share this,
+/// so the hotkey pump and the Tauri commands always queue on the current worker, not a dead one.
+struct WorkerLink {
+    sender: Mutex<mpsc::Sender<Request>>,
+    spawn: Mutex<Option<WorkerSpawn>>,
+}
+
+#[derive(Clone)]
 struct Controller {
     shared: Arc<Mutex<Shared>>,
-    sender: mpsc::Sender<Request>,
+    worker: Arc<WorkerLink>,
+}
+
+/// The sentence every surface shows while the worker is gone. Recovery is one action away, not a
+/// restart of the whole application.
+const WORKER_STOPPED: &str = "The operation worker stopped. The captured text stays on screen; your next action starts a fresh worker.";
+
+impl Controller {
+    fn new(shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<Request>) -> Controller {
+        Controller {
+            shared,
+            worker: Arc::new(WorkerLink {
+                sender: Mutex::new(sender),
+                spawn: Mutex::new(None),
+            }),
+        }
+    }
+
+    /// Called once from Tauri setup. Tests leave the spawn point unset, so a dead test worker is
+    /// still reported instead of silently starting a thread no test controls.
+    fn attach(&self, app: tauri::AppHandle) {
+        let shared = self.shared.clone();
+        self.attach_spawner(Arc::new(move |receiver| {
+            let app = app.clone();
+            let shared = shared.clone();
+            std::thread::spawn(move || worker(app, shared, receiver));
+        }));
+    }
+
+    fn attach_spawner(&self, spawn: WorkerSpawn) {
+        if let Ok(mut slot) = self.worker.spawn.lock() {
+            *slot = Some(spawn);
+        }
+    }
+
+    /// Start a replacement worker. The caller holds the shared state lock, so two actions cannot
+    /// race into two workers; the state reset and the new channel are one decision.
+    fn restart_locked(&self, shared: &mut Shared) -> Result<(), String> {
+        let spawn = self
+            .worker
+            .spawn
+            .lock()
+            .map_err(|_| "Operation worker unavailable")?
+            .clone();
+        let Some(spawn) = spawn else {
+            return Err(WORKER_STOPPED.into());
+        };
+        let (sender, receiver) = mpsc::channel();
+        *self
+            .worker
+            .sender
+            .lock()
+            .map_err(|_| "Operation worker unavailable")? = sender;
+        shared.view["workerAlive"] = true.into();
+        shared.view["workerStopped"] = false.into();
+        shared.view["busy"] = false.into();
+        shared.view["eligible"] = false.into();
+        shared.view["cancelled"] = false.into();
+        shared.view["availability"] = "Unloaded".into();
+        shared.view["availabilityReason"] = Value::Null;
+        shared.view["modelState"] = "Unloaded".into();
+        shared.view["modelStatus"] = "Model unloaded. Load the model to continue.".into();
+        shared.view["hardware"] = Value::Null;
+        shared.view["nativeReady"] = false.into();
+        shared.view["nativeError"] = Value::Null;
+        // The old worker owned the capture and proof authority. Keep the original text so it can
+        // still be copied, but no stale review admits an edit or replacement.
+        shared.view["job"] = 0.into();
+        shared.view["corrected"] = Value::Null;
+        shared.view["segments"] = json!([]);
+        shared.view["stream"] = "".into();
+        shared.view["rejected"] = Value::Null;
+        shared.view["delivery"] = Value::Null;
+        shared.view["retryArmed"] = false.into();
+        shared.view["undoAvailable"] = false.into();
+        shared.view["undoCopyOriginal"] = false.into();
+        shared.view["undoExpiresAt"] = Value::Null;
+        shared.view["taskChanged"] = false.into();
+        shared.view["capturedTask"] = Value::Null;
+        shared.view["rerunSelection"] = Value::Null;
+        shared.view["capturedStrength"] = Value::Null;
+        shared.view["capturedTemplate"] = Value::Null;
+        shared.view["revision"] = (shared.view["revision"].as_u64().unwrap_or(0) + 1).into();
+        shared.view["status"] =
+            "A fresh operation worker started. The previous review cannot be replaced; capture again to continue."
+                .into();
+        if let Some(host) = shared.host.as_mut() {
+            host.writing_requests = None;
+        }
+        spawn(receiver);
+        Ok(())
+    }
+
+    /// Queue on the live worker. Chat send and a channel that closed between the liveness check
+    /// and the send do not pass through `enqueue`'s restart, so they are recovered here.
+    fn send_locked(&self, shared: &mut Shared, mut request: Request) -> Result<(), String> {
+        if shared.view["workerAlive"] == false {
+            self.restart_locked(shared)?;
+            request.job = shared.view["job"].as_u64().unwrap_or(0);
+        }
+        let sender = self
+            .worker
+            .sender
+            .lock()
+            .map_err(|_| "Operation worker unavailable")?
+            .clone();
+        match sender.send(request) {
+            Ok(()) => Ok(()),
+            Err(mpsc::SendError(mut request)) => {
+                self.restart_locked(shared)?;
+                request.job = shared.view["job"].as_u64().unwrap_or(0);
+                self.worker
+                    .sender
+                    .lock()
+                    .map_err(|_| "Operation worker unavailable")?
+                    .send(request)
+                    .map_err(|_| "Operation worker stopped".into())
+            }
+        }
+    }
+
+    fn send_shutdown(&self) {
+        if let Ok(sender) = self.worker.sender.lock() {
+            let _ = sender.send(Request {
+                name: "shutdown".into(),
+                job: 0,
+                args: Value::Null,
+            });
+        }
+    }
 }
 
 fn record_event(
@@ -886,13 +1028,12 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
         .lock()
         .map_err(|_| "Application state unavailable")?;
     expire_undo(&mut shared.view);
-    // A dead worker latches "busy" forever, so every later trigger would be refused or turned
-    // into a cancellation nobody can observe. Detect an explicitly dead worker and recover.
+    // A dead worker cannot own an operation. Clear the latched surfaces first so a cancellation
+    // is refused as already settled, while a fresh capture can still revive the worker below.
     if shared.view["workerAlive"] == false {
         shared.view["busy"] = false.into();
         shared.view["eligible"] = false.into();
         shared.view["cancelled"] = false.into();
-        return Err("The operation worker stopped. Copy the original if needed, then restart Stet to continue.".into());
     }
     if request.name == "cancel" {
         if matches!(
@@ -926,6 +1067,12 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
         }
         shared.view["eligible"] = false.into();
         return Ok(());
+    }
+    if shared.view["workerAlive"] == false {
+        controller.restart_locked(&mut shared)?;
+        // The request was built against the review the dead worker owned. The replacement has
+        // no job, so compare the action against that reset state instead of the stale job id.
+        request.job = shared.view["job"].as_u64().unwrap_or(0);
     }
     if shared.view["busy"].as_bool() == Some(true) {
         return Err("Busy. The next selection is not queued.".into());
@@ -1037,9 +1184,9 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     shared.view["lastFailure"] = Value::Null;
     shared.view["operation"] = (shared.view["operation"].as_u64().unwrap_or(0) + 1).into();
     shared.view["eligible"] = false.into();
-    if controller.sender.send(request).is_err() {
+    if let Err(error) = controller.send_locked(&mut shared, request) {
         shared.view["busy"] = false.into();
-        return Err("Operation worker stopped".into());
+        return Err(error);
     }
     Ok(())
 }
@@ -1445,17 +1592,22 @@ fn action(
                 Ok(())
             }
             Some(Deferred::ChatSend) => {
-                if state
-                    .sender
-                    .send(Request {
+                let mut shared = state
+                    .shared
+                    .lock()
+                    .map_err(|_| "Application state unavailable")?;
+                let queued = state.send_locked(
+                    &mut shared,
+                    Request {
                         name: "chat_send".into(),
                         job: 0,
                         args: Value::Null,
-                    })
-                    .is_err()
-                {
-                    finish_chat(&state.shared, Err("The worker is not running.".into()));
-                    return Err("The worker is not running.".into());
+                    },
+                );
+                drop(shared);
+                if let Err(error) = queued {
+                    finish_chat(&state.shared, Err(error.clone()));
+                    return Err(error);
                 }
                 Ok(())
             }
@@ -2735,8 +2887,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         &mut last_history,
                     );
                     set(&shared, |view| {
-                        view["status"] =
-                            "Review discarded. Select a fresh target and press F9.".into();
+                        let status = binding_instruction(
+                            view,
+                            "Review discarded. Select a fresh target and press F9.",
+                        );
+                        view["status"] = status.into();
                     });
                 }
                 "cancel" => {
@@ -3527,12 +3682,9 @@ fn main() {
     let (sender, receiver) = mpsc::channel();
     let running = Arc::new(AtomicBool::new(true));
     let shutdown_shared = shared.clone();
-    let shutdown_sender = sender.clone();
+    let controller = Controller::new(shared.clone(), sender);
+    let shutdown_controller = controller.clone();
     let shutdown_running = running.clone();
-    let controller = Controller {
-        shared: shared.clone(),
-        sender: sender.clone(),
-    };
     let verify_run = verify;
     let mut context = tauri::generate_context!();
     if start_in_tray {
@@ -3543,7 +3695,7 @@ fn main() {
         }
     }
     let app = tauri::Builder::default()
-        .manage(controller)
+        .manage(controller.clone())
         .invoke_handler(tauri::generate_handler![
             inspect,
             action,
@@ -3629,6 +3781,7 @@ fn main() {
                 view["tray"] = json!({"available": tray_error.is_none()});
             }
             let handle = app.handle().clone();
+            controller.attach(handle.clone());
             let worker_shared = shared.clone();
             std::thread::spawn(move || worker(handle, worker_shared, receiver));
             let bindings = shared
@@ -3648,6 +3801,7 @@ fn main() {
                 })
                 .collect();
             let hotkey_handle = app.handle().clone();
+            let hotkey_controller = controller.clone();
             std::thread::spawn(move || {
                 let pump = hotkeys::start(requests);
                 hotkey_handle.manage(pump.controller());
@@ -3665,10 +3819,7 @@ fn main() {
                         })
                         .collect();
                 }
-                let controller = Controller {
-                    shared: shared.clone(),
-                    sender,
-                };
+                let controller = hotkey_controller;
                 while running.load(Ordering::Relaxed) {
                     if let Ok(event) = pump.receiver.recv_timeout(Duration::from_millis(100)) {
                         // Recorder presses never reach activation/cancel, even when queued
@@ -3807,11 +3958,7 @@ fn main() {
                     host.chat_cancel.cancel();
                 }
             }
-            let _ = shutdown_sender.send(Request {
-                name: "shutdown".into(),
-                job: 0,
-                args: Value::Null,
-            });
+            shutdown_controller.send_shutdown();
         }
     });
 }
@@ -3832,9 +3979,8 @@ mod download_tests {
         let host = Host::open(root, None);
         let (sender, receiver) = mpsc::channel();
         (
-            Controller {
-                sender,
-                shared: Arc::new(Mutex::new(Shared {
+            Controller::new(
+                Arc::new(Mutex::new(Shared {
                     view: initial_view("review"),
                     host: Some(host),
                     cancel: CancellationToken::new(),
@@ -3842,7 +3988,8 @@ mod download_tests {
                     native_epochs: None,
                     undo_clear_requested: false,
                 })),
-            },
+                sender,
+            ),
             receiver,
         )
     }
@@ -4241,13 +4388,14 @@ mod operation_tests {
         publish(&controller.shared, None);
         let state = controller.shared.lock().unwrap();
         assert_eq!(state.view["workerAlive"], false);
+        assert_eq!(state.view["workerStopped"], true);
         assert_eq!(state.view["busy"], false);
         assert_eq!(state.view["availability"], "Error");
         assert!(
             state.view["modelStatus"]
                 .as_str()
                 .unwrap()
-                .contains("restart Stet")
+                .contains("next action starts a fresh worker")
         );
     }
 
@@ -4675,8 +4823,8 @@ mod operation_tests {
     fn fixture(view: Value) -> (Controller, mpsc::Receiver<Request>) {
         let (sender, receiver) = mpsc::channel();
         (
-            Controller {
-                shared: Arc::new(Mutex::new(Shared {
+            Controller::new(
+                Arc::new(Mutex::new(Shared {
                     view,
                     cancel: CancellationToken::new(),
                     native_cancel: Cancellation::default(),
@@ -4685,7 +4833,7 @@ mod operation_tests {
                     undo_clear_requested: false,
                 })),
                 sender,
-            },
+            ),
             receiver,
         )
     }
@@ -5003,7 +5151,8 @@ mod operation_tests {
     #[test]
     fn a_dead_worker_cannot_latch_busy_forever() {
         // A worker that ended (panic or early return) must not make every later trigger look
-        // busy; the state must explain that restarting Stet is required.
+        // busy. A real controller restarts from the next action; this fixture has no app handle,
+        // so the honest result is a refusal rather than a thread no test controls.
         let (controller, receiver) = fixture(json!({
             "job":0,"revision":1,"operation":0,"busy":true,"eligible":false,
             "workerAlive":false
@@ -5021,7 +5170,6 @@ mod operation_tests {
         assert_eq!(view["busy"], false);
         assert_eq!(view["cancelled"], false);
 
-        // There is no replacement worker; admitting work would falsely promise recovery.
         let admitted = enqueue(
             &controller,
             Request {
@@ -5030,10 +5178,91 @@ mod operation_tests {
                 args: json!({"mode": "panel"}),
             },
         );
-        assert!(admitted.unwrap_err().contains("restart Stet"));
+        assert!(
+            admitted.unwrap_err().contains("operation worker stopped"),
+            "the stopped worker is named, not hidden behind a generic admission error"
+        );
         assert_eq!(controller.shared.lock().unwrap().view["busy"], false);
         assert!(matches!(
             receiver.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn the_next_request_replaces_a_dead_worker_and_reaches_the_new_channel() {
+        let (controller, old_receiver) = fixture(json!({
+            "job":3,"revision":4,"operation":1,"busy":true,"eligible":true,
+            "workerAlive":false,"workerStopped":true,
+            "original":"Keep this text","corrected":{"text":"stale"},
+            "segments":[{"text":"stale"}],"delivery":{"state":"verified"},
+            "availability":"Error","availabilityReason":"worker gone","modelState":"Error",
+            "undoAvailable":true,"capturedTask":"full","hardware":{"device":"cuda"},
+            "nativeReady":true,"status":"The operation worker stopped."
+        }));
+        let (spawned_tx, spawned_rx) = mpsc::channel();
+        controller.attach_spawner(Arc::new(move |receiver| {
+            let _ = spawned_tx.send(receiver);
+        }));
+
+        let load = |job| Request {
+            name: "load".into(),
+            job,
+            args: Value::Null,
+        };
+        // Built against the review the dead worker owned: the replacement has no job, so the
+        // request must be rebased instead of being refused as stale.
+        enqueue(&controller, load(3)).expect("a load is admitted after the worker is replaced");
+        {
+            let shared = controller.shared.lock().unwrap();
+            assert_eq!(shared.view["workerAlive"], true);
+            assert_eq!(shared.view["workerStopped"], false);
+            assert_eq!(shared.view["busy"], true);
+            assert_eq!(shared.view["eligible"], false);
+            assert_eq!(shared.view["availability"], "Unloaded");
+            assert_eq!(shared.view["modelState"], "Unloaded");
+            assert_eq!(shared.view["original"], "Keep this text");
+            assert_eq!(shared.view["corrected"], Value::Null);
+            assert_eq!(shared.view["job"], 0);
+            assert_eq!(shared.view["revision"], 5);
+            assert_eq!(shared.view["undoAvailable"], false);
+            assert!(
+                shared.view["status"]
+                    .as_str()
+                    .unwrap()
+                    .contains("fresh operation worker"),
+                "the owner is told a worker was replaced"
+            );
+        }
+
+        let replacement = spawned_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the replacement worker was started");
+        let first = replacement
+            .recv_timeout(Duration::from_secs(1))
+            .expect("the request reached the replacement");
+        assert_eq!(first.name, "load");
+        assert_eq!(
+            first.job, 0,
+            "the request is compared against the fresh worker's job"
+        );
+        assert!(
+            old_receiver.try_recv().is_err(),
+            "the replacement channel is used, not the dead one"
+        );
+
+        // A live replacement is reused: a second request does not start another worker.
+        controller.shared.lock().unwrap().view["busy"] = false.into();
+        enqueue(&controller, load(0)).expect("the replacement is already alive");
+        assert_eq!(
+            replacement
+                .recv_timeout(Duration::from_secs(1))
+                .expect("the second request used the same worker")
+                .name,
+            "load"
+        );
+        assert!(matches!(
+            spawned_rx.try_recv(),
             Err(mpsc::TryRecvError::Empty)
         ));
     }
@@ -5219,8 +5448,8 @@ mod silent_tests {
     fn fixture(view: Value) -> (Controller, mpsc::Receiver<Request>) {
         let (sender, receiver) = mpsc::channel();
         (
-            Controller {
-                shared: Arc::new(Mutex::new(Shared {
+            Controller::new(
+                Arc::new(Mutex::new(Shared {
                     view,
                     cancel: CancellationToken::new(),
                     native_cancel: Cancellation::default(),
@@ -5229,7 +5458,7 @@ mod silent_tests {
                     undo_clear_requested: false,
                 })),
                 sender,
-            },
+            ),
             receiver,
         )
     }
@@ -5469,6 +5698,17 @@ mod silent_tests {
             clipboard_text(&"é".repeat(100_001)).is_err(),
             "clipboard text is never truncated"
         );
+    }
+
+    #[test]
+    fn user_recovery_text_uses_the_configured_review_binding() {
+        let view = json!({"reviewBinding": "Ctrl+Alt+K"});
+        let text = binding_instruction(
+            &view,
+            "Review discarded. Select a fresh target and press F9.",
+        );
+        assert!(text.contains("press Ctrl+Alt+K"));
+        assert!(!text.contains("F9"));
     }
 
     #[test]

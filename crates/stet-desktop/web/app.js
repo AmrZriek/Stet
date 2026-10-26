@@ -1295,20 +1295,19 @@ function retryBoot() {
   runPoll();
 }
 
-// A stopped worker is permanent for this session: no action can run, and the only
-// honest recovery is to keep the text and restart Stet. There is no "restart" button
-// here because the host exposes no such command.
+// A stopped worker is recoverable: the host starts a fresh one when the next action is
+// queued. The banner says that plainly instead of implying a full application restart.
 function renderBanners(state) {
   const stopped = state.workerStopped === true;
   setHidden("worker-stopped", !stopped);
   // The host's own sentence is repeated only when it adds something; the banner
-  // never invents a restart button because the host exposes no restart command.
+  // never invents a restart button because recovery is the next normal action.
   const hostText = typeof state.status === "string" && state.status !== "" && !/worker/i.test(state.status)
     ? " " + state.status
     : "";
   setText("worker-stopped-text", stopped
-    ? "Stet's operation worker stopped, so no button in this window can run." + hostText
-      + " Copy the text you need, then restart Stet. To report it, open About & Diagnostics and choose Export diagnostics."
+    ? "Stet's operation worker stopped. Your captured text stays on screen, and the next action starts a fresh worker." + hostText
+      + " If this repeats, open About & Diagnostics and choose Export diagnostics."
     : "");
 }
 

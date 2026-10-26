@@ -2,7 +2,9 @@
 
 Paused 2026-10-26. Resume in **D:/Projects/Software/Stet**, PowerShell on Windows.
 
-HEAD is `9669824 chore: point shortcuts at the current build`. The app is running from the
+HEAD at the last pause is `2c43c66 docs: move design guide and align semantic corpus`; the
+current release-handoff commit is the one that carries this file (`git log -1` is
+authoritative). The app is running from the
 desktop shortcut on the owner profile, the installer exists but is **unsigned** and has
 **never been installed**, and **nothing has been pushed or published**. This file is the
 current checklist. `docs/STATUS.md` is the history behind it; `docs/TODO.md` still carries
@@ -13,15 +15,18 @@ defect, and do not read this file as full acceptance.
 
 - Read `AGENTS.md`, `docs/README.md`, `docs/STATUS.md`, `docs/TODO.md`,
   `crates/stet-desktop/UI-CONTRACT.md` and `docs/DESIGN.md` before editing.
-- **Unpushed work:** `main` is **109 commits ahead of `origin/main`**
+- **Unpushed work:** `main` is **112 commits ahead of `origin/main`**
   (`https://github.com/AmrZriek/Stet`). Pushing publishes source; it is not a release and
   has not been authorized. Do not push as a side effect of another task.
 - **Inherited dirty file:** `crates/stet-core/prompts/base-v1-full.txt`, SHA-256
   `345dff30fdf1f22f31b1045e1eb7111e8a9f03bf44ffd2a7e6d9de46468d90a9`. It is not this
   work, must stay unmodified and out of every commit.
-- **Owner session:** PID 17972, `dist/build-6b00959-20261025T223022/stet-v2-desktop.exe`,
-  owner profile, model ready. Do not close or restart it without asking; if a restart is
-  needed, re-launch from the desktop shortcut and re-read the events.
+- **Owner session:** at the last check no `stet-v2-desktop` process was running, so the
+  owner profile and model were idle. A `llama-server` (PID 19792,
+  `E:\AI\LLM\llama-b11554-bin-win-cpu-x64`) was still alive; it is **not** the configured
+  `b11669` backend under `.runtime/backends` and was left untouched. If Stet is needed,
+  launch it from the desktop shortcut and re-read the events; do not close or restart the
+  owner's processes without asking.
 - No permanent deletion: Recycle Bin only, one bounded path per call, verify before and
   after. Do not weaken marker/target/layout admission or the acquisition
   hash/redirect/CUDA-no-fallback guards to make a test or a demo pass.
@@ -32,10 +37,10 @@ defect, and do not read this file as full acceptance.
 
 | Thing | Value |
 |---|---|
-| HEAD | `9669824` (committed, not pushed) |
+| HEAD | The commit that carries this file, with no commit after it (`git log -1` is authoritative); it sits on `2c43c66` |
 | Current build | `dist/build-6b00959-20261025T223022` (commit `6b00959`, built 2026-10-25T22:30:22+04:00) |
 | Desktop digest | `B7F6F3FE335A96FCE2F5B9DEB4C706B3F8A6B6F170B42FA30AFD24C717C99499` |
-| Manifest `verified` | `rust 952 pass/0 fail/19 ignored on 54 binaries; frontend 226; clippy -D warnings; fmt clean` |
+| Manifest `verified` (published build) | `rust 952 pass/0 fail/19 ignored on 54 binaries; frontend 226; clippy -D warnings; fmt clean` |
 | Profile | `%LOCALAPPDATA%\Stet\V2`, history **8**, config SHA-256 `3bf29ddbefe1c1e943f56e53a0552dc086ba290c6c72a5b94429eb61705a945e` |
 | Profile backup | `config.v2.json.pre-backend-b11669` beside it |
 | Backend | `.runtime/backends/llama-b11669-bin-win-cuda-12.4-x64`, `0.7.0-dev (build 11669, commit 620d2225c)` |
@@ -53,8 +58,11 @@ Installer artifacts in `dist/release-0.1.0/` (git-ignored; the tracked record is
 
 Packaged from source `e1b506a` (docs-only over `6b00959`). The payload
 `stet-v2-desktop.exe` hashes to `AB662351…A947F1F`, which is **not** the dist digest: same
-source, different target directory, non-reproducible bytes. Installer identity is the table
-above, never `B7F6…`.
+source, different target directory, so embedded paths differ. Since 2026-10-26 `build.rs`
+passes `/Brepro`, making a relink of unchanged source in **one** target directory
+byte-identical; it does not make a hash portable across directories. Installer identity is
+the table above, never `B7F6…`. See
+[the reproducibility record](evidence/reproducible-build-2026-10-26.md).
 
 ## Verified and closed
 
@@ -64,9 +72,34 @@ above, never `B7F6…`.
 - Settings → About & Diagnostics shows the full panel again; Help keeps its own copy of the
   same builder; a navigation test blocks the redirect from returning. Same record.
 - Gate at `6b00959`: **952 Rust / 0 failed / 19 ignored across 54 binaries**, **226
-  frontend**, clippy `-D warnings`, `cargo fmt --check`. Re-verified 2026-10-26 that the
-  current tree still passes the frontend suite: `node crates/stet-desktop/web/tests/run.mjs`
-  → 226/226, exit 0.
+  frontend**, clippy `-D warnings`, `cargo fmt --check`. Re-verified 2026-10-26 on the
+  current tree after the worker, picker, shortcut and documentation changes: **955 Rust / 0
+  failed / 19 ignored across 54 binaries** (`cargo test --workspace --locked`), **226
+  frontend** (`node crates/stet-desktop/web/tests/run.mjs` → 226/226, exit 0), strict Clippy
+  clean and `cargo fmt --all -- --check` clean. The added Rust tests cover the shortcut
+  conflict-preservation case, the configured-binding recovery text, and the dead-worker
+  replacement channel.
+- Operation worker recovery is now on demand. The next queued action replaces a worker that
+  ended, resets the worker-owned model/proof surfaces, keeps the captured original visible,
+  and routes the hotkey pump and chat send through the same live channel. A request built
+  against the dead worker is rebased onto the replacement, so a post-stop Load or Discard is
+  not refused as stale. Regression-tested at the controller boundary; the owner's live
+  worker was not killed to demonstrate it.
+- The model/server picker no longer offers a Cancel the worker cannot service while the
+  modal dialog is open. The frontend keys off the published `choose_model`/`choose_server`
+  operation name and the "Choosing a file" phase. The dialog was already parented and is
+  brought forward; the status now names closing or cancelling the picker.
+- An unresolved shortcut registration conflict survives an unrelated settings edit.
+  `refresh_shortcut_status` keeps the verdict for an unchanged binding and starts a fresh one
+  only for the binding that changed.
+- The discard status was the last user-facing hard-coded F9 path; it now uses the configured
+  Review binding like capture and delivery recovery.
+- Native minimum measured directly: `WM_GETMINMAXINFO` = **620 x 480** and the WebView at
+  that size is 620 x 480. The 604 x 471 figure was the emulated harness viewport.
+  `docs/evidence/min-window-measurement-2026-10-26.md`.
+- `/Brepro` makes a same-target relink of unchanged source byte-identical: two release
+  relinks both hashed `684E3078DAFCF24651B47CA542D3CC4583A3192E8C0CCD041A157CB79B0707A1`.
+  `docs/evidence/reproducible-build-2026-10-26.md`.
 - Published build runs on the real owner profile; `build_identity` event matches `B7F6…`;
   history stayed 8; model reached `model_ready`.
 - Backend `b11669` is the only llama.cpp tree on the machine; old `b10944`, `b10909`,
@@ -121,9 +154,9 @@ last exercised journey works, but none of these are accepted:
 | Area | Still required |
 |---|---|
 | Core UI journey | Physical tray routes; populated History; full settings persistence/editing matrix; long/RTL/Unicode and minimum-size reachability with large content |
-| Window and input | The native 604×471 observation versus the documented 620×480 client minimum; 150%/mixed DPI; IME/dead keys/other layouts; focus and modifier stress |
+| Window and input | 150%/mixed DPI; IME/dead keys/other layouts; focus and modifier stress; minimum-size reachability with large content |
 | Native safety | Ordinary browser/editor matrix; clipboard fallback; real DIB/HDROP from external apps; newer-copy races; lost/elevated/password targets; fault scenarios |
-| Reliability | Reproduce the original hang; the intermittent cancellation stall; sustained-load/soak; a stopped worker still requires restart |
+| Reliability | Reproduce the original hang; the intermittent cancellation stall; sustained-load/soak |
 | Model quality | Previously recorded XML/Dictation/Notes failures are not requalified; held-out comparisons and blind human adjudication |
 | Qualification depth | The real-correction evidence is four engine-level cases, not the prescribed eight-task qualification; no native replace into another application for this build |
 

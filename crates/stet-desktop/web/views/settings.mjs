@@ -103,7 +103,13 @@ export function modelOperationModel(state, now) {
     phase: phase,
     status: status,
     failure: failure,
-    cancellable: phase !== null && data.busy === true,
+    // The file picker is a native modal dialog the worker cannot interrupt; offering Cancel
+    // there would produce a button that can only report "close the picker first". The host
+    // names the operation and the phase separately ("choose_model" / "Choosing a file"), so
+    // match either rather than relying on an internal code that is never published as a phase.
+    cancellable: phase !== null && data.busy === true
+      && data.operationName !== "choose_model" && data.operationName !== "choose_server"
+      && phase !== "Choosing a file",
   };
 }
 
