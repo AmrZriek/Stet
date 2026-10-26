@@ -16,6 +16,8 @@ Full product/release acceptance remains separate from these repairs.
 checkpoint for automated/native results and running processes. The template/rerun,
 stream-order and disclosure-reachability items below were closed in this pass.
 Unchecked items below include partial verification; they do not mean no fix exists.
+For what is actually still open as of 2026-10-26, and which of these boxes are stale, read
+[the public-release handoff](HANDOFF-2026-10-26-PUBLIC-RELEASE.md).
 
 These requests supersede conflicting older UI restrictions below. Keep the full
 verification objective active; a source edit or passing unit test is not live acceptance.

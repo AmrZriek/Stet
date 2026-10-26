@@ -2,7 +2,8 @@
 
 **Resumed 2026-10-25 with DeepSeek; the published build now runs on the owner profile.**
 The checkpoint before this pass is [the owner follow-up handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md);
-resume results are at the end of [the UI review](evidence/ui-review-2026-10-25.md).
+resume results are at the end of [the UI review](evidence/ui-review-2026-10-25.md). The
+current open-work checklist is [the public-release handoff](HANDOFF-2026-10-26-PUBLIC-RELEASE.md).
 Gates at the start of this pass were **950 Rust / 19 ignored**, **225 frontend**, strict Clippy
 and formatting. This pass established the template/rerun routes and the first accepted
 live stream-order recording, and found and fixed a disclosure/footer reachability defect
