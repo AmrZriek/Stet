@@ -1,5 +1,44 @@
 # Stet V2 status
 
+**2026-10-27 audit: worker recovery, history consent, protected terms.** Controller regressions reproduced a
+stopped worker leaving Chat busy, an interrupted download retaining an active status,
+and a disconnected channel accepting work while the replacement appeared idle. The
+worker stop handler now settles an interrupted Chat and download, preserving the
+question and retained files, and the disconnected-channel path refuses the old action
+after starting a fresh worker so the user can retry against current state. A Chat turn
+prepared just before a worker stop is likewise refused instead of sent with stale state.
+Automated controller tests cover these cases; native failure injection and physical
+acceptance have not been performed. With all audit fixes, `cargo test --workspace --locked`
+passed 970 tests with 19 ignored across 47 test binaries and seven doc-test targets;
+strict workspace Clippy and
+`cargo fmt --all -- --check` passed, and the frontend suite passed 233 tests.
+An earlier workspace run hit a sidecar ping timeout and a subsequent poisoned test lock;
+the affected six-test gate passed on its isolated retry and in the successful workspace
+rerun. The existing `stet` semantic database has no recorded model
+fingerprint, so the current provenance check refuses both search and incremental
+refresh. A separate provenance-recorded scratch index was built and queried; the shared
+database is unchanged. See [SEMANTIC-INDEX](SEMANTIC-INDEX.md) for its exact commands.
+
+The same audit reproduced a consent failure: a read-only settings document caused
+`history_enable` to return an error after it had enabled persistent recording. Enabling
+now saves the requested setting first and attempts to roll it back if the history write
+fails. Disabling stops recording first even if settings cannot be saved, and reports
+that outcome. Focused host tests cover read-only settings, failed history writes,
+reopening, and preservation of the newer-format files.
+
+Protected-term matching also skipped valid terms when a longer overlapping candidate
+failed its whole-word boundary check, or when another match overlapped an earlier one.
+The matcher now checks overlapping starts and all candidates at each start while
+retaining case-insensitive matching and the same boundary rules. Regression cases
+cover boundary failures, Unicode case-folding, overlapping matches and reconstruction
+of the original protected bytes.
+
+The review traced the application entry and configuration, profile lease, history,
+worker recovery, protected correction and stream admission, native target/clipboard
+guards, download acquisition, and update staging/verification. It was risk-focused;
+it did not read every file or close the physical acceptance and release gates in the
+[public-release handoff](HANDOFF-2026-10-26-PUBLIC-RELEASE.md).
+
 **2026-10-26 completion pass: worker recovery, picker state, shortcut verdicts, measured
 minimum, reproducible relinks, Chat launch disclosure.** The desktop operation worker now
 restarts on demand. A shared `WorkerLink` holds the live channel and a spawn point that

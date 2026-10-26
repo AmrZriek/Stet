@@ -175,6 +175,21 @@ impl Drop for WorkerGuard {
                     Duration::ZERO,
                 );
                 host.clear_context();
+                if host.chat.busy {
+                    host.chat.settle(Err(
+                        "The operation worker stopped; the partial reply was discarded.".into(),
+                    ));
+                }
+                if matches!(
+                    host.download.status,
+                    "starting" | "downloading" | "extracting" | "verified"
+                ) {
+                    host.download.status = "error";
+                    host.download.error = Some(
+                        "The operation worker stopped. Files were kept; check the selected file before retrying."
+                            .into(),
+                    );
+                }
             }
             state.view["workerAlive"] = false.into();
             state.view["workerStopped"] = true.into();
@@ -187,6 +202,10 @@ impl Drop for WorkerGuard {
             state.view["modelStatus"] = message.into();
             state.view["status"] = message.into();
             state.view["hardware"] = Value::Null;
+            let Shared { view, host, .. } = &mut *state;
+            if let Some(host) = host.as_mut() {
+                host.sync(view, "Error", Some(message));
+            }
         }
     }
 }
@@ -217,6 +236,7 @@ struct Controller {
 /// The sentence every surface shows while the worker is gone. Recovery is one action away, not a
 /// restart of the whole application.
 const WORKER_STOPPED: &str = "The operation worker stopped. The captured text stays on screen; your next action starts a fresh worker.";
+const WORKER_ACTION_INTERRUPTED: &str = "The operation worker stopped while the action was queued. A fresh worker was started; check the current state before trying again.";
 
 impl Controller {
     fn new(shared: Arc<Mutex<Shared>>, sender: mpsc::Sender<Request>) -> Controller {
@@ -307,12 +327,12 @@ impl Controller {
         Ok(())
     }
 
-    /// Queue on the live worker. Chat send and a channel that closed between the liveness check
-    /// and the send do not pass through `enqueue`'s restart, so they are recovered here.
-    fn send_locked(&self, shared: &mut Shared, mut request: Request) -> Result<(), String> {
+    /// Queue on the live worker. If the channel closes after admission, restart but refuse the
+    /// old action: it must be admitted again against the replacement worker's fresh state.
+    fn send_locked(&self, shared: &mut Shared, request: Request) -> Result<(), String> {
         if shared.view["workerAlive"] == false {
             self.restart_locked(shared)?;
-            request.job = shared.view["job"].as_u64().unwrap_or(0);
+            return Err(WORKER_ACTION_INTERRUPTED.into());
         }
         let sender = self
             .worker
@@ -322,15 +342,9 @@ impl Controller {
             .clone();
         match sender.send(request) {
             Ok(()) => Ok(()),
-            Err(mpsc::SendError(mut request)) => {
+            Err(mpsc::SendError(_request)) => {
                 self.restart_locked(shared)?;
-                request.job = shared.view["job"].as_u64().unwrap_or(0);
-                self.worker
-                    .sender
-                    .lock()
-                    .map_err(|_| "Operation worker unavailable")?
-                    .send(request)
-                    .map_err(|_| "Operation worker stopped".into())
+                Err(WORKER_ACTION_INTERRUPTED.into())
             }
         }
     }
@@ -4421,6 +4435,89 @@ mod operation_tests {
     }
 
     #[test]
+    fn worker_stop_during_chat_releases_chat_and_allows_a_new_operation() {
+        let (controller, _) = fixture(initial_view("chat"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-worker-chat-stop-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let mut host = Host::open(root, None);
+        host.chat.push_user("Keep this question").unwrap();
+        host.chat.begin().unwrap();
+        host.chat.stream = "partial response".into();
+        controller.shared.lock().unwrap().host = Some(host);
+        drop(WorkerGuard(Some(controller.shared.clone())));
+        {
+            let state = controller.shared.lock().unwrap();
+            let chat = &state.host.as_ref().unwrap().chat;
+            assert!(!chat.busy, "a stopped worker cannot still be answering");
+            assert!(chat.stream.is_empty());
+            assert_eq!(chat.messages[0]["text"], "Keep this question");
+            assert_eq!(state.view["chat"]["busy"], false);
+            assert_eq!(state.view["chat"]["stream"], "");
+            assert!(
+                chat.error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("stopped"))
+            );
+        }
+        let (spawned_tx, spawned_rx) = mpsc::channel();
+        controller.attach_spawner(Arc::new(move |receiver| {
+            spawned_tx.send(receiver).unwrap();
+        }));
+        enqueue(
+            &controller,
+            Request {
+                name: "load".into(),
+                job: 0,
+                args: Value::Null,
+            },
+        )
+        .expect("a new operation can start after the interrupted chat");
+        assert_eq!(spawned_rx.recv().unwrap().recv().unwrap().name, "load");
+    }
+
+    #[test]
+    fn worker_stop_during_download_reports_interruption() {
+        for (previous, expected) in [
+            ("starting", "error"),
+            ("downloading", "error"),
+            ("extracting", "error"),
+            ("verified", "error"),
+            ("complete", "complete"),
+        ] {
+            let (controller, _) = fixture(initial_view("settings.models"));
+            let root = std::env::temp_dir().join(format!(
+                "stet-worker-download-stop-{}-{}-{previous}",
+                std::process::id(),
+                now_ms()
+            ));
+            let mut host = Host::open(root, None);
+            host.download.status = previous;
+            host.download.name = "server.zip".into();
+            {
+                let mut state = controller.shared.lock().unwrap();
+                state.host = Some(host);
+                state.view["busy"] = true.into();
+                state.view["operationName"] = "download_start".into();
+            }
+            drop(WorkerGuard(Some(controller.shared.clone())));
+            let state = controller.shared.lock().unwrap();
+            assert_eq!(state.view["busy"], false);
+            assert_eq!(state.view["download"]["status"], expected);
+            if expected == "error" {
+                assert!(
+                    state.view["download"]["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("stopped")
+                );
+            }
+        }
+    }
+
+    #[test]
     fn active_engine_failures_retain_typed_reasons_without_content_logging() {
         let (controller, _) = fixture(initial_view("review"));
         let root = std::env::temp_dir().join(format!(
@@ -5284,6 +5381,106 @@ mod operation_tests {
         );
         assert!(matches!(
             spawned_rx.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+    }
+
+    #[test]
+    fn disconnected_worker_refuses_the_stale_action_and_accepts_a_fresh_one() {
+        let (controller, old_receiver) = fixture(initial_view("settings.models"));
+        drop(old_receiver);
+        let (spawned_tx, spawned_rx) = mpsc::channel();
+        controller.attach_spawner(Arc::new(move |receiver| {
+            spawned_tx.send(receiver).unwrap();
+        }));
+        let result = enqueue(
+            &controller,
+            Request {
+                name: "load".into(),
+                job: 0,
+                args: Value::Null,
+            },
+        );
+        assert!(result.unwrap_err().contains("before trying again"));
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["busy"], false);
+        drop(state);
+        let replacement = spawned_rx.recv().unwrap();
+        assert!(matches!(
+            replacement.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        enqueue(
+            &controller,
+            Request {
+                name: "load".into(),
+                job: 0,
+                args: Value::Null,
+            },
+        )
+        .expect("a fresh action is admitted");
+        assert_eq!(controller.shared.lock().unwrap().view["busy"], true);
+        assert_eq!(replacement.recv().unwrap().name, "load");
+    }
+
+    #[test]
+    fn disconnected_worker_never_replays_replace_on_a_fresh_worker() {
+        let (controller, old_receiver) = fixture(initial_view("review"));
+        drop(old_receiver);
+        {
+            let mut state = controller.shared.lock().unwrap();
+            state.view["job"] = 7.into();
+            state.view["revision"] = 9.into();
+            state.view["eligible"] = true.into();
+        }
+        let (spawned_tx, spawned_rx) = mpsc::channel();
+        controller.attach_spawner(Arc::new(move |receiver| {
+            spawned_tx.send(receiver).unwrap();
+        }));
+        let result = enqueue(
+            &controller,
+            Request {
+                name: "replace".into(),
+                job: 7,
+                args: json!({"revision": 9}),
+            },
+        );
+        assert!(result.unwrap_err().contains("before trying again"));
+        let replacement = spawned_rx.recv().unwrap();
+        assert!(matches!(
+            replacement.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(state.view["eligible"], false);
+        assert_eq!(state.view["job"], 0);
+    }
+
+    #[test]
+    fn chat_prepared_before_worker_stop_is_not_sent_after_restart() {
+        let (controller, _old_receiver) = fixture(initial_view("chat"));
+        let (spawned_tx, spawned_rx) = mpsc::channel();
+        controller.attach_spawner(Arc::new(move |receiver| {
+            spawned_tx.send(receiver).unwrap();
+        }));
+        let mut shared = controller.shared.lock().unwrap();
+        shared.view["workerAlive"] = false.into();
+        let result = controller.send_locked(
+            &mut shared,
+            Request {
+                name: "chat_send".into(),
+                job: 0,
+                args: Value::Null,
+            },
+        );
+        assert!(
+            result.is_err(),
+            "a prepared chat turn must be admitted again"
+        );
+        drop(shared);
+        let replacement = spawned_rx.recv().unwrap();
+        assert!(matches!(
+            replacement.try_recv(),
             Err(mpsc::TryRecvError::Empty)
         ));
     }

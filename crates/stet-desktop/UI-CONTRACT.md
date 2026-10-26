@@ -242,7 +242,7 @@ New actions (names frozen; host returns `Result<(), String>`):
 | `template_select` | `{id}` | writes `writing.default_template`; effective task = the template's task when set, else the strength's task |
 | `template_upsert` | `{id?, name, instructions}` | built-in profile overrides and custom templates; no delete |
 | `chat_model_set` | `{path: string\|null}` | writes `models.chat.path` (null = inherit the correction model); validates existence |
-| `protected_term_add` / `protected_term_remove` | `{term}` / `{term}` | one protected-term list; trims, refuses empty |
+| `protected_term_add` / `protected_term_remove` | `{term}` / `{term}` | one protected-term list; trims, refuses empty; case-insensitive whole-term matches retain their original bytes, including overlapping matches |
 | `additional_instructions_set` | `{text}` | `writing.additional_instructions` |
 | `sampling_set` | `{scope:"writing"\|"chat", key:"temperature"\|"top_k"\|"top_p"\|"min_p", value:number}` | `writing.sampling` or `chat.sampling` |
 | `sampling_preset` | `{scope:"writing"\|"chat", id}` | Explicit active-catalog sampling starting point, saved as one transaction. UI offers writing only. Does not select/download/load a model or establish quality. Invalid/retired IDs refused; existing settings change only on this action. |
@@ -271,6 +271,12 @@ New actions (names frozen; host returns `Result<(), String>`):
 Anything that would write user text, delete data, or inject input keeps its existing native
 authority model. Chat has **no** native authority: it may copy to the clipboard only through
 the existing explicit Copy actions.
+
+History enabling saves the requested setting before granting recording consent. If the
+history write fails, the host attempts to restore the previous requested setting and
+reports any rollback failure. Disabling stops recording before saving the preference;
+if that settings write fails, the error explicitly says recording is off. Existing
+records remain intact in either case.
 
 Download additions to `inspect`: `downloadCatalog` contains host-owned model/backend
 IDs, display sizes and licence references; it never accepts frontend transport metadata.

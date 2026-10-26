@@ -143,6 +143,39 @@ fn protects_whole_links_code_paths_and_original_case_terms() {
 }
 
 #[test]
+fn a_shorter_valid_term_is_not_hidden_by_a_longer_boundary_failure() {
+    let source = "AMR!next";
+    let document = full_correction(source, &["Amr".into(), "Amr!".into()]).unwrap();
+    assert!(document.protected().any(|(_, original)| original == "AMR"));
+    assert_eq!(document.reconstruct(document.masked()).unwrap(), source);
+}
+
+#[test]
+fn overlapping_valid_terms_protect_their_entire_union() {
+    let source = "A!B!C";
+    let document = full_correction(source, &["A!B".into(), "B!C".into()]).unwrap();
+    assert!(document.protected().any(|(_, original)| original == source));
+    assert_eq!(document.reconstruct(document.masked()).unwrap(), source);
+}
+
+#[test]
+fn unicode_case_folding_does_not_hide_a_longer_valid_term() {
+    let source = "K!";
+    let document = full_correction(source, &["K".into(), "K!".into()]).unwrap();
+    assert!(document.protected().any(|(_, original)| original == source));
+    assert_eq!(document.reconstruct(document.masked()).unwrap(), source);
+}
+
+#[test]
+fn a_later_overlapping_term_survives_a_failed_first_match() {
+    let source = "a!a!a!";
+    let document = full_correction(source, &["a!a!".into()]).unwrap();
+    assert!(document.masked().starts_with("a!"));
+    assert!(document.protected().any(|(_, original)| original == "a!a!"));
+    assert_eq!(document.reconstruct(document.masked()).unwrap(), source);
+}
+
+#[test]
 fn line_breaks_are_literal_and_the_structure_must_survive() {
     let source = "teh first line.\nThe second line.\n";
     let document = full_correction(source, &[]).unwrap();

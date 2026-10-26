@@ -3,6 +3,25 @@
 Added 2026-10-11. Navigation aid only: it owns no requirement, decision, gate, plan or
 evidence, and where it disagrees with a document it points at, that document wins.
 
+**2026-10-27 availability:** the shared database contains vectors but no recorded
+`embedding_model_sha256`. The current indexer refuses both search and incremental
+rebuild when vector provenance is unknown. Do not add a fingerprint to old vectors
+or treat the rejected rebuild as complete. A fresh, separate audit index was built
+at `.runtime/scratch/audit-2026-10-27/stet-audit.sqlite` with the current model
+fingerprint; the canonical database has not been replaced. This ignored scratch copy
+must be refreshed after source changes. Verify retrieved hits against the current files.
+To query it:
+
+```powershell
+E:\AI\eg2-index\.venv\Scripts\python.exe -B E:\AI\eg2-index\egindex.py search --db D:\Projects\Software\Stet\.runtime\scratch\audit-2026-10-27\stet-audit.sqlite --query "your question" --task code
+```
+
+To refresh the audit copy with the registered exclusions:
+
+```powershell
+E:\AI\eg2-index\.venv\Scripts\python.exe -B E:\AI\eg2-index\egindex.py build --root D:\Projects\Software\Stet --db D:\Projects\Software\Stet\.runtime\scratch\audit-2026-10-27\stet-audit.sqlite --exclude archive --exclude target --exclude .runtime --exclude .semantic-index --exclude dist --task code --prune
+```
+
 Current state, 2026-10-26: the canonical corpus registry is
 `E:\AI\Harness\tools\semantic_corpora.py`; its `stet` entry points at
 `D:/Projects/Software/Stet` and `E:\AI\eg2-index\indexes\stet.sqlite` — the same

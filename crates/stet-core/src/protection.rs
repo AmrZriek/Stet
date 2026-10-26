@@ -1,4 +1,4 @@
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -583,16 +583,64 @@ pub fn full_correction(
                 .join("|")
         );
         let matcher = Regex::new(&pattern).map_err(|_| ProtectionError::InvalidTerms)?;
-        for m in matcher.find_iter(original) {
-            let word_char = |ch: char| ch.is_alphanumeric() || ch == '_';
-            if !original[..m.start()]
-                .chars()
-                .next_back()
-                .is_some_and(word_char)
-                && !original[m.end()..].chars().next().is_some_and(word_char)
-            {
-                spans.push(m.range());
+        let mut anchored: Option<(Vec<Regex>, Option<RegexSet>)> = None;
+        let word_char = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let bounded = |start: usize, end: usize| {
+            !original[..start].chars().next_back().is_some_and(word_char)
+                && !original[end..].chars().next().is_some_and(word_char)
+        };
+        let mut offset = 0;
+        while let Some(found) = matcher.find_at(original, offset) {
+            let start = found.start();
+            if !original[..start].chars().next_back().is_some_and(word_char) {
+                let mut end = bounded(start, found.end()).then_some(found.end());
+                if sorted.len() > 1 {
+                    if anchored.is_none() {
+                        let patterns: Vec<_> = sorted
+                            .iter()
+                            .map(|term| format!(r"(?i:\A{})", regex::escape(term)))
+                            .collect();
+                        let candidates = patterns
+                            .iter()
+                            .map(|pattern| Regex::new(pattern))
+                            .collect::<Result<_, _>>()
+                            .map_err(|_| ProtectionError::InvalidTerms)?;
+                        // If the combined set exceeds its own size limit, the
+                        // individually validated expressions remain authoritative.
+                        let set = RegexSet::new(&patterns).ok();
+                        anchored = Some((candidates, set));
+                    }
+                    let (candidates, set) = anchored.as_ref().unwrap();
+                    let matches = set.as_ref().map(|set| set.matches(&original[start..]));
+                    for (index, candidate) in candidates.iter().enumerate() {
+                        if matches
+                            .as_ref()
+                            .is_some_and(|matches| !matches.matched(index))
+                        {
+                            continue;
+                        }
+                        if let Some(hit) = candidate.find(&original[start..]) {
+                            let candidate_end = start + hit.end();
+                            if bounded(start, candidate_end)
+                                && end.is_none_or(|previous| candidate_end > previous)
+                            {
+                                end = Some(candidate_end);
+                            }
+                        }
+                    }
+                }
+                if let Some(end) = end {
+                    spans.push(start..end);
+                }
             }
+            // Check overlapping matches too. A discarded or accepted match may
+            // contain the start of another whole term with a later end.
+            offset = start
+                + original[start..]
+                    .chars()
+                    .next()
+                    .expect("protected terms are nonempty")
+                    .len_utf8();
         }
     }
     // A span holding nothing but whitespace stays in the prompt as real characters: there is
