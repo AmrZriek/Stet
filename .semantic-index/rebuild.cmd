@@ -1,9 +1,7 @@
 @echo off
-REM Incremental re-index of this workspace. Unchanged files are skipped.
-REM Needs the embedding endpoint: E:\AI\eg2-index\serve_embed.bat
+REM Rebuild the shared Stet corpus through the harness registry (canonical path).
+REM Registry/root/db: E:\AI\Harness\tools\semantic_corpora.py (entry: stet).
+REM Needs the embedding endpoint on 127.0.0.1:8099 (harnesses auto-start it).
 setlocal
-set EG=E:\AI\eg2-index
-"%EG%\.venv\Scripts\python.exe" "%EG%\egindex.py" build ^
-  --root "%~dp0.." ^
-  --db "%~dp0stet-v2.sqlite" ^
-  --exclude archive --exclude spikes --exclude pre-edit --prune
+set PY=E:\AI\eg2-index\.venv\Scripts\python.exe
+"%PY%" -B E:\AI\Harness\tools\build_corpora.py stet

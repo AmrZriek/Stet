@@ -12,7 +12,7 @@ defect, and do not read this file as full acceptance.
 ## Read first / preserve
 
 - Read `AGENTS.md`, `docs/README.md`, `docs/STATUS.md`, `docs/TODO.md`,
-  `crates/stet-desktop/UI-CONTRACT.md` and root `DESIGN.md` before editing.
+  `crates/stet-desktop/UI-CONTRACT.md` and `docs/DESIGN.md` before editing.
 - **Unpushed work:** `main` is **109 commits ahead of `origin/main`**
   (`https://github.com/AmrZriek/Stet`). Pushing publishes source; it is not a release and
   has not been authorized. Do not push as a side effect of another task.

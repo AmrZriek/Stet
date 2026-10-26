@@ -83,7 +83,7 @@ verification objective active; a source edit or passing unit test is not live ac
       Explain the actual/expected command and prepare an explicit safe ownership
       transfer; no Windows startup registry change has been made in this review.
 - [ ] Apply the owner's corrected color requirement: logo divider uses border gray
-      `#383e46`. Consolidate canvas/surface/control colors in root `DESIGN.md` and
+      `#383e46`. Consolidate canvas/surface/control colors in `docs/DESIGN.md` and
       verify the new neutral palette in the rebuilt app. Blue remains a diff/focus color.
 
 The remaining native/browser, hardware, reliability, model-quality and release

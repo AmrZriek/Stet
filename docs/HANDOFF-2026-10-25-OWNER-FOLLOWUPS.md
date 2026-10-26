@@ -16,7 +16,7 @@ running session has **not been restarted** onto them.
 ## Read first / preserve
 
 - Read current AGENTS.md, docs/README.md, docs/STATUS.md, docs/TODO.md,
-  crates/stet-desktop/UI-CONTRACT.md and root DESIGN.md. Honor the owner's latest
+  crates/stet-desktop/UI-CONTRACT.md and docs/DESIGN.md. Honor the owner's latest
   requests over older UI restrictions. Review the actual diff before editing.
 - Current HEAD, rechecked at pause: `c835bb7 fix: report smoke refusals and record Ling run`.
   Earlier repair commits include `41f9ad9` and `f085683`. Do not reset or repeat them.
@@ -101,7 +101,7 @@ running session has **not been restarted** onto them.
   logical-break and protected-marker admission still reject flattened output.
   Chunk boundary separators retain original bytes. Tests compare logical line breaks,
   not a false requirement that all result separators use one encoding.
-- Neutral palette is recorded in root DESIGN.md and applied to surfaces/OSD. Divider
+- Neutral palette is recorded in docs/DESIGN.md and applied to surfaces/OSD. Divider
   uses #383e46. Semantic diff/status colors remain. Native screenshot verified it.
 
 ### Edge cases / diagnostics
