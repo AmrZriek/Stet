@@ -67,7 +67,6 @@ Everything here is current. Nothing here is superseded.
 | File | What it is | Open it when |
 |---|---|---|
 | [../README.md](../README.md) | Repository front door: state, next step, build and test commands | First. Then `docs/README.md` |
-| [../DESIGN.md](../DESIGN.md) | Desktop surface/color roles and the owner's neutral-gray palette amendment | Editing UI colors, borders, document/field surfaces or Review behavior |
 | [../dist/README.md](../dist/README.md) | **The one runnable build.** Published build layout, the three required helper executables, profile paths and the never-rebuild-in-place rule | Launching or testing Stet |
 | [../archive/README.md](../archive/README.md) | Workspace archive layout: V1 source/profile reference, superseded V2 handoffs/reviews and migration records | Locating retained pre-consolidation material |
 
@@ -83,12 +82,13 @@ Everything here is current. Nothing here is superseded.
 | [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) | Packages 1–9: inputs, deliverable, exit evidence, shared runtime and release checks | Planning or resuming a package |
 | [DECISIONS.md](DECISIONS.md) | Dated owner decisions and amendments that supersede the baseline | Before changing scope, safety or architecture |
 | [REUSE-STRATEGY.md](REUSE-STRATEGY.md) | Component selection, adoption records, provenance, notices, UI/design boundary | Choosing or adopting any dependency or component |
+| [DESIGN.md](DESIGN.md) | Desktop surface/color roles and the owner's neutral-gray palette amendment | Editing UI colors, borders, document/field surfaces or Review behavior |
 | [P2-SCOPE.md](P2-SCOPE.md) | Issued Package 2 native probe scope; execution-only | Investigating a P2 native/clipboard requirement |
 | [P2-CORRECTNESS-PLAN.md](P2-CORRECTNESS-PLAN.md) | Package 2 correctness cutover and regression gate; execution-only | Investigating a P2 repair or its invariants |
 | [P2-CORRECTNESS-CHECKPOINT.md](P2-CORRECTNESS-CHECKPOINT.md) | Package 2 saved evidence checkpoint; execution-only | Needing a specific prior P2 result |
 | [CODEX-COMPUTER-USE-HANDOFF.md](CODEX-COMPUTER-USE-HANDOFF.md) | Owner-requested GPT-6 Luna GUI-testing assignment, 2026-10-01, **complete at its stated scope** | Reading its report or dispatch receipt only. Do not rerun |
 | [DOCUMENT-MAP.md](DOCUMENT-MAP.md) | This file | Locating any document |
-| [SEMANTIC-INDEX.md](SEMANTIC-INDEX.md) | Local semantic index over code and documents; document precedence and duplicate findings | Asking a question rather than looking for a named file |
+| [SEMANTIC-INDEX.md](SEMANTIC-INDEX.md) | Shared semantic corpus over code and documents; query/rebuild commands, document precedence and duplicate findings | Asking a question rather than looking for a named file |
 
 ### docs/contracts — approved baseline with dated additions
 
@@ -148,7 +148,7 @@ Python scripts that reproduce every number in that audit.
 | [../crates/stet-native-tests/README.md](../crates/stet-native-tests/README.md) | Native orchestration fixtures and explicit live clipboard regressions (G1–G8), with physical acceptance kept separate |
 | [../tools/verify/README.md](../tools/verify/README.md) | Launch/screenshot/capture harness and its evidence rules (one binary per set, per-view provenance; dev-harness PNGs are not app evidence). Tray family: `tray-capture.ps1` (the one declared input-using path), `tray-inventory.ps1`, `check-capture-readiness.ps1` and `audit-evidence-set.ps1` |
 | [../tools/packaging/README.md](../tools/packaging/README.md) | Installer build/guard scripts, honest unsigned status and the owner clean-machine checklist |
-| [../.semantic-index/README.md](../.semantic-index/README.md) | Local semantic index over code and docs; index, not authority |
+| [../.semantic-index/README.md](../.semantic-index/README.md) | Project entry points for the shared `stet` semantic corpus; index, not authority |
 | [../fixtures/eval-2026-10-17/README.md](../fixtures/eval-2026-10-17/README.md) | Frozen 48-case development screen: ids, invariants, corpus digest and the later run command |
 | [../fixtures/eval-confirmation-2026-10-18/README.md](../fixtures/eval-confirmation-2026-10-18/README.md) | Frozen independent confirmation sources, provenance and execution sequencing |
 | [../fixtures/eval-spelling-2026-10-18/README.md](../fixtures/eval-spelling-2026-10-18/README.md) | Eight-case independent spelling development supplement; leaves baseline and confirmation bytes intact |

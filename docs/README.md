@@ -6,9 +6,10 @@ Looking for a specific file? The [document map](DOCUMENT-MAP.md) catalogues ever
 Markdown file in the workspace — active, evidence, code-level, archived and
 local-only — with what it is and when to open it.
 
-The [semantic index](SEMANTIC-INDEX.md) documents local search and document precedence.
-Its database is currently absent; it was neither used nor refreshed for the October 24
-consolidation. Rebuild before querying, and exclude the root `archive/` from the corpus.
+The [semantic index](SEMANTIC-INDEX.md) documents the shared `stet` corpus, its
+query/rebuild commands and document precedence. The corpus is registered in
+`E:\AI\Harness\tools\semantic_corpora.py` and stored at
+`E:\AI\eg2-index\indexes\stet.sqlite`; rebuild it after substantive edits.
 The snapshots in `docs/archive/` remain hash-locked provenance and must not be edited.
 
 ## Resume the current work
@@ -39,6 +40,7 @@ paths and retired artifacts.
 | [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md) | All package deliverables, dependencies, exits and release checks |
 | [DECISIONS](DECISIONS.md) | Current amendments and unresolved choices |
 | [REUSE-STRATEGY](REUSE-STRATEGY.md) | Component selection, provenance, compatibility and adoption |
+| [DESIGN](DESIGN.md) | Desktop surface, colour and interaction rules; read before changing UI appearance or Review behavior |
 | [P2-SCOPE](P2-SCOPE.md), [repair plan](P2-CORRECTNESS-PLAN.md), [checkpoint](P2-CORRECTNESS-CHECKPOINT.md) | Technical resumption, correctness design and bounded native fixture contract |
 | [CODEX-COMPUTER-USE-HANDOFF](CODEX-COMPUTER-USE-HANDOFF.md) | Completed GPT-6 Luna GUI-testing assignment and its dispatch receipt; do not rerun by default |
 | [Detailed contracts](contracts/README.md) | Product requirements, settings map, prompts/evaluation and V1 reuse; read by task |

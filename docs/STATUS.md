@@ -1,5 +1,15 @@
 # Stet V2 status
 
+**2026-10-26 workspace tidy and one semantic corpus.** `DESIGN.md` moved from the repo root
+to [docs/DESIGN.md](DESIGN.md), and every current reference now points there; dated evidence
+keeps its original path. The project wrappers under `.semantic-index/` no longer describe a
+private index: `rebuild.cmd` calls `build_corpora.py stet`, `search.cmd` calls
+`semsearch -c stet`, and [SEMANTIC-INDEX.md](SEMANTIC-INDEX.md) records the registry entry,
+the shared database `E:\AI\eg2-index\indexes\stet.sqlite`, the excludes and the build scale.
+The frontend suite was re-run after the doc edits: **226 passed, 0 failed**. No product code
+changed; the first full corpus build was still running when this note was written, so treat
+its results as partial until `egindex.stats` or `corpus_hint.py` reports a finished count.
+
 **Resumed 2026-10-25 with DeepSeek; the published build now runs on the owner profile.**
 The checkpoint before this pass is [the owner follow-up handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md);
 resume results are at the end of [the UI review](evidence/ui-review-2026-10-25.md). The
