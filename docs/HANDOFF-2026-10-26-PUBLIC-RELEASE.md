@@ -15,7 +15,7 @@ defect, and do not read this file as full acceptance.
 
 - Read `AGENTS.md`, `docs/README.md`, `docs/STATUS.md`, `docs/TODO.md`,
   `crates/stet-desktop/UI-CONTRACT.md` and `docs/DESIGN.md` before editing.
-- **Unpushed work:** `main` is **112 commits ahead of `origin/main`**
+- **Unpushed work:** `main` is **113 commits ahead of `origin/main`**
   (`https://github.com/AmrZriek/Stet`). Pushing publishes source; it is not a release and
   has not been authorized. Do not push as a side effect of another task.
 - **Inherited dirty file:** `crates/stet-core/prompts/base-v1-full.txt`, SHA-256
@@ -73,12 +73,13 @@ the table above, never `B7F6…`. See
   same builder; a navigation test blocks the redirect from returning. Same record.
 - Gate at `6b00959`: **952 Rust / 0 failed / 19 ignored across 54 binaries**, **226
   frontend**, clippy `-D warnings`, `cargo fmt --check`. Re-verified 2026-10-26 on the
-  current tree after the worker, picker, shortcut and documentation changes: **955 Rust / 0
-  failed / 19 ignored across 54 binaries** (`cargo test --workspace --locked`), **226
-  frontend** (`node crates/stet-desktop/web/tests/run.mjs` → 226/226, exit 0), strict Clippy
-  clean and `cargo fmt --all -- --check` clean. The added Rust tests cover the shortcut
-  conflict-preservation case, the configured-binding recovery text, and the dead-worker
-  replacement channel.
+  current tree after the worker, picker, shortcut, Chat-disclosure and documentation
+  changes: **958 Rust / 0 failed / 19 ignored across 54 binaries**
+  (`cargo test --workspace --locked`), **233 frontend**
+  (`node crates/stet-desktop/web/tests/run.mjs` → 233/233, exit 0), strict Clippy clean and
+  `cargo fmt --all -- --check` clean. The added Rust tests cover the shortcut
+  conflict-preservation case, the configured-binding recovery text, the dead-worker
+  replacement channel, and measured-context publish/invalidation.
 - Operation worker recovery is now on demand. The next queued action replaces a worker that
   ended, resets the worker-owned model/proof surfaces, keeps the captured original visible,
   and routes the hotkey pump and chat send through the same live channel. A request built
@@ -89,6 +90,14 @@ the table above, never `B7F6…`. See
   modal dialog is open. The frontend keys off the published `choose_model`/`choose_server`
   operation name and the "Choosing a file" phase. The dialog was already parented and is
   brought forward; the status now names closing or cancelling the picker.
+- Chat separates the launch facts it previously blended into raw JSON. The last `/slots`
+  capacity is recorded per scope and invalidated when the launch changes, the worker stops
+  or the backend unloads. The summary shows requested, launched, server-reported and
+  measured values with their source for context, Flash Attention, GPU layers and device; a
+  chat override is labelled only for a separate chat model, the context request is stated
+  as shared, MTP is stated as not sent with preserved values counted, and a missing
+  observation is labelled rather than filled from the request. Regression-tested in
+  `chat.test.mjs` and `state.rs`; not yet observed on a live model launch.
 - An unresolved shortcut registration conflict survives an unrelated settings edit.
   `refresh_shortcut_status` keeps the verdict for an unchanged binding and starts a fresh one
   only for the binding that changed.
@@ -144,7 +153,7 @@ These cannot be closed by an agent in this session.
    report it unavailable. They are historical snapshots. Decide whether to leave them as
    history or repoint them to `b11669` (byte-identical string substitution worked for the
    live profile). Do not silently rewrite them.
-8. **Push the 109 commits?** Source publication is a separate decision from releasing.
+8. **Push the 113 commits?** Source publication is a separate decision from releasing.
 
 ## Remaining — engineering acceptance matrix
 

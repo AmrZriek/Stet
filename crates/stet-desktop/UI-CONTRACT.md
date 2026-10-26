@@ -34,8 +34,9 @@ restrictions in this document:
   run. Discard/Clear releases the corresponding view; no content logging is enabled.
   Hardware launch reports include exact non-secret arguments, actual server help,
   properties and startup probe requests. Chat exposes shared context/Flash Attention
-  settings too; MTP and other preserved-only options are explicitly labelled unapplied.
-  Sampling's legacy `effective` field represents the last request JSON, labelled
+  settings too, with the requested, resolved-launch, server-reported and `/slots`-measured
+  values kept distinct; MTP and other preserved-only options are explicitly labelled
+  unapplied. Sampling's legacy `effective` field represents the last request JSON, labelled
   **Last sent**, not backend-measured sampler behavior.
 - `delivery.checks` contains content-free target comparison booleans to diagnose a
   replacement refusal. It grants no authority and never weakens target validation.

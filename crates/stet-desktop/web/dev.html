@@ -250,9 +250,11 @@
           <div class="param-grid" id="sampling-chat"></div>
           <p class="helper" id="sampling-chat-note" hidden></p>
           <h3>Shared model and context settings</h3>
-          <p class="helper">Chat uses these shared launch settings too. The shipped context request is 8192 tokens; the saved request appears below. The running server reports its actual capacity in the launch details and request accounting.</p>
+          <p class="helper">Chat uses these shared launch settings too. The shipped context request is 8192 tokens. The summary below keeps the saved request, the resolved launch, what the server reported at startup, and the capacity Stet measured from /slots on the last run separate; no value is inferred from another.</p>
           <div class="param-grid" id="chat-hardware-fields"></div>
-          <p class="helper">MTP / speculative decoding: Stet sends no draft-model or MTP options. Preserved MTP values are not applied. Other server options use the server's defaults unless the actual launch or JSON payload below sets them.</p>
+          <p class="helper" id="chat-context-source"></p>
+          <dl class="context-summary" id="chat-context-summary"></dl>
+          <p class="helper">Other server options use the server's defaults unless the actual launch or JSON payload below sets them.</p>
           <details class="model-requests"><summary>Actual launch, measured state and server defaults</summary><pre class="request-text" id="chat-runtime"></pre><h3>All options advertised by this server</h3><pre class="request-text" id="chat-runtime-options"></pre></details>
           <h3>Preserved advanced values</h3>
           <div class="readonly-groups" id="readonly-chat-model"></div>

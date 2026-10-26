@@ -57,19 +57,26 @@ verification objective active; a source edit or passing unit test is not live ac
 
 ### Prompts and model settings
 
-- [ ] Expand the Writing instruction content into a readable full-width area;
-      do not squeeze expanded prompts into a narrow grid column.
-- [ ] Add **Edit** and **Reset to default** for shipped instructions as well as
-      custom editing. Store profile overrides; retain the actual shipped default
-      separately and verify edit/save/cancel/reset/persistence.
-- [ ] Expose every prompt/message actually sent to the model, including system
-      text, task/template instructions, extra instructions, protected-text wrappers,
-      selected text and Chat conversation/reference messages. Verify exact bytes
-      against the real request path; do not substitute a shortened preview.
-- [ ] Expose the context window and shared/overridden launch settings on Chat,
-      including Flash Attention, MTP and preserved advanced settings. Show defaults,
-      requested/forced values and measured effective values distinctly; explain
-      unsupported, unset and backend-controlled settings instead of hiding them.
+- [x] Expand the Writing instruction content into a readable full-width area. The
+      row detail spans the full item (`grid-column:1/-1`), and the strength/template
+      editors use a full-width textarea in their own dialog, not a grid cell.
+- [x] Add **Edit** and **Reset to default** for shipped instructions as well as custom
+      editing. The editors keep the shipped default separately (`defaultInstructions`),
+      show Reset only when a default exists, and store profile overrides. Host tests
+      cover edit/save/cancel/reset and persistence.
+- [x] Expose every prompt/message actually sent to the model, including system text,
+      task/template instructions, extra instructions, protected-text wrappers, selected
+      text and Chat conversation/reference messages. The request inspection renders the
+      complete literal request bodies and clears the previous content
+      (`interactions.test.mjs`: "request inspection renders complete literal messages").
+- [x] Expose the context window and shared/overridden launch settings on Chat. The
+      summary keeps the saved request, resolved launch, server startup report and the
+      `/slots` capacity measured on the last run separate, with its source named on every
+      value. Flash Attention, GPU layers and device each show requested, launched and
+      reported states; a chat override is labelled only when a separate chat model applies
+      it. MTP is stated as not sent, with its preserved values counted rather than called
+      active. Missing observations say "not reported"; they never borrow the request.
+      (`chat.test.mjs`: launch disclosure cases; `state.rs`: measured context.)
 
 ### Other controls and edge cases
 

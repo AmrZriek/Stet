@@ -1,34 +1,44 @@
 # Stet V2 status
 
 **2026-10-26 completion pass: worker recovery, picker state, shortcut verdicts, measured
-minimum, reproducible relinks.** The desktop operation worker now restarts on demand. A
-shared `WorkerLink` holds the live channel and a spawn point that production attaches to
-the Tauri worker; `Controller::restart_locked`
-creates a replacement channel and thread, clears the stopped/busy/error surfaces, unloads
-the worker-owned model view and drops the stale proof authority while keeping the captured
-original on screen. `Controller::send_locked` replaces a worker whose channel closed between
-the liveness check and the send; the enqueue path restarts before admission and rebases the
-request onto the fresh job, so a post-stop Load or Discard is not refused as stale. The
-hotkey pump and chat send queue through the same link. The stopped-worker banner now says the next action starts a fresh worker instead of
-asking for an application restart. The no-app test fixture still refuses honestly, and a
-real controller is covered by a restart regression. Settings no longer offers Cancel while
-the native picker is open, where the worker cannot service it; the frontend keys off the
-published `choose_model`/`choose_server` operation name and the "Choosing a file" phase.
-The dialog was already parented to the main window and brought forward, and the status now
-says to close or cancel the picker. `refresh_shortcut_status` preserves an unresolved conflict for a binding
-that was not edited, so an unrelated settings change cannot hide it. The discard status was
-the last user-facing path with a hard-coded F9; it now passes through the configured Review
-binding. The native minimum was measured directly: `WM_GETMINMAXINFO` reports **620 x 480**
-and the WebView at that size is 620 x 480, so the earlier 604 x 471 figure was the emulated
-harness viewport, not the native floor
+minimum, reproducible relinks, Chat launch disclosure.** The desktop operation worker now
+restarts on demand. A shared `WorkerLink` holds the live channel and a spawn point that
+production attaches to the Tauri worker; `Controller::restart_locked` creates a replacement
+channel and thread, clears the stopped/busy/error surfaces, unloads the worker-owned model
+view and drops the stale proof authority while keeping the captured original on screen.
+`Controller::send_locked` replaces a worker whose channel closed between the liveness check
+and the send; the enqueue path restarts before admission and rebases the request onto the
+fresh job, so a post-stop Load or Discard is not refused as stale. The hotkey pump and chat
+send queue through the same link. The stopped-worker banner now says the next action starts
+a fresh worker instead of asking for an application restart. The no-app test fixture still
+refuses honestly, and a real controller is covered by a restart regression. Settings no
+longer offers Cancel while the native picker is open, where the worker cannot service it;
+the frontend keys off the published `choose_model`/`choose_server` operation name and the
+"Choosing a file" phase. The dialog was already parented to the main window and brought
+forward, and the status now says to close or cancel the picker. `refresh_shortcut_status`
+preserves an unresolved conflict for a binding that was not edited, so an unrelated settings
+change cannot hide it. The discard status was the last user-facing path with a hard-coded
+F9; it now passes through the configured Review binding. The native minimum was measured
+directly: `WM_GETMINMAXINFO` reports **620 x 480** and the WebView at that size is 620 x 480,
+so the earlier 604 x 471 figure was the emulated harness viewport, not the native floor
 ([record](evidence/min-window-measurement-2026-10-26.md)). `build.rs` passes `/Brepro` to the
 MSVC linker; two release relinks of unchanged source produced identical bytes
 (`684E3078…0707A1`), which makes a same-target relink reproducible while a different target
 directory can still embed different paths
-([record](evidence/reproducible-build-2026-10-26.md)). Gates on this tree: **955 Rust / 0
-failed / 19 ignored across 54 binaries**, **226 frontend**, clippy `-D warnings` and
-`cargo fmt --check` clean. The running published build (`dist/build-6b00959-20261025T223022`)
-was not rebuilt or replaced, and nothing was released.
+([record](evidence/reproducible-build-2026-10-26.md)).
+
+Chat now separates launch facts that were only available in raw JSON. `Host::note_context`
+records the capacity the engine measured from `/slots` on the last run, falling back to the
+last completion attempt for a chunked run; the measurement is invalidated when the launch
+changes, the worker stops or the backend unloads, so it never outlives its process. The Chat
+summary shows the saved request, resolved launch, server startup report and measured
+capacity as separate labelled values, and does the same for Flash Attention, GPU layers and
+device. A chat override is labelled only when a separate chat model applies it; the context
+request is stated as shared; MTP is stated as not sent with its preserved values counted,
+not called active. A missing observation says "not reported" rather than borrowing the
+request. Gates on this tree: **958 Rust / 0 failed / 19 ignored across 54 binaries**, **233
+frontend**, clippy `-D warnings` and `cargo fmt --check` clean. The running published build
+(`dist/build-6b00959-20261025T223022`) was not rebuilt or replaced, and nothing was released.
 
 **2026-10-26 workspace tidy and one semantic corpus.** `DESIGN.md` moved from the repo root
 to [docs/DESIGN.md](DESIGN.md), and every current reference now points there; dated evidence

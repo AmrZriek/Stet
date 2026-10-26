@@ -21,6 +21,14 @@ function values(sourceText, attribute) {
   return [...sourceText.matchAll(re)].map((match) => match[1]);
 }
 
+test("Chat keeps requested, launched, reported and measured launch values apart", () => {
+  assert.match(html, /id="chat-context-summary"/);
+  assert.match(html, /id="chat-context-source"/);
+  assert.ok(app.includes("renderLaunchContext(state)"), "the chat settings panel renders the summary");
+  assert.ok(app.includes("launchContextModel"), "the summary uses the pure view model");
+  assert.ok(css.includes(".context-summary"), "the summary has its own layout");
+});
+
 test("every contract view and settings sub-view has a section", () => {
   for (const view of ["review", "history", "settings", "chat", "about", "welcome"]) {
     assert.match(html, new RegExp('id="view-' + view + '"'), "missing view " + view);

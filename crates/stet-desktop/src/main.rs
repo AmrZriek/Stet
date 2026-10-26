@@ -163,7 +163,7 @@ impl Drop for WorkerGuard {
             return;
         };
         if let Ok(mut state) = shared.lock() {
-            if let Some(host) = state.host.as_ref() {
+            if let Some(host) = state.host.as_mut() {
                 let _ = host.events.record(
                     "worker_stopped",
                     RoutineOutcome::Stopped,
@@ -174,6 +174,7 @@ impl Drop for WorkerGuard {
                     }),
                     Duration::ZERO,
                 );
+                host.clear_context();
             }
             state.view["workerAlive"] = false.into();
             state.view["workerStopped"] = true.into();
@@ -273,6 +274,9 @@ impl Controller {
         shared.view["modelState"] = "Unloaded".into();
         shared.view["modelStatus"] = "Model unloaded. Load the model to continue.".into();
         shared.view["hardware"] = Value::Null;
+        if let Some(host) = shared.host.as_mut() {
+            host.clear_context();
+        }
         shared.view["nativeReady"] = false.into();
         shared.view["nativeError"] = Value::Null;
         // The old worker owned the capture and proof authority. Keep the original text so it can
@@ -1230,6 +1234,18 @@ fn model_phase(shared: &Arc<Mutex<Shared>>, phase: &str, message: &str) {
     }
 }
 
+/// Put one measured capacity into the view immediately. `publish` carries the same value on the
+/// next refresh; this only closes the gap between a finished run and that refresh.
+fn set_measured_context(view: &mut Value, scope: &str, measured: Value) {
+    if !view["hardware"].is_object() {
+        view["hardware"] = json!({});
+    }
+    if !view["hardware"]["context"].is_object() {
+        view["hardware"]["context"] = json!({});
+    }
+    view["hardware"]["context"][scope] = measured;
+}
+
 fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
     // A failed start has no OwnedBackend to carry its error. Keep the explicit
     // failure until a new load, file selection or unload changes the phase.
@@ -1287,6 +1303,7 @@ fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
                 None => {
                     host.hardware_launched = None;
                     host.hardware_observed = None;
+                    host.clear_context();
                 }
             }
             host.sync(view, &availability, reason.as_deref());
@@ -2991,6 +3008,8 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 }
             }
             host.note_effective("writing", effective);
+            let measured = host.note_context("writing", report);
+            set_measured_context(&mut state.view, "writing", measured);
         }
         set(&shared, |view| {
             view["chunks"] = match backend
@@ -3262,6 +3281,8 @@ fn converse(
                 && let Some(host) = state.host.as_mut()
             {
                 host.note_effective("chat", report["effective"].clone());
+                let measured = host.note_context("chat", &report);
+                set_measured_context(&mut state.view, "chat", measured);
             }
             Ok(report["raw_output"].as_str().unwrap_or_default().to_owned())
         }
@@ -5265,6 +5286,19 @@ mod operation_tests {
             spawned_rx.try_recv(),
             Err(mpsc::TryRecvError::Empty)
         ));
+    }
+
+    #[test]
+    fn a_measured_context_reaches_the_view_immediately() {
+        let mut view = json!({"hardware":null});
+        set_measured_context(&mut view, "chat", json!({"slot_capacity":2048}));
+        assert_eq!(view["hardware"]["context"]["chat"]["slot_capacity"], 2048);
+        set_measured_context(&mut view, "writing", json!({"slot_capacity":8192}));
+        assert_eq!(
+            view["hardware"]["context"]["writing"]["slot_capacity"],
+            8192
+        );
+        assert_eq!(view["hardware"]["context"]["chat"]["slot_capacity"], 2048);
     }
 
     #[test]
