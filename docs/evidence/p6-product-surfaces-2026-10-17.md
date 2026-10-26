@@ -375,6 +375,11 @@ re-embeds the Windows resource — including its timestamp — on each link. Con
 - the evidence set must be captured on the exact binary that ships, and that binary must not be rebuilt afterwards;
 - re-running a build gate after a capture silently invalidates the evidence-to-artifact link.
 
+*Corrected 2026-10-26:* `build.rs` now passes `/Brepro` to the MSVC linker. Two
+release relinks of unchanged source were byte-identical. See
+[reproducible-build-2026-10-26.md](reproducible-build-2026-10-26.md). The
+artifact-identity rules above still hold for different target directories.
+
 ### 12.4 Gates on this tree (re-run by the docs owner, 2026-10-18)
 
 `cargo fmt --all -- --check` 0 · `cargo test --workspace --locked` **567 passed, 0 failed, 7 intentionally

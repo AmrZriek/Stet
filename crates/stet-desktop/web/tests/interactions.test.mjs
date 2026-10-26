@@ -265,18 +265,19 @@ test("a fresh load can be cancelled on both model surfaces, and a stopped worker
     assert.equal(node(id).disabled, false, id);
   }
   const stopped = {...loading, availability: "Error", modelState: "Error", workerStopped: true, busy: false,
-    operationPhase: null, modelStatus: "The operation worker stopped; restart Stet to continue."};
+    operationPhase: null, modelStatus: "The operation worker stopped. The next action starts a fresh worker."};
   api.setState(stopped);
   api.renderSettings(stopped);
   api.renderWelcome(stopped);
   api.renderBanners(stopped);
   assert.equal(node("worker-stopped").hidden, false);
-  assert.match(node("worker-stopped-text").textContent, /no button in this window can run/);
+  assert.match(node("worker-stopped-text").textContent, /captured text stays on screen/);
+  assert.match(node("worker-stopped-text").textContent, /next action starts a fresh worker/);
   assert.match(node("worker-stopped-text").textContent, /Export diagnostics/);
   api.renderBanners(loading);
   assert.equal(node("worker-stopped").hidden, true);
   for (const id of ["model-operation-status", "welcome-model-status"]) {
-    assert.match(node(id).textContent, /restart Stet/, id);
+    assert.match(node(id).textContent, /next action starts a fresh worker/, id);
   }
   for (const id of ["model-operation-cancel", "welcome-model-cancel"]) assert.equal(node(id).hidden, true, id);
 });

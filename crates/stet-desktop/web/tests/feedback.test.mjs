@@ -79,6 +79,16 @@ test("a load states its phase, the measured time and the fixed budget", () => {
   assert.equal(review.reviewModel(loading, 14000).statusLine, line);
   assert.equal(settings.modelOperationModel(loading, 14000).status, line);
   assert.equal(settings.modelOperationModel(loading, 14000).cancellable, true);
+  // The native picker owns the interaction until it closes; the worker cannot service a
+  // Cancel request while the modal dialog is open, so no Cancel is offered. The host
+  // publishes operationName "choose_model" and phase "Choosing a file"; both are covered,
+  // and the internal "file_picker" code is never used as a phase.
+  const picking = inspect({ busy: true, operationName: "choose_model", operationPhase: "Choosing a file", operationStartedAt: 1000 });
+  assert.equal(settings.modelOperationModel(picking, 14000).cancellable, false);
+  const pickingByPhase = inspect({ busy: true, operationName: "choose_server", operationPhase: "Choosing a file", operationStartedAt: 1000 });
+  assert.equal(settings.modelOperationModel(pickingByPhase, 14000).cancellable, false);
+  const downloading = inspect({ busy: true, operationName: "download_start", operationPhase: "Downloading", operationStartedAt: 1000 });
+  assert.equal(settings.modelOperationModel(downloading, 14000).cancellable, true);
   // No phase, no line: an idle window never invents progress.
   assert.equal(review.phaseLine(inspect({ busy: false }), 14000), "");
 });

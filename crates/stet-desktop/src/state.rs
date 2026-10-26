@@ -1317,13 +1317,23 @@ impl Host {
         Ok(())
     }
 
+    /// Rebuild the published shortcut table after a settings change. A binding that was not
+    /// edited keeps the registration verdict it already had: an unresolved OS conflict is
+    /// cleared by rebinding that shortcut or by the next launch, never by an unrelated edit.
     fn refresh_shortcut_status(&mut self) {
+        let previous = std::mem::take(&mut self.shortcut_status);
         self.shortcut_status = shortcuts::from_entries(&self.settings.bindings())
             .into_iter()
-            .map(|binding| BindingStatus {
-                id: binding.id,
-                binding: binding.binding,
-                conflict: None,
+            .map(|binding| {
+                let conflict = previous
+                    .iter()
+                    .find(|status| status.id == binding.id && status.binding == binding.binding)
+                    .and_then(|status| status.conflict.clone());
+                BindingStatus {
+                    id: binding.id,
+                    binding: binding.binding,
+                    conflict,
+                }
             })
             .collect();
     }
@@ -1484,6 +1494,57 @@ mod tests {
             .is_err()
         );
         assert_eq!(host.settings.backend_device().unwrap(), "cuda");
+    }
+
+    #[test]
+    fn refresh_shortcut_status_keeps_conflicts_for_unchanged_bindings() {
+        let mut host = temporary_host("shortcut-refresh");
+        let mut entries = host.settings.bindings();
+        let review = entries
+            .iter()
+            .position(|entry| entry["id"] == "review")
+            .unwrap();
+        let silent = entries
+            .iter()
+            .position(|entry| entry["id"] == "silent")
+            .unwrap();
+        let review_binding = entries[review]["binding"].as_str().unwrap().to_owned();
+        let silent_binding = entries[silent]["binding"].as_str().unwrap().to_owned();
+        host.shortcut_status = vec![
+            BindingStatus {
+                id: "review".into(),
+                binding: review_binding,
+                conflict: Some("Windows already uses this shortcut.".into()),
+            },
+            BindingStatus {
+                id: "silent".into(),
+                binding: silent_binding.clone(),
+                conflict: Some("Another application holds this shortcut.".into()),
+            },
+        ];
+        entries[review]["binding"] = json!("Ctrl+Alt+Shift+F12");
+        host.settings.set_bindings(entries).unwrap();
+
+        host.refresh_shortcut_status();
+
+        let status = |id: &str| {
+            host.shortcut_status
+                .iter()
+                .find(|status| status.id == id)
+                .unwrap_or_else(|| panic!("{id} is published"))
+        };
+        assert_eq!(status("review").binding, "Ctrl+Alt+Shift+F12");
+        assert_eq!(
+            status("review").conflict,
+            None,
+            "rebinding replaces the verdict for that shortcut"
+        );
+        assert_eq!(status("silent").binding, silent_binding);
+        assert_eq!(
+            status("silent").conflict.as_deref(),
+            Some("Another application holds this shortcut."),
+            "an unrelated edit must not hide an unresolved registration conflict"
+        );
     }
 
     #[test]
