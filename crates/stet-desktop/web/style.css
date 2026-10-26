@@ -98,6 +98,12 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .field-row{display:flex;align-items:center;gap:6px}
 .field-row .field{flex:1;min-width:0}
 .param-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:8px 0}
+.context-summary{display:grid;gap:6px;margin:8px 0 0}
+.context-summary .context-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px;padding:5px 0;border-top:1px solid var(--rule-soft)}
+.context-summary dt{color:var(--sub);font-size:11px}
+.context-summary dd{margin:0;display:flex;flex-wrap:wrap;gap:5px}
+.context-summary .context-value{border:1px solid var(--rule-soft);border-radius:4px;padding:1px 6px;color:var(--muted);font-size:10px}
+.context-summary .context-note{grid-column:2;margin:0;font-size:10px}
 .param{display:block;font-size:11px;color:var(--sub);min-width:0}
 .param small{display:block;color:var(--muted);font-size:10px;margin-bottom:2px}
 .param small[hidden]{display:none}

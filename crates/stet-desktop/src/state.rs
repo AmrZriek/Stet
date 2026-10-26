@@ -140,7 +140,31 @@ pub struct Host {
     pub hardware_launched: Option<Value>,
     pub hardware_observed: Option<Value>,
     pub hardware_error: Option<String>,
+    /// Per-slot capacity the engine measured from `/slots` on the last run for each scope. A
+    /// new launch clears both; a measurement belongs to one owned process, not the settings.
+    pub writing_context: Option<Value>,
+    pub chat_context: Option<Value>,
     pub download: crate::downloads::DownloadState,
+}
+
+/// The measured capacity and token counts from one engine run. `slot_capacity` is the `/slots`
+/// value the engine measured before admission; a chunked run keeps it on the last completion
+/// attempt, so fall back there rather than reporting null.
+fn measured_context(report: &Value) -> Value {
+    let capacity = if report["slot_capacity"].is_null() {
+        report["completion_attempts"]
+            .as_array()
+            .and_then(|attempts| attempts.last())
+            .map(|attempt| attempt["slot_capacity"].clone())
+            .unwrap_or(Value::Null)
+    } else {
+        report["slot_capacity"].clone()
+    };
+    json!({
+        "slot_capacity": capacity,
+        "input_tokens": report["input_tokens"].clone(),
+        "selected_content_tokens": report["selected_content_tokens"].clone(),
+    })
 }
 
 impl Host {
@@ -304,6 +328,8 @@ impl Host {
             hardware_launched: None,
             hardware_observed: None,
             hardware_error: None,
+            writing_context: None,
+            chat_context: None,
             download: crate::downloads::DownloadState::default(),
         }
     }
@@ -625,10 +651,22 @@ impl Host {
             "observed": self.hardware_observed.clone(),
             "error": self.hardware_error.clone(),
             "chat": self.chat_runtime.clone(),
+            // Measured by the engine from `/slots` before a run, not inferred from the request.
+            // Null until a run has been measured on this launch.
+            "context": {
+                "writing": self.writing_context.clone(),
+                "chat": self.chat_context.clone(),
+            },
         });
     }
 
     pub fn note_hardware(&mut self, launched: Value, observed: Value) {
+        // A measurement belongs to the process that reported it. `publish` calls this on every
+        // refresh with the same report, so only a changed launch starts a new measurement.
+        if self.hardware_launched.as_ref() != Some(&launched) {
+            self.writing_context = None;
+            self.chat_context = None;
+        }
         self.hardware_launched = Some(launched);
         self.hardware_observed = Some(observed);
         self.hardware_error = None;
@@ -638,6 +676,26 @@ impl Host {
         self.hardware_launched = None;
         self.hardware_observed = None;
         self.hardware_error = Some(reason);
+        self.writing_context = None;
+        self.chat_context = None;
+    }
+
+    pub fn clear_context(&mut self) {
+        self.writing_context = None;
+        self.chat_context = None;
+    }
+
+    /// Record the capacity the engine actually measured for this run and return it, so the
+    /// caller can put it in the view without waiting for the next launch refresh. Only the
+    /// measured fields are kept; the raw report holds model output and does not belong in the view.
+    pub fn note_context(&mut self, scope: &str, report: &Value) -> Value {
+        let measured = measured_context(report);
+        if scope == "chat" {
+            self.chat_context = Some(measured.clone());
+        } else {
+            self.writing_context = Some(measured.clone());
+        }
+        measured
     }
 
     /// Record what the engine actually applied for one scope.
@@ -1422,6 +1480,48 @@ mod tests {
                 .contains("new capture")
         );
         assert_eq!(host.chat.messages.len(), 1);
+    }
+
+    #[test]
+    fn measured_context_is_published_and_invalidated_by_a_new_launch() {
+        let mut host = temporary_host("measured-context");
+        let launch = json!({"status":"launched","arguments":["--ctx-size","8192"]});
+        host.note_hardware(launch.clone(), json!({"flash_attention":"on"}));
+        host.note_context("writing", &json!({"slot_capacity":8192,"input_tokens":120}));
+        host.note_context("chat", &json!({"slot_capacity":4096,"input_tokens":30}));
+        let mut view = json!({});
+        host.sync(&mut view, "Ready", None);
+        assert_eq!(
+            view["hardware"]["context"]["writing"]["slot_capacity"],
+            8192
+        );
+        assert_eq!(view["hardware"]["context"]["chat"]["slot_capacity"], 4096);
+
+        // `publish` calls note_hardware on every refresh with the same report; a refresh must
+        // not erase the measurement it already has.
+        host.note_hardware(launch, json!({"flash_attention":"on"}));
+        host.sync(&mut view, "Ready", None);
+        assert_eq!(
+            view["hardware"]["context"]["writing"]["slot_capacity"],
+            8192
+        );
+
+        // A different launch is a different process; its capacity has not been measured yet.
+        host.note_hardware(
+            json!({"status":"launched","arguments":["--ctx-size","4096"]}),
+            json!({}),
+        );
+        host.sync(&mut view, "Ready", None);
+        assert!(view["hardware"]["context"]["writing"].is_null());
+        assert!(view["hardware"]["context"]["chat"].is_null());
+    }
+
+    #[test]
+    fn a_chunked_run_reports_the_capacity_of_its_last_attempt() {
+        let report = json!({"completion_attempts":[{"slot_capacity":4096},{"slot_capacity":2048}]});
+        assert_eq!(measured_context(&report)["slot_capacity"], 2048);
+        let direct = json!({"slot_capacity":1024,"input_tokens":12});
+        assert_eq!(measured_context(&direct)["input_tokens"], 12);
     }
 
     #[test]

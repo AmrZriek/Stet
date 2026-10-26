@@ -12,7 +12,7 @@ import {
   isSettable, generalModel, chatSettingsModel, updateModel, downloadModel, downloadSize,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
-import { chatModel, shouldSendOnEnter } from "./views/chat.mjs";
+import { chatModel, shouldSendOnEnter, launchContextModel } from "./views/chat.mjs";
 import { resolveHostView, initialView, navigationModel } from "./views/navigation.mjs";
 import { welcomeModel } from "./views/welcome.mjs";
 import { recordedShortcut } from "./views/shortcut-recorder.mjs";
@@ -1019,6 +1019,47 @@ function renderSettings(state) {
     setText(id + "-options", launched?.launched?.backend_options || "Load the selected server to read its advertised options and defaults.");
   }
   setText("chat-stored-model-settings", JSON.stringify({shared_hardware: state.settings?.models?.shared_hardware, chat_overrides: state.settings?.models?.chat?.hardware_overrides, inference: state.settings?.inference}, null, 2));
+  renderLaunchContext(state);
+}
+
+// Requested, launched, server-reported and measured launch values stay visually separate.
+// Each chip names its source; a missing observation says "not reported" instead of borrowing
+// the requested value.
+function renderLaunchContext(state) {
+  const host = byId("chat-context-summary");
+  if (!host) return;
+  const model = launchContextModel(state);
+  host.replaceChildren();
+  const source = byId("chat-context-source");
+  if (source) source.textContent = model.sourceLine;
+  const appendRow = function (label, cells, note) {
+    const line = document.createElement("div");
+    line.className = "context-row";
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const detail = document.createElement("dd");
+    for (const cell of cells) {
+      const chip = document.createElement("span");
+      chip.className = "context-value";
+      const value = cell.value === null ? "not reported" : cell.value;
+      chip.textContent = cell.label + ": " + value + (cell.detail ? " \u00b7 " + cell.detail : "");
+      detail.append(chip);
+    }
+    line.append(term, detail);
+    if (note) {
+      const help = document.createElement("p");
+      help.className = "helper context-note";
+      help.textContent = note;
+      line.append(help);
+    }
+    host.append(line);
+  };
+  for (const row of model.rows) appendRow(row.label, row.cells, row.note);
+  appendRow(model.mtp.label, [{
+    label: "Sent by Stet",
+    value: model.mtp.sent ? "Yes" : "No",
+    detail: model.mtp.preserved > 0 ? model.mtp.preserved + " preserved value(s)" : "",
+  }], model.mtp.note);
 }
 
 function renderDownloads(state) {
@@ -1617,7 +1658,7 @@ const CLICK_ACTIONS = {
     byId("strength-name").value = row.name;
     byId("strength-instructions").value = row.instructions;
     byId("strength-instructions").disabled = false;
-    byId("strength-default").hidden = !row.builtin;
+    byId("strength-default").hidden = !row.builtin || row.defaultInstructions === null;
     const taskSelect = byId("strength-task");
     taskSelect.replaceChildren();
     for (const task of (data.surfaces && data.surfaces.tasks) || []) taskSelect.append(new Option(task.name || task.id, task.id));
@@ -1666,7 +1707,7 @@ const CLICK_ACTIONS = {
     if (!row || !row.editable) return;
     templateEditing = { id: row.id };
     setText("template-editor-title", "Edit " + row.name);
-    byId("template-default").hidden = !row.builtin;
+    byId("template-default").hidden = !row.builtin || row.defaultInstructions === null;
     byId("template-name").value = row.name;
     byId("template-instructions").value = row.instructions;
     byId("template-editor").hidden = false;
