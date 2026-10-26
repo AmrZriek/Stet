@@ -7,8 +7,9 @@ Where it disagrees with a document it links, that document wins.
 Start implementation at [README](README.md). This map answers "what is that file and
 do I need it", not "what should I do next".
 
-Current paused owner follow-ups: [DeepSeek handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md)
-records pending changes, final test counts, runtime identities and resume boundaries.
+The [public-release handoff](HANDOFF-2026-10-26-PUBLIC-RELEASE.md) records the
+remaining release and owner checks. The older [owner follow-up handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md)
+is a historical checkpoint; consult [STATUS](STATUS.md) for newer work and evidence.
 
 The 2026-10-24 workspace consolidation moved the active implementation from
 `Stet v2` to `D:/Projects/Software/Stet`. The [workspace archive](../archive/README.md)

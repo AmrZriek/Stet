@@ -1279,8 +1279,29 @@ impl Host {
             "chat_cancel" => Ok(Some(Deferred::ChatCancel)),
             "history_enable" => {
                 let enabled = args["enabled"].as_bool().ok_or("Missing enabled flag")?;
-                self.history.set_enabled(enabled)?;
-                self.settings.set_history_requested(enabled)?;
+                if enabled {
+                    // Never grant recording consent if the settings write already failed.
+                    let previous = self
+                        .settings
+                        .boolean("history.requested_enabled")
+                        .unwrap_or(false);
+                    self.settings.set_history_requested(true)?;
+                    if let Err(error) = self.history.set_enabled(true) {
+                        let rollback = self.settings.set_history_requested(previous);
+                        return Err(match rollback {
+                            Ok(()) => format!("History was not enabled: {error}"),
+                            Err(rollback_error) => format!(
+                                "History was not enabled: {error}. The settings request could not be restored: {rollback_error}"
+                            ),
+                        });
+                    }
+                } else {
+                    // Stopping recording takes priority over saving the preference.
+                    self.history.set_enabled(false)?;
+                    self.settings.set_history_requested(false).map_err(|error| {
+                        format!("History recording is off, but the settings preference could not be saved: {error}")
+                    })?;
+                }
                 self.pending_notice = Some(if enabled {
                     "Local history is on: original and corrected text are stored in this profile. Turning it off keeps existing records."
                         .into()
@@ -1444,6 +1465,83 @@ mod tests {
         let root = std::env::temp_dir().join(format!("stet-state-{name}-{stamp}"));
         std::fs::create_dir_all(&root).unwrap();
         Host::open(root, Some("review".into()))
+    }
+
+    #[test]
+    fn history_enable_failure_does_not_turn_on_recording() {
+        let host = temporary_host("history-settings-readonly");
+        let root = host.root.clone();
+        drop(host);
+        let future = br#"{"schema":999,"future":"preserve"}"#;
+        std::fs::write(root.join(crate::settings_store::DOCUMENT), future).unwrap();
+        let mut host = Host::open(root.clone(), Some("history".into()));
+        let mut view = json!({"busy":false,"job":0,"availability":"Unloaded"});
+        assert!(
+            host.action(&mut view, "history_enable", &json!({"enabled":true}))
+                .is_err()
+        );
+        assert!(
+            !host.history.enabled(),
+            "a failed enable must not start recording"
+        );
+        assert!(!Host::open(root.clone(), None).history.enabled());
+        assert_eq!(
+            std::fs::read(root.join(crate::settings_store::DOCUMENT)).unwrap(),
+            future
+        );
+    }
+
+    #[test]
+    fn history_disable_stops_recording_even_if_settings_are_read_only() {
+        let mut host = temporary_host("history-disable-readonly");
+        let root = host.root.clone();
+        let mut view = json!({"busy":false,"job":0,"availability":"Unloaded"});
+        host.action(&mut view, "history_enable", &json!({"enabled":true}))
+            .unwrap();
+        drop(host);
+        let future = br#"{"schema":999,"future":"preserve"}"#;
+        std::fs::write(root.join(crate::settings_store::DOCUMENT), future).unwrap();
+        let mut host = Host::open(root.clone(), Some("history".into()));
+        let error = host
+            .action(&mut view, "history_enable", &json!({"enabled":false}))
+            .unwrap_err();
+        assert!(error.contains("recording is off"));
+        assert!(!host.history.enabled());
+        assert!(!Host::open(root.clone(), None).history.enabled());
+        assert_eq!(
+            std::fs::read(root.join(crate::settings_store::DOCUMENT)).unwrap(),
+            future
+        );
+    }
+
+    #[test]
+    fn history_enable_rolls_back_the_request_if_history_cannot_be_written() {
+        let host = temporary_host("history-future-journal");
+        let root = host.root.clone();
+        drop(host);
+        let future = b"# stet-history {\"schema\":999,\"enabled\":true,\"consent\":true}\n";
+        std::fs::write(root.join(stet_v2_store::history::HISTORY_DOCUMENT), future).unwrap();
+        let mut host = Host::open(root.clone(), Some("history".into()));
+        let mut view = json!({"busy":false,"job":0,"availability":"Unloaded"});
+        assert!(
+            host.action(&mut view, "history_enable", &json!({"enabled":true}))
+                .is_err()
+        );
+        assert!(!host.history.enabled());
+        assert_eq!(
+            host.settings.boolean("history.requested_enabled"),
+            Some(false)
+        );
+        assert_eq!(
+            Host::open(root.clone(), None)
+                .settings
+                .boolean("history.requested_enabled"),
+            Some(false)
+        );
+        assert_eq!(
+            std::fs::read(root.join(stet_v2_store::history::HISTORY_DOCUMENT)).unwrap(),
+            future
+        );
     }
 
     #[test]
