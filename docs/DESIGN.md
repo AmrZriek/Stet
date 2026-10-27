@@ -38,8 +38,8 @@ divider matches the gray border `#383e46`, not the blue edited-text accent.
 
 Instruction text uses a full-width row below its name/actions. It wraps naturally,
 including long unbroken content. Edit/Reset/Save/Cancel stay reachable through the
-settings scroll area. Model-request inspection uses selectable wrapping text and a
-bounded scroll region so opening it cannot hide Review actions.
+settings scroll area. Model-request inspection lives in About & Diagnostics, with
+selectable wrapping text and a bounded scroll region.
 
 Review must show the active instruction/template name. Rerun preserves that route
 unless the owner explicitly chooses another. Pushed preview frames and poll snapshots

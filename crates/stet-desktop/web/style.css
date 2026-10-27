@@ -197,6 +197,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
    child of .window, not of .view: a .view > child selector matches nothing here,
    which let an expanded payload push Rerun/Discard below a non-scrolling viewport. */
 .window>.model-requests[open]{max-height:30vh;overflow:auto;flex-shrink:0}
+.request-diagnostics{padding:0 16px}
 .model-request{margin:6px 0}
 .request-text{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:100%;margin:6px 0;padding:8px;background:var(--field);color:var(--sub);font:12px/1.5 "Consolas",monospace;user-select:text}
 .row-item.selected .row-name{color:var(--amber)}

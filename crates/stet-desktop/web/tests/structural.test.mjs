@@ -188,7 +188,11 @@ test("the request-disclosure cap matches the card that owns it", () => {
   assert.ok(!/\.view\s*>/.test(selector), "the disclosure is a grandchild of .view, so a child combinator cannot match");
   assert.match(selector, /^\.window\s*>\s*\.model-requests\[open\]$/);
   assert.match(rule[0], /overflow:auto/, "a capped payload must scroll instead of pushing the footer away");
-  const disclosure = html.indexOf('<details class="model-requests"');
-  const foot = html.indexOf('<div class="window-foot">');
-  assert.ok(disclosure > 0 && foot > disclosure, "the disclosure sits in the card above the footer it must not displace");
+  const about = html.slice(html.indexOf('<section class="view" id="view-about"'), html.indexOf('<section class="view" id="view-welcome"'));
+  assert.match(about, /<details class="model-requests request-diagnostics">/);
+  assert.match(about, /id="requests-writing"/);
+  assert.match(about, /id="requests-chat"/);
+  const review = html.slice(html.indexOf('<section class="view" id="view-review"'), html.indexOf('<section class="view" id="view-history"'));
+  const chat = html.slice(html.indexOf('<section class="view" id="view-chat"'), html.indexOf('<section class="view" id="view-about"'));
+  assert.doesNotMatch(review + chat, /Model request inspection/);
 });

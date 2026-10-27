@@ -40,6 +40,8 @@ restrictions in this document:
   **Last sent**, not backend-measured sampler behavior.
 - `delivery.checks` contains content-free target comparison booleans to diagnose a
   replacement refusal. It grants no authority and never weakens target validation.
+- Model request inspection is available from Help → About & Diagnostics, rather than
+  in the Review or Chat workflow. It can contain selected text and chat messages.
 - Frameless client bounds use no native shadow inset, and the main window may toggle
   maximize through Tauri's window permission. Native verification remains separately recorded.
 
