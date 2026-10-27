@@ -70,7 +70,6 @@
         </div>
       </div>
       <div class="review-meta"><span id="chunk-note"></span><span class="grow"></span><span id="size"></span></div>
-      <details class="model-requests"><summary>Model request inspection</summary><p class="helper">Complete payloads for this run, including attempts that failed before a reply.</p><div id="requests-writing"></div></details>
       <p class="action-reason" id="action-reason" role="status" hidden></p>
       <details class="model-requests" id="replacement-checks" hidden><summary>Replacement target checks</summary><pre class="request-text" id="replacement-checks-text"></pre></details>
       <div class="review-actions" id="review-actions">
@@ -274,7 +273,6 @@
     <div class="window">
       <div class="chat-surface" id="chat-surface" aria-live="polite" aria-label="Chat messages"></div>
       <div class="chat-meta"><span id="chat-state"></span><span id="chat-mode"></span><span class="grow"></span><button class="btn quiet compact" type="button" id="chat-clear" data-action="chat-clear">Clear conversation</button><button class="btn compact" type="button" id="chat-cancel" data-action="chat-cancel" hidden>Cancel</button></div>
-      <details class="model-requests"><summary>Model request inspection</summary><p class="helper">Complete payloads for the latest turn, including attempts that failed before a reply.</p><div id="requests-chat"></div></details>
       <form class="chat-compose" id="chat-form">
         <label class="sr-only" for="chat-input">Message about the selected text</label>
         <input class="field" id="chat-input" type="text" autocomplete="off" spellcheck="false" placeholder="Ask about the selected text">
@@ -288,6 +286,7 @@
   <section class="view" id="view-about" aria-label="About and diagnostics">
     <div class="window">
       <div class="about-mount" id="about-mount"></div>
+      <details class="model-requests request-diagnostics"><summary>Model request inspection</summary><p class="helper">Requests can include selected text and chat messages. They stay in memory until the review or conversation is cleared.</p><h3>Writing requests</h3><div id="requests-writing"></div><h3>Chat requests</h3><div id="requests-chat"></div></details>
     </div>
   </section>
 
