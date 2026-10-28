@@ -1,15 +1,16 @@
 # Stet V2 — public-release handoff (2026-10-26)
 
-Paused 2026-10-26. Resume in **D:/Projects/Software/Stet**, PowerShell on Windows.
+Paused 2026-10-28. Resume in **D:/Projects/Software/Stet**, PowerShell on Windows.
 
-HEAD at the last pause is `37cc052 docs: add adapted Stet 2 cover and promo`, on top of
-`514f9b3 feat: control model startup and idle release`; the current release-handoff
-commit is the one that carries this file (`git log -1` is authoritative). The app is running from the
-desktop shortcut on the owner profile, the installer exists but is **unsigned** and has
-**never been installed**, and **nothing has been pushed or published**. This file is the
-current checklist. `docs/STATUS.md` is the history behind it; `docs/TODO.md` still carries
-older unchecked boxes, some of which are done — do not read an unchecked box as a fresh
-defect, and do not read this file as full acceptance.
+The release build is `c7fea05 chore: prepare 0.1.1 preview build`, on top of
+`37cc052 docs: add adapted Stet 2 cover and promo` and `514f9b3 feat: control model startup
+and idle release`; later docs-only commits may sit above it, and the commit carrying this
+file is authoritative (`git log -1`). The desktop and Start-menu shortcuts point at the
+0.1.1 dist build. The 0.1.1 installer exists but is **unsigned** and has **never been
+installed here**, and **nothing has been pushed or published**. This file is the current
+checklist. `docs/STATUS.md` is the history behind it; `docs/TODO.md` still carries older
+unchecked boxes, some of which are done — do not read an unchecked box as a fresh defect,
+and do not read this file as full acceptance.
 
 ## Read first / preserve
 
@@ -38,13 +39,13 @@ defect, and do not read this file as full acceptance.
 | Thing | Value |
 |---|---|
 | HEAD | The commit that carries this file, with no commit after it (`git log -1` is authoritative); it sits on `37cc052` |
-| Current build | `dist/current.json` names the immutable 0.1.1 build published 2026-10-28 (base `37cc052`) |
+| Current build | `dist/current.json` names the immutable 0.1.1 build published 2026-10-28 (commit `c7fea05`, dirty prompt working copy) |
 | Desktop digest | `5102270D1D67D1BC118DCC411580D8CB8E911877C4BF0EC807A1E6C1129CBE79` |
-| Manifest `verified` (published build) | `workspace tests green; frontend 235/235; verification-profile smoke test; no physical UI acceptance` |
+| Manifest `verified` (published build) | `workspace suite passed at 0.1.0; 0.1.1 core 10/10 + desktop 105/105; frontend 235/235; verification-profile smoke test; no physical UI acceptance` |
 | Profile | `%LOCALAPPDATA%\Stet\V2`, history **8**, config SHA-256 `3bf29ddbefe1c1e943f56e53a0552dc086ba290c6c72a5b94429eb61705a945e` |
 | Profile backup | `config.v2.json.pre-backend-b11669` beside it |
 | Backend | `.runtime/backends/llama-b11669-bin-win-cuda-12.4-x64`, `0.7.0-dev (build 11669, commit 620d2225c)` |
-| Shortcuts | `Desktop\Stet.lnk` and `Start Menu\Programs\Stet.lnk` → the dist build above |
+| Shortcuts | `Desktop\Stet.lnk` and `Start Menu\Programs\Stet.lnk` repointed 2026-10-28 to the 0.1.1 dist build above |
 | Install root | `%LOCALAPPDATA%\Programs\StetV2` **does not exist** — the setup has never run here |
 | V1 | retired to the Recycle Bin; data backup in `.runtime/archive/v1-install-backup-20261026/` |
 

@@ -29,8 +29,8 @@ label therefore lives in the release title and these notes, not in the binary ve
 | Item | Value |
 |---|---|
 | Workspace / Tauri version | `0.1.1` (`VersionInfoVersion 0.1.1.0`) |
-| Base commit | `37cc052` (marketing assets) on top of `514f9b3` (lifecycle controls) |
-| Release build | `cargo build --release --locked` into `target/release` |
+| Source commit | `c7fea05` (version bump) on top of `37cc052` (marketing assets) and `514f9b3` (lifecycle controls) |
+| Release build | `cargo build --release --workspace --locked` into `target/release` |
 | Installer compiler | Inno Setup 6.7.3 |
 | Signing | **Not signed** (`Get-AuthenticodeSignature`: `NotSigned`) |
 
