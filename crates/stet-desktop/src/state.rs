@@ -135,6 +135,9 @@ pub struct Host {
     pub writing_requests: Option<std::sync::Arc<std::sync::Mutex<Vec<Value>>>>,
     pub chat_requests: Option<std::sync::Arc<std::sync::Mutex<Vec<Value>>>>,
     pub chat_runtime: Option<Value>,
+    /// Whether a separate Chat backend is loaded. Inactive when Chat inherits the correction
+    /// model, where the correction backend's own state is the truth.
+    pub chat_loaded: bool,
     /// Exact launch flags for the owned backend and what it reported at startup. These are
     /// deliberately separate from the requested settings leaf.
     pub hardware_launched: Option<Value>,
@@ -325,6 +328,7 @@ impl Host {
             writing_requests: None,
             chat_requests: None,
             chat_runtime: None,
+            chat_loaded: false,
             hardware_launched: None,
             hardware_observed: None,
             hardware_error: None,
@@ -578,8 +582,27 @@ impl Host {
             .map(Value::from)
             .unwrap_or(Value::Null);
         let chat_path = self.settings.chat_path();
-        let chat_disabled = if availability != "Ready" {
-            Some("Load the local model before asking Stet.".to_owned())
+        // Chat is not a view of the correction backend. A separate chat model reports its own
+        // loaded state; an inherited one follows the shared process. Availability answers "can a
+        // turn start": a turn loads its model when needed, so an unloaded but configured model is
+        // still available. Only a missing selection or file disables the composer.
+        let inherits = chat_path.is_none()
+            || chat_path.as_deref() == self.settings.correction_path().as_deref();
+        let chat_state = if !inherits {
+            if self.chat_loaded {
+                "Ready"
+            } else {
+                "Unloaded"
+            }
+        } else if availability == "Ready" {
+            "Ready"
+        } else {
+            "Unloaded"
+        };
+        let chat_disabled = if self.settings.backend_executable().is_none()
+            || (inherits && self.settings.correction_path().is_none())
+        {
+            Some("Choose a local server and model before asking Stet.".to_owned())
         } else if view["busy"] == true {
             Some("Wait for the current operation to finish before asking Stet.".to_owned())
         } else if view["original"].as_str().is_none_or(str::is_empty) {
@@ -595,9 +618,12 @@ impl Host {
         } else {
             None
         };
-        view["chat"] = self
-            .chat
-            .view(chat_disabled.is_none(), chat_disabled, chat_path.as_deref());
+        view["chat"] = self.chat.view(
+            chat_disabled.is_none(),
+            chat_disabled,
+            chat_path.as_deref(),
+            chat_state,
+        );
         view["update"] = self.update.view();
         view["tray"] = json!({"available": self.tray_available});
         view["reviewBinding"] = self
@@ -683,6 +709,11 @@ impl Host {
     pub fn clear_context(&mut self) {
         self.writing_context = None;
         self.chat_context = None;
+    }
+
+    /// A correction process that stopped takes only its own measurement with it.
+    pub fn clear_writing_context(&mut self) {
+        self.writing_context = None;
     }
 
     /// Record the capacity the engine actually measured for this run and return it, so the
@@ -814,7 +845,17 @@ impl Host {
                 if path.starts_with("models.shared_hardware.") || path == "backend.device" {
                     return Err("Use the Models hardware controls; unload the model before changing its launch settings.".into());
                 }
-                if path.starts_with("models.") || path.starts_with("backend.") {
+                // Lifecycle leaves are ordinary validated settings. Every other `models.*` leaf
+                // has a dedicated action (paths, recents, hardware) and must keep using it.
+                let lifecycle = matches!(
+                    path,
+                    "models.correction.autoload"
+                        | "models.correction.keep_loaded"
+                        | "models.correction.idle_seconds"
+                        | "models.chat.keep_loaded"
+                        | "models.chat.idle_seconds"
+                );
+                if !lifecycle && (path.starts_with("models.") || path.starts_with("backend.")) {
                     return Err("Use the dedicated model setting action.".into());
                 }
                 self.settings.set(path, args["value"].clone())?;

@@ -40,7 +40,7 @@
       preference: { requested: "auto", active_on_this_platform: false, detail: "inert on Windows; kept visible" }
     },
     models: {
-      correction: { path: "C:/models/qwen2.5-7b-instruct-q4_k_m.gguf", unavailable: false, keep_loaded: true, idle_seconds: 300 },
+      correction: { path: "C:/models/qwen2.5-7b-instruct-q4_k_m.gguf", unavailable: false, autoload: true, keep_loaded: true, idle_seconds: 300 },
       chat: { path: "", unavailable: false, separate: false, keep_loaded: false, idle_seconds: 60 },
       shared_hardware: {
         context_size_auto: { v1_value: true }, context_size: { v1_value: 12800 },
@@ -168,7 +168,7 @@
         "general.show_welcome", "general.startup_requested", "general.startup_registered_when_imported",
         "backend.executable", "backend.device", "backend.preference", "models.correction.path", "models.chat.path",
         "models.correction.keep_loaded", "models.correction.idle_seconds", "models.chat.separate",
-        "models.chat.keep_loaded", "models.chat.idle_seconds",
+        "models.correction.autoload", "models.chat.keep_loaded", "models.chat.idle_seconds",
         "models.shared_hardware.gpu_layers", "models.shared_hardware.context_size",
         "models.shared_hardware.flash_attn", "models.shared_hardware.context_size_auto",
         "writing.additional_instructions", "writing.sampling", "writing.sampling.temperature",

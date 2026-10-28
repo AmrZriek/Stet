@@ -710,6 +710,31 @@ Automated evidence: model switch/restart/cancel/stale-result tests in the
 [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md).
 Only you can observe: that the stale result never appeared.
 
+### OV-SET-MOD-06 — Startup load and idle release follow the stored choice
+Steps: with a working server and model, choose **Load the model** and relaunch Stet (also once from the
+tray). Then choose **Wait for my first shortcut**, relaunch, and press the review shortcut. Finally turn
+**Keep the correction model loaded** off, set a short period (30–60 seconds), load, and leave the app idle;
+repeat with an open review on screen.
+
+Pass: **Load the model** starts the load at launch without a shortcut; **Wait for my first shortcut** leaves
+the model unloaded until the first capture, which loads it and continues the capture; with keeping off, the
+model is released only after the chosen idle period, and an open review defers release until it closes; the
+status names the period it used and never counts down; Unload and Restart always stop it immediately.
+Automated evidence: `crates/stet-desktop/src/lifecycle.rs` (9 table tests: kept/idle boundary, use restart,
+in-use deferral, proof deferral, policy retune, clamping, startup policy) and the store test that path
+writers preserve the lifecycle leaves (`settings_store.rs`, `single_path_pickers...`).
+Only you can observe: the real elapsed time and that the model process actually exits.
+
+### OV-SET-MOD-07 — Idle periods outside the range are refused, imported ones are clamped
+Steps: type 0, 29, 86401 and a fractional value into the idle field; then edit `config.v2.json` while Stet
+is closed to an out-of-range `idle_seconds` and relaunch.
+
+Pass: the page refuses an out-of-range entry with a visible reason and keeps the previous stored value; an
+imported out-of-range value is shown and applied as the clamped period (30 s or 86400 s), not as an instant
+or endless wait.
+Automated evidence: `settings_store.rs` range validation test and `web/tests/settings.test.mjs` clamping
+cases.
+
 ## 9. Settings · Chat (surface: Settings → Chat)
 
 Evidence state: **host and frontend fragments delivered** — `crates/stet-desktop/src/chat.rs:172`, the chat-scope
@@ -729,8 +754,9 @@ Steps: read the separate-model control; switch it; read the sampling labels; if 
 configured, load it and chat; switch back to inherit.
 
 Pass: the page states which model chat uses (separate or inherited) and shows distinct sampling for chat
-apart from correction sampling; an unsupported or missing separate model is disabled **with a reason**; chat
-refuses with a disabled reason rather than answering from a model that is not loaded.
+apart from correction sampling; an unsupported or missing separate model is disabled **with a reason**;
+chat loads its model on the first message, so an unloaded but configured model is still available and the
+composer does not claim the model is ready when it is not.
 Automated evidence: the stored separation is proven (chat answering vs correction sampling vs
 transformation sampling — see the [audit report](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md)
 F3/F4); the page renders inheritance, mode and sampling (`web/tests/settings.test.mjs:272`) and the action shapes
@@ -742,6 +768,20 @@ Steps: see OV-CHAT-02 in §10; this item only records that the settings page sta
 Pass: the page says chat cannot paste or edit your documents and that copying is an explicit action.
 Automated evidence: `crates/stet-desktop/src/chat.rs:140`
 (`chat_holds_text_only_and_never_names_a_native_or_clipboard_path`) and `tests/host_surfaces.rs:191`.
+
+### OV-SET-CHAT-04 — A separate Chat model has its own idle clock; an inherited one does not
+Steps: configure a separate chat model, set keeping off with a short period, send one message, wait; then
+switch back to inherit and read the page. With the correction model kept loaded, leave an inherited chat
+idle past the chat period.
+
+Pass: the separate Chat block appears only for a separate model; it always loads on the first message and
+releases after its own period, and the next message loads it again; inherited Chat shows no duplicate
+controls and stays available while the correction model is kept; the Chat view's model state matches the
+process actually serving it.
+Automated evidence: `tests/host_surfaces.rs`
+(`a_separate_chat_backend_is_available_while_the_correction_model_is_unloaded`), `web/tests/settings.test.mjs`
+(lifecycle and inheritance cases) and the `lifecycle.rs` clock tests.
+Only you can observe: that the separate process exits and restarts, and that inherited chat keeps working.
 
 ## 10. Chat (surface: Chat view, the conversation)
 

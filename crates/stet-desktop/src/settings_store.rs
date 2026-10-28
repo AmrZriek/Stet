@@ -11,6 +11,11 @@ use stet_v2_store::{DocumentSpec, Schema, Store, VERSION_FIELD};
 pub const DOCUMENT: &str = "config.v2.json";
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// Idle unload accepts whole seconds in this range. The runtime clamps a stored value
+/// into the same range, so an imported profile can never make a model unload instantly.
+pub const MIN_IDLE_SECONDS: u64 = 30;
+pub const MAX_IDLE_SECONDS: u64 = 86_400;
+
 /// Rendered but never settable (contract §14 G5), plus the importer's read-only selection
 /// provenance. These stay in the document and are never mapped away.
 pub const READONLY_PATHS: &[&str] = &[
@@ -48,8 +53,19 @@ pub fn default_document() -> Value {
             "device": "auto"
         },
         "models": {
-            "correction": {"path": null, "unavailable": true},
-            "chat": {"path": null, "unavailable": true},
+            "correction": {
+                "path": null,
+                "unavailable": true,
+                "autoload": true,
+                "keep_loaded": true,
+                "idle_seconds": 300
+            },
+            "chat": {
+                "path": null,
+                "unavailable": true,
+                "keep_loaded": false,
+                "idle_seconds": 60
+            },
             "shared_hardware": {
                 "context_size": 8192,
                 "gpu_layers": null,
@@ -197,10 +213,10 @@ impl SettingsDocument {
                         "path": paths.server.to_string_lossy(),
                         "unavailable": !paths.server.is_file()
                     });
-                    fresh["models"]["correction"] = json!({
-                        "path": paths.model.to_string_lossy(),
-                        "unavailable": !paths.model.is_file()
-                    });
+                    // Write only the path leaves: replacing the whole object would drop the
+                    // lifecycle defaults this build ships.
+                    fresh["models"]["correction"]["path"] = json!(paths.model.to_string_lossy());
+                    fresh["models"]["correction"]["unavailable"] = json!(!paths.model.is_file());
                     warning = Some(
                         "Imported the development server and model paths from settings.json; the old file was kept."
                             .into(),
@@ -301,6 +317,9 @@ impl SettingsDocument {
             "models.shared_hardware.gpu_layers" => {
                 value.is_null() || value.as_u64().and_then(|n| u32::try_from(n).ok()).is_some()
             }
+            "models.correction.idle_seconds" | "models.chat.idle_seconds" => value
+                .as_u64()
+                .is_some_and(|seconds| (MIN_IDLE_SECONDS..=MAX_IDLE_SECONDS).contains(&seconds)),
             _ => compatible(expected, &value),
         };
         if !accepted_shape {
@@ -416,12 +435,49 @@ impl SettingsDocument {
             .map(str::to_owned)
     }
 
+    /// Whether the correction model loads when Stet starts. `false` is not "disabled": the
+    /// first capture loads it through the existing load-on-capture path.
+    pub fn correction_autoload(&self) -> bool {
+        self.body["models"]["correction"]["autoload"]
+            .as_bool()
+            .unwrap_or(true)
+    }
+
+    /// Whether a loaded scope is held between runs instead of released when idle.
+    pub fn keep_loaded(&self, scope: &str) -> bool {
+        let default = scope == "correction";
+        self.body["models"][scope]["keep_loaded"]
+            .as_bool()
+            .unwrap_or(default)
+    }
+
+    /// The idle period in whole seconds, clamped into the accepted range. The scheduler reads
+    /// through here so an imported value outside the range cannot unload instantly; new writes
+    /// are validated instead of clamped.
+    pub fn idle_seconds(&self, scope: &str) -> u64 {
+        let default = if scope == "correction" { 300 } else { 60 };
+        self.body["models"][scope]["idle_seconds"]
+            .as_u64()
+            .map(|seconds| seconds.clamp(MIN_IDLE_SECONDS, MAX_IDLE_SECONDS))
+            .unwrap_or(default)
+    }
+
+    /// Write a model path in place. Replacing the whole scope object would drop the lifecycle
+    /// leaves (`autoload`, `keep_loaded`, `idle_seconds`) stored beside it.
+    fn write_model_path(&mut self, scope: &str, path: Option<&Path>) {
+        self.body["models"][scope]["path"] = match path {
+            Some(path) => json!(path.to_string_lossy()),
+            None => Value::Null,
+        };
+        self.body["models"][scope]["unavailable"] = json!(path.is_some_and(|path| !path.is_file()));
+    }
+
     pub fn set_paths(&mut self, server: &Path, model: &Path) -> Result<(), String> {
         if !server.is_file() || !model.is_file() {
             return Err("The selected server and model must both be existing files.".into());
         }
         self.body["backend"]["executable"] = path_leaf(&server.to_string_lossy());
-        self.body["models"]["correction"] = path_leaf(&model.to_string_lossy());
+        self.write_model_path("correction", Some(model));
         self.remember_recent(model);
         self.save()
     }
@@ -437,28 +493,27 @@ impl SettingsDocument {
         self.save()
     }
 
-    /// A single-path correction model picker write, shape-identical to the importer's object and
-    /// remembered as a recent model.
+    /// A single-path correction model picker write. It updates the path leaves in place and
+    /// remembers the model as recent, preserving the lifecycle settings stored in the scope.
     pub fn set_correction_path(&mut self, path: &Path) -> Result<(), String> {
         if !path.is_file() {
             return Err("The selected model must be an existing file.".into());
         }
-        self.body["models"]["correction"] = path_leaf(&path.to_string_lossy());
+        self.write_model_path("correction", Some(path));
         self.remember_recent(path);
         self.save()
     }
 
     /// null inherits the correction model.
     pub fn set_chat_model(&mut self, path: Option<&Path>) -> Result<(), String> {
-        match path {
-            None => self.body["models"]["chat"] = json!({"path": null, "unavailable": false}),
-            Some(path) => {
-                if !path.is_file() {
-                    return Err("The selected chat model must be an existing file.".into());
-                }
-                self.body["models"]["chat"] = path_leaf(&path.to_string_lossy());
-                self.remember_recent(path);
-            }
+        if let Some(path) = path
+            && !path.is_file()
+        {
+            return Err("The selected chat model must be an existing file.".into());
+        }
+        self.write_model_path("chat", path);
+        if let Some(path) = path {
+            self.remember_recent(path);
         }
         self.save()
     }
@@ -468,11 +523,8 @@ impl SettingsDocument {
         if !candidate.is_file() {
             return Err("That recent model file is no longer present.".into());
         }
-        let leaf = path_leaf(path);
-        match kind {
-            "chat" => self.body["models"]["chat"] = leaf,
-            _ => self.body["models"]["correction"] = leaf,
-        }
+        let scope = if kind == "chat" { "chat" } else { "correction" };
+        self.write_model_path(scope, Some(candidate));
         self.save()
     }
 
@@ -915,6 +967,12 @@ fn settable_paths() -> Vec<String> {
     paths.push("models.shared_hardware.context_size".into());
     paths.push("models.shared_hardware.gpu_layers".into());
     paths.push("models.shared_hardware.flash_attn".into());
+    // Model lifecycle leaves. `autoload` is correction-only: Chat is always lazy.
+    paths.push("models.correction.autoload".into());
+    paths.push("models.correction.keep_loaded".into());
+    paths.push("models.correction.idle_seconds".into());
+    paths.push("models.chat.keep_loaded".into());
+    paths.push("models.chat.idle_seconds".into());
     for (key, value) in defaults["writing"].as_object().expect("writing section") {
         if matches!(key.as_str(), "tasks" | "templates" | "protected_terms") {
             continue;
@@ -1337,6 +1395,40 @@ mod tests {
         );
         assert_eq!(stored["models"]["correction"]["unavailable"], false);
         assert_eq!(stored["models"]["recents"][0]["unavailable"], false);
+
+        // Lifecycle leaves live beside the path and survive every path writer. Replacing the
+        // whole scope object (the old behaviour) silently reset the owner's choices.
+        assert_eq!(stored["models"]["correction"]["autoload"], true);
+        assert_eq!(stored["models"]["correction"]["keep_loaded"], true);
+        assert_eq!(stored["models"]["correction"]["idle_seconds"], 300);
+        document
+            .set("models.correction.autoload", json!(false))
+            .unwrap();
+        document
+            .set("models.correction.idle_seconds", json!(60))
+            .unwrap();
+        document.set_paths(&server, &model).unwrap();
+        let stored: Value =
+            serde_json::from_slice(&std::fs::read(root.join(DOCUMENT)).unwrap()).unwrap();
+        assert_eq!(stored["models"]["correction"]["autoload"], false);
+        assert_eq!(stored["models"]["correction"]["keep_loaded"], true);
+        assert_eq!(stored["models"]["correction"]["idle_seconds"], 60);
+        assert!(!document.correction_autoload());
+        assert_eq!(document.idle_seconds("correction"), 60);
+        // An out-of-range period is refused on write, never clamped into a surprising value.
+        let before = document.body().clone();
+        for refused in [
+            json!(0),
+            json!(MIN_IDLE_SECONDS - 1),
+            json!(MAX_IDLE_SECONDS + 1),
+        ] {
+            assert!(
+                document
+                    .set("models.correction.idle_seconds", refused)
+                    .is_err()
+            );
+        }
+        assert_eq!(document.body(), &before);
 
         // A path that is not an existing file is refused and changes nothing.
         let before = document.body().clone();

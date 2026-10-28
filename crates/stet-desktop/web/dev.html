@@ -221,6 +221,17 @@
           <div class="setting-row"><label class="label" for="model-server">Local server</label><div><div class="field-row"><input class="field" id="model-server" spellcheck="false" placeholder="Select llama-server.exe"><button class="btn compact" type="button" data-action="choose-server">Browse…</button></div><p class="helper" id="model-server-state"></p></div></div>
           <div class="setting-row"><label class="label" for="model-path">GGUF model</label><div><div class="field-row"><input class="field" id="model-path" spellcheck="false" placeholder="Select a local GGUF"><button class="btn compact" type="button" data-action="choose-model">Browse…</button></div><p class="helper" id="model-path-state"></p></div></div>
           <div class="btn-row"><button class="btn compact" type="button" data-action="paths-save">Save paths</button><button class="btn compact" type="button" data-action="load">Load model</button><button class="btn compact" type="button" data-action="model-unload">Unload</button><button class="btn compact" type="button" data-action="model-restart">Restart local server</button></div>
+          <h3>Loading and idle</h3>
+          <div class="setting-row"><span class="label">At startup</span><div>
+            <label class="toggle-line"><input type="radio" name="correction-autoload" value="startup" data-setting-radio="models.correction.autoload"> Load the model</label>
+            <label class="toggle-line"><input type="radio" name="correction-autoload" value="first" data-setting-radio="models.correction.autoload"> Wait for my first shortcut</label>
+            <p class="helper">Waiting keeps memory free until your first capture, which loads the model then.</p>
+          </div></div>
+          <div class="setting-row"><span class="label">While idle</span><div>
+            <label class="toggle-line"><input type="checkbox" id="correction-keep-loaded" data-setting="models.correction.keep_loaded"> Keep the correction model loaded</label>
+            <div class="field-row"><label class="helper" for="correction-idle">Release after</label><input class="field" id="correction-idle" type="number" inputmode="numeric" min="30" max="86400" step="1" data-setting-number="models.correction.idle_seconds"><span class="helper">seconds (30 to 86400)</span></div>
+            <p class="helper" id="correction-idle-note">Used only while Keep the correction model loaded is off. An open review keeps the model available; Manual Unload always stops it.</p>
+          </div></div>
           <div class="setting-row"><label class="label" for="model-recents">Recent models</label><div><select class="field" id="model-recents"></select></div></div>
           <h3 id="model-downloads" tabindex="-1">Download files</h3>
           <p class="helper">Downloads are saved in Stet’s data folder. After verification, the file is selected; use Load model to check compatibility. Existing files and cancelled downloads are kept.</p>
@@ -244,6 +255,15 @@
           <p class="helper" id="chat-settings-state"></p>
           <div class="setting-row"><label class="label" for="chat-settings-mode">Session mode</label><div><select class="field" id="chat-settings-mode"><option value="conversation">Conversation · remembers earlier messages</option><option value="single">Single response · starts fresh each message</option></select></div></div>
           <div class="setting-row"><label class="label" for="chat-settings-model">Chat model</label><div><div class="field-row"><input class="field" id="chat-settings-model" spellcheck="false" placeholder="Empty inherits correction"><button class="btn compact" type="button" data-action="chat-model-save">Save</button><button class="btn compact" type="button" data-action="chat-model-inherit">Inherit correction model</button></div><p class="helper" id="chat-settings-model-state"></p></div></div>
+          <div id="chat-lifecycle" hidden>
+            <h3>Loading and idle</h3>
+            <p class="helper">A separate Chat model always loads on your first message and keeps its own idle clock.</p>
+            <div class="setting-row"><span class="label">While idle</span><div>
+              <label class="toggle-line"><input type="checkbox" id="chat-keep-loaded" data-setting="models.chat.keep_loaded"> Keep the chat model loaded</label>
+              <div class="field-row"><label class="helper" for="chat-idle">Release after</label><input class="field" id="chat-idle" type="number" inputmode="numeric" min="30" max="86400" step="1" data-setting-number="models.chat.idle_seconds"><span class="helper">seconds (30 to 86400)</span></div>
+              <p class="helper">Used only while Keep the chat model loaded is off. Manual Unload stops it too.</p>
+            </div></div>
+          </div>
           <h3>Requested sampling for chat</h3>
           <p class="helper">Independent of correction sampling. Unset Temperature and Top-K send Stet's defaults of 0 and 1. Unset Top-P and Min-P are omitted; the backend chooses them.</p>
           <div class="param-grid" id="sampling-chat"></div>

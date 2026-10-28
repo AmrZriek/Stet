@@ -518,6 +518,38 @@ export function modelPaths(state) {
 
 export const MODEL_CONTROL_ACTIONS = { load: "load", "model-unload": "unload", "model-restart": "restart" };
 
+const MIN_IDLE_SECONDS = 30;
+const MAX_IDLE_SECONDS = 86400;
+const IDLE_DEFAULTS = { correction: 300, chat: 60 };
+
+/** The range the host accepts for an idle period, in whole seconds. */
+export const IDLE_SECONDS_RANGE = { min: MIN_IDLE_SECONDS, max: MAX_IDLE_SECONDS };
+
+function effectiveIdle(scope, value) {
+  var number = Number(value);
+  if (!Number.isFinite(number)) return IDLE_DEFAULTS[scope] || IDLE_DEFAULTS.correction;
+  return Math.min(MAX_IDLE_SECONDS, Math.max(MIN_IDLE_SECONDS, Math.round(number)));
+}
+
+/**
+ * The lifecycle choices for one scope. Autoload is correction-only: Chat is always loaded by
+ * its first message. The idle period is reported as the runtime applies it, so an imported
+ * value outside the accepted range shows the clamped period that will actually run.
+ */
+export function lifecycleModel(state, scope) {
+  var scopeSettings = object(get(state?.settings, "models." + scope));
+  var correction = scope !== "chat";
+  return {
+    scope: scope,
+    autoload: correction ? scopeSettings.autoload !== false : false,
+    keepLoaded: correction ? scopeSettings.keep_loaded !== false : scopeSettings.keep_loaded === true,
+    idleSeconds: effectiveIdle(scope, scopeSettings.idle_seconds),
+    autoloadSettable: correction && isSettable(state, "models." + scope + ".autoload"),
+    keepSettable: isSettable(state, "models." + scope + ".keep_loaded"),
+    idleSettable: isSettable(state, "models." + scope + ".idle_seconds"),
+  };
+}
+
 export function modelControlState(state) {
   var paths = modelPaths(state);
   var ready = availabilityModel(state).level === "ok";
@@ -593,6 +625,7 @@ export function chatSettingsModel(state) {
   var modelPath = typeof chat.modelPath === "string" && chat.modelPath !== "" ? chat.modelPath : null;
   var fallbackPath = get(state?.settings, "models.chat.path");
   if (modelPath === null && typeof fallbackPath === "string" && fallbackPath !== "") modelPath = fallbackPath;
+  var correctionPath = get(state?.settings, "models.correction.path");
   return {
     available: chat.available === true,
     canChangeMode: chat.busy !== true && state?.workerAlive !== false,
@@ -600,6 +633,9 @@ export function chatSettingsModel(state) {
     conversation: sessionMode !== "single",
     modeLabel: sessionMode === "single" ? "Single response \u00b7 each message starts fresh" : "Conversation \u00b7 remembers earlier messages",
     modelPath: modelPath,
+    // A separate model is its own process with its own lifecycle; the same file or an empty
+    // path inherits the correction process, which already has the controls above.
+    separate: modelPath !== null && modelPath !== (typeof correctionPath === "string" ? correctionPath : null),
     modelText: modelPath === null ? "Uses the correction model (inherit)" : "Chat model: " + modelPath,
     sampling: samplingRows(state, "chat"),
     pastingNote: "Chat never pastes or replaces text in another app; Copy is the only way its answer leaves this window.",

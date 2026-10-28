@@ -17,7 +17,7 @@ test("startup distinguishes an imported request from verified registration", () 
 import {
   availabilityModel, hardwareRows, modelPaths, samplingRows, samplingNote, conciseReason, shortcutRows, shortcutChoices, shortcutFooter, strengthRows,
   templateRows, protectedTerms, additionalInstructions, updateModel,
-  diagnosticsModel, generalModel, chatSettingsModel, aboutModel, readonlyRows,
+  diagnosticsModel, generalModel, chatSettingsModel, lifecycleModel, aboutModel, readonlyRows,
   isSettable, currentStrengthId, currentTemplateId, modelControlState, MODEL_CONTROL_ACTIONS,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly, backendDeviceModel,
 } from "../views/settings.mjs";
@@ -451,9 +451,56 @@ test("chat settings expose model inheritance, mode and the no-paste note", () =>
   assert.match(inherited.pastingNote, /never|does not paste/i);
   assert.equal(inherited.modelPath, null);
   assert.match(inherited.modelText, /inherit/i);
+  assert.equal(inherited.separate, false);
   const own = chatSettingsModel(inspect({ chat: { modelPath: "C:/chat.gguf" }, settings: { chat: { session_mode: "conversation" } } }));
   assert.equal(own.modelPath, "C:/chat.gguf");
   assert.match(own.modelText, /chat\.gguf/);
+  // The same file as correction shares the process, so it is not a separate lifecycle.
+  assert.equal(own.separate, true);
+  const same = chatSettingsModel(inspect({
+    chat: { modelPath: "C:/shared.gguf" },
+    settings: { models: { correction: { path: "C:/shared.gguf" } } },
+  }));
+  assert.equal(same.separate, false);
+});
+
+test("model lifecycle reports the stored choices and the settable list", () => {
+  const correction = lifecycleModel(inspect(), "correction");
+  assert.equal(correction.autoload, true);
+  assert.equal(correction.keepLoaded, true);
+  assert.equal(correction.idleSeconds, 300);
+  assert.equal(correction.autoloadSettable, true);
+  assert.equal(correction.keepSettable, true);
+  assert.equal(correction.idleSettable, true);
+
+  const chat = lifecycleModel(inspect(), "chat");
+  assert.equal(chat.autoload, false, "Chat is always lazy");
+  assert.equal(chat.keepLoaded, false);
+  assert.equal(chat.idleSeconds, 60);
+
+  const off = lifecycleModel(inspect({ settings: { models: {
+    correction: { autoload: false, keep_loaded: false, idle_seconds: 45 },
+    chat: { keep_loaded: true, idle_seconds: 120 },
+  } } }), "correction");
+  assert.equal(off.autoload, false);
+  assert.equal(off.keepLoaded, false);
+  assert.equal(off.idleSeconds, 45);
+  assert.equal(lifecycleModel(inspect({ settings: { models: { chat: { keep_loaded: true, idle_seconds: 120 } } } }), "chat").keepLoaded, true);
+
+  // A host that has not published the leaves cannot be written from this surface.
+  const unpublished = lifecycleModel(inspect({ settingsPaths: [] }), "correction");
+  assert.equal(unpublished.autoloadSettable, false);
+  assert.equal(unpublished.keepSettable, false);
+  assert.equal(unpublished.idleSettable, false);
+});
+
+test("an imported idle period is shown as the runtime clamps it", () => {
+  const tooSmall = lifecycleModel(inspect({ settings: { models: { correction: { idle_seconds: 5 } } } }), "correction");
+  assert.equal(tooSmall.idleSeconds, 30);
+  const tooLarge = lifecycleModel(inspect({ settings: { models: { correction: { idle_seconds: 999999 } } } }), "correction");
+  assert.equal(tooLarge.idleSeconds, 86400);
+  const fractional = lifecycleModel(inspect({ settings: { models: { chat: { idle_seconds: 90.6 } } } }), "chat");
+  assert.equal(fractional.idleSeconds, 91);
 });
 
 test("about model lists its limitations honestly", () => {

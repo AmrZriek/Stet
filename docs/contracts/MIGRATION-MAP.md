@@ -56,14 +56,14 @@ KEEP means valid value preservation. TRANSFORM means the stated rule; tests asse
 | `rope_freq_scale` (271) | KEEP | `models.shared_hardware.rope_freq_scale` | Models / advanced | Preserve requested value and distinguish effective/capability state. |
 | `parallel` (272) | KEEP | `models.shared_hardware.parallel` | Models / advanced | Preserve explicit slot count (new default 1); correction chunks stay sequential; derive actual per-slot capacity. |
 | `threads_batch` (273) | KEEP | `models.shared_hardware.threads_batch` | Models / advanced | Preserve requested value and distinguish effective/capability state. |
-| `keep_model_loaded` (274) | KEEP | `models.correction.keep_loaded` | Models | Preserve. |
-| `idle_timeout_seconds` (275) | KEEP | `models.correction.idle_seconds` | Models / advanced | Preserve valid positive value; requested/effective shown. |
+| `keep_model_loaded` (274) | KEEP | `models.correction.keep_loaded` | Models | Preserve. `false` releases the correction backend after `idle_seconds` unused. |
+| `idle_timeout_seconds` (275) | KEEP | `models.correction.idle_seconds` | Models / advanced | Preserve the period. V2 accepts 30–86400 seconds; an imported value outside that range is clamped at runtime and published clamped. |
 | `cache_prompt` (276) | KEEP | `inference.cache_prompt` | Models / advanced | Preserve; shared unless an explicit legacy chat_cache_prompt exists. |
 | `recent_models` (277) | TRANSFORM | `models.recents` | Models | Preserve ordered unique paths including missing entries labeled unavailable; no filesystem deletion. |
 | `chat_model_path` (279) | KEEP | `models.chat.path` | Chat | Preserve even if separate model disabled. |
 | `chat_use_separate_model` (280) | KEEP | `models.chat.separate` | Chat | Preserve Boolean; unused overrides remain stored. |
-| `chat_keep_loaded` (281) | KEEP | `models.chat.keep_loaded` | Chat | Independent lifecycle preference. |
-| `chat_idle_timeout_seconds` (282) | KEEP | `models.chat.idle_seconds` | Chat / advanced | Independent lifecycle preference. |
+| `chat_keep_loaded` (281) | KEEP | `models.chat.keep_loaded` | Chat | Independent lifecycle preference for a separate Chat backend; an inherited Chat shares the correction clock. |
+| `chat_idle_timeout_seconds` (282) | KEEP | `models.chat.idle_seconds` | Chat / advanced | Independent lifecycle preference. V2 accepts 30–86400 seconds; clamped at runtime like the correction period. |
 | `chat_context_size_auto` (283) | TRANSFORM | `models.chat.hardware_overrides.context_size_auto` | Chat / advanced | Store explicit imported override even while inactive. Preserve requested value and distinguish effective/capability state. |
 | `chat_context_size` (284) | TRANSFORM | `models.chat.hardware_overrides.context_size` | Chat / advanced | Store explicit imported override even while inactive. Preserve requested value and distinguish effective/capability state. |
 | `chat_gpu_layers` (285) | TRANSFORM | `models.chat.hardware_overrides.gpu_layers` | Chat / advanced | Store explicit imported override even while inactive. 999/99 legacy full-offload sentinels become Auto with visible report; other explicit counts preserved. Never infer runtime VRAM fit. |
@@ -110,6 +110,21 @@ KEEP means valid value preservation. TRANSFORM means the stated rule; tests asse
 | `correction_modes` (350) | TRANSFORM | `writing.tasks` | Writing | Stable built-in/custom IDs, names/prompts/enabled/grammar/schema kept; only removed semantic guard fields inactive. |
 | `has_shown_tray_osd` (live only) | DROP runtime | `migration.legacy` | None | V2 has its own onboarding state. |
 | `patch_chunk_size` (live only) | DROP runtime | `migration.legacy` | None | Old word caps removed; preserve source archive only. |
+
+## V2 lifecycle leaves and runtime meaning
+
+`models.correction.autoload` is a V2 leaf with no V1 source. It is `true` on a fresh profile and
+offers two choices: load the correction model when Stet starts, or wait for the first shortcut and
+load through the existing `load_on_capture` path. `STET_VERIFY=1` suppresses the startup load.
+
+The three lifecycle leaves are policy, not a scheduler in the UI. A clock belongs to a loaded
+process: it starts when the backend becomes `Ready`, restarts on use, and restarts when the policy
+changes. An open proof defers release without pausing the clock. A separate Chat backend has its
+own clock and controls; a Chat that inherits the correction model shares that process and clock
+and shows no duplicate controls. Manual Unload and Restart stop both backends.
+
+Path writers (`paths_set`, `chat_model_set`, `recents_use`) update only the path leaves, so these
+lifecycle values survive a file change instead of being reset with the scope object.
 
 ## Legacy/dynamic keys and nested data
 

@@ -318,6 +318,70 @@ fn dedicated_leaves_are_not_settable_through_settings_set() {
 }
 
 #[test]
+fn lifecycle_leaves_are_settable_and_reject_out_of_range_periods() {
+    let (mut host, mut view) = host("lifecycle-settings");
+    for path in [
+        "models.correction.autoload",
+        "models.correction.keep_loaded",
+        "models.correction.idle_seconds",
+        "models.chat.keep_loaded",
+        "models.chat.idle_seconds",
+    ] {
+        assert!(
+            host.settings
+                .settings_paths()
+                .iter()
+                .any(|known| known == path),
+            "{path} must be published as settable"
+        );
+    }
+    host.action(
+        &mut view,
+        "settings_set",
+        &json!({"path": "models.correction.autoload", "value": false}),
+    )
+    .unwrap();
+    host.action(
+        &mut view,
+        "settings_set",
+        &json!({"path": "models.correction.idle_seconds", "value": 45}),
+    )
+    .unwrap();
+    host.action(
+        &mut view,
+        "settings_set",
+        &json!({"path": "models.chat.keep_loaded", "value": true}),
+    )
+    .unwrap();
+    host.sync(&mut view, "Unloaded", None);
+    assert_eq!(view["settings"]["models"]["correction"]["autoload"], false);
+    assert_eq!(view["settings"]["models"]["correction"]["idle_seconds"], 45);
+    assert_eq!(view["settings"]["models"]["chat"]["keep_loaded"], true);
+    // The range is enforced by the same action, and a refused write changes nothing.
+    for refused in [json!(0), json!(29), json!(86_401), json!(45.5), json!("60")] {
+        assert!(
+            host.action(
+                &mut view,
+                "settings_set",
+                &json!({"path": "models.chat.idle_seconds", "value": refused})
+            )
+            .is_err(),
+            "{refused} must be refused"
+        );
+    }
+    assert_eq!(view["settings"]["models"]["chat"]["idle_seconds"], 60);
+    // Path leaves still require their dedicated action.
+    assert!(
+        host.action(
+            &mut view,
+            "settings_set",
+            &json!({"path": "models.correction.path", "value": "C:/model.gguf"})
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn a_task_change_after_a_capture_invalidates_replace_until_rerun() {
     let (mut app, mut view) = host("invalidate");
     view["job"] = 1.into();
@@ -383,15 +447,24 @@ fn history_is_consent_gated_and_cleared_records_drop_the_undo_path() {
 #[test]
 fn chat_states_are_honest_and_never_imply_an_edit_path() {
     let (mut host, mut view) = host("chat");
-    // Chat is unavailable until the owned backend is ready.
+    // A configured chat needs a server and a model, not a loaded one: the turn loads it itself.
     assert_eq!(view["chat"]["available"], false);
     assert!(view["chat"]["disabledReason"].is_string());
-    view["availability"] = json!("Ready");
+    let server = host.root.join("llama-server.exe");
+    let model = host.root.join("model.gguf");
+    std::fs::write(&server, b"stub").unwrap();
+    std::fs::write(&model, b"stub").unwrap();
+    host.settings.set_paths(&server, &model).unwrap();
     view["original"] = json!("The selected source.");
-    host.sync(&mut view, "Ready", None);
+    host.sync(&mut view, "Unloaded", None);
+    // Configured but not loaded: sending is allowed because a turn starts it, and the state
+    // says Unloaded rather than claiming a ready model.
     assert_eq!(view["chat"]["available"], true);
+    assert_eq!(view["chat"]["modelState"], "Unloaded");
     assert!(view["chat"].get("usesSeparateModel").is_none());
     assert!(view["chat"].get("modelPath").is_some());
+    host.sync(&mut view, "Ready", None);
+    assert_eq!(view["chat"]["modelState"], "Ready");
     let deferred = host
         .action(&mut view, "chat_send", &json!({"text": "What is this?"}))
         .unwrap();
@@ -406,6 +479,28 @@ fn chat_states_are_honest_and_never_imply_an_edit_path() {
     assert_eq!(view["chat"]["busy"], false);
     assert_eq!(view["chat"]["messages"].as_array().unwrap().len(), 1);
     assert_eq!(view["chat"]["error"], "Chat cancelled.");
+}
+
+#[test]
+fn a_separate_chat_backend_is_available_while_the_correction_model_is_unloaded() {
+    let (mut host, mut view) = host("chat-separate");
+    let server = host.root.join("llama-server.exe");
+    let correction = host.root.join("correction.gguf");
+    let chat = host.root.join("chat.gguf");
+    for path in [&server, &correction, &chat] {
+        std::fs::write(path, b"stub").unwrap();
+    }
+    host.settings.set_paths(&server, &correction).unwrap();
+    host.settings.set_chat_model(Some(&chat)).unwrap();
+    view["original"] = json!("A selected sentence.");
+    host.sync(&mut view, "Unloaded", None);
+    assert_eq!(view["chat"]["available"], true);
+    assert_eq!(view["chat"]["modelState"], "Unloaded");
+    // The worker reports the separate chat process loaded; correction stays unloaded.
+    host.chat_loaded = true;
+    host.sync(&mut view, "Unloaded", None);
+    assert_eq!(view["availability"], "Unloaded");
+    assert_eq!(view["chat"]["modelState"], "Ready");
 }
 
 #[test]
