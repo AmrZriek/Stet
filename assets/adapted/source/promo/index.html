@@ -1,0 +1,1331 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Stet 2 — adapted promo</title>
+    <script src="assets/vendor/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Stet Serif";
+        src: url("assets/fonts/georgia.ttf") format("truetype");
+        font-weight: 400;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Stet Serif";
+        src: url("assets/fonts/georgiai.ttf") format("truetype");
+        font-weight: 400;
+        font-style: italic;
+      }
+      @font-face {
+        font-family: "Stet Sans";
+        src: url("assets/fonts/segoeui.ttf") format("truetype");
+        font-weight: 400;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Stet Sans";
+        src: url("assets/fonts/seguisb.ttf") format("truetype");
+        font-weight: 600;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Stet Sans";
+        src: url("assets/fonts/segoeuib.ttf") format("truetype");
+        font-weight: 700;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: "Stet Mono";
+        src: url("assets/fonts/CascadiaMono.ttf") format("truetype");
+        font-weight: 400;
+        font-style: normal;
+      }
+
+      :root {
+        --paper: #0a0b0d;
+        --field: #0e1013;
+        --card: #111317;
+        --bar: #181b20;
+        --raised: #22262c;
+        --sheet: #1a1b1b;
+        --ink: #f0f1f3;
+        --sub: #c7cbd1;
+        --muted: #a5adb8;
+        --rule: #383e46;
+        --quiet: #2b3037;
+        --amber: #e0ad78;
+        --bone: #d9d2c4;
+        --dark: #16181b;
+        --red: #ee9b91;
+        --green: #a8d5a2;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--paper);
+      }
+
+      body {
+        font-family: "Stet Sans", sans-serif;
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--paper);
+      }
+
+      .clip {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+      }
+
+      .scene {
+        position: absolute;
+        inset: 0;
+        background: var(--paper);
+      }
+
+      .mark {
+        display: block;
+        width: 100%;
+        height: 100%;
+        color: var(--ink);
+      }
+
+      .serif {
+        font-family: "Stet Serif", serif;
+        font-weight: 400;
+      }
+
+      .mono {
+        font-family: "Stet Mono", monospace;
+        text-transform: uppercase;
+      }
+
+      .eyebrow {
+        font-family: "Stet Mono", monospace;
+        font-size: 18px;
+        line-height: 1;
+        letter-spacing: 0.24em;
+        text-transform: uppercase;
+        color: var(--amber);
+      }
+
+      .accent {
+        color: var(--amber);
+      }
+
+      .mono-line {
+        font-family: "Stet Mono", monospace;
+        font-size: 16px;
+        line-height: 1.5;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--sub);
+      }
+
+      .hairline {
+        height: 1px;
+        background: var(--rule);
+        transform-origin: left center;
+      }
+
+      /* ---------- persistent editorial chrome ---------- */
+
+      #chrome {
+        position: absolute;
+        left: 96px;
+        right: 96px;
+        top: 62px;
+        height: 46px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        z-index: 40;
+        opacity: 0;
+      }
+
+      .lockup {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+
+      .lockup-mark {
+        width: 44px;
+        height: 44px;
+      }
+
+      .lockup-word {
+        font-family: "Stet Sans", sans-serif;
+        font-weight: 600;
+        font-size: 27px;
+        letter-spacing: 0.14em;
+        line-height: 1;
+        color: var(--ink);
+      }
+
+      .lockup-div {
+        width: 1px;
+        height: 38px;
+        background: var(--rule);
+      }
+
+      .lockup-ver {
+        font-family: "Stet Sans", sans-serif;
+        font-size: 16px;
+        color: var(--muted);
+        line-height: 1;
+      }
+
+      .chrome-meta {
+        font-family: "Stet Mono", monospace;
+        font-size: 13px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--sub);
+      }
+
+      #chrome-rule {
+        position: absolute;
+        left: 96px;
+        right: 96px;
+        top: 135px;
+        height: 1px;
+        background: var(--rule);
+        z-index: 40;
+        opacity: 0;
+        transform-origin: left center;
+      }
+
+      .scene-foot {
+        position: absolute;
+        left: 96px;
+        right: 96px;
+        bottom: 40px;
+        padding-top: 16px;
+        border-top: 1px solid var(--quiet);
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        font-family: "Stet Mono", monospace;
+        font-size: 12px;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      /* ---------- 01 / intro ---------- */
+
+      .intro-glow {
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(ellipse 760px 620px at 50% 43%, rgba(224, 173, 120, 0.075), transparent 68%),
+          radial-gradient(ellipse 1100px 900px at 50% 44%, #14161a 0%, #0a0b0d 66%);
+      }
+
+      .stars {
+        position: absolute;
+        inset: -30px;
+      }
+
+      .star {
+        position: absolute;
+        border-radius: 50%;
+        background: var(--ink);
+        opacity: 0;
+      }
+
+      .star.warm {
+        background: var(--amber);
+      }
+
+      .orbit-wrap {
+        position: absolute;
+        left: 50%;
+        top: 45%;
+        width: 0;
+        height: 0;
+      }
+
+      .orbit {
+        position: absolute;
+        border-radius: 50%;
+        border: 1px dashed var(--quiet);
+      }
+
+      .o1 {
+        width: 470px;
+        height: 470px;
+        left: -235px;
+        top: -235px;
+        opacity: 0.8;
+      }
+
+      .o2 {
+        width: 720px;
+        height: 720px;
+        left: -360px;
+        top: -360px;
+        opacity: 0.55;
+      }
+
+      .o3 {
+        width: 980px;
+        height: 980px;
+        left: -490px;
+        top: -490px;
+        opacity: 0.34;
+      }
+
+      .intro-center {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 246px;
+      }
+
+      #intro-mark {
+        width: 158px;
+        height: 158px;
+        opacity: 1;
+      }
+
+      #intro-word {
+        margin-top: 58px;
+        font-family: "Stet Serif", serif;
+        font-size: 152px;
+        line-height: 1;
+        letter-spacing: -0.035em;
+        color: var(--ink);
+        opacity: 0;
+      }
+
+      #intro-tag {
+        margin-top: 34px;
+        font-size: 31px;
+        line-height: 1.4;
+        color: var(--sub);
+        opacity: 0;
+      }
+
+      .badge-line {
+        margin-top: 46px;
+        display: flex;
+        align-items: center;
+        gap: 22px;
+        font-family: "Stet Mono", monospace;
+        font-size: 15px;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--sub);
+        opacity: 0;
+      }
+
+      .badge-line i {
+        width: 5px;
+        height: 5px;
+        background: var(--amber);
+        display: block;
+      }
+
+      /* ---------- 02 / hook ---------- */
+
+      .hook-left {
+        position: absolute;
+        left: 96px;
+        top: 248px;
+        width: 790px;
+      }
+
+      #hook-title {
+        margin-top: 28px;
+        font-family: "Stet Serif", serif;
+        font-size: 148px;
+        line-height: 0.93;
+        letter-spacing: -0.038em;
+        color: var(--ink);
+      }
+
+      #hook-title span {
+        display: block;
+      }
+
+      #hook-rule {
+        margin-top: 58px;
+        width: 760px;
+      }
+
+      #hook-meta {
+        margin-top: 24px;
+      }
+
+      .hook-panel {
+        position: absolute;
+        right: 96px;
+        top: 218px;
+        width: 842px;
+        height: 624px;
+        background: var(--card);
+        border: 1px solid var(--rule);
+        padding: 24px;
+        opacity: 0;
+      }
+
+      .panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 46px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--quiet);
+        font-family: "Stet Mono", monospace;
+        font-size: 13px;
+        letter-spacing: 0.17em;
+        text-transform: uppercase;
+        color: var(--sub);
+      }
+
+      .keycap {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 50px;
+        height: 36px;
+        border: 1px solid var(--amber);
+        color: var(--amber);
+        font-family: "Stet Mono", monospace;
+        font-size: 14px;
+        letter-spacing: 0.08em;
+        background: rgba(224, 173, 120, 0.06);
+      }
+
+      .app-grid {
+        margin-top: 22px;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        grid-template-rows: repeat(3, 1fr);
+        gap: 14px;
+        height: 470px;
+      }
+
+      .app-card {
+        background: var(--bar);
+        border: 1px solid var(--quiet);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding-left: 30px;
+        opacity: 0;
+      }
+
+      .app-name {
+        font-size: 27px;
+        line-height: 1.1;
+        color: var(--ink);
+      }
+
+      .app-kind {
+        margin-top: 10px;
+        font-family: "Stet Mono", monospace;
+        font-size: 10px;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .panel-foot {
+        margin-top: 16px;
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      #f9-ring {
+        position: absolute;
+        right: 17px;
+        top: 13px;
+        width: 62px;
+        height: 48px;
+        border: 1px solid var(--amber);
+        opacity: 0;
+      }
+
+      /* ---------- 03 / demo ---------- */
+
+      .demo-head {
+        position: absolute;
+        left: 96px;
+        top: 118px;
+      }
+
+      #demo-title {
+        font-family: "Stet Serif", serif;
+        font-size: 88px;
+        line-height: 1.05;
+        letter-spacing: -0.03em;
+        color: var(--ink);
+      }
+
+      #demo-meta {
+        margin-top: 18px;
+      }
+
+      .notepad {
+        position: absolute;
+        left: 300px;
+        top: 268px;
+        width: 1320px;
+        height: 712px;
+        background: var(--field);
+        border: 1px solid var(--rule);
+        opacity: 0;
+      }
+
+      .np-bar {
+        height: 46px;
+        background: var(--bar);
+        border-bottom: 1px solid var(--quiet);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 18px;
+      }
+
+      .np-icon {
+        width: 15px;
+        height: 19px;
+        border: 1px solid var(--muted);
+        position: relative;
+      }
+
+      .np-icon::after {
+        content: "";
+        position: absolute;
+        right: -1px;
+        top: -1px;
+        width: 6px;
+        height: 6px;
+        background: var(--bar);
+        border-left: 1px solid var(--muted);
+        border-bottom: 1px solid var(--muted);
+      }
+
+      .np-title {
+        font-size: 14px;
+        color: var(--sub);
+      }
+
+      .np-body {
+        padding: 64px 74px;
+      }
+
+      .np-text {
+        width: 1010px;
+        font-size: 31px;
+        line-height: 1.62;
+        color: var(--ink);
+      }
+
+      .caret {
+        display: inline-block;
+        width: 2px;
+        height: 32px;
+        background: var(--amber);
+        vertical-align: -5px;
+        margin-left: 3px;
+      }
+
+      .demo-key {
+        position: absolute;
+        left: 1502px;
+        top: 774px;
+        width: 72px;
+        height: 58px;
+        border: 1px solid var(--amber);
+        background: rgba(224, 173, 120, 0.07);
+        color: var(--amber);
+        font-family: "Stet Mono", monospace;
+        font-size: 17px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        opacity: 0;
+      }
+
+      .demo-shot {
+        position: absolute;
+        left: 485px;
+        top: 290px;
+        width: 950px;
+        height: 700px;
+        border: 1px solid var(--rule);
+        background: var(--card);
+        box-shadow: 0 34px 90px rgba(0, 0, 0, 0.58);
+        opacity: 0;
+      }
+
+      .demo-shot img {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      #demo-label {
+        position: absolute;
+        left: 485px;
+        top: 268px;
+        background: var(--paper);
+        padding: 0 10px 0 0;
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.17em;
+        text-transform: uppercase;
+        color: var(--amber);
+        opacity: 0;
+      }
+
+      /* ---------- 04 / full control ---------- */
+
+      .control-left {
+        position: absolute;
+        left: 96px;
+        top: 196px;
+        width: 660px;
+      }
+
+      #control-title {
+        margin-top: 24px;
+        font-family: "Stet Serif", serif;
+        font-size: 76px;
+        line-height: 1.02;
+        letter-spacing: -0.028em;
+        color: var(--ink);
+      }
+
+      #control-title span {
+        display: block;
+      }
+
+      #control-meta {
+        margin-top: 24px;
+        font-size: 14px;
+        letter-spacing: 0.14em;
+        line-height: 1.7;
+      }
+
+      .features {
+        margin-top: 54px;
+      }
+
+      .feature {
+        display: grid;
+        grid-template-columns: 42px 1fr;
+        column-gap: 16px;
+        padding: 18px 0 20px;
+        border-top: 1px solid var(--quiet);
+      }
+
+      .feature .n {
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        color: var(--amber);
+        padding-top: 7px;
+      }
+
+      .feature h3 {
+        font-family: "Stet Sans", sans-serif;
+        font-weight: 600;
+        font-size: 23px;
+        line-height: 1.2;
+        color: var(--ink);
+      }
+
+      .feature p {
+        margin-top: 6px;
+        font-size: 18px;
+        line-height: 1.35;
+        color: var(--sub);
+      }
+
+      #control-note {
+        margin-top: 26px;
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .control-shot {
+        position: absolute;
+        left: 820px;
+        top: 210px;
+        width: 1004px;
+        height: 740px;
+        border: 1px solid var(--rule);
+        background: var(--card);
+        box-shadow: 0 34px 90px rgba(0, 0, 0, 0.55);
+        opacity: 0;
+      }
+
+      .control-shot img {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      #control-rail {
+        position: absolute;
+        left: -1px;
+        top: 0;
+        width: 2px;
+        height: 100%;
+        background: var(--amber);
+        transform-origin: top center;
+      }
+
+      /* ---------- 05 / strengths ---------- */
+
+      .strengths-left {
+        position: absolute;
+        left: 96px;
+        top: 226px;
+      }
+
+      #strengths-title {
+        font-family: "Stet Serif", serif;
+        font-size: 136px;
+        line-height: 0.98;
+        letter-spacing: -0.04em;
+        color: var(--ink);
+      }
+
+      #strengths-title span {
+        display: block;
+      }
+
+      .strength-list {
+        position: absolute;
+        left: 900px;
+        top: 226px;
+        width: 924px;
+      }
+
+      .strength-row {
+        display: grid;
+        grid-template-columns: 44px 1fr;
+        column-gap: 18px;
+        padding: 24px 0 26px;
+        border-top: 1px solid var(--quiet);
+        opacity: 0;
+      }
+
+      .strength-row .n {
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        color: var(--amber);
+        padding-top: 10px;
+      }
+
+      .strength-row h2 {
+        font-family: "Stet Serif", serif;
+        font-weight: 400;
+        font-size: 44px;
+        line-height: 1.1;
+        color: var(--ink);
+      }
+
+      .strength-row p {
+        margin-top: 9px;
+        font-size: 22px;
+        line-height: 1.4;
+        color: var(--sub);
+      }
+
+      #strengths-note {
+        position: absolute;
+        left: 96px;
+        top: 928px;
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.17em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      /* ---------- 06 / privacy ---------- */
+
+      .privacy-left {
+        position: absolute;
+        left: 96px;
+        top: 214px;
+        width: 760px;
+      }
+
+      #privacy-title {
+        font-family: "Stet Serif", serif;
+        font-size: 112px;
+        line-height: 0.99;
+        letter-spacing: -0.04em;
+        color: var(--ink);
+      }
+
+      #privacy-title span {
+        display: block;
+      }
+
+      #privacy-sub {
+        margin-top: 54px;
+        font-size: 31px;
+        line-height: 1.45;
+        color: var(--sub);
+      }
+
+      #privacy-note {
+        margin-top: 24px;
+        font-family: "Stet Mono", monospace;
+        font-size: 13px;
+        letter-spacing: 0.17em;
+        text-transform: uppercase;
+        color: var(--amber);
+      }
+
+      .privacy-panel {
+        position: absolute;
+        right: 96px;
+        top: 230px;
+        width: 844px;
+        height: 620px;
+        background: var(--card);
+        border: 1px solid var(--rule);
+        padding: 28px 30px;
+      }
+
+      .privacy-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 20px;
+        border-bottom: 1px solid var(--quiet);
+        font-family: "Stet Mono", monospace;
+        font-size: 12px;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: var(--sub);
+      }
+
+      .cloud {
+        position: relative;
+        color: var(--muted);
+      }
+
+      .cloud::after {
+        content: "";
+        position: absolute;
+        left: -8px;
+        right: -8px;
+        top: 50%;
+        height: 1px;
+        background: var(--amber);
+        transform: rotate(-9deg);
+      }
+
+      .flow {
+        padding-top: 26px;
+      }
+
+      .flow-node {
+        display: grid;
+        grid-template-columns: 46px 1fr;
+        column-gap: 18px;
+        align-items: start;
+        opacity: 0;
+      }
+
+      .flow-node .n {
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        color: var(--amber);
+        padding-top: 8px;
+      }
+
+      .flow-node h3 {
+        font-family: "Stet Serif", serif;
+        font-weight: 400;
+        font-size: 36px;
+        line-height: 1.1;
+        color: var(--ink);
+      }
+
+      .flow-node p {
+        margin-top: 5px;
+        font-size: 18px;
+        color: var(--sub);
+      }
+
+      .flow-line {
+        width: 1px;
+        height: 30px;
+        background: var(--quiet);
+        margin: 8px 0 8px 22px;
+        transform-origin: top center;
+      }
+
+      .panel-note {
+        position: absolute;
+        left: 30px;
+        right: 30px;
+        bottom: 28px;
+        padding-top: 16px;
+        border-top: 1px solid var(--quiet);
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        line-height: 1.7;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      /* ---------- 07 / outro ---------- */
+
+      .outro-inner {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 196px;
+      }
+
+      #outro-mark {
+        width: 148px;
+        height: 148px;
+        opacity: 0;
+      }
+
+      #outro-word {
+        margin-top: 48px;
+        font-family: "Stet Serif", serif;
+        font-size: 140px;
+        line-height: 1;
+        letter-spacing: -0.035em;
+        color: var(--ink);
+        opacity: 0;
+      }
+
+      #outro-tag {
+        margin-top: 28px;
+        font-size: 29px;
+        color: var(--sub);
+        opacity: 0;
+      }
+
+      #outro-badges {
+        margin-top: 34px;
+      }
+
+      #outro-btn {
+        margin-top: 40px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 52px;
+        padding: 0 30px;
+        background: var(--bone);
+        color: var(--dark);
+        font-family: "Stet Mono", monospace;
+        font-size: 13px;
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        opacity: 0;
+      }
+
+      #outro-url {
+        margin-top: 18px;
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        color: var(--muted);
+        opacity: 0;
+      }
+
+      #outro-foot {
+        position: absolute;
+        left: 96px;
+        right: 96px;
+        bottom: 40px;
+        display: flex;
+        justify-content: space-between;
+        font-family: "Stet Mono", monospace;
+        font-size: 11px;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        color: var(--muted);
+        opacity: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-width="1920"
+      data-height="1080"
+      data-duration="36.933"
+      data-fx-chain="{&quot;version&quot;:1,&quot;nodes&quot;:[{&quot;type&quot;:&quot;gain&quot;,&quot;id&quot;:&quot;master-gain&quot;,&quot;label&quot;:&quot;Master lift&quot;,&quot;params&quot;:{&quot;gain&quot;:10}},{&quot;type&quot;:&quot;truepeak&quot;,&quot;id&quot;:&quot;master&quot;,&quot;label&quot;:&quot;Delivery ceiling&quot;,&quot;params&quot;:{&quot;ceiling&quot;:-2,&quot;lookahead&quot;:5,&quot;release&quot;:120}}]}"
+    >
+      <!-- 01 · cosmic intro / title -->
+      <section id="s-intro" class="clip" data-start="0" data-duration="3.75" data-track-index="0">
+        <div class="scene">
+          <div class="intro-glow"></div>
+          <div class="stars" id="stars"></div>
+          <div class="orbit-wrap">
+            <div class="orbit o1" id="orbit-1"></div>
+            <div class="orbit o2" id="orbit-2"></div>
+            <div class="orbit o3" id="orbit-3"></div>
+          </div>
+          <div class="intro-center">
+            <div id="intro-mark">
+              <svg class="mark" viewBox="0 0 26 26" aria-hidden="true">
+                <rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+                <g transform="translate(13 11.9125) scale(1.0456612) translate(-13 -11.96)">
+                  <path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6" stroke-linecap="butt" stroke-linejoin="bevel" />
+                </g>
+              </svg>
+            </div>
+            <div id="intro-word">Stet</div>
+            <div id="intro-tag">A local writing assistant for Windows.</div>
+            <div class="badge-line" id="intro-badges">
+              <span>Offline</span><i></i><span>Private</span><i></i><span>Local</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02 · fix typos in any app -->
+      <section id="s-hook" class="clip" data-start="3.6" data-duration="4.45" data-track-index="1">
+        <div class="scene">
+          <div class="hook-left">
+            <div class="eyebrow" id="hook-eyebrow">Any app</div>
+            <h1 id="hook-title"><span id="hook-line-1">Fix typos</span><span id="hook-line-2" class="accent">in any app</span></h1>
+            <div class="hairline" id="hook-rule"></div>
+            <div class="mono-line" id="hook-meta">Global hotkey · F9 &amp; F10 · No plugins</div>
+          </div>
+          <div class="hook-panel" id="hook-panel">
+            <div class="panel-head"><span>Where you write</span><span class="keycap" id="f9">F9</span></div>
+            <div class="app-grid" id="app-grid">
+              <div class="app-card"><div class="app-name">Gmail</div><div class="app-kind">Mail</div></div>
+              <div class="app-card"><div class="app-name">Word</div><div class="app-kind">Documents</div></div>
+              <div class="app-card"><div class="app-name">Chrome</div><div class="app-kind">Browser</div></div>
+              <div class="app-card"><div class="app-name">VS Code</div><div class="app-kind">Editor</div></div>
+              <div class="app-card"><div class="app-name">Obsidian</div><div class="app-kind">Notes</div></div>
+              <div class="app-card"><div class="app-name">Notepad</div><div class="app-kind">Text</div></div>
+            </div>
+            <div class="panel-foot">Selection in · review out</div>
+            <div id="f9-ring"></div>
+          </div>
+          <div class="scene-foot"><span>Stet 2 / Local writing for Windows</span><span>02 / 07</span></div>
+        </div>
+      </section>
+
+      <!-- 03 · see Stet in action -->
+      <section id="s-demo" class="clip" data-start="7.9" data-duration="7.55" data-track-index="2">
+        <div class="scene">
+          <div class="demo-head">
+            <h1 id="demo-title">See <span class="accent">Stet</span> in Action</h1>
+            <div class="mono-line" id="demo-meta">Select text · Press F9 · Review the changes</div>
+          </div>
+          <div class="notepad" id="notepad">
+            <div class="np-bar">
+              <span class="np-icon"></span>
+              <span class="np-title">Cover_Letter.txt — Notepad</span>
+            </div>
+            <div class="np-body">
+              <div class="np-text" id="np-text" data-layout-allow-occlusion>I recieved teh package yesterday. The report are ready for review.<span class="caret" id="np-caret"></span></div>
+            </div>
+          </div>
+          <div class="demo-key" id="demo-key">F9</div>
+          <div id="demo-label">Real correction · Review window</div>
+          <div class="demo-shot" id="demo-shot">
+            <img id="demo-img" src="assets/img/review-complete.jpg" alt="Stet 2 Review window with a completed correction" />
+          </div>
+          <div class="scene-foot"><span>Stet 2 / Local writing for Windows</span><span>03 / 07</span></div>
+        </div>
+      </section>
+
+      <!-- 04 · full control / settings -->
+      <section id="s-control" class="clip" data-start="15.3" data-duration="7.95" data-track-index="3">
+        <div class="scene">
+          <div class="control-left">
+            <div class="eyebrow" id="control-eyebrow">Full control</div>
+            <h1 id="control-title"><span id="control-line-1">Full Control</span><span id="control-line-2" class="accent">Main UI Workspace</span></h1>
+            <div class="mono-line" id="control-meta">Inline diff · Templates · Custom instructions</div>
+            <div class="features" id="features">
+              <div class="feature"><div class="n">01</div><div><h3>Correction strengths</h3><p>Spelling, correction, or rewrite.</p></div></div>
+              <div class="feature"><div class="n">02</div><div><h3>Reusable templates</h3><p>Dictation, notes, professional tone.</p></div></div>
+              <div class="feature"><div class="n">03</div><div><h3>Protected terms</h3><p>Names and links stay untouched.</p></div></div>
+            </div>
+            <div id="control-note">Settings &gt; Writing</div>
+          </div>
+          <div class="control-shot" id="control-shot">
+            <div id="control-rail"></div>
+            <img id="control-img" src="assets/img/writing-settings-clean.jpg" alt="Stet 2 Writing settings with correction strengths and templates" />
+          </div>
+          <div class="scene-foot"><span>Stet 2 / Local writing for Windows</span><span>04 / 07</span></div>
+        </div>
+      </section>
+
+      <!-- 05 · three strengths -->
+      <section id="s-strengths" class="clip" data-start="23.1" data-duration="4.55" data-track-index="4">
+        <div class="scene">
+          <div class="strengths-left">
+            <h1 id="strengths-title"><span>Correct.</span><span>Rewrite.</span><span class="accent">Polish.</span></h1>
+          </div>
+          <div class="strength-list" id="strength-list">
+            <div class="strength-row"><div class="n">01</div><div><h2>Spelling Only</h2><p>Fix spelling and obvious typos.</p></div></div>
+            <div class="strength-row"><div class="n">02</div><div><h2>Full Correction</h2><p>Fix grammar, punctuation, and word use.</p></div></div>
+            <div class="strength-row"><div class="n">03</div><div><h2>Rewrite &amp; Polish</h2><p>Improve clarity and flow.</p></div></div>
+            <div class="strength-row"><div class="n">04</div><div><h2>Custom instructions</h2><p>Tell Stet how you want it to write.</p></div></div>
+          </div>
+          <div id="strengths-note">Three strengths · Custom instructions</div>
+          <div class="scene-foot"><span>Stet 2 / Local writing for Windows</span><span>05 / 07</span></div>
+        </div>
+      </section>
+
+      <!-- 06 · privacy / local loop -->
+      <section id="s-privacy" class="clip" data-start="27.5" data-duration="4.58" data-track-index="5">
+        <div class="scene">
+          <div class="privacy-left">
+            <h1 id="privacy-title"><span id="privacy-line-1">Your words</span><span id="privacy-line-2">never leave</span><span id="privacy-line-3" class="accent">your machine.</span></h1>
+            <div id="privacy-sub">No cloud. No account. No API keys.</div>
+            <div id="privacy-note">Local-first · Offline by default</div>
+          </div>
+          <div class="privacy-panel" id="privacy-panel">
+            <div class="privacy-head"><span>Your machine</span><span class="cloud">Cloud</span></div>
+            <div class="flow">
+              <div class="flow-node"><div class="n">01</div><div><h3>Select</h3><p>Text in the app you use.</p></div></div>
+              <div class="flow-line"></div>
+              <div class="flow-node"><div class="n">02</div><div><h3>Correct</h3><p>Your local model, on your hardware.</p></div></div>
+              <div class="flow-line"></div>
+              <div class="flow-node"><div class="n">03</div><div><h3>Review</h3><p>Keep, copy, or replace the selection.</p></div></div>
+            </div>
+            <div class="panel-note">Correction stays on this machine. Downloads and updates can use the network.</div>
+          </div>
+          <div class="scene-foot"><span>Stet 2 / Local writing for Windows</span><span>06 / 07</span></div>
+        </div>
+      </section>
+
+      <!-- 07 · close -->
+      <section id="s-outro" class="clip" data-start="31.93" data-duration="5.003" data-track-index="6">
+        <div class="scene">
+          <div class="outro-inner">
+            <div id="outro-mark">
+              <svg class="mark" viewBox="0 0 26 26" aria-hidden="true">
+                <rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+                <g transform="translate(13 11.9125) scale(1.0456612) translate(-13 -11.96)">
+                  <path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6" stroke-linecap="butt" stroke-linejoin="bevel" />
+                </g>
+              </svg>
+            </div>
+            <div id="outro-word">Stet</div>
+            <div id="outro-tag">A local writing assistant for Windows.</div>
+            <div class="badge-line" id="outro-badges"><span>Offline</span><i></i><span>Private</span><i></i><span>Local</span></div>
+            <div id="outro-btn">Download for Windows</div>
+            <div id="outro-url">github.com/AmrZriek/Stet</div>
+          </div>
+          <div id="outro-foot"><span>Stet 2 / Local writing for Windows</span><span>Review before you replace</span></div>
+        </div>
+      </section>
+
+      <!-- persistent chrome -->
+      <div id="chrome">
+        <div class="lockup">
+          <div class="lockup-mark">
+            <svg class="mark" viewBox="0 0 26 26" aria-hidden="true">
+              <rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <g transform="translate(13 11.9125) scale(1.0456612) translate(-13 -11.96)">
+                <path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6" stroke-linecap="butt" stroke-linejoin="bevel" />
+              </g>
+            </svg>
+          </div>
+          <div class="lockup-word">STET</div>
+          <div class="lockup-div"></div>
+          <div class="lockup-ver">2</div>
+        </div>
+        <div class="chrome-meta">Local writing for Windows</div>
+      </div>
+      <div id="chrome-rule"></div>
+
+      <!-- audio: one quiet bed, short UI accents, master true-peak ceiling -->
+      <audio
+        id="bed"
+        src="assets/audio/bgm/bed.wav"
+        data-start="0"
+        data-duration="36.933"
+        data-track-index="10"
+        data-volume="1"
+        data-automation="{&quot;version&quot;:1,&quot;lanes&quot;:[{&quot;target&quot;:&quot;volume&quot;,&quot;points&quot;:[{&quot;t&quot;:0,&quot;v&quot;:0},{&quot;t&quot;:1.8,&quot;v&quot;:0.34},{&quot;t&quot;:3.35,&quot;v&quot;:0.34},{&quot;t&quot;:3.7,&quot;v&quot;:0.20},{&quot;t&quot;:4.4,&quot;v&quot;:0.32},{&quot;t&quot;:7.7,&quot;v&quot;:0.32},{&quot;t&quot;:8.05,&quot;v&quot;:0.18},{&quot;t&quot;:8.8,&quot;v&quot;:0.30},{&quot;t&quot;:15.1,&quot;v&quot;:0.30},{&quot;t&quot;:15.45,&quot;v&quot;:0.18},{&quot;t&quot;:16.2,&quot;v&quot;:0.29},{&quot;t&quot;:22.9,&quot;v&quot;:0.29},{&quot;t&quot;:23.25,&quot;v&quot;:0.18},{&quot;t&quot;:24.0,&quot;v&quot;:0.28},{&quot;t&quot;:27.3,&quot;v&quot;:0.28},{&quot;t&quot;:27.65,&quot;v&quot;:0.18},{&quot;t&quot;:28.4,&quot;v&quot;:0.27},{&quot;t&quot;:31.7,&quot;v&quot;:0.27},{&quot;t&quot;:32.08,&quot;v&quot;:0.16},{&quot;t&quot;:33.2,&quot;v&quot;:0.26},{&quot;t&quot;:35.6,&quot;v&quot;:0.22},{&quot;t&quot;:36.93,&quot;v&quot;:0}]}]}"
+      ></audio>
+      <audio id="sfx-intro" src="assets/sfx/whoosh-short-2.mp3" data-start="0.32" data-duration="0.57" data-track-index="11" data-volume="0.16"></audio>
+      <audio id="sfx-pop" src="assets/sfx/pop.mp3" data-start="1.5" data-duration="0.72" data-track-index="12" data-volume="0.18"></audio>
+      <audio id="sfx-hook" src="assets/sfx/whoosh-short-2.mp3" data-start="3.55" data-duration="0.57" data-track-index="13" data-volume="0.24"></audio>
+      <audio id="sfx-demo" src="assets/sfx/whoosh-short-2.mp3" data-start="7.86" data-duration="0.57" data-track-index="14" data-volume="0.26"></audio>
+      <audio id="sfx-key" src="assets/sfx/key-press.mp3" data-start="9.55" data-duration="0.4" data-track-index="15" data-volume="0.26"></audio>
+      <audio id="sfx-chime" src="assets/sfx/chime.mp3" data-start="9.98" data-duration="2.5" data-track-index="16" data-volume="0.13"></audio>
+      <audio id="sfx-control" src="assets/sfx/whoosh-short-2.mp3" data-start="15.25" data-duration="0.57" data-track-index="17" data-volume="0.26"></audio>
+      <audio id="sfx-strengths" src="assets/sfx/whoosh-short-2.mp3" data-start="23.05" data-duration="0.57" data-track-index="18" data-volume="0.24"></audio>
+      <audio id="sfx-privacy" src="assets/sfx/whoosh-short-2.mp3" data-start="27.45" data-duration="0.57" data-track-index="19" data-volume="0.24"></audio>
+      <audio id="sfx-outro" src="assets/sfx/whoosh-short-2.mp3" data-start="31.88" data-duration="0.57" data-track-index="20" data-volume="0.26"></audio>
+      <audio id="sfx-cta" src="assets/sfx/click-soft.mp3" data-start="34.42" data-duration="0.37" data-track-index="21" data-volume="0.18"></audio>
+    </div>
+
+    <script>
+      // Deterministic star field: a seeded generator, no Math.random at render time.
+      function mulberry32(a) {
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rand = mulberry32(20261028);
+      const stars = document.getElementById("stars");
+      for (let i = 0; i < 96; i++) {
+        const s = document.createElement("span");
+        s.className = "star" + (i % 11 === 0 ? " warm" : "");
+        const size = 1 + rand() * 1.9;
+        s.style.width = size + "px";
+        s.style.height = size + "px";
+        s.style.left = rand() * 100 + "%";
+        s.style.top = rand() * 100 + "%";
+        s.dataset.max = (0.08 + rand() * 0.5).toFixed(3);
+        stars.appendChild(s);
+      }
+
+      document.fonts.ready.then(() => {
+        const tl = gsap.timeline({ paused: true });
+
+        // Global chrome: present over the body of the film, absent on the cards.
+        tl.to("#chrome", { opacity: 1, duration: 0.45, ease: "power2.out" }, 3.45);
+        tl.fromTo("#chrome-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.7, ease: "power3.out" }, 3.45);
+        tl.to("#chrome", { opacity: 0, duration: 0.35, ease: "power2.in" }, 31.9);
+        tl.to("#chrome-rule", { opacity: 0, duration: 0.35 }, 31.9);
+
+        // 01 · intro.
+        gsap.utils.toArray(".star").forEach((star, i) => {
+          tl.to(star, { opacity: Number(star.dataset.max), duration: 1.1 + (i % 7) * 0.08, ease: "sine.out" }, 0.05 + (i % 23) * 0.045);
+        });
+        tl.to("#stars", { y: -14, duration: 3.75, ease: "none" }, 0);
+        tl.to("#orbit-1", { rotation: 9, duration: 3.75, ease: "none", transformOrigin: "50% 50%" }, 0);
+        tl.to("#orbit-2", { rotation: -7, duration: 3.75, ease: "none", transformOrigin: "50% 50%" }, 0);
+        tl.to("#orbit-3", { rotation: 4, duration: 3.75, ease: "none", transformOrigin: "50% 50%" }, 0);
+        tl.fromTo("#intro-mark", { scale: 1.04 }, { scale: 1, duration: 3.3, ease: "sine.out" }, 0);
+        tl.fromTo("#intro-word", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.9, ease: "power3.out" }, 0.62);
+        tl.fromTo("#intro-tag", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 0.98);
+        tl.fromTo("#intro-badges", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 1.24);
+        tl.to(".intro-center", { opacity: 0, y: -16, duration: 0.38, ease: "power2.in" }, 3.34);
+
+        // 02 · hook.
+        tl.fromTo("#hook-eyebrow", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 3.72);
+        tl.fromTo("#hook-line-1", { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.72, ease: "power3.out" }, 3.8);
+        tl.fromTo("#hook-line-2", { opacity: 0, y: 34 }, { opacity: 1, y: 0, duration: 0.72, ease: "power3.out" }, 3.94);
+        tl.fromTo("#hook-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.75, ease: "power3.out" }, 4.18);
+        tl.fromTo("#hook-meta", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.55, ease: "power2.out" }, 4.34);
+        tl.fromTo("#hook-panel", { opacity: 0, x: 38 }, { opacity: 1, x: 0, duration: 0.7, ease: "power3.out" }, 3.78);
+        tl.fromTo(".app-card", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.07, ease: "power2.out" }, 4.0);
+        tl.to("#f9", { scale: 0.9, duration: 0.08, ease: "power2.in" }, 6.62);
+        tl.to("#f9", { scale: 1, duration: 0.2, ease: "back.out(2)" }, 6.72);
+        tl.fromTo("#f9-ring", { opacity: 0.55, scale: 0.8 }, { opacity: 0, scale: 1.5, duration: 0.45, ease: "power2.out", immediateRender: false }, 6.62);
+        tl.to("#s-hook .scene", { opacity: 0, duration: 0.22, ease: "power2.in" }, 7.78);
+
+        // 03 · demo.
+        tl.fromTo("#demo-title", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 8.0);
+        tl.fromTo("#demo-meta", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 8.2);
+        tl.fromTo("#notepad", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }, 8.05);
+        tl.fromTo("#np-text", { opacity: 0 }, { opacity: 1, duration: 0.55 }, 8.35);
+        tl.to("#np-caret", { opacity: 0, duration: 0.42, repeat: 5, yoyo: true, ease: "steps(1)" }, 8.6);
+        tl.fromTo("#demo-key", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out" }, 9.2);
+        tl.to("#demo-key", { scale: 0.9, duration: 0.08, ease: "power2.in" }, 9.5);
+        tl.to("#demo-key", { scale: 1, duration: 0.2, ease: "back.out(2)" }, 9.6);
+        tl.to("#notepad", { opacity: 0, duration: 0.35, ease: "power2.in" }, 9.7);
+        tl.fromTo("#demo-shot", { opacity: 0, y: 54 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 9.72);
+        tl.fromTo("#demo-label", { opacity: 0, x: -8 }, { opacity: 1, x: 0, duration: 0.4, ease: "power2.out" }, 10.05);
+        tl.fromTo("#demo-img", { scale: 1.0 }, { scale: 1.028, duration: 4.9, ease: "none", transformOrigin: "50% 50%" }, 9.9);
+        tl.to("#demo-key", { opacity: 0, duration: 0.25 }, 9.85);
+        tl.to("#s-demo .scene", { opacity: 0, duration: 0.22, ease: "power2.in" }, 15.18);
+
+        // 04 · full control.
+        tl.fromTo("#control-eyebrow", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" }, 15.4);
+        tl.fromTo("#control-line-1", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }, 15.48);
+        tl.fromTo("#control-line-2", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }, 15.58);
+        tl.fromTo("#control-meta", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 15.78);
+        tl.fromTo(".feature", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.08, ease: "power2.out" }, 15.95);
+        tl.fromTo("#control-note", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 16.35);
+        tl.fromTo("#control-shot", { opacity: 0, clipPath: "inset(0 0 0 100%)" }, { opacity: 1, clipPath: "inset(0 0 0 0%)", duration: 0.95, ease: "power3.inOut" }, 15.62);
+        tl.fromTo("#control-rail", { scaleY: 0 }, { scaleY: 1, duration: 0.8, ease: "power3.out" }, 16.0);
+        tl.to("#control-img", { scale: 1.015, duration: 6.3, ease: "none", transformOrigin: "50% 50%" }, 16.1);
+        tl.to("#s-control .scene", { opacity: 0, duration: 0.22, ease: "power2.in" }, 22.98);
+
+        // 05 · strengths.
+        tl.fromTo("#strengths-title span", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.6, stagger: 0.1, ease: "power3.out" }, 23.22);
+        tl.fromTo(".strength-row", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.1, ease: "power2.out" }, 23.35);
+        tl.fromTo("#strengths-note", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 25.0);
+        tl.to("#s-strengths .scene", { opacity: 0, duration: 0.22, ease: "power2.in" }, 27.38);
+
+        // 06 · privacy.
+        tl.fromTo("#privacy-line-1", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 27.64);
+        tl.fromTo("#privacy-line-2", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 27.74);
+        tl.fromTo("#privacy-line-3", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 27.84);
+        tl.fromTo("#privacy-sub", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 28.05);
+        tl.fromTo("#privacy-note", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 28.25);
+        tl.fromTo("#privacy-panel", { opacity: 0, x: 30 }, { opacity: 1, x: 0, duration: 0.65, ease: "power3.out" }, 27.72);
+        tl.fromTo(".flow-node", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.45, stagger: 0.12, ease: "power2.out" }, 28.0);
+        tl.fromTo(".flow-line", { scaleY: 0 }, { scaleY: 1, duration: 0.35, stagger: 0.12, ease: "power2.out" }, 28.12);
+        tl.to("#s-privacy .scene", { opacity: 0, duration: 0.22, ease: "power2.in" }, 31.82);
+
+        // 07 · close.
+        tl.fromTo("#outro-mark", { opacity: 0, scale: 0.94 }, { opacity: 1, scale: 1, duration: 0.75, ease: "power3.out" }, 32.18);
+        tl.fromTo("#outro-word", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.75, ease: "power3.out" }, 32.4);
+        tl.fromTo("#outro-tag", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.6, ease: "power2.out" }, 32.62);
+        tl.fromTo("#outro-badges", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 32.8);
+        tl.fromTo("#outro-btn", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 33.0);
+        tl.fromTo("#outro-url", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 33.2);
+        tl.fromTo("#outro-foot", { opacity: 0 }, { opacity: 1, duration: 0.45 }, 33.1);
+        tl.to("#s-outro .scene", { opacity: 0, duration: 0.4, ease: "power2.in" }, 36.5);
+
+        window.__timelines["main"] = tl;
+        tl.seek(0);
+      });
+    </script>
+  </body>
+</html>
