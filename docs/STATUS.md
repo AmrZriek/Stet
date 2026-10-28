@@ -12,8 +12,10 @@ not a 2.0.x release). The unsigned installer was built with Inno Setup 6.7.3:
 `8541CA294BC8450987F91878B4D513D17750FD1B72D659359B3F0787064715AA`), with the updater
 archive beside it. It is not signed, not clean-machine tested and not published. The
 inherited CRLF working copy of `base-v1-full.txt` makes the release build a dirty-tree
-artifact; all workspace tests and 235 frontend tests pass, and a verification-profile
-smoke test matched the published desktop digest `5102270D...CBE79`. Details:
+artifact. The full workspace suite passed on the same code before the version-only bump;
+the 0.1.1 tree reran the frozen prompt-body tests (10/10) and desktop library tests
+(105/105), frontend 235/235, and a verification-profile smoke test matched the published
+desktop digest `5102270D...CBE79`. Details:
 [release record](evidence/release-0.1.1-2026-10-28.md).
 
 **2026-10-27 audit: worker recovery, history consent, protected terms.** Controller regressions reproduced a
