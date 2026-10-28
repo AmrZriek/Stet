@@ -2,9 +2,9 @@
 
 Paused 2026-10-26. Resume in **D:/Projects/Software/Stet**, PowerShell on Windows.
 
-HEAD at the last pause is `2c43c66 docs: move design guide and align semantic corpus`; the
-current release-handoff commit is the one that carries this file (`git log -1` is
-authoritative). The app is running from the
+HEAD at the last pause is `37cc052 docs: add adapted Stet 2 cover and promo`, on top of
+`514f9b3 feat: control model startup and idle release`; the current release-handoff
+commit is the one that carries this file (`git log -1` is authoritative). The app is running from the
 desktop shortcut on the owner profile, the installer exists but is **unsigned** and has
 **never been installed**, and **nothing has been pushed or published**. This file is the
 current checklist. `docs/STATUS.md` is the history behind it; `docs/TODO.md` still carries
@@ -37,10 +37,10 @@ defect, and do not read this file as full acceptance.
 
 | Thing | Value |
 |---|---|
-| HEAD | The commit that carries this file, with no commit after it (`git log -1` is authoritative); it sits on `2c43c66` |
-| Current build | `dist/build-6b00959-20261025T223022` (commit `6b00959`, built 2026-10-25T22:30:22+04:00) |
-| Desktop digest | `B7F6F3FE335A96FCE2F5B9DEB4C706B3F8A6B6F170B42FA30AFD24C717C99499` |
-| Manifest `verified` (published build) | `rust 952 pass/0 fail/19 ignored on 54 binaries; frontend 226; clippy -D warnings; fmt clean` |
+| HEAD | The commit that carries this file, with no commit after it (`git log -1` is authoritative); it sits on `37cc052` |
+| Current build | `dist/current.json` names the immutable 0.1.1 build published 2026-10-28 (base `37cc052`) |
+| Desktop digest | `5102270D1D67D1BC118DCC411580D8CB8E911877C4BF0EC807A1E6C1129CBE79` |
+| Manifest `verified` (published build) | `workspace tests green; frontend 235/235; verification-profile smoke test; no physical UI acceptance` |
 | Profile | `%LOCALAPPDATA%\Stet\V2`, history **8**, config SHA-256 `3bf29ddbefe1c1e943f56e53a0552dc086ba290c6c72a5b94429eb61705a945e` |
 | Profile backup | `config.v2.json.pre-backend-b11669` beside it |
 | Backend | `.runtime/backends/llama-b11669-bin-win-cuda-12.4-x64`, `0.7.0-dev (build 11669, commit 620d2225c)` |
@@ -48,21 +48,19 @@ defect, and do not read this file as full acceptance.
 | Install root | `%LOCALAPPDATA%\Programs\StetV2` **does not exist** — the setup has never run here |
 | V1 | retired to the Recycle Bin; data backup in `.runtime/archive/v1-install-backup-20261026/` |
 
-Installer artifacts in `dist/release-0.1.0/` (git-ignored; the tracked record is
-`docs/evidence/release-0.1.0-2026-10-25.md`):
+Installer artifacts in `dist/release-0.1.1/` (git-ignored; the tracked record is
+`docs/evidence/release-0.1.1-2026-10-28.md`):
 
 | Artifact | Bytes | SHA-256 |
 |---|---|---|
-| `stet-v2-0.1.0-x64-unsigned.exe` | 5,710,828 | `424d983d20a7f7480a14e09c132421f9240921799a0a0facefea5fc0fe8ae14f` |
-| `stet-v2-0.1.0.zip` (updater payload) | 6,341,680 | `58016ca6e92efcbd5797f84878463b377e0c2d1a7364bdd1975383c1196a6681` |
+| `stet-v2-0.1.1-x64-unsigned.exe` | 5,747,149 | `8541ca294bc8450987f91878b4d513d17750fd1b72d659359b3f0787064715aa` |
+| `stet-v2-0.1.1.zip` (updater payload) | 6,391,688 | `0f0995212d4d02f9414e978afc99697576c4cb0b41fd66107d86ed831540ef1a` |
 
-Packaged from source `e1b506a` (docs-only over `6b00959`). The payload
-`stet-v2-desktop.exe` hashes to `AB662351…A947F1F`, which is **not** the dist digest: same
-source, different target directory, so embedded paths differ. Since 2026-10-26 `build.rs`
-passes `/Brepro`, making a relink of unchanged source in **one** target directory
-byte-identical; it does not make a hash portable across directories. Installer identity is
-the table above, never `B7F6…`. See
-[the reproducibility record](evidence/reproducible-build-2026-10-26.md).
+Packaged from the 0.1.1 version bump on `37cc052`. The release build embeds the inherited
+CRLF working copy of `base-v1-full.txt`, so `MANIFEST.json` records a dirty tree. The
+payload `stet-v2-desktop.exe` hashes to `5102270D…CBE79`, and the dist build publishes the
+same `target/release` payload, so the digests agree. See
+[the 0.1.1 release record](evidence/release-0.1.1-2026-10-28.md).
 
 ## Verified and closed
 
@@ -125,8 +123,8 @@ the table above, never `B7F6…`. See
 These cannot be closed by an agent in this session.
 
 1. **Publish or keep holding.** Nothing is published. Public naming is still undecided;
-   the recommendation on the table is repo `stet`, tag `v0.1.0` marked pre-release,
-   release title "Stet 0.1.0 (preview)", with "replaces the original app" in the body.
+   the recommendation on the table is repo `stet`, tag `v0.1.1` marked pre-release,
+   release title "Stet 0.1.1 (preview)", with "replaces the original app" in the body.
    Do not rename the repository or tag without the owner's confirmation.
 2. **Authenticode signing.** There is no certificate in the repo. Sign with
    `signtool sign /fd SHA256 /tr <timestamp-url> /td SHA256 /a <setup>`, then re-run
@@ -175,8 +173,8 @@ and `docs/OWNER-VERIFICATION.md`; reconcile wording before executing those check
 ## Traps
 
 - **Version directory is single-use.** `build-installer.ps1` refuses a version whose
-  directory already exists in the install root, and refuses to reuse a stage. Once 0.1.0 is
-  installed here (clean-machine test or otherwise), rebuilding 0.1.0 requires uninstalling
+  directory already exists in the install root, and refuses to reuse a stage. Once 0.1.1 is
+  installed here (clean-machine test or otherwise), rebuilding 0.1.1 requires uninstalling
   it first or bumping the version. The installer script also writes nothing in `-VerifyOnly`.
 - **Nightly `b11887` is not pinned and must not be pinned silently.** Stable `b11669` is the
   deliberate choice; re-pinning needs a fresh hash/control-matrix pass and the owner's
@@ -193,8 +191,8 @@ and `docs/OWNER-VERIFICATION.md`; reconcile wording before executing those check
 ## Exact commands
 
 ```powershell
-# Run the current build (helpers must sit beside the exe)
-dist\build-6b00959-20261025T223022\stet-v2-desktop.exe
+# Read dist\current.json, then run the desktop exe from the build directory it names
+# (helpers must sit beside the exe).
 
 # Shortcuts
 pwsh -NoProfile -File tools/release/point-shortcuts.ps1 -DryRun
@@ -214,7 +212,7 @@ pwsh -NoProfile -File tools/release/publish-build.ps1 `
 
 # Installer (dry validation, then build)
 pwsh -NoProfile -File tools/packaging/build-installer.ps1 -VerifyOnly
-pwsh -NoProfile -File tools/packaging/build-installer.ps1 -Version 0.1.0
+pwsh -NoProfile -File tools/packaging/build-installer.ps1 -Version 0.1.1
 ```
 
 ## Resume order

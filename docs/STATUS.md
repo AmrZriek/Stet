@@ -1,5 +1,21 @@
 # Stet V2 status
 
+**2026-10-28 lifecycle controls; 0.1.1 unsigned preview installer.** Correction models
+now offer "Load the model" at startup (default) or "Wait for my first shortcut", plus a
+keep-loaded choice and a 30-86400 s idle-release period. Chat is always lazy; a separate
+chat has its own clock, while inherited chat shares the correction process. The idle
+clock starts at `Ready`, refreshes on use, resets on a policy change, and defers release
+while an open proof exists; manual Unload/Restart stops it. `STET_VERIFY=1` suppresses
+startup autoload. The workspace version is now `0.1.1` (the public 0.1.x preview line,
+not a 2.0.x release). The unsigned installer was built with Inno Setup 6.7.3:
+`dist/release-0.1.1/stet-v2-0.1.1-x64-unsigned.exe` (5,747,149 bytes, SHA-256
+`8541CA294BC8450987F91878B4D513D17750FD1B72D659359B3F0787064715AA`), with the updater
+archive beside it. It is not signed, not clean-machine tested and not published. The
+inherited CRLF working copy of `base-v1-full.txt` makes the release build a dirty-tree
+artifact; all workspace tests and 235 frontend tests pass, and a verification-profile
+smoke test matched the published desktop digest `5102270D...CBE79`. Details:
+[release record](evidence/release-0.1.1-2026-10-28.md).
+
 **2026-10-27 audit: worker recovery, history consent, protected terms.** Controller regressions reproduced a
 stopped worker leaving Chat busy, an interrupted download retaining an active status,
 and a disconnected channel accepting work while the replacement appeared idle. The
