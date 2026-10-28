@@ -139,6 +139,7 @@ impl ChatState {
         available: bool,
         disabled_reason: Option<String>,
         model_path: Option<&str>,
+        model_state: &str,
     ) -> Value {
         json!({
             "available": available,
@@ -149,7 +150,7 @@ impl ChatState {
             "busy": self.busy,
             "error": self.error,
             "stream": self.stream,
-            "modelState": if available { "Ready" } else { "Unloaded" }
+            "modelState": model_state
         })
     }
 }

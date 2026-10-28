@@ -9,7 +9,7 @@ import {
   availabilityModel, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
   additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, modelOperationModel, MODEL_CONTROL_ACTIONS, readonlyRows,
-  isSettable, generalModel, chatSettingsModel, updateModel, downloadModel, downloadSize,
+  isSettable, generalModel, chatSettingsModel, lifecycleModel, IDLE_SECONDS_RANGE, updateModel, downloadModel, downloadSize,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
 import { chatModel, shouldSendOnEnter, launchContextModel } from "./views/chat.mjs";
@@ -997,6 +997,31 @@ function renderSettings(state) {
       : input.disabled ? "This value cannot be changed here." : (row.note || "Requested value only.");
   }
 
+  // Lifecycle leaves are stored settings, not model-control actions. They stay editable while
+  // a model is loaded; only a running operation holds them so a policy cannot change beneath it.
+  const correctionLifecycle = lifecycleModel(state, "correction");
+  const correctionLocked = state.busy === true;
+  const lifecycleTitle = (locked) => locked
+    ? "Wait for the current operation to finish."
+    : "The host has not published this setting as settable.";
+  for (const input of document.querySelectorAll("[data-setting-radio='models.correction.autoload']")) {
+    input.checked = input.value === (correctionLifecycle.autoload ? "startup" : "first");
+    input.disabled = correctionLocked || !correctionLifecycle.autoloadSettable;
+    input.title = input.disabled ? lifecycleTitle(correctionLocked) : "";
+  }
+  const keepCorrection = byId("correction-keep-loaded");
+  if (keepCorrection) {
+    ensureChecked(keepCorrection, correctionLifecycle.keepLoaded);
+    keepCorrection.disabled = correctionLocked || !correctionLifecycle.keepSettable;
+    keepCorrection.title = keepCorrection.disabled ? lifecycleTitle(correctionLocked) : "";
+  }
+  const idleCorrection = byId("correction-idle");
+  if (idleCorrection) {
+    ensureValue(idleCorrection, String(correctionLifecycle.idleSeconds));
+    idleCorrection.disabled = correctionLocked || !correctionLifecycle.idleSettable;
+    idleCorrection.title = idleCorrection.disabled ? lifecycleTitle(correctionLocked) : "";
+  }
+
   const chatSettings = chatSettingsModel(state);
   const modeSelect = byId("chat-settings-mode");
   if (modeSelect) {
@@ -1007,6 +1032,25 @@ function renderSettings(state) {
   ensureTitle(byId("chat-settings-model"), chatSettings.modelPath || "");
   setText("chat-settings-model-state", chatSettings.modelText);
   setText("chat-settings-state", chatSettings.available ? "Chat is available. " + chatSettings.modeLabel : (chatSettings.disabledReason || "Chat is unavailable."));
+  setHidden("chat-lifecycle", !chatSettings.separate);
+  const chatLifecycle = lifecycleModel(state, "chat");
+  const chatLocked = state.busy === true || state.chat?.busy === true;
+  const keepChat = byId("chat-keep-loaded");
+  if (keepChat) {
+    ensureChecked(keepChat, chatLifecycle.keepLoaded);
+    keepChat.disabled = chatLocked || !chatLifecycle.keepSettable;
+    keepChat.title = keepChat.disabled
+      ? (chatLocked ? "Wait for the current chat turn to finish." : "The host has not published this setting as settable.")
+      : "";
+  }
+  const idleChat = byId("chat-idle");
+  if (idleChat) {
+    ensureValue(idleChat, String(chatLifecycle.idleSeconds));
+    idleChat.disabled = chatLocked || !chatLifecycle.idleSettable;
+    idleChat.title = idleChat.disabled
+      ? (chatLocked ? "Wait for the current chat turn to finish." : "The host has not published this setting as settable.")
+      : "";
+  }
 
   renderReadonly("readonly-writing", ["writing.", "inference."]);
   renderReadonly("readonly-models", ["models."]);
@@ -1964,6 +2008,20 @@ document.addEventListener("change", async function (event) {
   }
   if (target.matches("[data-setting]")) {
     send("settings_set", { path: target.dataset.setting, value: target.checked });
+    return;
+  }
+  if (target.matches("[data-setting-radio]")) {
+    // The radio that just gained focus carries the whole choice: startup or first shortcut.
+    send("settings_set", { path: target.dataset.settingRadio, value: target.value === "startup" });
+    return;
+  }
+  if (target.matches("[data-setting-number]")) {
+    const value = Number(target.value);
+    if (!Number.isInteger(value) || value < IDLE_SECONDS_RANGE.min || value > IDLE_SECONDS_RANGE.max) {
+      notice("Idle time must be a whole number of seconds between " + IDLE_SECONDS_RANGE.min + " and " + IDLE_SECONDS_RANGE.max + ".", "error");
+      return;
+    }
+    send("settings_set", { path: target.dataset.settingNumber, value: value });
     return;
   }
   if (target.matches("[data-sampling-key]")) {

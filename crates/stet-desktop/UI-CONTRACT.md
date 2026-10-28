@@ -159,7 +159,7 @@ New keys:
   "chat": {"available":true,"disabledReason":null,"conversationMode":true,
            "modelPath":null,       // null = inherit the correction model
            "messages":[{"role":"user"|"assistant","text":"..."}],"busy":false,
-           "modelState":"Ready"},   // modelState here is a derived alias of availability
+           "modelState":"Ready"},   // the chat backend's own state; inherited follows the correction process
   "update": {"currentVersion":"0.1.0","availableVersion":null,"stagedVersion":null,
              "signatureStatus":"unsigned","error":null,"busy":false},
   "tray":   {"available":true},
@@ -211,7 +211,13 @@ Frozen field details:
   `models.correction.path`, `models.chat.path` and `chat.modelPath` are plain strings or null with a
   sibling `unavailable` boolean; `models.recents[]` entries are `{"path","unavailable"}`. `paths_set`
   and `chat_model_set` write those shapes and recompute `unavailable`; the UI reads `.path` and
-  `.unavailable`, never a bare string where an object is published.
+  `.unavailable`, never a bare string where an object is published. Path writers update only the
+  path leaves, so the lifecycle leaves stored in the same scope survive a file change.
+- `models.correction.{autoload,keep_loaded,idle_seconds}` and
+  `models.chat.{keep_loaded,idle_seconds}` are settable through `settings_set`. `autoload` is
+  correction-only: a Chat turn always loads its model, so there is no Chat counterpart.
+  `idle_seconds` accepts whole seconds from 30 to 86400; a write outside that range is refused,
+  while an imported stored value is clamped at runtime and published as the period that will run.
 - The frontend shows a neutral loading state until the first `inspect` arrives; it never decides
   Welcome/Review from a missing `settings` object. If `inspect` keeps failing, it must leave that
   state and show a visible error with a retry instead of an open window that looks frozen.
@@ -371,8 +377,12 @@ The controls below are the minimum. Labels are free; the data they read/write is
 - **Settings · Models** — server executable, GGUF path, recents, backend preference with
   requested/effective/capability state, advanced hardware (gpu_layers, context size, flash
   attention), load/unload/restart, `availability` + reason, honest unsupported/inactive states.
+  Startup choice (load the model / wait for the first shortcut) and the idle lifecycle (keep the
+  correction model loaded, or release it after N seconds).
 - **Settings · Chat** — conversation vs single-response, separate model paths (or inherit),
-  distinct sampling, explanation that chat never pastes, disabled reason when unavailable.
+  distinct sampling, explanation that chat never pastes, disabled reason when unavailable. The
+  idle lifecycle appears only for a separate chat model; an inherited chat shares the correction
+  model's process and clock and shows no duplicate controls.
 - **Settings · About & Diagnostics** — version, update check/stage with unsigned status,
   diagnostics opt-in (off every launch) + logs folder + redacted export, Support text, and the
   limitations list (deferred screen reader, unsigned builds, dev WebView path).
@@ -540,6 +550,15 @@ things. They are part of the contract.
     §7 menu with its header, enabled states, startup check, strength/template list and recents
     derived from the same `inspect` state as the UI, rebuilt when those lists change. This is a
     correction of the shipped build, not a new feature.
+19. **G19 — model lifecycle is stored policy, not a countdown.** The idle clock belongs to a
+    loaded process: it starts when the backend becomes `Ready`, restarts on use, and restarts when
+    its policy changes. An open proof defers release but does not pause the clock. A Chat that
+    inherits the correction model shares that process and clock; a separate Chat backend has its
+    own. Chat availability means "a turn can start", not "the backend is loaded", and
+    `inspect.chat.modelState` reports the chat backend's real state. Manual Unload and Restart stop
+    both backends. Startup autoload uses the ordinary `load` request, and `STET_VERIFY=1` suppresses
+    it. The UI shows the stored choice and the period; it never invents a countdown or a release
+    time it cannot observe.
 ## 15. Verification hook (host-only, 2026-10-17)
 
 To let the verification lane screenshot every surface honestly without injecting input, the host
@@ -552,7 +571,9 @@ supports a verification-only mode. It is inert unless `STET_VERIFY=1` is set:
 | `STET_VERIFY_VIEW=<view>` | sets the initial `inspect.view`; accepted: `review`, `history`, `chat`, `about`, `welcome`, `settings`, `settings.general`, `settings.shortcuts`, `settings.writing`, `settings.models`, `settings.chat`, `settings.about` |
 
 Rules: no other behaviour changes, no network, nothing is written outside the overridden data root,
-and the app must behave exactly as today when `STET_VERIFY` is unset. The frontend opens the view
+and the app must behave exactly as today when `STET_VERIFY` is unset. `STET_VERIFY=1` also
+suppresses the startup model load, so a verification run never launches a model on its own. The
+frontend opens the view
 named by `inspect.view` on boot (including a settings sub-view) and accepts the same ids from
 `stet://navigate`. This hook is documented as verification tooling, not a portable-profile feature.
 

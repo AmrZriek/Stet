@@ -26,7 +26,7 @@ export function inspect(overrides = {}) {
         preference: { requested: "auto", active_on_this_platform: false, detail: "inert on Windows" },
       },
       models: {
-        correction: { path: "", unavailable: true, keep_loaded: true, idle_seconds: 300 },
+        correction: { path: "", unavailable: true, autoload: true, keep_loaded: true, idle_seconds: 300 },
         chat: { path: "", unavailable: true, separate: false, keep_loaded: false, idle_seconds: 60 },
         shared_hardware: {
           context_size_auto: { v1_value: true }, context_size: { v1_value: 12800 },
@@ -78,6 +78,8 @@ export function inspect(overrides = {}) {
     settingsPaths: [
       "general.show_welcome", "general.startup_requested",
       "backend.executable", "backend.device", "models.correction.path", "models.chat.path",
+      "models.correction.autoload", "models.correction.keep_loaded", "models.correction.idle_seconds",
+      "models.chat.keep_loaded", "models.chat.idle_seconds",
       "models.shared_hardware.gpu_layers", "models.shared_hardware.context_size",
       "models.shared_hardware.flash_attn",
       "writing.additional_instructions", "writing.sampling",

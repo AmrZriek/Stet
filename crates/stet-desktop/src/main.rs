@@ -21,7 +21,7 @@ use stet_v2_core::{
 };
 use stet_v2_desktop::runtime_events::{RuntimeEvents, engine_code};
 use stet_v2_desktop::{
-    downloads, hardware, history_ui, hotkeys, models,
+    downloads, hardware, history_ui, hotkeys, lifecycle, models,
     profile_lease::ProfileLease,
     review, settings_store, shortcuts, startup,
     state::{Deferred, Host},
@@ -1248,6 +1248,161 @@ fn model_phase(shared: &Arc<Mutex<Shared>>, phase: &str, message: &str) {
     }
 }
 
+/// The stored lifecycle policy for one scope, if settings are readable.
+fn idle_policy(shared: &Arc<Mutex<Shared>>, scope: &str) -> Option<lifecycle::Policy> {
+    shared.lock().ok().and_then(|state| {
+        state.host.as_ref().map(|host| {
+            lifecycle::Policy::new(
+                host.settings.keep_loaded(scope),
+                host.settings.idle_seconds(scope),
+            )
+        })
+    })
+}
+
+/// Restart an idle clock from now under the current policy.
+fn arm_clock(clock: &mut Option<lifecycle::IdleClock>, policy: Option<lifecycle::Policy>) {
+    if let Some(policy) = policy {
+        *clock = Some(lifecycle::IdleClock::new(policy, std::time::Instant::now()));
+    }
+}
+
+/// Whether the configured Chat model is a process of its own rather than the correction one.
+fn chat_is_separate(shared: &Arc<Mutex<Shared>>) -> bool {
+    shared
+        .lock()
+        .ok()
+        .and_then(|state| {
+            state.host.as_ref().map(|host| {
+                let chat = host.settings.chat_path();
+                let correction = host.settings.correction_path();
+                chat.is_some_and(|path| Some(path.as_str()) != correction.as_deref())
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Publish whether a separate Chat backend is loaded. An inherited Chat is never "loaded" on
+/// its own: the correction backend's state is the truth for the shared process.
+fn note_chat_ready(
+    shared: &Arc<Mutex<Shared>>,
+    chat_backend: Option<&(ChatBackendKey, OwnedBackend)>,
+) {
+    let ready = chat_backend.is_some_and(|(_, backend)| backend.state() == BackendState::Ready);
+    if let Ok(mut state) = shared.lock()
+        && let Some(host) = state.host.as_mut()
+    {
+        host.chat_loaded = ready;
+    }
+}
+
+/// Release backends that have been idle past their stored policy. This runs only from the
+/// worker's receive timeout, so no operation is in flight; an open proof still defers the
+/// correction release while its clock keeps running.
+fn idle_tick(
+    shared: &Arc<Mutex<Shared>>,
+    backend: &mut Option<OwnedBackend>,
+    chat_backend: &mut Option<(ChatBackendKey, OwnedBackend)>,
+    correction_clock: &mut Option<lifecycle::IdleClock>,
+    chat_clock: &mut Option<lifecycle::IdleClock>,
+    proof_open: bool,
+) {
+    release_idle_correction(shared, backend, correction_clock, proof_open);
+    release_idle_chat(shared, backend.as_ref(), chat_backend, chat_clock);
+}
+
+fn release_idle_correction(
+    shared: &Arc<Mutex<Shared>>,
+    backend: &mut Option<OwnedBackend>,
+    clock: &mut Option<lifecycle::IdleClock>,
+    proof_open: bool,
+) -> bool {
+    let Some(running) = backend.as_ref() else {
+        *clock = None;
+        return false;
+    };
+    if running.state() != BackendState::Ready {
+        *clock = None;
+        return false;
+    }
+    let Some(policy) = idle_policy(shared, "correction") else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    if clock.is_none() {
+        *clock = Some(lifecycle::IdleClock::new(policy, now));
+    }
+    let Some(running_clock) = clock.as_mut() else {
+        return false;
+    };
+    running_clock.retune(policy, now);
+    if !lifecycle::release_due(running_clock, now, false, proof_open) {
+        return false;
+    }
+    let idle = running_clock.policy().idle;
+    *clock = None;
+    if let Some(mut old) = backend.take() {
+        old.stop();
+    }
+    // A Chat that inherited this process stopped with it; a separate chat keeps its own.
+    if !chat_is_separate(shared) {
+        note_chat_ready(shared, None);
+    }
+    model_phase(
+        shared,
+        "Unloaded",
+        &format!(
+            "Model released after {} idle. Load the model or press your review shortcut to start it again.",
+            lifecycle::idle_phrase(idle.as_secs())
+        ),
+    );
+    publish(shared, None);
+    true
+}
+
+fn release_idle_chat(
+    shared: &Arc<Mutex<Shared>>,
+    correction: Option<&OwnedBackend>,
+    chat_backend: &mut Option<(ChatBackendKey, OwnedBackend)>,
+    clock: &mut Option<lifecycle::IdleClock>,
+) -> bool {
+    let Some((_, running)) = chat_backend.as_ref() else {
+        *clock = None;
+        return false;
+    };
+    if running.state() != BackendState::Ready {
+        *clock = None;
+        return false;
+    }
+    let Some(policy) = idle_policy(shared, "chat") else {
+        return false;
+    };
+    let now = std::time::Instant::now();
+    if clock.is_none() {
+        *clock = Some(lifecycle::IdleClock::new(policy, now));
+    }
+    let Some(running_clock) = clock.as_mut() else {
+        return false;
+    };
+    running_clock.retune(policy, now);
+    if !lifecycle::release_due(running_clock, now, false, false) {
+        return false;
+    }
+    let idle = running_clock.policy().idle;
+    *clock = None;
+    if let Some((_, mut old)) = chat_backend.take() {
+        old.stop();
+    }
+    note_chat_ready(shared, None);
+    let message = format!(
+        "Chat model released after {} idle. It loads again on your next message.",
+        lifecycle::idle_phrase(idle.as_secs())
+    );
+    set(shared, |view| view["status"] = message.into());
+    publish(shared, correction);
+    true
+}
+
 /// Put one measured capacity into the view immediately. `publish` carries the same value on the
 /// next refresh; this only closes the gap between a finished run and that refresh.
 fn set_measured_context(view: &mut Value, scope: &str, measured: Value) {
@@ -1270,17 +1425,19 @@ fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
     {
         return;
     }
-    let (server, model) = match shared.lock() {
+    let (server, model, chat_inherits) = match shared.lock() {
         Ok(state) => state
             .host
             .as_ref()
             .map(|host| {
+                let chat = host.settings.chat_path();
                 (
                     host.settings.backend_executable(),
                     host.settings.correction_path(),
+                    chat.is_none() || chat.as_deref() == host.settings.correction_path().as_deref(),
                 )
             })
-            .unwrap_or((None, None)),
+            .unwrap_or((None, None, true)),
         Err(_) => return,
     };
     let (name, error) = match backend.map(OwnedBackend::state) {
@@ -1317,7 +1474,12 @@ fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
                 None => {
                     host.hardware_launched = None;
                     host.hardware_observed = None;
-                    host.clear_context();
+                    // Releasing the correction process invalidates its own measurement. A
+                    // separate Chat process keeps the capacity it measured for itself.
+                    host.clear_writing_context();
+                    if chat_inherits {
+                        host.chat_context = None;
+                    }
                 }
             }
             host.sync(view, &availability, reason.as_deref());
@@ -2294,6 +2456,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     let mut model_epoch = 0_u64;
     let mut attempted = false;
     let mut last_history: Option<String> = None;
+    // One idle clock per loaded process. They start when a backend becomes `Ready`, refresh on
+    // use, and disappear with the process they describe.
+    let mut correction_idle: Option<lifecycle::IdleClock> = None;
+    let mut chat_idle: Option<lifecycle::IdleClock> = None;
     publish(&shared, backend.as_ref());
     loop {
         let request = match receiver.recv_timeout(Duration::from_millis(250)) {
@@ -2302,6 +2468,14 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 if let Some(backend) = backend.as_ref() {
                     observe_backend_state(&shared, backend.state());
                 }
+                idle_tick(
+                    &shared,
+                    &mut backend,
+                    &mut chat_backend,
+                    &mut correction_idle,
+                    &mut chat_idle,
+                    review.is_some(),
+                );
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -2337,6 +2511,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             if let Some((_, mut old)) = chat_backend.take() {
                 old.stop();
             }
+            correction_idle = None;
+            chat_idle = None;
+            note_chat_ready(&shared, None);
             let result = download_from_catalog(&shared, &runtime, &request.args);
             record_event(
                 &shared,
@@ -2370,6 +2547,14 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 &mut chat_backend,
                 &mut model_epoch,
             );
+            // The turn either started a separate chat backend or used the shared process.
+            // Both cases refresh the clock that owns that process.
+            note_chat_ready(&shared, chat_backend.as_ref());
+            if chat_is_separate(&shared) {
+                arm_clock(&mut chat_idle, idle_policy(&shared, "chat"));
+            } else {
+                arm_clock(&mut correction_idle, idle_policy(&shared, "correction"));
+            }
             let failed = shared.lock().is_ok_and(|state| {
                 state
                     .host
@@ -2564,6 +2749,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     if let Some((_, mut old)) = chat_backend.take() {
                         old.stop();
                     }
+                    correction_idle = None;
+                    chat_idle = None;
+                    note_chat_ready(&shared, None);
                     model_phase(
                         &shared,
                         "Unloaded",
@@ -2591,6 +2779,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     if let Some((_, mut old)) = chat_backend.take() {
                         old.stop();
                     }
+                    correction_idle = None;
+                    chat_idle = None;
+                    note_chat_ready(&shared, None);
                     model_epoch += 1;
                     model_phase(
                         &shared,
@@ -3002,6 +3193,15 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             view["operationPhase"] = Value::Null;
             view["operationStartedAt"] = Value::Null;
         });
+        // Anything that used or replaced the correction model restarts its idle period. A
+        // settings change or an unrelated surface action does not, so browsing does not keep a
+        // model alive past the owner's chosen period.
+        if matches!(
+            operation.as_str(),
+            "capture" | "retry_capture" | "rerun" | "load" | "load_on_capture" | "model_restart"
+        ) {
+            arm_clock(&mut correction_idle, idle_policy(&shared, "correction"));
+        }
         publish(&shared, backend.as_ref());
         // Record what the correction request actually applied, including optional keys.
         if let Some(report) = backend
@@ -3633,7 +3833,7 @@ fn initial_view(startup_view: &str) -> Value {
         "surfaces": {"tasks": [], "strengths": [], "templates": []},
         "shortcuts": [],
         "history": {"enabled": false, "count": 0, "cap": 200, "entries": [], "detail": null},
-        "chat": {"available": false, "disabledReason": "Load the local model before asking Stet.",
+        "chat": {"available": false, "disabledReason": "Choose a local server and model before asking Stet.",
                  "conversationMode": true, "modelPath": null, "messages": [], "busy": false,
                  "modelState": "Unloaded", "stream": ""},
         "update": {"currentVersion": env!("CARGO_PKG_VERSION"), "availableVersion": null,
@@ -3819,6 +4019,34 @@ fn main() {
             controller.attach(handle.clone());
             let worker_shared = shared.clone();
             std::thread::spawn(move || worker(handle, worker_shared, receiver));
+            // Load the correction model at startup unless the owner chose to wait for the
+            // first shortcut. A verification run never launches a model on its own.
+            let autoload = shared
+                .lock()
+                .ok()
+                .and_then(|state| {
+                    state.host.as_ref().map(|host| {
+                        lifecycle::autoload_on_startup(
+                            host.settings.backend_executable().is_some()
+                                && host.settings.correction_path().is_some(),
+                            host.settings.correction_autoload(),
+                            verify_run,
+                        )
+                    })
+                })
+                .unwrap_or(false);
+            if autoload
+                && let Err(error) = enqueue(
+                    &controller,
+                    Request {
+                        name: "load".into(),
+                        job: 0,
+                        args: json!({}),
+                    },
+                )
+            {
+                eprintln!("Startup model load was not started: {error}");
+            }
             let bindings = shared
                 .lock()
                 .ok()
