@@ -3662,7 +3662,7 @@ dependencies = [
 
 [[package]]
 name = "stet-v2-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "pulldown-cmark",
  "quick-xml 0.41.0",
@@ -3672,7 +3672,7 @@ dependencies = [
 
 [[package]]
 name = "stet-v2-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "reqwest",
  "rfd",
@@ -3698,7 +3698,7 @@ dependencies = [
 
 [[package]]
 name = "stet-v2-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.3.4",
  "gguf-rs-lib",
@@ -3713,7 +3713,7 @@ dependencies = [
 
 [[package]]
 name = "stet-v2-native"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3724,7 +3724,7 @@ dependencies = [
 
 [[package]]
 name = "stet-v2-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "sha2",
@@ -3733,7 +3733,7 @@ dependencies = [
 
 [[package]]
 name = "stet-v2-uia"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3744,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "stet-v2-update"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "sha2",
@@ -3753,7 +3753,7 @@ dependencies = [
 
 [[package]]
 name = "stet-v2-wire"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
