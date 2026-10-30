@@ -1,4 +1,4 @@
-//! Sequential chunk-planning primitives for context-overflow-only correction.
+//! Sequential planning for measured overflow and explicit line-layout recovery.
 //!
 //! A chunk boundary is a byte offset just after one of the document's own line breaks.
 //! That is the only structural split this policy admits, and it is safe by construction:
@@ -35,6 +35,51 @@ pub(crate) fn boundaries(text: &str) -> Vec<usize> {
 pub(crate) fn split_trailing(text: &str) -> (&str, &str) {
     let content = text.trim_end();
     (content, &text[content.len()..])
+}
+
+/// Explicit owner-requested recovery: each nonblank source line is a generation
+/// unit, while its exact following whitespace/separators never go through a model.
+pub(crate) fn each_line(text: &str) -> Vec<Chunk> {
+    let mut chunks: Vec<Chunk> = Vec::new();
+    let mut start = 0;
+    for end in boundaries(text)
+        .into_iter()
+        .chain(std::iter::once(text.len()))
+    {
+        if end == start {
+            continue;
+        }
+        let (content, trailing) = split_trailing(&text[start..end]);
+        if content.is_empty() && !chunks.is_empty() {
+            chunks
+                .last_mut()
+                .expect("checked")
+                .trailing
+                .push_str(trailing);
+        } else {
+            chunks.push(Chunk {
+                content: start..start + content.len(),
+                trailing: trailing.into(),
+            });
+        }
+        start = end;
+    }
+    chunks
+}
+
+/// A line may not move its protected markers to another line. Final admission
+/// still reconstructs and checks the complete original document independently.
+pub(crate) fn same_markers(source: &str, output: &str) -> bool {
+    fn markers(text: &str) -> Vec<&str> {
+        text.match_indices("__STET_")
+            .map(|(start, _)| {
+                let rest = &text[start + 7..];
+                rest.find("__")
+                    .map_or(&text[start..], |end| &text[start..start + 7 + end + 2])
+            })
+            .collect()
+    }
+    markers(source) == markers(output)
 }
 
 /// Restore only omitted source whitespace. Added line breaks remain a structural failure,
@@ -83,6 +128,30 @@ pub(crate) fn wrap(begin: &str, end: &str, content: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_line_preserves_exact_blank_lines_and_separators() {
+        for source in [
+            "first\nsecond",
+            "first\r\n\r\nsecond\r\n",
+            "\n \r\nfirst\rsecond",
+            "first\n\n\nlast",
+        ] {
+            let plan = each_line(source);
+            let assembled: String = plan
+                .iter()
+                .map(|part| format!("{}{}", &source[part.content.clone()], part.trailing))
+                .collect();
+            assert_eq!(assembled, source);
+            assert!(
+                plan.iter()
+                    .all(|part| !source[part.content.clone()].contains(['\r', '\n']))
+            );
+        }
+        assert!(same_markers("x __STET_0_0__", "y __STET_0_0__"));
+        assert!(!same_markers("x __STET_0_0__", "y"));
+        assert!(!same_markers("x", "y __STET_0_0__"));
+    }
 
     #[test]
     fn boundaries_are_only_after_line_breaks_and_never_inside_a_scalar() {

@@ -562,6 +562,26 @@ impl OwnedProcess {
         }
     }
 
+    /// Startup can exit before its drain consumes the last fatal line. Stop any owned
+    /// descendants, allow a bounded EOF drain, then return only a typed category/code.
+    pub(crate) fn startup_exit_error(&mut self, code: u32, deadline: Instant) -> EngineError {
+        let drained = self.terminate_job().is_ok()
+            && self
+                .telemetry
+                .finish_drained_until(deadline.min(Instant::now() + Duration::from_millis(250)));
+        let unsupported = drained
+            && self.telemetry.shared.filters.iter().any(|filter| {
+                filter
+                    .lock()
+                    .is_ok_and(|filter| filter.unsupported_architecture())
+            });
+        if unsupported {
+            EngineError::UnsupportedArchitecture { exit_code: code }
+        } else {
+            EngineError::Exited(code)
+        }
+    }
+
     pub fn stop_retaining_hardware(&self) {
         self.telemetry.stop_retaining();
     }
@@ -702,6 +722,38 @@ mod tests {
         println!("Available devices:");
         println!("  CUDA0: NVIDIA");
         eprintln!("  CUDA0: NVIDIA");
+    }
+
+    #[test]
+    #[ignore = "spawned only as an owned startup-failure fixture"]
+    fn architecture_exit_fixture() {
+        eprint!("llama_model_load: error loading model: unknown model architecture: 'lfm3'");
+        std::io::stderr().flush().unwrap();
+        std::process::exit(1);
+    }
+
+    #[test]
+    fn quick_startup_exit_keeps_only_the_actionable_architecture_category() {
+        let mut process = OwnedProcess::spawn(
+            &std::env::current_exe().unwrap(),
+            &fixture_args("process::tests::architecture_exit_fixture"),
+            "not-a-real-secret",
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let code = loop {
+            if let Some(code) = process.exit_code().unwrap() {
+                break code;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(
+            process.startup_exit_error(code, deadline),
+            EngineError::UnsupportedArchitecture { exit_code: 1 }
+        );
+        assert!(process.telemetry.probe_output().0.is_empty());
+        assert!(process.telemetry.probe_output().1.is_empty());
     }
 
     #[test]

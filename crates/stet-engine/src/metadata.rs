@@ -53,11 +53,45 @@ pub fn read(path: &Path) -> Result<OfflineTemplate, EngineError> {
     })
 }
 
+pub(crate) fn server_template_matches(embedded: &str, reported: &str) -> bool {
+    if embedded == reported {
+        return true;
+    }
+    // llama.cpp b11960's Jinja lexer returns its source through /props: it converts
+    // CRLF/CR to LF, then removes exactly one final LF when the original ended in LF.
+    // Compare that exact representation, never trim arbitrary whitespace or template code.
+    let mut lexer_source = embedded.replace("\r\n", "\n").replace('\r', "\n");
+    if embedded.ends_with('\n') {
+        lexer_source.pop();
+    }
+    lexer_source == reported
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use gguf_rs_lib::{builder::GGUFBuilder, metadata::MetadataValue};
     use std::io::Cursor;
+    #[test]
+    fn server_identity_accepts_only_exact_source_or_the_llama_jinja_lexer_representation() {
+        let embedded = "{{ messages }}\r\n{%- endif -%}\r\n";
+        assert!(server_template_matches(embedded, embedded));
+        assert!(server_template_matches(
+            embedded,
+            "{{ messages }}\n{%- endif -%}"
+        ));
+        assert!(server_template_matches(
+            "{{ messages }}\n\n",
+            "{{ messages }}\n"
+        ));
+        for changed in ["{{ messages }}", " {{ messages }}", "{{ other }}\n"] {
+            assert!(!server_template_matches("{{ messages }}\n\n", changed));
+        }
+        assert!(!server_template_matches(
+            "{{ messages }} ",
+            "{{ messages }}"
+        ));
+    }
     #[test]
     fn embedded_template_is_exact_and_hash_changes_on_whitespace() {
         for value in ["{{ messages }}\r\n", "{{ messages }}\n"] {

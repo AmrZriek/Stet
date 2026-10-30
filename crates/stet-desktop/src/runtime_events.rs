@@ -163,6 +163,7 @@ pub fn engine_code(error: &EngineError) -> &'static str {
         EngineError::Configuration => "configuration",
         EngineError::Spawn => "spawn",
         EngineError::Exited(_) => "server_exited",
+        EngineError::UnsupportedArchitecture { .. } => "unsupported_model_architecture",
         EngineError::LoadingDeadline => "loading_deadline",
         EngineError::Cancelled => "cancelled",
         EngineError::ModelMetadata => "model_metadata",

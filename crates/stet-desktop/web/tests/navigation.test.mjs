@@ -38,6 +38,10 @@ test("settings About renders the panel instead of redirecting to another surface
   assert.match(appSource, /for \(const id of \["about-mount", "settings-about-mount"\]\)/, "both surfaces must render the panel");
 });
 
+test("the standalone Help panel opens Settings directly", () => {
+  assert.match(viewMarkup("about"), /data-view-target="settings" data-settings-page="general"[^>]*>Open Settings</);
+});
+
 test("the navigation model carries no tab strip", () => {
   const model = navigationModel("history", "general");
   assert.equal("tabs" in model, false);

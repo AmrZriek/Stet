@@ -215,6 +215,10 @@ export function reviewModel(state, now) {
       rerun: action(!busy && job !== 0 && delivery === null && availability === "Ready", busy ? busyReason : availability !== "Ready"
         ? "Copy the original if needed, then discard this review and load the model before capturing again."
         : "No active review to rerun."),
+      correctEachLine: (function () {
+        var visible = rejected !== null && rejected.code === "admission_layout_mismatch" && /[\r\n]/.test(original);
+        return action(visible && !busy && availability === "Ready", busy ? busyReason : "Line recovery requires a ready model and a multiline layout refusal.", visible);
+      })(),
       discard: action(!busy && job !== 0, busy ? busyReason : "There is no review to discard."),
       cancel: action(busy, "There is no operation to cancel.", busy),
       ask: (function () {

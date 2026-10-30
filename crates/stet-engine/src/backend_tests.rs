@@ -247,6 +247,113 @@ fn ready_backend(fixture: &Fixture) -> OwnedBackend {
     test_backend(fixture.address, BackendState::Ready, Duration::from_secs(5))
 }
 
+fn each_line_replies(correction: &CorrectionJob, outputs: &[&str]) -> Vec<Reply> {
+    let mut replies = setup_replies(correction, 8192);
+    let messages = correction.messages();
+    let (begin, end, _) = chunk::split_wrapped(&messages.user).unwrap();
+    let plan = chunk::each_line(correction.masked_original());
+    for (part, output) in plan
+        .iter()
+        .filter(|part| !part.content.is_empty())
+        .zip(outputs)
+    {
+        let user = chunk::wrap(
+            begin,
+            end,
+            &correction.masked_original()[part.content.clone()],
+        );
+        replies.extend([
+            Reply::Json(json!({"prompt":format!("{}\n{}", messages.system, user)})),
+            Reply::Json(json!({"tokens":[1]})),
+            Reply::Json(json!({"tokens":[1]})),
+            sse(&complete_wire(output)),
+        ]);
+    }
+    replies
+}
+
+#[tokio::test]
+async fn explicit_each_line_recovery_corrects_without_sending_or_losing_source_separators() {
+    let source = "\n \r\nI recieved.\r\n\r\nIt arived.\r\n";
+    let mut correction = job(1, source);
+    let fixture = Fixture::serve(each_line_replies(
+        &correction,
+        &["I received.", "It arrived."],
+    ));
+    let mut backend = ready_backend(&fixture);
+    let identity = correction.identity();
+    let report = backend
+        .correct_each_line_cancelable_sampled_with_reset(
+            &mut correction,
+            identity,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+            |_| true,
+        )
+        .await
+        .unwrap();
+    let expected = "\n \r\nI received.\r\n\r\nIt arrived.\r\n";
+    assert_eq!(correction.corrected(), Some(expected));
+    assert_eq!(report["correction_route"], "each_line");
+    assert_eq!(fixture.requests(), 12);
+    assert_eq!(correction.take_replacement(identity).unwrap(), expected);
+    assert_eq!(
+        correction.take_replacement(identity),
+        Err(CorrectionError::AlreadyAttempted)
+    );
+    backend.stop();
+}
+
+#[tokio::test]
+async fn explicit_each_line_recovery_refuses_added_layout_and_dropped_protection() {
+    for marker_failure in [false, true] {
+        let source = if marker_failure {
+            "I recieved https://example.test/a.\nIt arived."
+        } else {
+            "I recieved.\nIt arived."
+        };
+        let mut correction = job(1, source);
+        let outputs = if marker_failure {
+            vec!["I received."]
+        } else {
+            vec!["I received.\nAdded line.", "It arrived."]
+        };
+        let fixture = Fixture::serve(each_line_replies(&correction, &outputs));
+        let mut backend = ready_backend(&fixture);
+        let identity = correction.identity();
+        let result = backend
+            .correct_each_line_cancelable_sampled_with_reset(
+                &mut correction,
+                identity,
+                Sampling::default(),
+                CancellationToken::new(),
+                |_| true,
+                |_| true,
+            )
+            .await;
+        let expected = if marker_failure {
+            stet_v2_core::protection::ProtectionError::MarkerMismatch
+        } else {
+            stet_v2_core::protection::ProtectionError::LayoutMismatch
+        };
+        assert_eq!(
+            result,
+            Err(EngineError::Admission(CorrectionError::Protection(
+                expected
+            )))
+        );
+        assert!(correction.corrected().is_none());
+        assert_eq!(correction.original(), source);
+        assert!(
+            backend.last_run.is_some(),
+            "a refused model response remains diagnosable"
+        );
+        assert_eq!(backend.state(), BackendState::Ready);
+        backend.stop();
+    }
+}
+
 #[tokio::test]
 async fn structured_notes_reaches_the_same_complete_stream_and_native_authority_gates() {
     let identity = Identity {

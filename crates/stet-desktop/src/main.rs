@@ -385,6 +385,7 @@ fn operation_code(name: &str) -> &'static str {
         "model_unload" => "model_unload",
         "capture" | "retry_capture" => "capture",
         "rerun" => "rerun",
+        "correct_each_line" => "correct_each_line",
         "replace" => "replace",
         "undo" => "undo",
         "choose_model" | "choose_server" => "file_picker",
@@ -406,6 +407,7 @@ fn operation_phase(name: &str) -> &'static str {
         "capture" => "Capturing selection",
         "retry_capture" => "Rechecking selection",
         "rerun" => "Correcting",
+        "correct_each_line" => "Correcting each line",
         "replace" => "Replacing selection",
         "undo" => "Undoing replacement",
         "discard" => "Closing review",
@@ -520,6 +522,7 @@ fn engine_reason(error: &EngineError) -> String {
         EngineError::Configuration => "Stet has no usable local server and model configuration. Choose the local server file and the GGUF model, then load the model.".into(),
         EngineError::Spawn => "The selected local server could not be started. Check its executable and the files beside it.".into(),
         EngineError::Exited(code) => format!("The local server exited with code {code}. Load the model again before retrying."),
+        EngineError::UnsupportedArchitecture { exit_code } => format!("The selected server does not support this model's architecture (exit code {exit_code}). Choose a newer llama.cpp server that supports the selected model; loading the same server again will not fix it."),
         EngineError::Http => "The request to the local server failed or timed out. Load the model again before retrying.".into(),
         EngineError::BackendStatus { endpoint, status } => format!("The local server rejected {endpoint} (HTTP {status}). This server build may not support that request."),
         EngineError::UnsupportedHardware => "The selected local server does not report the launch options Stet needs. Choose a server build that supports them.".into(),
@@ -1101,6 +1104,16 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     if request.job != shared.view["job"].as_u64().unwrap_or(0) {
         return Err("This review is stale. Refresh the current job.".into());
     }
+    if request.name == "correct_each_line"
+        && (shared.view["rejected"]["code"] != "admission_layout_mismatch"
+            || shared.view["rejected"]["job"] != shared.view["job"]
+            || !shared.view["original"]
+                .as_str()
+                .is_some_and(|text| text.contains(['\r', '\n']))
+            || shared.view["availability"] != "Ready")
+    {
+        return Err("Correct each line is available only after a line-layout refusal on the current selection with the model ready.".into());
+    }
     if matches!(
         request.name.as_str(),
         "edit" | "keep_all" | "replace" | "undo"
@@ -1183,6 +1196,7 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     if matches!(
         request.name.as_str(),
         "rerun"
+            | "correct_each_line"
             | "capture"
             | "retry_capture"
             | "discard"
@@ -1664,6 +1678,7 @@ fn is_queued_action(name: &str) -> bool {
             | "load"
             | "capture"
             | "rerun"
+            | "correct_each_line"
             | "edit"
             | "keep_all"
             | "replace"
@@ -1874,25 +1889,34 @@ fn choose_update_archive() -> Option<String> {
         .map(|path| path.to_string_lossy().into_owned())
 }
 
-/// The redacted report both the About surface's save dialog and the tray's "Copy debug info"
-/// use, so the two can never disclose different text.
-fn redacted_diagnostics(shared: &Arc<Mutex<Shared>>) -> Result<String, String> {
+/// About and tray exports share the persisted text-redaction policy. Routine events
+/// remain content-free and credential-labelled fields remain redacted in both modes.
+fn configured_diagnostics(shared: &Arc<Mutex<Shared>>) -> Result<(String, bool), String> {
     let shared = shared.lock().map_err(|_| "Application state unavailable")?;
     let host = shared.host.as_ref().ok_or("Diagnostics are unavailable")?;
+    let redact = host.settings.boolean("diagnostics.redact_text") != Some(false);
     let mut report = host
         .diagnostics
-        .export_redacted()
+        .export_with_redaction(redact)
         .map_err(|error| error.to_string())?;
     report.push_str(&host.events.export_redacted()?);
-    Ok(report)
+    Ok((report, redact))
 }
 
 #[tauri::command]
 fn export_diagnostics(state: State<Controller>) -> Result<String, String> {
-    let text = redacted_diagnostics(&state.shared)?;
+    let (text, redact) = configured_diagnostics(&state.shared)?;
     let Some(path) = rfd::FileDialog::new()
-        .set_title("Save redacted diagnostics")
-        .set_file_name("stet-diagnostics-redacted.txt")
+        .set_title(if redact {
+            "Save redacted diagnostics"
+        } else {
+            "Save diagnostics including captured text and model output"
+        })
+        .set_file_name(if redact {
+            "stet-diagnostics-redacted.txt"
+        } else {
+            "stet-diagnostics-with-text.txt"
+        })
         .add_filter("Text", &["txt"])
         .save_file()
     else {
@@ -1926,13 +1950,41 @@ fn open_logs(state: State<Controller>) -> Result<(), String> {
     open_log_folder(&state.shared)
 }
 
-/// Copy the redacted diagnostics report, the same text the About surface exports, without a file
+fn project_link(target: &str) -> Result<&'static str, String> {
+    match target {
+        "support" => Ok("https://ko-fi.com/amrzriek"),
+        "releases" => Ok("https://github.com/AmrZriek/Stet/releases/latest"),
+        _ => Err("Unknown project link; no page was opened.".into()),
+    }
+}
+
+#[tauri::command]
+fn open_project_link(target: String) -> Result<(), String> {
+    let url = project_link(&target)?;
+    let mut command = std::process::Command::new("rundll32.exe");
+    command.args(["url.dll,FileProtocolHandler", url]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// Copy the configured diagnostics report, the same text the About surface exports, without a file
 /// dialog and without any network access (contract §7).
 fn copy_debug_info(app: &tauri::AppHandle, controller: &Controller) {
-    let result = redacted_diagnostics(&controller.shared)
-        .and_then(|text| stet_v2_native::copy_to_clipboard(&text));
+    let result = configured_diagnostics(&controller.shared)
+        .and_then(|(text, _)| stet_v2_native::copy_to_clipboard(&text));
     match result {
-        Ok(()) => tray_notice(app, controller, "Redacted diagnostics copied.".into()),
+        Ok(()) => tray_notice(
+            app,
+            controller,
+            "Diagnostics copied using your text-redaction setting.".into(),
+        ),
         Err(error) => tray_notice(app, controller, error),
     }
 }
@@ -2901,7 +2953,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         &mut last_history,
                     );
                 }
-                "rerun" => {
+                "rerun" | "correct_each_line" => {
                     if attempted {
                         return Err("Replacement already attempted. Capture a fresh selection for another operation.".into());
                     }
@@ -3198,7 +3250,13 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         // model alive past the owner's chosen period.
         if matches!(
             operation.as_str(),
-            "capture" | "retry_capture" | "rerun" | "load" | "load_on_capture" | "model_restart"
+            "capture"
+                | "retry_capture"
+                | "rerun"
+                | "correct_each_line"
+                | "load"
+                | "load_on_capture"
+                | "model_restart"
         ) {
             arm_clock(&mut correction_idle, idle_policy(&shared, "correction"));
         }
@@ -3658,6 +3716,9 @@ fn correct(
     sampling: Sampling,
     cancel: CancellationToken,
 ) -> Result<(), String> {
+    let each_line = shared
+        .lock()
+        .is_ok_and(|state| state.view["operationName"] == "correct_each_line");
     let identity = job.identity();
     let preview = job.stream_preview();
     let raw_stream = std::cell::RefCell::new(String::new());
@@ -3704,38 +3765,65 @@ fn correct(
     {
         host.writing_requests = Some(backend.requests.clone());
     }
-    let result = runtime.block_on(backend.correct_cancelable_sampled_with_reset(
+    let mut display = |chunk: &str| {
+        if cancel.is_cancelled() {
+            return false;
+        }
+        raw_stream.borrow_mut().push_str(chunk);
+        let text = preview.render(&raw_stream.borrow());
+        set(shared, |view| {
+            view["stream"] = text.clone().into();
+            view["streamSequence"] = (view["streamSequence"].as_u64().unwrap_or(0) + 1).into();
+        });
+        push_stream(&text, false);
+        true
+    };
+    let mut reset = |prefix: &str| {
+        if cancel.is_cancelled() {
+            return false;
+        }
+        *raw_stream.borrow_mut() = prefix.to_owned();
+        let text = preview.render(prefix);
+        set(shared, |view| {
+            view["stream"] = text.clone().into();
+            view["streamSequence"] = (view["streamSequence"].as_u64().unwrap_or(0) + 1).into();
+            view["status"] = "Output limit reached. Regenerating with a larger budget; review actions remain unavailable.".into();
+        });
+        push_stream(&text, true);
+        true
+    };
+    let result = runtime.block_on(async {
+        if each_line {
+            backend
+                .correct_each_line_cancelable_sampled_with_reset(
+                    job,
+                    identity,
+                    sampling,
+                    cancel.clone(),
+                    &mut display,
+                    &mut reset,
+                )
+                .await
+        } else {
+            backend
+                .correct_cancelable_sampled_with_reset(
+                    job,
+                    identity,
+                    sampling,
+                    cancel.clone(),
+                    &mut display,
+                    &mut reset,
+                )
+                .await
+        }
+    });
+    log_run(
+        shared,
+        backend,
         job,
-        identity,
-        sampling,
-        cancel.clone(),
-        |chunk| {
-            if cancel.is_cancelled() {
-                return false;
-            }
-            raw_stream.borrow_mut().push_str(chunk);
-            let text = preview.render(&raw_stream.borrow());
-            set(shared, |view| {
-                view["stream"] = text.clone().into();
-                view["streamSequence"] = (view["streamSequence"].as_u64().unwrap_or(0) + 1).into();
-            });
-            push_stream(&text, false);
-            true
-        },
-        |prefix| {
-            if cancel.is_cancelled() { return false; }
-            *raw_stream.borrow_mut() = prefix.to_owned();
-            let text = preview.render(prefix);
-            set(shared, |view| {
-                view["stream"] = text.clone().into();
-                view["streamSequence"] = (view["streamSequence"].as_u64().unwrap_or(0) + 1).into();
-                view["status"] = "Output limit reached. Regenerating with a larger budget; review actions remain unavailable.".into();
-            });
-            push_stream(&text, true);
-            true
-        },
-    ));
-    log_run(shared, backend, job, result.as_ref().map_err(engine_reason));
+        &raw_stream.borrow(),
+        result.as_ref().map_err(engine_reason),
+    );
     result.map_err(|error| {
         let reason = reported_engine_reason(shared, "correction_failed", &error);
         // Keep the provisional text beside the refusal so a rejected correction reads as a
@@ -3773,6 +3861,7 @@ fn log_run(
     shared: &Arc<Mutex<Shared>>,
     backend: &OwnedBackend,
     job: &CorrectionJob,
+    provisional_output: &str,
     outcome: Result<&Value, String>,
 ) {
     let entry = json!({
@@ -3782,6 +3871,7 @@ fn log_run(
             .unwrap_or(0),
         "build": build_identity(),
         "original": job.original(),
+        "provisional_output": provisional_output,
         "job": job.identity().job,
         "outcome": if outcome.is_ok() { "admitted" } else { "rejected" },
         "reason": match outcome {
@@ -3790,10 +3880,15 @@ fn log_run(
         },
         "evidence": backend.last_run.clone().unwrap_or(Value::Null),
     });
-    if let Ok(mut state) = shared.lock()
-        && let Some(host) = state.host.as_mut()
-        && host.diagnostics.is_enabled()
-        && let Err(error) = host.diagnostics.record(&entry)
+    let failure = shared.lock().ok().and_then(|mut state| {
+        let host = state.host.as_mut()?;
+        if !host.diagnostics.is_enabled() {
+            return None;
+        }
+        host.record_diagnostic(&entry).err()
+    });
+    if let Some(error) = failure
+        && let Ok(mut state) = shared.lock()
     {
         state.view["diagnostics"] = false.into();
         state.view["diagnosticError"] = json!(error.to_string());
@@ -3939,7 +4034,8 @@ fn main() {
             set_diagnostics,
             choose_update_archive,
             export_diagnostics,
-            open_logs
+            open_logs,
+            open_project_link
         ])
         .setup(move |app| {
             let main = app.get_webview_window(MAIN_WINDOW).zip(
@@ -4532,6 +4628,74 @@ mod window_tests {
 #[cfg(test)]
 mod operation_tests {
     use super::*;
+
+    #[test]
+    fn each_line_recovery_is_only_admitted_for_a_current_ready_layout_refusal() {
+        for mode in [
+            "ready",
+            "wrong-code",
+            "stale-refusal",
+            "single-line",
+            "not-ready",
+        ] {
+            let (controller, receiver) = fixture(initial_view("review"));
+            set(&controller.shared, |view| {
+                view["job"] = json!(17);
+                view["availability"] = json!(if mode == "not-ready" {
+                    "Error"
+                } else {
+                    "Ready"
+                });
+                view["original"] = json!(if mode == "single-line" {
+                    "I recieved."
+                } else {
+                    "I recieved.\nIt arived."
+                });
+                view["rejected"] = json!({"job":if mode == "stale-refusal" { 16 } else { 17 },
+                    "code":if mode == "wrong-code" { "admission_marker_mismatch" } else { "admission_layout_mismatch" }});
+            });
+            let result = enqueue(
+                &controller,
+                Request {
+                    name: "correct_each_line".into(),
+                    job: 17,
+                    args: json!({}),
+                },
+            );
+            assert_eq!(result.is_ok(), mode == "ready", "{mode}");
+            assert_eq!(receiver.try_recv().is_ok(), mode == "ready", "{mode}");
+        }
+    }
+
+    #[test]
+    fn project_links_are_fixed_targets_and_reject_arbitrary_urls() {
+        assert_eq!(
+            project_link("support").unwrap(),
+            "https://ko-fi.com/amrzriek"
+        );
+        assert_eq!(
+            project_link("releases").unwrap(),
+            "https://github.com/AmrZriek/Stet/releases/latest"
+        );
+        for target in [
+            "https://example.test",
+            "file:///C:/Windows",
+            "support --flag",
+            "",
+        ] {
+            assert!(project_link(target).is_err());
+        }
+    }
+
+    #[test]
+    fn an_unsupported_architecture_reports_a_different_recovery_than_retrying_a_crash() {
+        let error = EngineError::UnsupportedArchitecture { exit_code: 1 };
+        assert_eq!(engine_code(&error), "unsupported_model_architecture");
+        let reason = engine_reason(&error);
+        assert!(reason.contains("newer llama.cpp"));
+        assert!(reason.contains("will not fix it"));
+        assert_ne!(engine_code(&error), engine_code(&EngineError::Exited(1)));
+    }
     use stet_v2_engine::BackendDevice;
 
     #[test]

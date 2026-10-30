@@ -424,6 +424,11 @@ impl CorrectionJob {
             self.options.structured_notes(),
         )
     }
+    /// Protected source before wire newline normalization. Sequential recovery uses
+    /// only these known source separators; it never guesses them from model output.
+    pub fn masked_original(&self) -> &str {
+        self.document.masked()
+    }
     /// A detached presentation map cannot complete or mutate the correction job.
     pub fn stream_preview(&self) -> crate::protection::StreamPreview {
         self.document.stream_preview()

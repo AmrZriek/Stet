@@ -92,7 +92,7 @@ function harness(invoke = async () => {}) {
     .replace(/^import\s+[\s\S]*?from\s+"[^"]+";\r?\n/gm, "");
   vm.runInContext(source + `\n globalThis.testApi = {
     setState(value) { data = value; }, getState() { return data; }, applyStreamEvent,
-    sendChat, askConfirm, openEditor, openMenu, pollDelay, renderAboutMount, renderReview,
+    sendChat, askConfirm, openEditor, openMenu, pollDelay, buildAboutMount, renderAboutMount, renderReview,
     renderChat, renderSettings, renderWelcome, renderHistory, descriptionRow, copy,
     renderBanners, bootFailure, retryBoot, renderRequests,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
@@ -108,6 +108,31 @@ test("the app-bar lamp follows backend availability on every review render", () 
     api.renderReview(inspect({ modelState: phase, availability: phase, busy: phase === "Loading" }));
     assert.equal(node("model-lamp").className, "lamp lamp-" + level);
   }
+});
+
+test("both About surfaces expose donation, release checking and persisted log redaction", async () => {
+  const { api, node, calls } = harness();
+  for (const id of ["about-mount", "settings-about-mount"]) {
+    const mount = node(id);
+    api.buildAboutMount(mount);
+    const all = (parent) => [parent, ...(parent.children || []).flatMap(all)];
+    const controls = all(mount);
+    const redact = controls.find((entry) => entry.dataset?.setting === "diagnostics.redact_text");
+    assert.ok(redact, id + " needs the persisted redaction control");
+    assert.ok(controls.some((entry) => entry.dataset?.action === "project-support"));
+    assert.ok(controls.some((entry) => entry.dataset?.action === "project-releases"));
+    mount.queries = { '[data-role="diagnostics-redact"]': redact };
+    api.renderAboutMount(mount, inspect());
+    assert.equal(redact.checked, true, "missing settings default to redaction");
+    api.renderAboutMount(mount, inspect({ settings: { diagnostics: { redact_text: false } } }));
+    assert.equal(redact.checked, false, "the saved opt-in is displayed");
+  }
+  assert.equal(calls.length, 0, "building About must not open sites or contact a service");
+  await api.click["project-support"]();
+  await api.click["project-releases"]();
+  assert.deepEqual(calls.map(({ name, payload }) => [name, payload.target]), [
+    ["open_project_link", "support"], ["open_project_link", "releases"],
+  ]);
 });
 
 test("Chat mode can be configured before loading but is locked during a reply or worker failure", () => {

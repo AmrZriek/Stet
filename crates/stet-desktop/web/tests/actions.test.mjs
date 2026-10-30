@@ -1,5 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { commandRequest as projectCommand } from "../views/actions.mjs";
+
+test("project links have fixed targets and line recovery snapshots the job", () => {
+  assert.deepEqual(projectCommand("open_project_link", {target: "support"}).payload, {target: "support"});
+  assert.throws(() => projectCommand("open_project_link", {target: "arbitrary"}));
+  assert.deepEqual(actionRequest("correct_each_line", {job: 12}, {ignored: true}), {name: "correct_each_line", job: 12, args: {}});
+});
 import { CONTRACT_ACTIONS, actionRequest, commandRequest } from "../views/actions.mjs";
 import { inspect } from "./fixtures.mjs";
 

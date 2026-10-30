@@ -171,6 +171,30 @@ fn measured_context(report: &Value) -> Value {
 }
 
 impl Host {
+    /// Recording stays session-only. Text disclosure follows the persisted owner
+    /// setting; routine events and credential fields never become content logs.
+    pub fn record_diagnostic(&mut self, entry: &Value) -> Result<(), String> {
+        use stet_v2_store::diagnostics::{RecordOutcome, redact_credentials, redact_value};
+        let redact = self.settings.boolean("diagnostics.redact_text") != Some(false);
+        let mut stored = if redact {
+            redact_value(entry)
+        } else {
+            redact_credentials(entry)
+        };
+        stored["text_redacted"] = json!(redact);
+        match self
+            .diagnostics
+            .record(&stored)
+            .map_err(|error| error.to_string())?
+        {
+            RecordOutcome::Written { .. } | RecordOutcome::Disabled => Ok(()),
+            RecordOutcome::Stopped { reason } => Err(reason),
+            RecordOutcome::RecordTooLarge { bytes, limit } => Err(format!(
+                "Diagnostic record is {bytes} bytes and exceeds the {limit}-byte limit; no text was saved."
+            )),
+        }
+    }
+
     pub fn set_startup(
         &mut self,
         registry: &dyn crate::startup::Registry,
@@ -1497,6 +1521,40 @@ fn slug(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_recording_and_export_follow_the_persisted_text_setting() {
+        let mut host = temporary_host("diagnostic-text-setting");
+        host.diagnostics.enable();
+        let safe = json!({"original":"Synthetic capture alpha", "evidence":{"raw_output":"Synthetic correction alpha","messages":[{"role":"user","content":"Synthetic prompt alpha"}]},"authorization":"credential-never-saved"});
+        host.record_diagnostic(&safe).unwrap();
+        let stored = std::fs::read_to_string(host.root.join("logs/corrections.jsonl")).unwrap();
+        assert!(!stored.contains("Synthetic capture alpha"));
+        assert!(!stored.contains("Synthetic correction alpha"));
+        assert!(!stored.contains("Synthetic prompt alpha"));
+        assert!(!stored.contains("credential-never-saved"));
+        host.settings
+            .set("diagnostics.redact_text", json!(false))
+            .unwrap();
+        let explicit = json!({"original":"Synthetic capture beta","evidence":{"raw_output":"Synthetic correction beta"},"api_key":"credential-never-saved"});
+        host.record_diagnostic(&explicit).unwrap();
+        let raw_export = host.diagnostics.export_with_redaction(false).unwrap();
+        assert!(raw_export.contains("Synthetic capture beta"));
+        assert!(raw_export.contains("Synthetic correction beta"));
+        assert!(!raw_export.contains("credential-never-saved"));
+        let redacted_export = host.diagnostics.export_redacted().unwrap();
+        assert!(!redacted_export.contains("Synthetic capture beta"));
+        assert!(!redacted_export.contains("Synthetic correction beta"));
+        let reopened = Host::open(host.root.clone(), None);
+        assert_eq!(
+            reopened.settings.boolean("diagnostics.redact_text"),
+            Some(false)
+        );
+        assert!(
+            !reopened.diagnostics.is_enabled(),
+            "recording consent stays session-only"
+        );
+    }
 
     fn temporary_host(name: &str) -> Host {
         let stamp = std::time::SystemTime::now()

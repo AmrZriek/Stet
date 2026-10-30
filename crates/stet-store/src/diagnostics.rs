@@ -12,7 +12,8 @@
 //! - Content diagnostics are an explicit per-session opt-in. They stay off after a
 //!   restart, write bounded files, rotate by size up to three 2 MiB files, stop
 //!   visibly when full without deleting existing records, and can be previewed and
-//!   exported only through a local redaction step.
+//!   exported with the explicit owner's text-redaction policy. Credential fields
+//!   are removed in every mode.
 //!
 //! Rotation never interleaves a half-written record: a record is appended as one
 //! complete line after a size check, a short or failed write is rolled back to the
@@ -53,7 +54,7 @@ const MAX_CODE_CHARS: usize = 64;
 const MAX_KEPT_TEXT_CHARS: usize = 64;
 
 /// Keys whose values are owner content and are never exported verbatim.
-const CONTENT_KEYS: [&str; 12] = [
+const CONTENT_KEYS: [&str; 16] = [
     "original",
     "corrected",
     "correction",
@@ -66,6 +67,10 @@ const CONTENT_KEYS: [&str; 12] = [
     "assistant",
     "reasoning",
     "content",
+    "rendered_prompt",
+    "system",
+    "user",
+    "provisional_output",
 ];
 
 /// A routine field value that is not a safe code name.
@@ -481,8 +486,8 @@ pub enum RecordOutcome {
 /// Explicit per-session content diagnostics.
 ///
 /// Enabling is an owner action, it is never persisted, and a restart starts
-/// disabled. Records are the full text the owner chose to capture, so this type
-/// exposes them only through a redacted preview and a redacted export.
+/// disabled. Callers apply their explicit text policy before recording. Previews
+/// stay redacted; exports can include text only through an explicit policy value.
 #[derive(Clone, Debug)]
 pub struct ContentDiagnostics {
     log: BoundedLog,
@@ -538,7 +543,8 @@ impl ContentDiagnostics {
                 reason: reason.clone(),
             });
         }
-        match self.log.append_record(record)? {
+        // Even explicit text logging must never retain credential fields.
+        match self.log.append_record(&redact_credentials(record))? {
             AppendOutcome::Written { file, bytes } => Ok(RecordOutcome::Written { file, bytes }),
             AppendOutcome::RecordTooLarge { bytes, limit } => {
                 Ok(RecordOutcome::RecordTooLarge { bytes, limit })
@@ -564,6 +570,11 @@ impl ContentDiagnostics {
 
     /// The complete retained record set, redacted for local export.
     pub fn export_redacted(&self) -> Result<String, StoreError> {
+        self.export_with_redaction(true)
+    }
+
+    /// Text disclosure follows an explicit owner setting; credentials stay redacted.
+    pub fn export_with_redaction(&self, redact_text: bool) -> Result<String, StoreError> {
         let lines = self.log.read_lines()?;
         let mut output = String::new();
         for stored in &lines {
@@ -572,7 +583,19 @@ impl ContentDiagnostics {
             output.push_str(" line ");
             output.push_str(&stored.line.to_string());
             output.push('\n');
-            output.push_str(&redact_line(&stored.text));
+            let text = if redact_text {
+                redact_line(&stored.text)
+            } else {
+                serde_json::from_str::<Value>(&stored.text)
+                    .map(|value| redact_credentials(&value).to_string())
+                    .unwrap_or_else(|_| {
+                        format!(
+                            "<unparsed diagnostic line: {} chars>",
+                            stored.text.chars().count()
+                        )
+                    })
+            };
+            output.push_str(&text);
             output.push('\n');
         }
         Ok(output)
@@ -583,6 +606,39 @@ impl ContentDiagnostics {
         self.log.truncate_all()?;
         self.stopped = None;
         Ok(())
+    }
+}
+
+/// Strip credential-labelled fields before storage and again when reading older records.
+/// Captured text can be disclosed only by the separate explicit text setting.
+pub fn redact_credentials(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, value)| {
+                    let normalized = key.to_ascii_lowercase().replace(['_', '-'], "");
+                    let value = if matches!(
+                        normalized.as_str(),
+                        "authorization"
+                            | "apikey"
+                            | "accesstoken"
+                            | "refreshtoken"
+                            | "secret"
+                            | "password"
+                            | "cookie"
+                            | "setcookie"
+                    ) {
+                        Value::from("<redacted credential>")
+                    } else {
+                        redact_credentials(value)
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Value::Array(values) => Value::Array(values.iter().map(redact_credentials).collect()),
+        other => other.clone(),
     }
 }
 
