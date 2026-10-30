@@ -1,15 +1,20 @@
 # Stet V2 status
 
-**2026-10-30 model/refusal repairs (release build passed; running build unchanged).**
+**2026-10-30 model/refusal repairs (release build passed; shortcut build launched and identified).**
 The selected LFM3 artifact is unsupported by the owner's b11554 backend. The engine
 now distinguishes that startup cause from a generic process exit and accepts the
 exact Jinja lexer template representation used by LFM3-capable b11960. LFM3 loads
 on that verified backend but still fails the real correction-wrapper matrix; model
-usability is not claimed. Real Ling inference reproduced flattened single LF/CRLF
-selections. The explicit **Correct each line** recovery preserves exact source
-separators and passed eight synthetic cases with normal protection/admission intact.
-Diagnostic text redaction is persisted and defaults on, while recording remains
-session-only; unredacted text logging/export requires an explicit checkbox change.
+usability is not claimed. A second pass located the remaining failure in the
+backend: the prompt already closes the thinking block, and `--reasoning-budget 0`
+force-emits a second `</think>` into `content` (no reasoning split, even with
+`--reasoning-format deepseek`), while dropping the budget leaks the model's own
+reasoning into `content`. No safe in-repo fix was found. Real Ling inference
+reproduced flattened single LF/CRLF selections. The explicit **Correct each line**
+recovery preserves exact source separators and passed eight synthetic cases with
+normal protection/admission intact. Diagnostic text redaction is persisted and
+defaults on, while recording remains session-only; unredacted text logging/export
+requires an explicit checkbox change.
 See [reproduction and acceptance limits](evidence/lfm3-multiline-diagnostics-2026-10-30.md).
 
 **2026-10-28 lifecycle controls; 0.1.1 unsigned preview installer.** Correction models

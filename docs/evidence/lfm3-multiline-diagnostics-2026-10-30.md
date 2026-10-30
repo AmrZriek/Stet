@@ -60,6 +60,42 @@ and `It arived yesterday.` The model returned one joined line. With a blank line
 it retained the structure. This is an actual inference failure that loopback
 fixtures alone cannot discover.
 
+## Refined cause (second pass, same day)
+
+The earlier explanation ("reasoning tags leak") is too coarse. In the seven cases whose
+corrected text is otherwise right, the leading tag is produced by the backend's
+reasoning budget, not by the model's answer. The protected case fails separately: the
+model echoed the content end marker and produced garbled non-ASCII text.
+
+1. `--reasoning off` renders a closed thinking block. The server's own
+   `/apply-template` output (the same `chat_params` used by chat completions) ends with
+   `<|im_start|>assistant\n</think>`, i.e. `enable_thinking=false` was applied and the
+   prompt already contains the end-of-thinking delimiter.
+2. `--reasoning-budget 0` is documented in b11960 as "0 for immediate end". With that
+   flag every response starts with one more `</think>` token, and b11960 delivers it in
+   `message.content`; `reasoning_content` is absent. All eight LFM3 cases and all four
+   request overrides of the earlier probe show the same first token.
+3. The delimiter is not merely unparsed because of the default format. Restarting the
+   exact production flag set plus `--reasoning-format deepseek` still returns
+   `content = "</think>I received the package."` with `reasoning_content = null` for the
+   typo, multiline-LF and protected cases.
+4. Dropping only `--reasoning-budget 0` removes the leading delimiter, but the model then
+   writes its own reasoning and edit notes into `content` (`...Let's produce.</think>...`),
+   again with no `reasoning_content`.
+
+The two remaining alternative integrations are both already refused by design: a parsed
+`reasoning_content` envelope is a job-level protocol failure because the request asked
+for reasoning off (`crates/stet-engine/src/stream.rs`), and removing the delimiter in
+the app would be interpreting model-specific tags. Changing the prompt, sampler,
+template or selected model/backend is outside the agreed scope. **No safe in-repo fix
+was found**; the remaining defect belongs to the b11960 reasoning-budget/parser
+interaction for this template and needs an owner decision or an upstream/model fix.
+LFM3 correction qualification therefore stays failed at 0/8.
+
+Probe receipts (task scratch, not app state):
+`.runtime/scratch/stet-investigation-2026-10-30/deepseek-probe-deepseek-format.json`
+and its stdout/stderr logs.
+
 ## Explicit line recovery
 
 `correct_each_line` is available only after a current-job `admission_layout_mismatch`
@@ -112,10 +148,27 @@ three current desktop regressions independently, and
 `cargo build --release --workspace --locked` (optimized build, 2m 18s). These checks
 do not establish native editor delivery or a running owner's acceptance.
 
+Second pass re-ran the focused gates against the same tree: the fresh-suffix desktop
+harness passed its three operation regressions (each-line admission, fixed project
+links, architecture recovery), the two engine line-recovery regressions passed,
+`server_identity_accepts` and `quick_startup_exit` passed, the two desktop diagnostic
+host tests passed, and `cargo fmt --all -- --check` passed.
+
+The artifact-to-process identity chain is now verified for this tree. Both shortcuts
+(Desktop and Start Menu) launch
+`dist/build-f7ebee1-20261030T081711/stet-v2-desktop.exe`, SHA-256
+`03eb9fd6741fcb5dbcd97764521be2645e00c1f7d16e05df648279eaed7cb70a`. A real launch
+(PID 3280) recorded `build_identity` `03eb9fd6...` and then a real owner-profile model
+load failure classified as `unsupported_model_architecture`, not a generic exit. That
+verification instance was closed; no document existed in it. The `c7fea05` build is no
+longer the running artifact.
+
 - LFM3 still requires a safe upstream/model integration solution for its correction
-  wrapper outputs; the selected owner profile remains unchanged.
-- The running c7fea05 desktop does not contain these source changes. A new build
-  and artifact-to-shortcut-to-process-to-log identity verification are required
-  before physical owner testing.
-- Native editor/clipboard/Undo acceptance was not performed in this investigation.
-  Synthetic inference and fixture tests do not close those gates.
+  wrapper outputs; the selected owner profile remains unchanged. The refined cause is
+  recorded above.
+- Native editor capture, Replace, clipboard restoration and Undo remain physically
+  unverified. The blocker is not only tooling: the selected owner model cannot load on
+  the selected backend, so a live correction has no corrector, and the app offers no
+  scriptable native surface for foreground-selection capture, global-hotkey delivery
+  and clipboard read-back without taking over the user's desktop. Synthetic inference
+  and fixture tests do not close those gates.
