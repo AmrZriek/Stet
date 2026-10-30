@@ -209,6 +209,10 @@ pub enum EngineError {
     Configuration,
     Spawn,
     Exited(u32),
+    /// A fixed startup-log category, without retaining the model name, path or log text.
+    UnsupportedArchitecture {
+        exit_code: u32,
+    },
     LoadingDeadline,
     Http,
     BackendStatus {
@@ -522,7 +526,11 @@ impl OwnedBackend {
                 .ok_or(EngineError::Configuration)?
                 .exit_code()?
             {
-                return Err(EngineError::Exited(code));
+                return Err(backend
+                    .process
+                    .as_mut()
+                    .ok_or(EngineError::Configuration)?
+                    .startup_exit_error(code, deadline));
             }
             if Instant::now() >= deadline {
                 return Err(EngineError::LoadingDeadline);
@@ -555,7 +563,10 @@ impl OwnedBackend {
         if props["chat_template"].as_str().is_none_or(str::is_empty) {
             return Err(EngineError::UnsupportedTemplate);
         }
-        if props["chat_template"].as_str() != Some(offline.template.as_str()) {
+        if !props["chat_template"]
+            .as_str()
+            .is_some_and(|reported| metadata::server_template_matches(&offline.template, reported))
+        {
             return Err(EngineError::TemplateMismatch);
         }
         // Probe the actual transformation message roles/tokenizer before Ready allows capture.
@@ -1126,6 +1137,33 @@ impl OwnedBackend {
         display: impl FnMut(&str) -> bool,
         reset: impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
+        self.correct_routed(job, identity, sampling, cancel, (display, reset), false)
+            .await
+    }
+
+    /// Explicit line-layout recovery. This never runs automatically after a refusal.
+    pub async fn correct_each_line_cancelable_sampled_with_reset(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        sampling: Sampling,
+        cancel: CancellationToken,
+        display: impl FnMut(&str) -> bool,
+        reset: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        self.correct_routed(job, identity, sampling, cancel, (display, reset), true)
+            .await
+    }
+
+    async fn correct_routed(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        sampling: Sampling,
+        cancel: CancellationToken,
+        presentation: (impl FnMut(&str) -> bool, impl FnMut(&str) -> bool),
+        each_line: bool,
+    ) -> Result<Value, EngineError> {
         // A caller-supplied value is validated before any state change: an invalid sampler
         // cannot invalidate an existing proof, reach the wire or move the state table.
         sampling.validate().map_err(EngineError::Sampling)?;
@@ -1137,11 +1175,10 @@ impl OwnedBackend {
         if self.state != BackendState::Ready {
             return Err(EngineError::Configuration);
         }
-        let mut display = display;
-        let mut reset = reset;
+        let (mut display, mut reset) = presentation;
         let result = cancel_or(
             &cancel,
-            self.correct_attempt(job, identity, sampling, &mut display, &mut reset),
+            self.correct_attempt(job, identity, sampling, &mut display, &mut reset, each_line),
         )
         .await;
         if let Err(error) = &result {
@@ -1170,6 +1207,7 @@ impl OwnedBackend {
         sampling: Sampling,
         display: &mut impl FnMut(&str) -> bool,
         reset: &mut impl FnMut(&str) -> bool,
+        each_line: bool,
     ) -> Result<Value, EngineError> {
         let streamed = std::cell::Cell::new(false);
         let result = self
@@ -1185,6 +1223,7 @@ impl OwnedBackend {
                     streamed.set(true);
                     reset(prefix)
                 },
+                each_line,
             )
             .await;
         if let Err(error) = &result
@@ -1198,7 +1237,7 @@ impl OwnedBackend {
             // A fresh client drops any pooled connection from the failed attempt.
             self.client = backend_client(self.config.request_budget)?;
             return self
-                .correct_inner(job, identity, sampling, display, reset)
+                .correct_inner(job, identity, sampling, display, reset, each_line)
                 .await;
         }
         result
@@ -1263,6 +1302,7 @@ impl OwnedBackend {
         sampling: Sampling,
         mut display: impl FnMut(&str) -> bool,
         reset: &mut impl FnMut(&str) -> bool,
+        each_line: bool,
     ) -> Result<Value, EngineError> {
         let messages = job
             .begin_generation(identity)
@@ -1279,11 +1319,18 @@ impl OwnedBackend {
             .measure(&messages.system, &messages.user, job.original())
             .await?;
         let capacity = self.slot_capacity().await?;
-        if !whole.fits(capacity) {
-            // Context-overflow-only sequential chunking. A request that already fits is
-            // never split; only measured overflow plans chunks.
+        if each_line || !whole.fits(capacity) {
+            // Ordinary correction splits only on measured overflow. The separate,
+            // explicit line-recovery action can request independent line units.
             return self
-                .correct_chunked(job, sampling, &messages, (whole, capacity), display, reset)
+                .correct_chunked(
+                    job,
+                    sampling,
+                    &messages,
+                    (whole, capacity, each_line),
+                    display,
+                    reset,
+                )
                 .await;
         }
         let mut retried = false;
@@ -1305,7 +1352,8 @@ impl OwnedBackend {
         self.admit(job, identity, &report, &output.text, &output.finish)?;
         Ok(report)
     }
-    /// Overflow-only sequential correction. The masked selection is split only on its own
+    /// Sequential correction for measured overflow or explicit line-layout recovery.
+    /// The masked selection is split only on its own
     /// line breaks; every chunk is measured and admitted against the same per-slot
     /// capacity before it is sent, its exact source trailing whitespace is restored, and no
     /// proof exists unless every chunk finished and the reassembly is byte-exact.
@@ -1314,28 +1362,39 @@ impl OwnedBackend {
         job: &mut CorrectionJob,
         sampling: Sampling,
         messages: &Messages,
-        admission: (Measured, usize),
+        admission: (Measured, usize, bool),
         mut display: impl FnMut(&str) -> bool,
         reset: &mut impl FnMut(&str) -> bool,
     ) -> Result<Value, EngineError> {
-        let (whole, capacity) = admission;
+        let (whole, capacity, each_line) = admission;
         // The identity was checked by `job.begin_generation` in the calling path, so the job
         // itself carries it; re-reading it here avoids a redundant parameter.
         let identity = job.identity();
         let (begin, end, masked) = chunk::split_wrapped(&messages.user)?;
-        let chunks = match self
-            .plan_chunks(&messages.system, begin, end, masked, capacity)
-            .await
-        {
-            Ok(chunks) => chunks,
-            // Only a measured capacity refusal is overflow evidence. A transport,
-            // template or protocol failure while planning keeps its own verdict and
-            // records no false context-overflow reason.
-            Err(EngineError::ContextOverflow) => {
-                self.last_run = Some(self.overflow_report(&whole, capacity, "no_admissible_split"));
-                return Err(EngineError::ContextOverflow);
+        let masked_source = if each_line {
+            job.masked_original().to_owned()
+        } else {
+            masked.to_owned()
+        };
+        let masked = masked_source.as_str();
+        let chunks = if each_line {
+            chunk::each_line(masked)
+        } else {
+            match self
+                .plan_chunks(&messages.system, begin, end, masked, capacity)
+                .await
+            {
+                Ok(chunks) => chunks,
+                // Only a measured capacity refusal is overflow evidence. A transport,
+                // template or protocol failure while planning keeps its own verdict and
+                // records no false context-overflow reason.
+                Err(EngineError::ContextOverflow) => {
+                    self.last_run =
+                        Some(self.overflow_report(&whole, capacity, "no_admissible_split"));
+                    return Err(EngineError::ContextOverflow);
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(error),
         };
         let mut assembled = String::new();
         let mut input_tokens = 0_usize;
@@ -1343,6 +1402,13 @@ impl OwnedBackend {
         let mut retried = false;
         for planned in &chunks {
             let content = &masked[planned.content.clone()];
+            if each_line && content.is_empty() {
+                assembled.push_str(&planned.trailing);
+                if !display(&planned.trailing) {
+                    return Err(EngineError::Cancelled);
+                }
+                continue;
+            }
             let user = chunk::wrap(begin, end, content);
             let measured = self.measure(&messages.system, &user, content).await?;
             input_tokens = input_tokens.saturating_add(measured.input_tokens);
@@ -1370,6 +1436,20 @@ impl OwnedBackend {
                 .await?;
             chunk_report["requested_output_tokens"] = json!(output_tokens);
             chunk_report["completion_attempts"] = attempts;
+            chunk_report["raw_output"] = json!(output.text);
+            chunk_report["finish_reason"] = json!(output.finish);
+            chunk_report["usage"] = output.usage.clone();
+            // Preserve the attempted model response before any structural check can
+            // refuse it. This remains RAM evidence unless content logging is enabled.
+            self.last_run = Some(json!({"messages": &whole.turns,
+                "rendered_prompt": &whole.prompt, "chunk_reports": chunk_reports,
+                "current_chunk": chunk_report,
+                "correction_route": if each_line { "each_line" } else { "context_overflow" }}));
+            if each_line && !chunk::same_markers(content, &output.text) {
+                return Err(EngineError::Admission(CorrectionError::Protection(
+                    stet_v2_core::protection::ProtectionError::MarkerMismatch,
+                )));
+            }
             // Restore the known separator only after checking that trimming the model's
             // tail would not hide newly added line breaks.
             let content = if job.structured_notes() {
@@ -1382,9 +1462,6 @@ impl OwnedBackend {
             }
             assembled.push_str(content);
             assembled.push_str(&planned.trailing);
-            chunk_report["raw_output"] = json!(output.text);
-            chunk_report["finish_reason"] = json!(output.finish);
-            chunk_report["usage"] = output.usage;
             chunk_reports.push(chunk_report);
         }
         let report = json!({"messages": &whole.turns, "rendered_prompt": &whole.prompt,
@@ -1393,7 +1470,8 @@ impl OwnedBackend {
             "usage": Value::Null,
             "template_sha256": self.template_sha256.clone(),
             "requested": requested_report(sampling, whole.output_tokens, self.hardware),
-            "chunks": chunks.len(), "chunk_reports": chunk_reports});
+            "chunks": chunks.len(), "chunk_reports": chunk_reports,
+            "correction_route": if each_line { "each_line" } else { "context_overflow" }});
         self.admit(job, identity, &report, &assembled, "stop")?;
         Ok(report)
     }

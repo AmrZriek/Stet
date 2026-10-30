@@ -66,9 +66,11 @@
         <p class="refusal-reason" id="review-refusal-reason"></p>
         <div class="btn-row">
           <button class="btn compact" type="button" id="review-refusal-rerun" data-action="rerun">Rerun from original</button>
+          <button class="btn compact" type="button" id="review-refusal-lines" data-action="correct-each-line" hidden>Correct each line</button>
           <button class="btn compact" type="button" id="review-refusal-copy" data-action="copy-original">Copy original</button>
           <button class="btn compact" type="button" id="review-refusal-discard" data-action="discard">Discard review</button>
         </div>
+        <p class="helper" id="review-line-note" hidden>Keeps your line breaks. Each line is corrected separately, so grammar across lines is not checked.</p>
       </div>
       <div class="review-meta"><span id="chunk-note"></span><span class="grow"></span><span id="size"></span></div>
       <p class="action-reason" id="action-reason" role="status" hidden></p>
@@ -306,6 +308,7 @@
 
   <section class="view" id="view-about" aria-label="About and diagnostics">
     <div class="window">
+      <div class="btn-row"><button class="btn compact" type="button" data-view-target="settings" data-settings-page="general">Open Settings</button></div>
       <div class="about-mount" id="about-mount"></div>
       <details class="model-requests request-diagnostics"><summary>Model request inspection</summary><p class="helper">Requests can include selected text and chat messages. They stay in memory until the review or conversation is cleared.</p><h3>Writing requests</h3><div id="requests-writing"></div><h3>Chat requests</h3><div id="requests-chat"></div></details>
     </div>

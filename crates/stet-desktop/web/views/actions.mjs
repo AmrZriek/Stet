@@ -2,7 +2,7 @@
 // Every UI intent funnels through here so a renamed payload fails in node --test,
 // not silently at the native boundary.
 export const CONTRACT_ACTIONS = Object.freeze([
-  "choose_server", "choose_model", "load", "cancel", "rerun", "retry", "undo", "discard",
+  "choose_server", "choose_model", "load", "cancel", "rerun", "correct_each_line", "retry", "undo", "discard",
   "replace", "keep", "edit", "copy", "copy_original", "copy_change", "open_help",
   "settings_set", "settings_reset", "shortcut_set", "shortcut_reset",
   "strength_select", "strength_upsert", "template_select", "template_upsert",
@@ -20,7 +20,7 @@ export const CONTRACT_ACTIONS = Object.freeze([
 
 export const COMMANDS = Object.freeze([
   "inspect", "clipboard_copy", "set_diagnostics",
-  "choose_update_archive", "export_diagnostics", "open_logs",
+  "choose_update_archive", "export_diagnostics", "open_logs", "open_project_link",
 ]);
 
 const SAMPLING_KEYS = ["temperature", "top_k", "top_p", "min_p"];
@@ -50,6 +50,7 @@ function has(args, key) {
 function payload(name, args) {
   var input = args && typeof args === "object" ? args : {};
   switch (name) {
+    case "correct_each_line": return {};
     case "download_start": return {
       kind: oneOf(input.kind, ["backend", "model"], "download kind"),
       id: requiredText(input, "id", "catalog artifact"),
@@ -153,5 +154,8 @@ export function actionRequest(name, state, args) {
 
 export function commandRequest(name, payloadValue) {
   if (!COMMANDS.includes(name)) throw new Error("Unknown command: " + String(name));
+  if (name === "open_project_link") return { command: name, payload: {
+    target: oneOf(payloadValue?.target, ["support", "releases"], "project link target"),
+  } };
   return { command: name, payload: payloadValue || {} };
 }

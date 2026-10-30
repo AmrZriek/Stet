@@ -109,6 +109,7 @@ pub(crate) struct LineFilter {
     line: Vec<u8>,
     discarding: bool,
     observation: HardwareObservation,
+    unsupported_architecture: bool,
 }
 
 impl LineFilter {
@@ -150,6 +151,10 @@ impl LineFilter {
         &self.observation
     }
 
+    pub(crate) fn unsupported_architecture(&self) -> bool {
+        self.unsupported_architecture
+    }
+
     fn finish_line(&mut self) {
         if self.line.is_empty() {
             return;
@@ -157,6 +162,19 @@ impl LineFilter {
         let Ok(text) = std::str::from_utf8(&self.line) else {
             return;
         };
+        // Recognize one reviewed fatal startup line, retain only a boolean category.
+        // Arbitrary user/model text and even the architecture identifier are discarded.
+        if let Some(architecture) = text
+            .strip_prefix("llama_model_load: error loading model: unknown model architecture: '")
+            .and_then(|rest| rest.strip_suffix('\''))
+            && !architecture.is_empty()
+            && architecture.len() <= 64
+            && architecture
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            self.unsupported_architecture = true;
+        }
         parse_hardware_line(text, &mut self.observation);
     }
 }

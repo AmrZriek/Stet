@@ -93,6 +93,7 @@ pub fn default_document() -> Value {
             {"id": "rewrite", "binding": "Shift+F9", "mode": "panel", "task": "rewrite"}
         ]},
         "history": {"requested_enabled": false, "limit": 200},
+        "diagnostics": {"redact_text": true},
         "migration": {}
     })
 }
@@ -999,6 +1000,25 @@ fn settable_paths() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_text_redaction_defaults_on_and_is_a_persisted_boolean() {
+        let root = fixture("diagnostic-redaction");
+        let mut settings = SettingsDocument::open(&root);
+        assert_eq!(settings.boolean("diagnostics.redact_text"), Some(true));
+        settings
+            .set("diagnostics.redact_text", json!(false))
+            .unwrap();
+        assert_eq!(
+            SettingsDocument::open(&root).boolean("diagnostics.redact_text"),
+            Some(false)
+        );
+        assert!(
+            settings
+                .set("diagnostics.redact_text", json!("false"))
+                .is_err()
+        );
+    }
 
     fn fixture(name: &str) -> PathBuf {
         let stamp = std::time::SystemTime::now()

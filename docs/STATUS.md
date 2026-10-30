@@ -1,5 +1,17 @@
 # Stet V2 status
 
+**2026-10-30 model/refusal repairs (release build passed; running build unchanged).**
+The selected LFM3 artifact is unsupported by the owner's b11554 backend. The engine
+now distinguishes that startup cause from a generic process exit and accepts the
+exact Jinja lexer template representation used by LFM3-capable b11960. LFM3 loads
+on that verified backend but still fails the real correction-wrapper matrix; model
+usability is not claimed. Real Ling inference reproduced flattened single LF/CRLF
+selections. The explicit **Correct each line** recovery preserves exact source
+separators and passed eight synthetic cases with normal protection/admission intact.
+Diagnostic text redaction is persisted and defaults on, while recording remains
+session-only; unredacted text logging/export requires an explicit checkbox change.
+See [reproduction and acceptance limits](evidence/lfm3-multiline-diagnostics-2026-10-30.md).
+
 **2026-10-28 lifecycle controls; 0.1.1 unsigned preview installer.** Correction models
 now offer "Load the model" at startup (default) or "Wait for my first shortcut", plus a
 keep-loaded choice and a 30-86400 s idle-release period. Chat is always lazy; a separate

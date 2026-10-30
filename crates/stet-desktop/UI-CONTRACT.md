@@ -305,10 +305,19 @@ pickers. Additive commands, only if an action cannot carry the data:
 | command | purpose |
 |---|---|
 | `choose_update_archive` | native file picker for an update archive |
-| `export_diagnostics` | opens its own native save dialog (rfd) and writes a redacted preview/export to the chosen path; no path is accepted from the webview |
+| `export_diagnostics` | opens its own native save dialog (rfd); exported text follows persisted `diagnostics.redact_text` (default true); no path is accepted from the webview |
 | `open_logs` | opens the logs directory in Explorer (no deletion) |
+| `open_project_link` | accepts only `support` or `releases`; opens the fixed project URL in the default browser on an explicit click; arbitrary URLs are refused |
 
 ## 6. Events
+
+`correct_each_line` is an explicit recovery action with empty arguments and the current job
+snapshot. It is offered only for that job's `admission_layout_mismatch` on multiline text,
+with a ready model and no active operation. The host independently checks the same gate.
+It reruns the captured original line by line, preserving its exact LF/CRLF/blank separators,
+task, protected terms and native target identity. Per-line and whole-document admission
+remain mandatory. The UI explains that grammar across lines is not checked. It never runs
+automatically or bypasses a protection refusal.
 
 `invoke`-based polling (`inspect` every ~300–500 ms) stays the state transport; do not add a
 new event bus. Two events are allowed because they must cross the native boundary:
@@ -383,9 +392,10 @@ The controls below are the minimum. Labels are free; the data they read/write is
   distinct sampling, explanation that chat never pastes, disabled reason when unavailable. The
   idle lifecycle appears only for a separate chat model; an inherited chat shares the correction
   model's process and clock and shows no duplicate controls.
-- **Settings · About & Diagnostics** — version, update check/stage with unsigned status,
-  diagnostics opt-in (off every launch) + logs folder + redacted export, Support text, and the
-  limitations list (deferred screen reader, unsigned builds, dev WebView path).
+- **Settings · About & Diagnostics** — version, latest release page, local update staging with
+  unsigned status, session diagnostic recording (off every launch), persisted text redaction
+  (on by default), logs folder, diagnostics export, Ko-fi support button and limitations.
+  The standalone `?` panel contains the same controls plus a direct Open Settings button.
 - **Chat** — reading surface + single-line composer; Enter sends only while the composer owns
   focus; messages list; cancel; mode; "return to proof" affordance; never auto-pastes.
 
@@ -400,10 +410,11 @@ fonts, no external assets, CSP unchanged.
 - Streaming text can never be copied or replaced; actions require a complete correction.
 - Switching task/template/strength invalidates previous commit intent and reruns from the
   captured original.
-- Diagnostics stay off on start, opt-in per session, bounded (3 × 2 MiB), and never store text
-  unless the explicit session opt-in is on.
-- No new dependency without messaging the Lead. No network access in this pass except the
-  existing loopback backend.
+- Diagnostic recording stays off on start, opt-in per session and bounded (3 × 2 MiB).
+  Captured text and model output require both recording and an explicitly unchecked
+  `diagnostics.redact_text` setting. Changing redaction does not rewrite existing files.
+- No new dependency without messaging the Lead. External project pages open only after an
+  explicit Support or Check for updates click; this does not stage or install an update.
 
 ## 10. Ownership matrix (this pass)
 
@@ -504,11 +515,14 @@ things. They are part of the contract.
    — there is no `usesSeparateModel` field; `sampling_set` takes `scope: writing|chat` and writes
    `writing.sampling` or `chat.sampling`. `models.chat.hardware_overrides` stays read-only.
 9. **G9 — diagnostics stay a global command.** `set_diagnostics` remains the switch; the host resets
-   it to off on every launch (per-session opt-in), and rotation stays 3 × 2 MiB.
-10. **G10 — Support/help is local.** `open_help` navigates to the About & Diagnostics Support
-    section; no external URL, no network. Any support/monetisation URL in the design draft is
-    removed (plain text only, no http(s) string, nothing clickable), because the app makes no
-    network request this pass.
+   it to off on every launch (per-session opt-in), and rotation stays 3 × 2 MiB. The independent
+   persisted `diagnostics.redact_text` leaf defaults to true and uses `settings_set`.
+10. **G10 — Help keeps navigation and explicit project links.** `open_help` opens About &
+    Diagnostics with a direct route to Settings. Support and Check for updates invoke
+    `open_project_link` with the fixed `support` or `releases` target. The native host owns
+    both HTTPS URLs and rejects arbitrary targets; rendering Help makes no network request.
+    Check for updates opens the latest release page for a manual check. `update_check`
+    refreshes local update state; archive staging/install remains a separate explicit action.
 11. **G11 — the silent binding's task is the one silent mode uses.** It is shown on the Shortcuts
     page and used by the silent invocation; tray "Correct" uses the persisted default strength.
 12. **G12 — spelling has its own body; Notes-from-prose uses structured generation

@@ -13,6 +13,17 @@ test("late polls cannot rewind a pushed preview or restore the previous rerun ou
 });
 import { inspect } from "./fixtures.mjs";
 
+test("line recovery is limited to the current multiline layout refusal", () => {
+  const failed = inspect({ job: 12, original: "teh first\r\n\r\nteh last", corrected: null,
+    availability: "Ready", busy: false, rejected: {job: 12, code: "admission_layout_mismatch", text: "the first the last"} });
+  assert.equal(reviewModel(failed).actions.correctEachLine.available, true);
+  for (const changed of [
+    {busy: true}, {availability: "Error"}, {original: "one line"},
+    {rejected: {...failed.rejected,job: 11}},
+    {rejected: {...failed.rejected,code: "admission_protection_mismatch"}},
+  ]) assert.equal(reviewModel({...failed,...changed}).actions.correctEachLine.available, false);
+});
+
 const complete = inspect({
   job: 3, revision: 4, eligible: true, corrected: "Hello there.",
   original: "Hello their.", segments: [

@@ -431,7 +431,8 @@ test("general, diagnostics and update read honest host state", () => {
   assert.equal(generalModel(inspect()).startupRequested, false);
   assert.match(generalModel(inspect({ history: { enabled: true, count: 3, cap: 200, entries: [], detail: null } })).historySummary, /3 of 200/);
   assert.match(generalModel(inspect({ history: { enabled: false, count: 3, cap: 200, entries: [], detail: null } })).historySummary, /off; 3 of 200 retained/);
-  assert.deepEqual(diagnosticsModel(inspect()), { enabled: false, error: null, sessionOnly: true });
+  assert.deepEqual(diagnosticsModel(inspect()), { enabled: false, redactText: true, error: null, sessionOnly: true });
+  assert.equal(diagnosticsModel(inspect({ settings: { diagnostics: { redact_text: false } } })).redactText, false);
   const update = updateModel(inspect({ update: { currentVersion: "0.1.0", stagedVersion: "0.2.0", signatureStatus: "unsigned", error: null, busy: false, availableVersion: null } }));
   assert.equal(update.currentVersion, "0.1.0");
   assert.equal(update.stagedVersion, "0.2.0");

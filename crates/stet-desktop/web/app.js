@@ -447,8 +447,7 @@ function renderReview(state) {
   renderReviewControls(state);
 }
 
-// The refusal block states the outcome, the reason, and the only three recoveries
-// that exist. It is shown only for a correction that ended as nothing applied.
+// The refusal block states the outcome and available recovery paths.
 function renderRefusal(model) {
   const panel = byId("review-refusal");
   if (!panel) return;
@@ -463,6 +462,7 @@ function renderRefusal(model) {
   setText("review-refusal-reason", refusal.reason);
   for (const [id, action] of [
     ["review-refusal-rerun", model.actions.rerun],
+    ["review-refusal-lines", model.actions.correctEachLine],
     ["review-refusal-copy", model.actions.copyOriginal],
     ["review-refusal-discard", model.actions.discard],
   ]) {
@@ -472,6 +472,7 @@ function renderRefusal(model) {
     button.disabled = !action.available;
     button.title = action.reason;
   }
+  setHidden("review-line-note", !model.actions.correctEachLine.visible);
 }
 
 function renderReviewControls(state) {
@@ -1178,7 +1179,10 @@ function buildAboutMount(mount) {
   updateLine.dataset.role = "update-line";
   application.append(updateLine);
   const updateActions = el("div", "btn-row");
-  const check = el("button", "btn compact", "Check for updates");
+  const releases = el("button", "btn compact", "Check for updates");
+  releases.type = "button";
+  releases.dataset.action = "project-releases";
+  const check = el("button", "btn compact", "Refresh local updates");
   check.type = "button";
   check.dataset.action = "update-check";
   const stage = el("button", "btn compact", "Stage local archive\u2026");
@@ -1196,8 +1200,9 @@ function buildAboutMount(mount) {
   const recover = el("button", "btn compact", "Refresh recovery report");
   recover.type = "button";
   recover.dataset.action = "update-recover";
-  updateActions.append(check, stage, install, restart, rollback, recover);
+  updateActions.append(releases, check, stage, install, restart, rollback, recover);
   application.append(updateActions);
+  application.append(el("p", "about-note", "Check for updates opens the latest release page in your browser. Updates install only when you choose a local archive."));
   const updateError = el("p", "error-line");
   updateError.dataset.role = "update-error";
   application.append(updateError);
@@ -1207,9 +1212,17 @@ function buildAboutMount(mount) {
   const checkbox = el("input");
   checkbox.type = "checkbox";
   checkbox.dataset.role = "diagnostics";
-  toggle.append(checkbox, el("span", null, "Save diagnostic text until this app exits"));
+  toggle.append(checkbox, el("span", null, "Save diagnostic logs until this app exits"));
   diagnostics.append(toggle);
-  diagnostics.append(el("p", "about-note", "Off on every launch. Opt-in per session and bounded to 3 x 2 MiB; text is stored only while this switch is on."));
+  diagnostics.append(el("p", "about-note", "Recording is off on every launch and bounded to 3 x 2 MiB."));
+  const redactToggle = el("label", "toggle-line");
+  const redact = el("input");
+  redact.type = "checkbox";
+  redact.dataset.role = "diagnostics-redact";
+  redact.dataset.setting = "diagnostics.redact_text";
+  redactToggle.append(redact, el("span", null, "Redact captured text and model output in diagnostic logs"));
+  diagnostics.append(redactToggle);
+  diagnostics.append(el("p", "about-note", "Redaction is on by default. Unchecking saves this preference and includes captured text and model output in new diagnostic records and exports while recording is on. Existing log files are not rewritten."));
   const diagnosticsError = el("p", "error-line");
   diagnosticsError.dataset.role = "diagnostics-error";
   diagnostics.append(diagnosticsError);
@@ -1217,7 +1230,7 @@ function buildAboutMount(mount) {
   const logs = el("button", "btn compact", "Open log folder");
   logs.type = "button";
   logs.dataset.action = "open-logs";
-  const exported = el("button", "btn compact", "Export redacted report\u2026");
+  const exported = el("button", "btn compact", "Export diagnostics\u2026");
   exported.type = "button";
   exported.dataset.action = "export-diagnostics";
   diagnosticActions.append(logs, exported);
@@ -1227,6 +1240,10 @@ function buildAboutMount(mount) {
   const supportNote = el("p", "about-note");
   supportNote.dataset.role = "support";
   support.append(supportNote);
+  const donate = el("button", "btn compact", "Support Stet on Ko-fi");
+  donate.type = "button";
+  donate.dataset.action = "project-support";
+  support.append(donate);
   const limitations = section("Known limitations");
   const limitationList = el("ul", "limitation-list");
   limitationList.dataset.role = "limitations";
@@ -1267,6 +1284,11 @@ function renderAboutMount(mount, state) {
   const diagnostics = diagnosticsModel(state);
   const checkbox = mount.querySelector('[data-role="diagnostics"]');
   if (checkbox) ensureChecked(checkbox, diagnostics.enabled);
+  const redact = mount.querySelector('[data-role="diagnostics-redact"]');
+  if (redact) {
+    ensureChecked(redact, diagnostics.redactText);
+    redact.disabled = !isSettable(state, "diagnostics.redact_text");
+  }
   const diagnosticsError = mount.querySelector('[data-role="diagnostics-error"]');
   if (diagnosticsError) {
     diagnosticsError.hidden = !diagnostics.error;
@@ -1587,6 +1609,7 @@ const CLICK_ACTIONS = {
   "clipboard-restore": function () { send("clipboard_restore", {}); },
   "clipboard-keep": function () { send("clipboard_keep", {}); },
   "rerun": function () { send("rerun", { revision: data.revision }); },
+  "correct-each-line": function () { return send("correct_each_line", {}); },
   "retry": function () { send("retry", { revision: data.revision }); },
   "undo": function () { send("undo", { revision: data.revision }); },
   "discard": function () { send("discard", { revision: data.revision }); },
@@ -1827,6 +1850,8 @@ const CLICK_ACTIONS = {
     showView("review", null, { dispatch: true });
   },
   "update-check": function () { send("update_check", {}); },
+  "project-support": function () { return command("open_project_link", { target: "support" }); },
+  "project-releases": function () { return command("open_project_link", { target: "releases" }); },
   "update-stage": async function () {
     const archive = await command("choose_update_archive");
     if (typeof archive === "string" && archive) send("update_stage", { archive: archive });

@@ -677,6 +677,7 @@ export function updateModel(state) {
 export function diagnosticsModel(state) {
   return {
     enabled: state?.diagnostics === true,
+    redactText: state?.settings?.diagnostics?.redact_text !== false,
     error: typeof state?.diagnosticError === "string" ? state.diagnosticError
       : typeof state?.routineLogError === "string" ? state.routineLogError : null,
     sessionOnly: true,
@@ -690,8 +691,7 @@ export function aboutModel(state) {
     version: update.currentVersion,
     update: update,
     hostWarning: warning,
-    // G10: local text only. No URL, nothing clickable, no network request.
-    support: "Stet is a local-first writing tool. Support and release notes are described in the project README next to the installer.",
+    support: "If Stet helps your writing, you can support its development on Ko-fi.",
     limitations: [
       "Screen reader support is deferred; controls are keyboard reachable but not announced beyond native roles.",
       "Builds are unsigned, so Windows may warn on first launch.",
