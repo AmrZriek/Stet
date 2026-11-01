@@ -4,7 +4,7 @@
 export const CONTRACT_ACTIONS = Object.freeze([
   "choose_server", "choose_model", "load", "cancel", "rerun", "correct_each_line", "retry", "undo", "discard",
   "replace", "keep", "edit", "copy", "copy_original", "copy_change", "open_help",
-  "settings_set", "settings_reset", "shortcut_set", "shortcut_reset",
+  "settings_set", "settings_reset", "shortcut_add", "shortcut_set", "shortcut_reset", "shortcut_remove",
   "strength_select", "strength_upsert", "template_select", "template_upsert",
   "chat_model_set", "protected_term_add", "protected_term_remove",
   "additional_instructions_set", "sampling_set", "paths_set", "recents_use", "hardware_set",
@@ -67,7 +67,13 @@ function payload(name, args) {
       mode: oneOf(input.mode, ["panel", "silent"], "shortcut mode"),
       taskId: requiredText(input, "taskId", "task"),
     };
+    case "shortcut_add": return {
+      binding: requiredText(input, "binding", "binding"),
+      mode: oneOf(input.mode, ["panel", "silent"], "shortcut mode"),
+      taskId: requiredText(input, "taskId", "task"),
+    };
     case "shortcut_reset": return { id: requiredText(input, "id", "shortcut id") };
+    case "shortcut_remove": return { id: requiredText(input, "id", "shortcut id") };
     case "strength_select": return { id: requiredText(input, "id", "strength id") };
     case "strength_upsert": {
       var sid = asText(input.id).trim();

@@ -243,8 +243,10 @@ New actions (names frozen; host returns `Result<(), String>`):
 |---|---|---|
 | `settings_set` | `{path:"general.show_welcome", value:any}` | dotted path into the settings document; rejects unknown paths and type changes; persists atomically |
 | `settings_reset` | `{section:"general"\|"shortcuts"}` | only these two sections may be reset; never a `settingsReadonlyPaths` leaf, never user-created items, paths, `migration` or `history`; reported in `status` |
-| `shortcut_set` | `{id, binding, mode, taskId}` | validate binding syntax and conflict; a conflict is **reported in `conflict` and not applied** |
+| `shortcut_set` | `{id, binding, mode, taskId}` | validate binding syntax and conflict; a conflict is **reported in `conflict` and not applied**; the three built-in ids are frozen, `custom-N` ids are the owner's |
+| `shortcut_add` | `{binding, mode, taskId}` | create an owner-added binding; the **host** assigns `custom-N` so no surface can invent an id; refuses above 8 live bindings |
 | `shortcut_reset` | `{id}` | restore the built-in tuple |
+| `shortcut_remove` | `{id}` | remove an owner-added binding; the three built-in ids are re-bound, never removed |
 | `strength_select` | `{id}` | writes `writing.default_strength` = that strength's id and clears `writing.default_template`; next capture uses it |
 | `strength_upsert` | `{id?, name, taskId, instructions}` | built-in profile overrides and custom strengths; built-in task id stays fixed |
 | `template_select` | `{id}` | writes `writing.default_template`; effective task = the template's task when set, else the strength's task |
@@ -286,6 +288,16 @@ reports any rollback failure. Disabling stops recording before saving the prefer
 if that settings write fails, the error explicitly says recording is off. Existing
 records remain intact in either case.
 
+Recording is **on by default** (owner amendment, 2026-11-01). A saved request resumes at
+launch, but only when the stored settings document was read and understood: an unreadable
+or newer-schema document is not consent and never starts recording. Retention has two
+ceilings, both dropping the oldest records first — 200 entries and 8 MiB.
+
+Routine diagnostic events are always recorded, content-free. The content log is on by
+default with text redaction on, and its four files form a fixed rolling window: when the
+active file is full the oldest rotated file is deleted, the rest shift down and recording
+continues, so the directory never exceeds 3 x 2 MiB. Nothing stops for size.
+
 Download additions to `inspect`: `downloadCatalog` contains host-owned model/backend
 IDs, display sizes and licence references; it never accepts frontend transport metadata.
 `downloadBlockedReason` explains a settings write block before acquisition.
@@ -308,6 +320,11 @@ pickers. Additive commands, only if an action cannot carry the data:
 | `export_diagnostics` | opens its own native save dialog (rfd); exported text follows persisted `diagnostics.redact_text` (default true); no path is accepted from the webview |
 | `open_logs` | opens the logs directory in Explorer (no deletion) |
 | `open_project_link` | accepts only `support` or `releases`; opens the fixed project URL in the default browser on an explicit click; arbitrary URLs are refused |
+| `window_command` | `{command:"minimize"\|"close"}`. The title-bar controls never depend on the optional webview window API. `close` hides to the tray, and **quits** when no tray exists so no windowless process survives. |
+
+`clipboard_copy` accepts `source:"chat"` for the last complete answer. It needs no job or
+revision match and is not blocked by a running operation, because a finished answer is not
+provisional evidence. Provisional streamed text is never copyable.
 
 ## 6. Events
 
@@ -316,8 +333,14 @@ snapshot. It is offered only for that job's `admission_layout_mismatch` on multi
 with a ready model and no active operation. The host independently checks the same gate.
 It reruns the captured original line by line, preserving its exact LF/CRLF/blank separators,
 task, protected terms and native target identity. Per-line and whole-document admission
-remain mandatory. The UI explains that grammar across lines is not checked. It never runs
-automatically or bypasses a protection refusal.
+remain mandatory. The UI explains that grammar across lines is not checked. It bypasses no
+protection refusal.
+
+Multi-line text now takes that line-by-line route **by default** (owner amendment,
+2026-11-01): the whole-document route let a model join lines, which was refused as a
+`layout_mismatch`, so every multi-line correction ended in a failure and a manual recovery
+press. The route is disclosed wherever the chunk count is shown ("one per line"), and a
+single-line selection keeps the ordinary whole-document route.
 
 `invoke`-based polling (`inspect` every ~300–500 ms) stays the state transport; do not add a
 new event bus. Two events are allowed because they must cross the native boundary:
@@ -410,9 +433,10 @@ fonts, no external assets, CSP unchanged.
 - Streaming text can never be copied or replaced; actions require a complete correction.
 - Switching task/template/strength invalidates previous commit intent and reruns from the
   captured original.
-- Diagnostic recording stays off on start, opt-in per session and bounded (3 × 2 MiB).
-  Captured text and model output require both recording and an explicitly unchecked
-  `diagnostics.redact_text` setting. Changing redaction does not rewrite existing files.
+- Diagnostic recording is on by default and persists (owner amendment, 2026-11-01); it is a
+  fixed rolling window (3 × 2 MiB) that deletes the oldest file instead of stopping. Captured
+  text and model output still require an explicitly unchecked `diagnostics.redact_text`
+  setting. Changing redaction does not rewrite existing files.
 - No new dependency without messaging the Lead. External project pages open only after an
   explicit Support or Check for updates click; this does not stage or install an update.
 
@@ -455,7 +479,8 @@ plus contextual controls).
 
 The draft's Welcome screen becomes the real first-run view, shown only while
 `general.show_welcome` is true: illustrative sample clearly labelled as such, a model-setup entry
-point, the local-history consent offer (off by default), and Dismiss. It must not block Review.
+point, the local-history offer (recording is on by default as of 2026-11-01), and Dismiss. It
+must not block Review.
 
 Development iteration: `web/dev.html` + `web/dev-mock.js` may exist for browser-only iteration
 with a mocked `__TAURI__`; they are not referenced from `index.html` and never ship in the app root.
@@ -514,9 +539,10 @@ things. They are part of the contract.
    `models.chat.path` (null = inherit the correction model) and `inspect.chat.modelPath` mirrors it
    — there is no `usesSeparateModel` field; `sampling_set` takes `scope: writing|chat` and writes
    `writing.sampling` or `chat.sampling`. `models.chat.hardware_overrides` stays read-only.
-9. **G9 — diagnostics stay a global command.** `set_diagnostics` remains the switch; the host resets
-   it to off on every launch (per-session opt-in), and rotation stays 3 × 2 MiB. The independent
-   persisted `diagnostics.redact_text` leaf defaults to true and uses `settings_set`.
+9. **G9 — diagnostics stay a global command.** `set_diagnostics` remains the switch and now also
+   persists `diagnostics.content_recording` (default true), so the next launch resumes. Rotation
+   is a rolling 3 × 2 MiB window that deletes the oldest file. The independent persisted
+   `diagnostics.redact_text` leaf defaults to true and uses `settings_set`.
 10. **G10 — Help keeps navigation and explicit project links.** `open_help` opens About &
     Diagnostics with a direct route to Settings. Support and Check for updates invoke
     `open_project_link` with the fixed `support` or `releases` target. The native host owns

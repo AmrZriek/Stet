@@ -154,7 +154,7 @@ test("the footer does not present an unavailable custom choice as active", () =>
     { id: "silent", binding: "F10", mode: "silent", taskId: "tighten", taskAvailable: false,
       taskReason: "This stored instruction is disabled.", conflict: null },
   ] }));
-  assert.equal(footer, "1 of 2 shortcuts configured");
+  assert.equal(footer, "1 of 2 shortcuts active");
 });
 
 test("strength rows use surface instructions and mark the persisted selection", () => {
@@ -183,7 +183,7 @@ test("the footer lists real keys, or an honest count when a binding is unusable"
     { id: "review", binding: "F9", mode: "panel", taskId: "full", conflict: null },
     { id: "silent", binding: "F10", mode: "silent", taskId: "spelling", conflict: "taken" },
   ] }));
-  assert.equal(conflicted, "1 of 2 shortcuts configured");
+  assert.equal(conflicted, "1 of 2 shortcuts active");
   assert.equal(shortcutFooter(inspect({ shortcuts: [] })), "");
 });
 

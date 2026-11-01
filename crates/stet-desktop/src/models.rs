@@ -393,7 +393,11 @@ pub fn chunks(report: Option<&Value>) -> Value {
         return json!({"count": 0, "reason": null});
     };
     if let Some(count) = report["chunks"].as_u64() {
-        return json!({"count": count, "reason": null});
+        // A line-by-line run is disclosed where the count is shown: the line breaks are
+        // guaranteed, but nothing checked the grammar across them.
+        let reason =
+            (report["correction_route"].as_str() == Some("each_line")).then_some("one per line");
+        return json!({"count": count, "reason": reason});
     }
     if report["admission"].as_str() == Some("context_overflow") {
         return json!({"count": 0,

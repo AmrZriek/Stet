@@ -238,25 +238,19 @@ fn rotation_keeps_three_bounded_files_and_never_splits_a_record() {
         + 1;
     let per_file = usize::try_from(MAX_FILE_BYTES / record_bytes).unwrap();
     let mut written = 0usize;
-    let mut saw_full = false;
     for index in 0..(per_file * MAX_FILES + 4) {
         match log
             .append_record(&padded_record(&format!("rotation-{index}"), padding))
             .unwrap()
         {
             AppendOutcome::Written { .. } => written += 1,
-            AppendOutcome::Full { reason } => {
-                saw_full = true;
-                assert!(reason.contains("full"));
-            }
+            // A fixed rolling window never stops for size: the oldest file is dropped and
+            // recording continues.
+            AppendOutcome::Full { reason } => panic!("recording stopped: {reason}"),
             AppendOutcome::RecordTooLarge { .. } => panic!("record fits a file"),
         }
     }
     assert!(written >= per_file, "enough records were written to rotate");
-    assert!(
-        saw_full,
-        "the log stops visibly once all three files are full"
-    );
     let files = log.existing_files();
     assert_eq!(files.len(), MAX_FILES);
     assert!(log.rotated_path(1).is_file());
@@ -281,9 +275,11 @@ fn rotation_keeps_three_bounded_files_and_never_splits_a_record() {
         .map(|stored| stored.text)
         .collect::<Vec<_>>()
         .join("\n");
+    let last = format!("rotation-{}", per_file * MAX_FILES + 3);
+    assert!(retained.contains(&last), "the newest record is always kept");
     assert!(
-        retained.contains("rotation-0"),
-        "the oldest file was rotated, not deleted"
+        !retained.contains("rotation-0\""),
+        "the oldest file is deleted so the window stays at {MAX_FILES} files"
     );
 }
 
@@ -305,7 +301,7 @@ fn a_record_above_one_file_is_refused_without_writing() {
 }
 
 #[test]
-fn content_diagnostics_are_off_by_default_and_stop_visibly_when_full() {
+fn content_diagnostics_are_off_until_enabled_and_roll_when_full() {
     let root = temp_root("diag-content");
     let mut diagnostics = ContentDiagnostics::new(&root).unwrap();
     assert!(!diagnostics.is_enabled());
@@ -322,45 +318,37 @@ fn content_diagnostics_are_off_by_default_and_stop_visibly_when_full() {
         RecordOutcome::Written { file: 0, .. }
     ));
     let padding = 64 * 1024;
-    let mut saw_stop = false;
+    // Filling the window must never stop recording: the oldest file is dropped instead.
     for index in 0..400 {
-        if let RecordOutcome::Stopped { reason } = diagnostics
-            .record(&padded_record(&format!("fill-{index}"), padding))
-            .unwrap()
-        {
-            assert!(reason.contains("full"));
-            assert_eq!(diagnostics.stopped(), Some(reason.as_str()));
-            saw_stop = true;
-            break;
-        }
+        assert!(
+            matches!(
+                diagnostics
+                    .record(&padded_record(&format!("fill-{index}"), padding))
+                    .unwrap(),
+                RecordOutcome::Written { .. }
+            ),
+            "record {index} must be written by rolling"
+        );
     }
-    assert!(
-        saw_stop,
-        "content diagnostics stop visibly when all files are full"
-    );
-    let files = diagnostics
-        .export_redacted()
+    assert!(diagnostics.stopped().is_none(), "the window never fills up");
+    let files = fs::read_dir(&root)
         .unwrap()
-        .lines()
-        .filter(|line| line.starts_with("# file "))
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("corrections")
+        })
         .count();
-    assert!(files > 0);
-    let before = diagnostics.export_redacted().unwrap();
-    assert_eq!(
-        diagnostics
-            .record(&padded_record("after-stop", padding))
-            .unwrap(),
-        RecordOutcome::Stopped {
-            reason: diagnostics.stopped().unwrap().to_owned()
-        }
-    );
-    assert_eq!(
-        diagnostics.export_redacted().unwrap(),
-        before,
-        "a stopped log keeps its existing records unchanged"
+    assert!(
+        files > 0 && files <= MAX_FILES,
+        "the window stays at {MAX_FILES} files, found {files}"
     );
     assert!(root.join("corrections.1.jsonl").is_file());
     assert!(root.join("corrections.2.jsonl").is_file());
+    // The newest record survives the roll even though the oldest ones were dropped.
+    assert!(diagnostics.export_redacted().unwrap().contains("fill-399"));
 }
 
 #[test]

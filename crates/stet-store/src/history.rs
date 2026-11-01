@@ -38,6 +38,20 @@ use crate::store::Store;
 /// The enabled history cap: at most this many records, oldest evicted first.
 pub const HISTORY_CAP: usize = 200;
 
+/// Byte ceiling for the retained journal, in addition to the entry ceiling. A handful of very
+/// long records must never grow the file without bound; the oldest are dropped first, exactly
+/// as the entry ceiling drops them.
+pub const HISTORY_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// Rough retained size of one record: its text plus the fixed per-record overhead.
+fn record_bytes(entry: &HistoryEntry) -> usize {
+    entry.id.len() + entry.original.len() + entry.corrected.as_deref().map_or(0, str::len) + 256
+}
+
+fn records_bytes(records: &[HistoryEntry]) -> usize {
+    records.iter().map(record_bytes).sum()
+}
+
 /// The stored history document inside a profile root.
 pub const HISTORY_DOCUMENT: &str = "history.v2.jsonl";
 
@@ -492,6 +506,14 @@ impl History {
         while records.len() > self.cap {
             let evicted = records.remove(0);
             undo.remove(&evicted.id);
+        }
+        // The byte ceiling is the second half of the same promise: retained history has a
+        // size the owner can predict, and the oldest records are the ones that go.
+        let mut bytes = records_bytes(&records);
+        while bytes > HISTORY_MAX_BYTES && records.len() > 1 {
+            let evicted = records.remove(0);
+            undo.remove(&evicted.id);
+            bytes = records_bytes(&records);
         }
         self.commit(self.enabled, records, undo)?;
         Ok(true)

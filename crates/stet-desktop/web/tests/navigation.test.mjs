@@ -78,7 +78,7 @@ test("one app-bar control returns every secondary view to Review", () => {
 
 test("product surfaces stay reachable through contextual controls", () => {
   const review = viewMarkup("review");
-  assert.match(review, /data-view-target="settings" data-settings-page="models"[^>]*>Model settings</, "Review must open Settings - Models");
+  assert.match(review, /id="review-model"[^>]*data-view-target="settings" data-settings-page="models"/, "Review must open Settings - Models from the model chip");
   assert.match(review, /id="ask-about-text"[^>]*data-action="ask"/, "Review must carry the Ask control");
   assert.ok(app.includes('"ask": function () { showView("chat"'), "the Ask control must open Chat");
   assert.match(viewMarkup("settings"), /data-view-target="history"[^>]*>Open History</, "Settings - General must open History");

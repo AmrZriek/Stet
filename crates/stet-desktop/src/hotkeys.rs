@@ -89,12 +89,17 @@ impl Registrations {
     }
 
     fn planned(requests: &[BindingRequest]) -> Result<Vec<Registered>, String> {
-        if requests.len() > crate::shortcuts::IDS.len() {
-            return Err("Too many configured shortcuts.".into());
+        if requests.len() > crate::shortcuts::MAX_BINDINGS {
+            return Err(format!(
+                "At most {} shortcuts can be registered.",
+                crate::shortcuts::MAX_BINDINGS
+            ));
         }
         let mut planned: Vec<Registered> = Vec::new();
         for (index, request) in requests.iter().enumerate() {
-            if !crate::shortcuts::IDS.contains(&request.id.as_str()) {
+            if !crate::shortcuts::IDS.contains(&request.id.as_str())
+                && !crate::shortcuts::is_custom_id(&request.id)
+            {
                 return Err(format!("{} is not a shortcut in this build.", request.id));
             }
             let key = crate::shortcuts::parse(&request.binding)?;
@@ -122,7 +127,8 @@ impl Registrations {
         registrar: &mut impl Registrar,
     ) -> Result<(), String> {
         let key = crate::shortcuts::parse(&request.binding)?;
-        if !crate::shortcuts::IDS.contains(&request.id.as_str())
+        if (!crate::shortcuts::IDS.contains(&request.id.as_str())
+            && !crate::shortcuts::is_custom_id(&request.id))
             || active.iter().any(|known| known.request.id == request.id)
         {
             return Err("Unknown or duplicate shortcut id.".into());
@@ -148,9 +154,15 @@ impl Registrations {
         requests: Vec<BindingRequest>,
         registrar: &mut impl Registrar,
     ) -> BindingUpdate {
-        if requests.len() > crate::shortcuts::IDS.len() {
+        if requests.len() > crate::shortcuts::MAX_BINDINGS {
             self.configured = requests;
-            return self.report(false, Some("Too many configured shortcuts.".into()));
+            return self.report(
+                false,
+                Some(format!(
+                    "At most {} shortcuts can be registered.",
+                    crate::shortcuts::MAX_BINDINGS
+                )),
+            );
         }
         self.configured = requests;
         let mut errors = Vec::new();
@@ -907,6 +919,18 @@ mod imp {
         }
     }
 
+    /// A raw \`Win32 error 1409\` tells the owner nothing. Windows reserves keys for itself and
+    /// every other running application competes for the same combinations, so the two failures
+    /// that actually happen are named in plain language.
+    fn describe_registration_error(code: u32) -> String {
+        match code {
+            1409 => "another program already owns this key; Stet keeps retrying, or choose a different key"
+                .to_owned(),
+            1400 | 87 | 1401 => "Windows refused this combination as invalid".to_owned(),
+            other => format!("Windows rejected this key (Win32 error {other})"),
+        }
+    }
+
     struct Win32Registrar;
     impl Registrar for Win32Registrar {
         fn register(&mut self, slot: i32, key: &crate::shortcuts::Key) -> Result<(), String> {
@@ -916,7 +940,7 @@ mod imp {
             {
                 Ok(())
             } else {
-                Err(format!("Win32 error {}", unsafe { GetLastError() }))
+                Err(describe_registration_error(unsafe { GetLastError() }))
             }
         }
         fn unregister(&mut self, slot: i32) -> Result<(), String> {

@@ -6,7 +6,7 @@ import { actionRequest } from "./views/actions.mjs";
 import { reviewModel, reviewSegments, protectableTerm, mergeReviewSnapshot } from "./views/review.mjs";
 import { historyModel } from "./views/history.mjs";
 import {
-  availabilityModel, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
+  availabilityModel, modelFileName, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
   additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, modelOperationModel, MODEL_CONTROL_ACTIONS, readonlyRows,
   isSettable, generalModel, chatSettingsModel, lifecycleModel, IDLE_SECONDS_RANGE, updateModel, downloadModel, downloadSize,
@@ -76,6 +76,42 @@ let historySelection = { id: null, query: "" };
 let shortcutEditing = null;
 let shortcutRecording = null;
 let shortcutSession = Date.now() * 1000;
+
+/**
+ * Open the shortcut editor for an existing row, or an unsaved one when the id is null.
+ * The host assigns the id on save, so no surface invents one the build cannot read.
+ */
+function openShortcutEditor(row) {
+  stopShortcutRecording();
+  shortcutEditing = { ...row };
+  setText("shortcut-editor-title", row.id ? "Edit shortcut" : "Add shortcut");
+  byId("shortcut-key").value = row.binding;
+  byId("shortcut-mode").value = row.mode;
+  const taskSelect = byId("shortcut-task");
+  taskSelect.replaceChildren();
+  let current = false;
+  for (const choice of shortcutChoices(data)) {
+    const suffix = choice.kind === "strength" ? " (custom strength)" : (choice.kind === "template" ? " (custom template)" : "");
+    const option = new Option(choice.name + suffix + (choice.available ? "" : " - unavailable"), choice.id);
+    option.disabled = !choice.available;
+    if (choice.reason) option.title = choice.reason;
+    if (choice.id === row.taskId) current = true;
+    taskSelect.append(option);
+  }
+  if (!current) {
+    // A deleted or ambiguous stored selection stays visible instead of silently
+    // becoming the first option.
+    const option = new Option(row.taskName + " - unavailable", row.taskId);
+    option.disabled = true;
+    if (row.taskReason) option.title = row.taskReason;
+    taskSelect.append(option);
+  }
+  taskSelect.value = row.taskId;
+  byId("shortcut-editor").hidden = false;
+  byId("shortcut-key").focus();
+  startShortcutRecording();
+}
+
 let strengthEditing = null;
 let templateEditing = null;
 let chatSubmitting = false;
@@ -311,6 +347,12 @@ function renderReview(state) {
   setText("model-state-text", header);
   const modelLamp = byId("model-lamp");
   if (modelLamp) modelLamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
+  // The main screen names the model that will actually correct, not just whether one is up:
+  // "ready" alone never told anyone which GGUF was in use.
+  const modelName = modelFileName(state?.settings?.models?.correction?.path);
+  const reviewLamp = byId("review-model-lamp");
+  if (reviewLamp) reviewLamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
+  setText("review-model-name", (modelName || "No model selected") + " \u00b7 " + availability.text.replace(/^Model /, "").toLowerCase());
   setText("document-label", model.documentLabel);
 
   setText("changes", model.headline);
@@ -793,20 +835,26 @@ function renderSettings(state) {
       edit.type = "button";
       edit.dataset.action = "shortcut-edit";
       edit.dataset.id = row.id;
-      const reset = el("button", "btn compact", "Reset");
-      reset.type = "button";
-      reset.dataset.action = "shortcut-reset";
-      reset.dataset.id = row.id;
-      actions.append(edit, reset);
+      // Built-in bindings are part of the product and can only be re-bound; an owner-added
+      // one can be removed outright.
+      const custom = /^custom-\d+$/.test(row.id || "");
+      const secondary = el("button", "btn compact", custom ? "Remove" : "Reset");
+      secondary.type = "button";
+      secondary.dataset.action = custom ? "shortcut-remove" : "shortcut-reset";
+      secondary.dataset.id = row.id;
+      actions.append(edit, secondary);
       line.append(actions);
-      if (row.conflict) line.append(el("p", "conflict", "Conflict: " + row.conflict + " (not applied)"));
+      // A saved binding that the OS will not give Stet is inactive, not unapplied: the row
+      // keeps the key the owner chose and the retry loop keeps asking for it.
+      if (row.conflict) line.append(el("p", "conflict", "Inactive: " + row.conflict + "."));
       if (row.taskReason) line.append(el("p", "conflict", "Unavailable: " + row.taskReason));
       container.append(line);
     }
   }
   const conflicts = rows.filter(function (row) { return row.conflict; });
-  setHidden("shortcut-conflict", conflicts.length === 0);
-  setText("shortcut-conflict", conflicts.length ? "Shortcut conflicts are reported and were not applied: " + conflicts.map(function (row) { return row.id + " (" + row.conflict + ")"; }).join("; ") : "");
+  // Each inactive row already names its own reason; repeating the list here only added noise.
+  setHidden("shortcut-conflict", true);
+  setText("shortcut-conflict", "");
 
   if (signature("strength-rows", strengthRows(state))) {
     const container = byId("strength-list");
@@ -925,7 +973,15 @@ function renderSettings(state) {
   ensureTitle(byId("model-server"), paths.server);
   ensureTitle(byId("model-path"), paths.model);
   setText("model-server-state", paths.server ? (paths.serverUnavailable ? "The stored server path does not exist." : "Server path stored.") : "No server selected.");
-  setText("model-path-state", paths.model ? (paths.modelUnavailable ? "The stored model file does not exist." : "Model file stored.") : "No model selected.");
+  // The path field truncates at the window width, which is why "which model is this?" was
+  // unanswerable from this page. Name the file and say whether it is the loaded one.
+  const selectedAvailability = availabilityModel(state);
+  const selectedName = modelFileName(paths.model);
+  setText("model-path-state", paths.model
+    ? (paths.modelUnavailable
+      ? "Selected " + selectedName + " — the file does not exist."
+      : "Selected " + selectedName + " · " + selectedAvailability.text.replace(/^Model /, "").toLowerCase() + (state.busy ? "" : " · the file exists"))
+    : "No model selected.");
   const availability = availabilityModel(state);
   const lamp = byId("model-availability-lamp");
   if (lamp) lamp.className = "lamp lamp-" + availability.level;
@@ -1212,9 +1268,9 @@ function buildAboutMount(mount) {
   const checkbox = el("input");
   checkbox.type = "checkbox";
   checkbox.dataset.role = "diagnostics";
-  toggle.append(checkbox, el("span", null, "Save diagnostic logs until this app exits"));
+  toggle.append(checkbox, el("span", null, "Record diagnostic logs on this machine"));
   diagnostics.append(toggle);
-  diagnostics.append(el("p", "about-note", "Recording is off on every launch and bounded to 3 x 2 MiB."));
+  diagnostics.append(el("p", "about-note", "On by default and kept on the next launch. Each log rolls at 6 MiB: once it is full the oldest third is deleted and recording continues, so a problem that already happened is still on disk."));
   const redactToggle = el("label", "toggle-line");
   const redact = el("input");
   redact.type = "checkbox";
@@ -1310,7 +1366,7 @@ function renderChat(state) {
   const model = chatModel(state, input ? input.value : "");
   setText("chat-state", model.busy ? "Waiting for the model\u2026" : (model.error || model.modelState));
   setText("chat-mode", model.modeLabel);
-  setText("chat-help", model.copyAction === null ? "Enter sends while the message field is focused. Chat never pastes into another app." : "");
+  setText("chat-help", model.copyAction === null ? "Enter sends. Copy answer is the only way a reply leaves this window; chat never pastes into another app." : "");
   setText("chat-model", model.modelLine);
   const sendButton = byId("chat-send");
   if (sendButton) {
@@ -1341,6 +1397,14 @@ function renderChat(state) {
     for (const turn of model.turns) {
       const block = el("div", "chat-turn " + turn.role);
       block.append(el("strong", null, turn.label), el("div", null, turn.text));
+      // A completed answer is the only thing a chat reply is good for; without this it
+      // stayed on screen with nothing to do with it.
+      if (turn.role === "assistant") {
+        const copyButton = el("button", "btn quiet compact chat-copy", "Copy answer");
+        copyButton.type = "button";
+        copyButton.dataset.action = "copy-chat";
+        block.append(copyButton);
+      }
       surface.append(block);
     }
     if (model.stream) {
@@ -1646,49 +1710,31 @@ const CLICK_ACTIONS = {
     if (term) send("protected_term_add", { term: term });
   },
   "reset-section": function (control) { send("settings_reset", { section: control.dataset.section }); },
+  "shortcut-add": function () {
+    // A new binding is only created with a key, so this opens the same editor on an
+    // unsaved row and the host assigns the id when it is saved.
+    openShortcutEditor({ id: null, binding: "", mode: "panel", taskId: "full",
+      taskName: "Full Correction", taskKind: "task", taskReason: null, conflict: null });
+  },
   "shortcut-edit": function (control) {
     const row = shortcutRows(data).find(function (entry) { return entry.id === control.dataset.id; });
     if (!row) return;
-    stopShortcutRecording();
-    shortcutEditing = { ...row };
-    setText("shortcut-editor-title", "Edit shortcut");
-    byId("shortcut-key").value = row.binding;
-    byId("shortcut-mode").value = row.mode;
-    const taskSelect = byId("shortcut-task");
-    taskSelect.replaceChildren();
-    let current = false;
-    for (const choice of shortcutChoices(data)) {
-      const suffix = choice.kind === "strength" ? " (custom strength)" : (choice.kind === "template" ? " (custom template)" : "");
-      const option = new Option(choice.name + suffix + (choice.available ? "" : " - unavailable"), choice.id);
-      option.disabled = !choice.available;
-      if (choice.reason) option.title = choice.reason;
-      if (choice.id === row.taskId) current = true;
-      taskSelect.append(option);
-    }
-    if (!current) {
-      // A deleted or ambiguous stored selection stays visible instead of silently
-      // becoming the first option.
-      const option = new Option(row.taskName + " - unavailable", row.taskId);
-      option.disabled = true;
-      if (row.taskReason) option.title = row.taskReason;
-      taskSelect.append(option);
-    }
-    taskSelect.value = row.taskId;
-    byId("shortcut-editor").hidden = false;
-    byId("shortcut-key").focus();
-    startShortcutRecording();
+    openShortcutEditor(row);
   },
+  "shortcut-remove": function (control) { send("shortcut_remove", { id: control.dataset.id }); },
   "shortcut-save": async function () {
     if (!shortcutEditing || shortcutEditing.saving) return;
     const editing = shortcutEditing;
     stopShortcutRecording();
     editing.saving = true;
-    const accepted = await send("shortcut_set", {
-      id: shortcutEditing.id,
+    const args = {
       binding: fieldValue("shortcut-key").trim(),
       mode: fieldValue("shortcut-mode"),
       taskId: fieldValue("shortcut-task"),
-    });
+    };
+    // An unsaved row is created by the host so the id it never collides with a built-in.
+    const accepted = await send(editing.id ? "shortcut_set" : "shortcut_add",
+      editing.id ? { id: editing.id, ...args } : args);
     editing.saving = false;
     if (!accepted || shortcutEditing !== editing) return;
     byId("shortcut-editor").hidden = true;
@@ -1842,6 +1888,7 @@ const CLICK_ACTIONS = {
     });
   },
   "chat-send": function () { sendChat(); },
+  "copy-chat": function () { return copy("chat"); },
   "chat-cancel": function () { send("chat_cancel", {}); },
   "chat-clear": function () { send("chat_clear", {}); },
   "welcome-dismiss": function () {
@@ -2245,15 +2292,25 @@ function appWindow() {
   }
 }
 
-byId("app-minimize").addEventListener("click", function () {
+// The host command is authoritative and works without the optional window API; the JS
+// window call is only the fallback for a webview that predates the command.
+function windowCommand(name) {
+  if (typeof invokeNative === "function") {
+    return invokeNative("window_command", { command: name }).catch(function () { return false; });
+  }
   const win = appWindow();
-  if (win) win.minimize();
+  if (!win) return Promise.resolve(false);
+  return Promise.resolve(name === "close" ? win.close() : win.minimize()).catch(function () { return false; });
+}
+
+byId("app-minimize").addEventListener("click", function () {
+  windowCommand("minimize");
 });
 
-// The host turns a close request into hide-to-tray (main.rs CloseRequested).
+// Closing hides to the tray; without a tray the host exits instead of leaving a window
+// that nothing can reopen.
 byId("app-close").addEventListener("click", function () {
-  const win = appWindow();
-  if (win) win.close();
+  windowCommand("close");
 });
 
 /* ------------------------------------------------------------------- boot */
