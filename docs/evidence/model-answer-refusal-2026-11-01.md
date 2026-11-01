@@ -68,11 +68,11 @@ reviewed prompt bytes for nothing.
 
 `crates/stet-desktop/src/main.rs`: an admission refusal now names the one cause the gate cannot
 see. When the model wrote at least twice as much as the selection (ignoring whitespace, and
-only for selections of 200 characters or more), the reason gains
-"It wrote about N times as much text as you selected, which usually means it answered the text
-instead of correcting it: use a model that follows instructions, or select text that is not
-itself a request." It is display text only: no gate, no threshold and no admission rule
-changed.
+only for selections of 200 characters or more), the reason is prefixed with
+"The model wrote about N times as much text as you selected, which usually means it answered
+the text instead of correcting it." The cause leads so the reason's own closing advice
+("choose a different model or strength…") stays the single next action. It is display text
+only: no gate, no threshold and no admission rule changed.
 
 Tests: `a_refusal_names_an_answer_written_instead_of_a_correction` and
 `a_short_selection_never_gains_the_answer_sentence` (unit, `stet-v2-desktop`); the desktop

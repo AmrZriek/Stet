@@ -160,11 +160,12 @@ pub(crate) struct Placement {
     ///
     /// The size must stay logical. Windows sends `WM_DPICHANGED` when the window crosses
     /// onto a display with a different factor, and tao answers it by re-deriving the inner
-    /// size from the *physical* one — old factor up to logical, new factor back down. A
-    /// physical size set before that move is therefore scaled twice: on this owner's
-    /// 100% → 150% pair a 330 px card became 495 px, and on the way back it looked normal
-    /// again, which is exactly "too large sometimes and normal other times". Tao preserves
-    /// the logical size across that message, so only a logical size survives the move.
+    /// size from the *physical* one — old factor up to logical, new factor back down — so a
+    /// physical size chosen for the target display is scaled twice. Measured on the owner's
+    /// 100% → 150% pair: a 330×66 card read 497×100 (1.5×, plus the frame offset). The
+    /// re-derivation only runs while "Show window contents while dragging" is enabled; with
+    /// it off tao keeps the physical size instead, which the position-before-size ordering
+    /// in `show` covers. A logical size is the value that survives either branch.
     pub(crate) size: LogicalSize<f64>,
 }
 
@@ -193,8 +194,8 @@ pub fn show(
 
     // Position first, then size. Moving the window is what makes Windows send
     // `WM_DPICHANGED`, and tao answers that by resizing the window itself; a size applied
-    // after the move is the one the owner sees. The size is logical, so a DPI change that
-    // lands later still preserves the card's apparent size.
+    // after the move is the one the owner sees, and tao converts it with the scale factor it
+    // has just updated.
     window
         .set_position(placement.position)
         .map_err(OsdError::Window)?;

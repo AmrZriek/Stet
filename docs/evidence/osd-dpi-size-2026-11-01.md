@@ -20,38 +20,51 @@ window's *current physical* size — old factor down to logical, new factor back
 A physical size computed for the *target* display was therefore scaled a second time.
 
 Moving the pointer from the 100% display to the 150% one took a 220×44 logical card
-(330×66 physical) to 495×99 physical — 1.5× too large. Moving back re-derived it to the
-intended size, so the card looked normal again. That is the report: too large sometimes,
-normal other times, decided by which display the pointer was on.
+(330×66 physical) to 497×100 measured client pixels — 1.5× of the intended size plus the
+window frame offset (495×99 is the arithmetic). Shows that stayed on the display the window
+was already sized for had no DPI change to survive, which is why the card looked normal on
+those. That is the report: too large sometimes, normal other times.
+
+The reverse crossing was not measured: when it was attempted, the 150% display had already
+been detached, and the probe window was clamped onto the primary (only `DISPLAY6`,
+2560×1440 at 100%, enumerated). By the same formula the old order would have set a 220-pixel
+physical size and then derived `220 / 1.5 ≈ 147`, i.e. too small — untested, and not claimed
+here.
 
 ## Probe receipt
 
-A throwaway tao 0.35.3 window (the same window toolkit Tauri 2.11.5 uses here) created on the
-100% display, moved to the 150% display after sizing, left hidden during the move and shown
-afterwards — the same order as the status window:
+A throwaway tao 0.35.3 window (the same window toolkit Tauri 2.11.5 uses here), created on the
+100% display, sized, moved to the 150% display, left hidden during the move and shown
+afterwards — the same order as the status window. Both displays were attached for these runs:
 
 | Sequence | Requested | Window client size after the move |
 |---|---|---|
-| physical size, then move (the shipped order) | 330×66 | **497×100** |
+| physical size, then move (the order that shipped the bug) | 330×66 | **497×100** |
 | move, then physical size | 330×66 | 330×66 |
 | logical size, then move | 220×44 logical | 332×67 |
 | move, then logical size (shipped) | 220×44 logical | 330×66 |
 
 `ScaleFactorChanged` fired during the move in every run, which is the message the old order
-lost to.
+lost to. A later re-run with the second display detached reproduced nothing (`330×66`,
+`scale_factor=1`), which is the control that shows the size difference needs two displays.
 
 ## Fix and tests
 
 `osd::Placement` now carries a physical position and a `LogicalSize<f64>`: the card's size
-stays logical so it looks the same on every display, and `show()` positions before it sizes,
-so a DPI message that lands later still preserves the card's apparent size.
+stays logical so it looks the same on every display, and `show()` positions before it sizes so
+the size is applied after the DPI message has updated the window's factor.
 
-`crates/stet-desktop/tests/osd.rs`: 13 tests pass, including
-`one_notice_keeps_one_size_on_every_display_scale`, which pins one notice to one logical size
-across 100%, 125%, 150%, 175% and 200% work areas.
+`crates/stet-desktop/tests/osd.rs` + the module's own test: 15 pass, including
+`one_notice_keeps_one_size_on_every_display_scale` (one notice, one logical size at 100%,
+125%, 150%, 175% and 200%), `the_work_area_clamps_the_card_in_logical_units_on_a_scaled_display`
+(the clamp compares against the work area in logical units) and
+`a_scale_factor_that_cannot_be_used_falls_back_to_one` (0, negative, NaN, infinity).
 
-Limit: the probe exercised tao, not the installed app. Native acceptance of the installed
-build on the owner's pair of displays remains the owner's.
+Limits: the probe exercised tao, not the installed app, and the suite pins `placement()` only —
+no test constructs a window, so the position-before-size ordering is not covered by a test.
+Reverting to a physical `Placement` fails to compile, which is the real guard. Native
+acceptance of the installed build on the owner's pair of displays remains the owner's, and it
+needs the 150% display attached again.
 
 ## Related defect found while testing
 
