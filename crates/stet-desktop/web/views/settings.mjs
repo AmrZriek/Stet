@@ -94,6 +94,36 @@ export function availabilityModel(state) {
 // order the Models page makes them.
 export const SETUP_SENTENCE = "Choose a local server and a GGUF model, then press Load model.";
 
+// One failure, one place. The host's engine reason is a full sentence ("The selected server
+// does not support this model's architecture ..."), so putting it in the badge, the status
+// line and the alert printed the same 200 characters three times on one screen. The alert
+// owns the sentence; the badge keeps the state word and only carries a reason the alert does
+// not already say; the status line survives only when it adds something the reader cannot
+// already see. Callers that show a badge use `badgeReason`; callers without one (Welcome)
+// fall back to it for their single line.
+export function modelNotices(state, now) {
+  var availability = availabilityModel(state);
+  var operation = modelOperationModel(state, now);
+  var failure = operation.failure || "";
+  var reason = availability.reason || "";
+  var failureText = failure.toLowerCase();
+  var badgeReason = reason !== "" && (failureText === "" || failureText.indexOf(reason.toLowerCase()) === -1) ? reason : null;
+  var status = operation.status || (typeof state?.modelStatus === "string" ? state.modelStatus : "") || "";
+  var statusKey = status.replace(/\.$/, "").trim().toLowerCase();
+  // A status that is the state word ("Model ready") or is contained in the failure sentence
+  // tells the owner nothing new. A status carrying extra guidance (a retry instruction) is
+  // longer than the failure, so containment fails and the line stays.
+  var repeats = statusKey !== ""
+    && (statusKey === availability.text.toLowerCase() || (failureText !== "" && failureText.indexOf(statusKey) !== -1));
+  return {
+    availability: availability,
+    badgeReason: badgeReason,
+    status: repeats ? "" : status,
+    failure: failure,
+    cancellable: operation.cancellable,
+  };
+}
+
 // The host publishes operationPhase (a finished name) and operationStartedAt
 // (epoch ms). This model only adds measured elapsed time and the last failure;
 // it never invents a percentage, a phase name, or a remaining-time estimate.
