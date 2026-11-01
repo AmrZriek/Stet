@@ -3392,7 +3392,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     if let Some((_, mut backend)) = chat_backend {
         backend.stop();
     }
-    let _ = osd::hide(&app);
+    // Only a status with no timer of its own is cleared here; a notice that was just shown
+    // keeps the window until its own dismissal, which is what made a silent copy look inert.
+    let _ = osd::hide_transient(&app);
 }
 
 fn settings_context(shared: &Arc<Mutex<Shared>>) -> Result<usize, String> {
