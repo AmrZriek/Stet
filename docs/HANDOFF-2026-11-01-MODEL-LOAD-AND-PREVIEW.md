@@ -16,8 +16,16 @@ first and do not re-diagnose:
 
 - **Status card size (owner defect 3.1).** `osd::Placement` now carries a physical position and
   a `LogicalSize`; `show()` positions before it sizes. Probe table and the tao `WM_DPICHANGED`
-  step that rescaled the old order are in the evidence record. `tests/osd.rs` 13/13, including
+  step that rescaled the old order are in the evidence record. `tests/osd.rs` 15/15, including
   `one_notice_keeps_one_size_on_every_display_scale`.
+- **Three-reviewer pass (OSD, host, web): all `SHIP`.** Follow-ups landed in
+  `fix: state the status-card cause exactly, cover the clamp`: the record no longer claims the
+  reverse crossing measured clean (it was never measured — the 150% display was detached by
+  then, so the probe clamped onto the primary); the two untested paths got tests (the
+  work-area clamp at 150%, and scale 0/negative/NaN/infinity); and the refusal sentence now
+  leads with the cause so the reason's own advice is the single next action. Reviewers found
+  no correctness defect in either change; what they found was documentation imprecision and
+  two coverage gaps.
 - **Streamed output centre-then-snap (owner defect 3.3).** Only message-only document kinds
   (`empty`, `incomplete`, `rejected`, `cancelled`) centre their text; `streaming` stays
   left-aligned. Red test first (`provisional output reads as a document, not a centred
@@ -44,7 +52,12 @@ first and do not re-diagnose:
 ## 3. Tree state
 
 - Committed: `fix: message centring, status size, refusal cause` (web, UI contract, `osd.rs`,
-  `main.rs`, three evidence records, document map).
+  `main.rs`, three evidence records, document map) and the review follow-up
+  `fix: state the status-card cause exactly, cover the clamp`.
+- A running app keeps its build until it is restarted: the instance that was open during this
+  session launched `build-4486766-20261101T175437` (commit `4486766`), two commits and three
+  published builds behind `current.json`. Nothing in it changes until it is closed and
+  reopened.
 - Deliberately uncommitted: `crates/stet-core/prompts/base-v1-full.txt` — the owner's
   line-ending-only edit. Never stage it.
 - Untouched owner files: `assets/cover photo/`, `assets/posters/`.
@@ -56,16 +69,19 @@ first and do not re-diagnose:
 | Gate | Result |
 |---|---|
 | `node crates/stet-desktop/web/tests/run.mjs` | 242 passed, 0 failed (241 before the streaming test) |
-| `cargo test -p stet-v2-desktop --test osd` | 13 passed |
-| `cargo test -p stet-v2-desktop --lib --bins` | 85 passed |
+| `cargo test -p stet-v2-desktop --test osd` | 15 passed |
+| `cargo test -p stet-v2-desktop --lib --bins` | 107 passed, 85 passed |
 | `cargo test --workspace --locked` | all suites green, 0 failures |
 | `cargo clippy -p stet-v2-desktop --all-targets --locked -- -D warnings` | clean |
 | `cargo fmt -p stet-v2-desktop --check` | clean |
 | Real-engine reproduction (`admission-repro`) | `Admission(Protection(LayoutMismatch))`, `breaks_equal=false` |
-| Published build `build-52dd156-20261102T000500`, launched from an isolated `STET_DATA_ROOT` | window "Stet V2" appeared; logged `build_identity` matched the published `82cc6511…`, then the smoke instance was stopped |
+| Published build `build-94a01a1-20261102T004500`, launched from an isolated `STET_DATA_ROOT` | window "Stet V2" appeared; logged `build_identity` matched the published `d30c9ef8…`, then the smoke instance was stopped |
 
-Native acceptance is still the owner's: the status card on both displays (100% primary,
-150% secondary), the streaming alignment in the installed panel, and the new refusal sentence.
+Native acceptance is still the owner's: the status card on both displays, the streaming
+alignment in the installed panel, and the new refusal sentence. The 150% display was detached
+before this session ended (`EnumDisplayMonitors` reported only `DISPLAY6`, 2560×1440 at 100%),
+so the mixed-DPI check needs it reattached — with one display attached the probe reproduces
+nothing, which is itself the control.
 
 ## 5. Suggested order for the next session
 
