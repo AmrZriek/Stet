@@ -8,8 +8,8 @@ import { historyModel } from "./views/history.mjs";
 import {
   availabilityModel, modelFileName, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
-  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, modelOperationModel, MODEL_CONTROL_ACTIONS, readonlyRows,
-  isSettable, generalModel, chatSettingsModel, lifecycleModel, IDLE_SECONDS_RANGE, updateModel, downloadModel, downloadSize,
+  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, MODEL_CONTROL_ACTIONS, readonlyRows,
+  isSettable, generalModel, chatSettingsModel, lifecycleModel, IDLE_SECONDS_RANGE, updateModel, downloadModel, downloadSize, modelNotices,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
 import { chatModel, shouldSendOnEnter, launchContextModel } from "./views/chat.mjs";
@@ -340,11 +340,12 @@ function streamPendingTail(state) {
 function renderReview(state) {
   const model = reviewModel(state, Date.now());
   const availability = availabilityModel(state);
-  // The app bar carries one fact: the measured phase while busy, otherwise the model.
-  const header = state.busy
-    ? model.statusLine
-    : availability.reason ? availability.text + " \u00b7 " + availability.reason : availability.text;
-  setText("model-state-text", header);
+  // The app bar carries one fact: the measured phase while busy, otherwise the model. A full
+  // reason sentence never fits here — it was cut to "Model error \u00b7 The selected server does
+  // not sup..." — so the sentence stays on Models and this strip keeps the state word, with the
+  // whole reason available on hover.
+  setText("model-state-text", state.busy ? model.statusLine : availability.text);
+  if (byId("model-state")) byId("model-state").title = availability.reason || "";
   const modelLamp = byId("model-lamp");
   if (modelLamp) modelLamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
   // The main screen names the model that will actually correct, not just whether one is up:
@@ -412,9 +413,12 @@ function renderReview(state) {
   }
 
   const documentNode = byId("review");
-  // Placeholder and provisional text is a message, not a document. Centring it keeps a
-  // single line from being stranded at the top of a tall empty paper while it is working.
-  documentNode.classList.toggle("is-placeholder", model.documentKind !== "diff");
+  // Centring is for a message in the paper, not for a document. Provisional streamed text
+  // is the correction arriving; centring it put the reader's eye in the middle and then
+  // snapped it left when the diff took over.
+  documentNode.classList.toggle("is-placeholder",
+    model.documentKind === "empty" || model.documentKind === "incomplete"
+    || model.documentKind === "rejected" || model.documentKind === "cancelled");
   if (model.documentKind === "diff") {
     const identity = String(state.job) + ":" + String(state.revision);
     const segments = reviewSegments(state);
@@ -977,32 +981,30 @@ function renderSettings(state) {
   ensureTitle(byId("model-path"), paths.model);
   setText("model-server-state", paths.server ? (paths.serverUnavailable ? "The stored server path does not exist." : "Server path stored.") : "No server selected.");
   // The path field truncates at the window width, which is why "which model is this?" was
-  // unanswerable from this page. Name the file and say whether it is the loaded one.
-  const selectedAvailability = availabilityModel(state);
+  // unanswerable from this page. Name the file and say whether it is on disk; the model's
+  // state is the badge's job, and folding it in here produced "Selected X · error · the
+  // file exists" — three facts on one line that contradicted each other.
   const selectedName = modelFileName(paths.model);
   setText("model-path-state", paths.model
     ? (paths.modelUnavailable
       ? "Selected " + selectedName + " — the file does not exist."
-      : "Selected " + selectedName + " · " + selectedAvailability.text.replace(/^Model /, "").toLowerCase() + (state.busy ? "" : " · the file exists"))
+      : "Selected " + selectedName + (state.busy ? "" : " · the file exists"))
     : "No model selected.");
-  const availability = availabilityModel(state);
+  // The host publishes operationPhase and operationStartedAt; the status line adds measured
+  // elapsed time so a slow load reads as progress instead of a silent window. modelNotices
+  // keeps one copy of a failure: the alert line states it, the badge keeps the state word.
+  const notices = modelNotices(state, Date.now());
+  const availability = notices.availability;
   const lamp = byId("model-availability-lamp");
   if (lamp) lamp.className = "lamp lamp-" + availability.level;
   setText("model-availability-text", availability.text);
-  setText("model-availability-reason", availability.reason ? "\u00b7 " + availability.reason : "");
-  // The host publishes operationPhase and operationStartedAt; this line adds measured
-  // elapsed time so a slow load reads as progress instead of a silent window.
-  const operation = modelOperationModel(state, Date.now());
-  // The badge above already states availability. Keep this line for a live operation
-  // or a recovery message, and hide it when it would only repeat the badge.
-  const operationStatus = operation.status || state.modelStatus || "";
-  const repeatsBadge = operationStatus.replace(/\.$/, "").trim().toLowerCase() === availability.text.toLowerCase();
-  setText("model-operation-status", operationStatus);
-  setHidden("model-operation-status", operationStatus === "" || repeatsBadge);
-  setHidden("model-operation-failure", !operation.failure);
-  setText("model-operation-failure", operation.failure || "");
-  setHidden("model-operation-cancel", !operation.cancellable);
-  if (byId("model-operation-cancel")) byId("model-operation-cancel").disabled = !operation.cancellable || state.cancelled === true;
+  setText("model-availability-reason", notices.badgeReason ? "\u00b7 " + notices.badgeReason : "");
+  setText("model-operation-status", notices.status);
+  setHidden("model-operation-status", notices.status === "");
+  setHidden("model-operation-failure", !notices.failure);
+  setText("model-operation-failure", notices.failure || "");
+  setHidden("model-operation-cancel", !notices.cancellable);
+  if (byId("model-operation-cancel")) byId("model-operation-cancel").disabled = !notices.cancellable || state.cancelled === true;
   renderDownloads(state);
   const controls = modelControlState(state);
   for (const [action, key] of Object.entries(MODEL_CONTROL_ACTIONS)) {
@@ -1438,12 +1440,12 @@ function buildWelcomeSample() {
 
 function renderWelcome(state) {
   const model = welcomeModel(state);
-  const operation = modelOperationModel(state, Date.now());
-  setText("welcome-model-status", operation.status || state.modelStatus || availabilityModel(state).reason || "");
-  setHidden("welcome-model-failure", !operation.failure);
-  setText("welcome-model-failure", operation.failure || "");
-  setHidden("welcome-model-cancel", !operation.cancellable);
-  if (byId("welcome-model-cancel")) byId("welcome-model-cancel").disabled = !operation.cancellable || state.cancelled === true;
+  const notices = modelNotices(state, Date.now());
+  setText("welcome-model-status", notices.status || notices.badgeReason || "");
+  setHidden("welcome-model-failure", !notices.failure);
+  setText("welcome-model-failure", notices.failure || "");
+  setHidden("welcome-model-cancel", !notices.cancellable);
+  if (byId("welcome-model-cancel")) byId("welcome-model-cancel").disabled = !notices.cancellable || state.cancelled === true;
   buildWelcomeSample();
   setText("welcome-shortcuts", model.shortcuts.length
     ? model.shortcuts.map(function (row) { return row.binding + " \u00b7 " + row.modeLabel + " \u00b7 " + row.taskName; }).join("  \u00b7  ")

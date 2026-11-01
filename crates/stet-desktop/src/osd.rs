@@ -24,8 +24,8 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    AppHandle, Emitter, Listener, Manager, PhysicalPosition, PhysicalRect, PhysicalSize,
-    WebviewUrl, WebviewWindow, WebviewWindowBuilder, webview::PageLoadEvent,
+    AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition, PhysicalRect, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, webview::PageLoadEvent,
 };
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -153,12 +153,19 @@ static APPLIED: AtomicU64 = AtomicU64::new(0);
 static APPLIED_CHANGED: Notify = Notify::const_new();
 static TIMER: Mutex<Option<CancellationToken>> = Mutex::new(None);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Placement {
-    pub(crate) x: i32,
-    pub(crate) y: i32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+    pub(crate) position: PhysicalPosition<i32>,
+    /// Logical (DPI-independent) card size.
+    ///
+    /// The size must stay logical. Windows sends `WM_DPICHANGED` when the window crosses
+    /// onto a display with a different factor, and tao answers it by re-deriving the inner
+    /// size from the *physical* one — old factor up to logical, new factor back down. A
+    /// physical size set before that move is therefore scaled twice: on this owner's
+    /// 100% → 150% pair a 330 px card became 495 px, and on the way back it looked normal
+    /// again, which is exactly "too large sometimes and normal other times". Tao preserves
+    /// the logical size across that message, so only a logical size survives the move.
+    pub(crate) size: LogicalSize<f64>,
 }
 
 /// Show `message`, replacing any current status and resetting its dismissal timer.
@@ -184,12 +191,14 @@ pub fn show(
     let window = ensure_window(app, message)?;
     let placement = place(app, message)?;
 
+    // Position first, then size. Moving the window is what makes Windows send
+    // `WM_DPICHANGED`, and tao answers that by resizing the window itself; a size applied
+    // after the move is the one the owner sees. The size is logical, so a DPI change that
+    // lands later still preserves the card's apparent size.
     window
-        .set_size(PhysicalSize::new(placement.width, placement.height))
+        .set_position(placement.position)
         .map_err(OsdError::Window)?;
-    window
-        .set_position(PhysicalPosition::new(placement.x, placement.y))
-        .map_err(OsdError::Window)?;
+    window.set_size(placement.size).map_err(OsdError::Window)?;
     // Re-assert the focus contract on every show, even if another surface changed it.
     window.set_focusable(false).map_err(OsdError::Window)?;
     window.set_always_on_top(true).map_err(OsdError::Window)?;
@@ -394,15 +403,25 @@ pub(crate) fn placement(
     } else {
         1.0
     };
-    let width =
-        ((estimated_width(message) * scale).round().max(1.0) as u32).min(work.size.width.max(1));
-    let height = ((WINDOW_HEIGHT * scale).round().max(1.0) as u32).min(work.size.height.max(1));
+    // The card is sized in logical units so it looks the same on every display; the work
+    // area is physical, so it is converted only to bound the card on a small display.
+    let work_logical_width = f64::from(work.size.width) / scale;
+    let work_logical_height = f64::from(work.size.height) / scale;
+    let size = LogicalSize::new(
+        estimated_width(message).min(work_logical_width.max(1.0)),
+        WINDOW_HEIGHT.min(work_logical_height.max(1.0)),
+    );
+
+    // Centring stays physical: the work area and the card's own origin are physical px.
+    let window_width = ((size.width * scale).round().max(1.0) as u32).min(work.size.width.max(1));
+    let window_height =
+        ((size.height * scale).round().max(1.0) as u32).min(work.size.height.max(1));
     let gap = (BOTTOM_GAP * scale).round() as i32;
 
     let work_width = i32::try_from(work.size.width).unwrap_or(i32::MAX);
     let work_height = i32::try_from(work.size.height).unwrap_or(i32::MAX);
-    let window_width = i32::try_from(width).unwrap_or(i32::MAX);
-    let window_height = i32::try_from(height).unwrap_or(i32::MAX);
+    let window_width = i32::try_from(window_width).unwrap_or(i32::MAX);
+    let window_height = i32::try_from(window_height).unwrap_or(i32::MAX);
 
     let min_x = work.position.x;
     let max_x = min_x
@@ -419,10 +438,11 @@ pub(crate) fn placement(
     let preferred_y = max_y.saturating_sub(gap);
 
     Placement {
-        x: centered.clamp(min_x, max_x),
-        y: preferred_y.clamp(min_y, max_y),
-        width,
-        height,
+        position: PhysicalPosition::new(
+            centered.clamp(min_x, max_x),
+            preferred_y.clamp(min_y, max_y),
+        ),
+        size,
     }
 }
 

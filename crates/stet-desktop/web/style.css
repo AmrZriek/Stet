@@ -222,8 +222,8 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .page-head .btn{margin-top:2px}
 .about-mount{padding:6px 16px 18px;overflow:auto;flex:1;min-height:0}
 
-/* Placeholder and provisional text is a message, not a document: centre it in the paper
-   instead of leaving one line stranded at the top of a tall empty box. */
+/* A message is centred in the paper; a document is not. Provisional streamed text stays
+   left-aligned so the live correction does not jump when the diff replaces it. */
 .review-document.is-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px;color:var(--muted)}
 .review-document.is-placeholder .rejected-preview{text-align:left;width:100%}
 .review-document.is-placeholder .pane-note{max-width:46ch}

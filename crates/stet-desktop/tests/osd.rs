@@ -8,7 +8,7 @@
 mod osd;
 
 use osd::{OsdKind, Sequence};
-use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize};
+use tauri::{LogicalSize, PhysicalPosition, PhysicalRect, PhysicalSize};
 
 fn work_area(x: i32, y: i32, width: u32, height: u32) -> PhysicalRect<i32, u32> {
     PhysicalRect {
@@ -23,10 +23,8 @@ fn short_messages_are_centered_above_the_bottom_gap() {
     assert_eq!(
         placement,
         osd::Placement {
-            x: 950,
-            y: 1034,
-            width: 220,
-            height: 44,
+            position: PhysicalPosition::new(950, 1034),
+            size: LogicalSize::new(220.0, 44.0),
         }
     );
 }
@@ -35,36 +33,54 @@ fn short_messages_are_centered_above_the_bottom_gap() {
 fn long_messages_stop_growing_before_they_leave_the_work_area() {
     let message = "x".repeat(400);
     let placement = osd::placement(work_area(100, 50, 1920, 1080), 1.0, &message);
-    assert_eq!(placement.width, 720);
-    assert_eq!(placement.x, 700);
-    assert_eq!(placement.y, 1034);
-    assert!(placement.x >= 100);
-    assert!(placement.x + placement.width as i32 <= 2020);
+    assert_eq!(placement.size, LogicalSize::new(720.0, 44.0));
+    assert_eq!(placement.position.x, 700);
+    assert_eq!(placement.position.y, 1034);
+    assert!(placement.position.x >= 100);
+    assert!(placement.position.x + placement.size.width as i32 <= 2020);
 }
 
 #[test]
-fn physical_size_and_gap_follow_the_monitor_scale() {
+fn the_card_keeps_its_size_and_only_the_position_follows_the_monitor_scale() {
     let placement = osd::placement(work_area(100, 50, 1920, 1080), 1.5, "Done");
-    assert_eq!(placement.width, 330);
-    assert_eq!(placement.height, 66);
-    assert_eq!(placement.x, 895);
-    assert_eq!(placement.y, 986);
+    // 330 and 66 are this card's *physical* px on that display; the window keeps 220 x 44.
+    assert_eq!(placement.size, LogicalSize::new(220.0, 44.0));
+    assert_eq!(placement.position.x, 895);
+    assert_eq!(placement.position.y, 986);
+}
+
+#[test]
+fn one_notice_keeps_one_size_on_every_display_scale() {
+    // The owner's desktop pairs a 100% display with a 150% one. A notice that crossed over
+    // grew 1.5x because a physical size was scaled again by the DPI change; the logical size
+    // is the invariant that survives that move.
+    // "Corrected text copied." is 22 monospace characters: 100 + 22 * 7.4.
+    let message = "Corrected text copied.";
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        let placement = osd::placement(work_area(0, 0, 3840, 2160), scale, message);
+        assert_eq!(placement.size.height, 44.0, "scale {scale}");
+        assert!(
+            (placement.size.width - 262.8).abs() < 0.01,
+            "scale {scale} gave {}",
+            placement.size.width
+        );
+    }
 }
 
 #[test]
 fn negative_monitor_origins_are_preserved() {
     let placement = osd::placement(work_area(-1920, -100, 1920, 1040), 1.0, "Done");
-    assert_eq!(placement.x, -1070);
-    assert_eq!(placement.y, 844);
+    assert_eq!(placement.position.x, -1070);
+    assert_eq!(placement.position.y, 844);
 }
 
 #[test]
 fn a_work_area_smaller_than_the_card_still_gets_an_on_screen_origin() {
     let placement = osd::placement(work_area(0, 0, 200, 60), 1.0, "Done");
-    assert_eq!(placement.x, 0);
-    assert_eq!(placement.y, 0);
-    assert!(placement.width <= 200);
-    assert!(placement.height <= 60);
+    assert_eq!(placement.position.x, 0);
+    assert_eq!(placement.position.y, 0);
+    assert!(placement.size.width <= 200.0);
+    assert!(placement.size.height <= 60.0);
 }
 
 #[test]

@@ -263,6 +263,29 @@ test("an idle Models page states availability once and hides the empty operation
   assert.equal(node("model-operation-status").hidden, true);
 });
 
+test("a load failure reaches the eye once on Models and once as a fact in the app bar", () => {
+  const { api, node } = harness();
+  const reason = "The selected server does not support this model's architecture (exit code 1).";
+  const failure = "Model load failed: " + reason;
+  const state = inspect({
+    availability: "Error", modelState: "Error", availabilityReason: reason,
+    modelStatus: failure, lastFailure: { operation: "model_load", reason: failure },
+    settings: { models: { correction: { path: "E:/models/LFM3-1.7B-Q8_0.gguf", unavailable: false } } },
+  });
+  api.setState(state);
+  api.renderSettings(state);
+  api.renderReview(state);
+  assert.equal(node("model-availability-text").textContent, "Model error");
+  assert.equal(node("model-availability-reason").textContent, "", "the badge must not repeat the sentence");
+  assert.equal(node("model-operation-status").hidden, true);
+  assert.equal(node("model-operation-status").textContent, "");
+  assert.equal(node("model-operation-failure").hidden, false);
+  assert.equal(node("model-operation-failure").textContent, failure);
+  assert.equal(node("model-state-text").textContent, "Model error", "the bar states the fact, not a truncated sentence");
+  assert.equal(node("model-state").title, reason, "the whole reason stays reachable on hover");
+  assert.equal(node("model-path-state").textContent, "Selected LFM3-1.7B-Q8_0 · the file exists");
+});
+
 test("Models shows the current load operation with measured time and offers cancellation", () => {
   const { api, node } = harness();
   const state = inspect({ availability: "Loading", availabilityReason: null, modelState: "Loading", busy: true,
@@ -380,6 +403,25 @@ test("streamed text stays plain until the correction completes and offers no fak
   assert.equal(fragment.children[1].textContent, "arrived.");
   assert.equal(node("diff-key").hidden, true);
   for (const id of ["replace", "copy-all", "keep-all"]) assert.equal(node(id).disabled, true, id);
+});
+
+test("provisional output reads as a document, not a centred message", () => {
+  const { api, node } = harness();
+  const review = node("review");
+  const cases = {
+    streaming: inspect({ job: 2, busy: true, corrected: null, stream: "the package " }),
+    empty: inspect({ job: 0 }),
+    incomplete: inspect({ job: 4, busy: false, corrected: null }),
+    cancelled: inspect({ job: 4, busy: false, cancelled: true, corrected: null, original: "text" }),
+    rejected: inspect({ job: 4, busy: false, corrected: null,
+      rejected: { job: 4, code: "target_mismatch", reason: "The selection changed.", text: "teh" } }),
+  };
+  for (const [kind, state] of Object.entries(cases)) {
+    api.setState(state);
+    api.renderReview(state);
+    assert.equal(review.classList.contains("is-placeholder"), kind !== "streaming",
+      kind + " must " + (kind === "streaming" ? "not " : "") + "be centred as a message");
+  }
 });
 
 test("a stream event repaints only the current job and never revives a stale frame", () => {

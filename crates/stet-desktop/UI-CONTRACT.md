@@ -45,6 +45,21 @@ restrictions in this document:
 - Frameless client bounds use no native shadow inset, and the main window may toggle
   maximize through Tauri's window permission. Native verification remains separately recorded.
 
+### Owner amendment — 2026-11-01
+
+- One failure is stated once. The Models page's alert line carries the failure sentence; the
+  availability badge keeps the state word and carries a reason only when that alert does not
+  already contain it; the app bar states the model fact and exposes the whole reason on hover.
+  The model file line names the file and whether it exists, never the model's state. Welcome
+  follows the same rule with its single status line.
+- A message is centred in the review paper; a document is not. Only the states that carry no
+  document (`empty`, `incomplete`, `rejected`, `cancelled`) centre their text. Provisional
+  streamed output is the correction arriving, so it stays left-aligned and does not jump when
+  the diff replaces it.
+- The on-screen status keeps one apparent size on every display. Its size is declared in
+  logical units, so a mixed-DPI desktop cannot enlarge it when the pointer moves between
+  displays; only its position follows the work area.
+
 ---
 
 ## 1. Application shape
@@ -408,7 +423,8 @@ The controls below are the minimum. Labels are free; the data they read/write is
   instructions, sampling (temperature/top_k/top_p/min_p) with requested-vs-effective state.
 - **Settings · Models** — server executable, GGUF path, recents, backend preference with
   requested/effective/capability state, advanced hardware (gpu_layers, context size, flash
-  attention), load/unload/restart, `availability` + reason, honest unsupported/inactive states.
+  attention), load/unload/restart, `availability` with its reason stated once (owner amendment,
+  2026-11-01), honest unsupported/inactive states.
   Startup choice (load the model / wait for the first shortcut) and the idle lifecycle (keep the
   correction model loaded, or release it after N seconds).
 - **Settings · Chat** — conversation vs single-response, separate model paths (or inherit),
@@ -683,7 +699,8 @@ the remaining release gates.
 - Silent corrections report through the V1-style non-activating on-screen status
   window. It has no clipboard/edit/Undo authority. Failure to create/render it
   falls back to the visible main status path. DOM acknowledgment is not physical
-  display/focus acceptance.
+  display/focus acceptance. It holds one apparent size on every display (see the
+  2026-11-01 amendment), positioned from the physical work area under the pointer.
 - GPU layers accepts `null` for Auto or an unsigned 32-bit number; flash attention
   accepts `"auto"`, `true` (On), or `false` (Off). Dedicated hardware actions require
   an unloaded backend and no active proof or chat operation. Stored V1 sentinel

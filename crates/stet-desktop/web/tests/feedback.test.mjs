@@ -117,6 +117,28 @@ test("Models shows the same failure reason the Review refusal shows", () => {
   assert.equal(settings.modelOperationModel(loadFailure).failure, null, "a ready model states its result instead");
 });
 
+test("one failure is stated once: the badge keeps the state word, one line keeps the sentence", () => {
+  const reason = "The selected server does not support this model's architecture (exit code 1).";
+  const failure = "Model load failed: " + reason;
+  const state = inspect({ availability: "Error", modelState: "Error", availabilityReason: reason,
+    modelStatus: failure, lastFailure: { operation: "model_load", reason: failure } });
+  const notices = settings.modelNotices(state, 14000);
+  assert.equal(notices.failure, failure);
+  assert.equal(notices.badgeReason, null, "the badge must not repeat the alert sentence");
+  assert.equal(notices.status, "", "the status line must not repeat the alert sentence");
+
+  // A short reason the alert does not contain still reaches the badge, in owner-facing prose.
+  const short = inspect({ availability: "Error", modelState: "Error", availabilityReason: "the selected files are absent" });
+  const shortNotices = settings.modelNotices(short, 14000);
+  assert.equal(shortNotices.badgeReason, "the chosen files are missing");
+  assert.equal(shortNotices.failure, "");
+  // Guidance that is longer than the failure is not a copy, so it stays.
+  const guided = inspect({ availability: "Error", modelState: "Error", availabilityReason: "engine crashed",
+    modelStatus: "Model load failed: The local server stopped answering. Press Load model to try again.",
+    lastFailure: { operation: "load", reason: "The local server stopped answering." } });
+  assert.match(settings.modelNotices(guided, 14000).status, /try again/);
+});
+
 test("a cancelled correction is never reported as unaccepted work", () => {
   const model = review.reviewModel(inspect({ job: 4, busy: false, cancelled: true, corrected: null, original: "text" }));
   assert.equal(model.documentKind, "cancelled");

@@ -495,6 +495,44 @@ fn set(shared: &Arc<Mutex<Shared>>, apply: impl FnOnce(&mut Value)) {
     }
 }
 
+/// How many times longer the model's answer is than the selection, when it is long enough to
+/// read as an answer rather than a correction.
+///
+/// A correction stays close to the length of what it corrects. A refusal that follows an
+/// answer roughly three times the selected length is not the model reflowing a paragraph: it
+/// did what the text asked instead of editing it, which is what a small model does with
+/// content that is itself a request. Whitespace is ignored so layout changes cannot hide it.
+fn answer_multiple(original: &str, answer: &str) -> Option<usize> {
+    let selected = original.chars().filter(|c| !c.is_whitespace()).count();
+    let written = answer.chars().filter(|c| !c.is_whitespace()).count();
+    if selected < 200 || written < selected.saturating_mul(2) {
+        return None;
+    }
+    Some((written + selected / 2) / selected)
+}
+
+/// Name the one refusal cause the model's own gate cannot see: it answered the text.
+///
+/// The gate refuses what it can measure; it cannot tell a correction from a reply. The
+/// length ratio can, cheaply and without reading the text, and saying so turns "the model
+/// changed the layout" into the cause the owner can act on.
+fn name_answer_instead_of_correction(
+    reason: String,
+    error: &EngineError,
+    original: &str,
+    answer: &str,
+) -> String {
+    if !matches!(error, EngineError::Admission(_)) {
+        return reason;
+    }
+    match answer_multiple(original, answer) {
+        Some(times) => format!(
+            "{reason} It wrote about {times} times as much text as you selected, which usually means it answered the text instead of correcting it: use a model that follows instructions, or select text that is not itself a request."
+        ),
+        None => reason,
+    }
+}
+
 fn engine_reason(error: &EngineError) -> String {
     match error {
         EngineError::TemplateMismatch => "The server's chat template differs from the selected GGUF. Choose a matching server and model; capture remains disabled.".into(),
@@ -3887,6 +3925,10 @@ fn correct(
     );
     result.map_err(|error| {
         let reason = reported_engine_reason(shared, "correction_failed", &error);
+        // A refusal the owner cannot explain reads as the app failing. The length of the
+        // model's answer is the one cause the gate cannot name by itself.
+        let reason =
+            name_answer_instead_of_correction(reason, &error, job.original(), &raw_stream.borrow());
         // Keep the provisional text beside the refusal so a rejected correction reads as a
         // refusal with a cause and a next action instead of the surfaced text vanishing.
         // This is display state only: it is never admitted, never eligible and never reaches
@@ -5094,6 +5136,58 @@ mod operation_tests {
         let state = controller.shared.lock().unwrap();
         assert_eq!(state.view["rejected"], Value::Null);
         assert_eq!(state.view["eligible"], false);
+    }
+
+    #[test]
+    fn a_refusal_names_an_answer_written_instead_of_a_correction() {
+        let original = "i need you loading the impeccable and taste skill to come up with drafts for new designs that fit the design language ".repeat(6);
+        let layout =
+            EngineError::Admission(CorrectionError::Protection(ProtectionError::LayoutMismatch));
+        // A correction of the same length never gains the sentence, even when the layout is
+        // refused: that is a reflow, not an answer.
+        let correction = original.to_uppercase();
+        let reason = name_answer_instead_of_correction(
+            engine_reason(&layout),
+            &layout,
+            &original,
+            &correction,
+        );
+        assert!(!reason.contains("answered the text"), "{reason}");
+        // An answer of about three times the selection does.
+        let answer = format!("Here is the corrected version:\n\n{}", original.repeat(3));
+        let reason =
+            name_answer_instead_of_correction(engine_reason(&layout), &layout, &original, &answer);
+        assert!(reason.contains("about 3 times as much"), "{reason}");
+        assert!(
+            reason.contains("answered the text instead of correcting it"),
+            "{reason}"
+        );
+        // Transport failures are not admission refusals and never carry the sentence.
+        let cancelled = EngineError::Cancelled;
+        let reason = name_answer_instead_of_correction(
+            engine_reason(&cancelled),
+            &cancelled,
+            &original,
+            &answer,
+        );
+        assert!(!reason.contains("answered the text"), "{reason}");
+    }
+
+    #[test]
+    fn a_short_selection_never_gains_the_answer_sentence() {
+        // Below 200 non-whitespace characters the ratio is noise: a one-word notice has no
+        // room to be an answer.
+        assert_eq!(
+            answer_multiple(
+                "teh package arrived",
+                "Here is the corrected version: the package arrived"
+            ),
+            None
+        );
+        assert_eq!(
+            answer_multiple(&"word ".repeat(100), &"note ".repeat(250)),
+            Some(3)
+        );
     }
 
     #[test]

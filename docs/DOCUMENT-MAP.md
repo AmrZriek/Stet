@@ -7,6 +7,10 @@ Where it disagrees with a document it links, that document wins.
 Start implementation at [README](README.md). This map answers "what is that file and
 do I need it", not "what should I do next".
 
+The [2026-11-01 handoff](HANDOFF-2026-11-01-MODEL-LOAD-AND-PREVIEW.md) is the current
+continuation: settled model-load diagnosis, pending web/UI-contract work, and three open owner
+defects (OSD sizing, repository-root clutter, centred streamed text).
+
 The [public-release handoff](HANDOFF-2026-10-26-PUBLIC-RELEASE.md) records the
 remaining release and owner checks. The older [owner follow-up handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md)
 is a historical checkpoint; consult [STATUS](STATUS.md) for newer work and evidence.
@@ -133,6 +137,9 @@ task list or permission.
 | [evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md](evidence/v1-import-audit-2026-10-17/REPORT-v1-import-audit-2026-10-17.md) | V1 c220ed6d key-mapping audit verdict, the six stale map rules and the fixture corpus decisions |
 | [evidence/v1-import-audit-2026-10-17/key-table.md](evidence/v1-import-audit-2026-10-17/key-table.md) | Per-key table: 94 defaults + 2 non-default keys, verdict, cited line and evidence |
 | [evidence/v1-import-audit-2026-10-17/map-crosscheck.md](evidence/v1-import-audit-2026-10-17/map-crosscheck.md) | Machine cross-check of every MIGRATION-MAP row against the V1 AST scan |
+| [evidence/model-load-message-2026-11-01.md](evidence/model-load-message-2026-11-01.md) | Load-failure message reproduced outside the app against the stored b11554 and catalog b11669 servers (b11960 loads), the catalog gap for `lfm3`, and the one-failure-one-place Models-page repair with its red proof |
+| [evidence/osd-dpi-size-2026-11-01.md](evidence/osd-dpi-size-2026-11-01.md) | Status card "too large sometimes": a physical size applied before a cross-DPI move, the tao `WM_DPICHANGED` handler that rescales it, the four-order probe table on the owner's 100%/150% displays, and the logical-size fix with its invariance test |
+| [evidence/model-answer-refusal-2026-11-01.md](evidence/model-answer-refusal-2026-11-01.md) | Owner-reported "here is the corrected version, then notes, then it died": the two attempts and layout refusal in the app's own log, no crash, the answer-instead-of-correction cause, three measured prompt mitigations that changed nothing, and the refusal sentence that now names an answer |
 
 Non-Markdown companions in the same directory: `phase4-audit-2026-10-23.json` preserves the original audit snapshot; `phase4-repairs-2026-10-23.json` binds repair sources, test receipts and candidate hashes; `*.sha256` source/evidence manifests,
 `source-baseline-2026-09-28.json` / `source-baseline-2026-09-29.json` source-identity
