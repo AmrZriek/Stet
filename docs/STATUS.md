@@ -2,8 +2,9 @@
 
 **2026-11-01 owner request pass: title-bar close, shortcuts, model identity, logging defaults.**
 The running build was four days stale (`c7fea05`); the tree is now published as
-`dist/build-1bf4e4f-20261101T163340` (dirty tree: the inherited CRLF copy of
-`base-v1-full.txt`, recorded in MANIFEST.json).
+`dist/build-703bd0f-...` (dirty tree: the inherited CRLF copy of `base-v1-full.txt`,
+recorded in MANIFEST.json). Superseded `build-*` directories were removed after this build
+was published and verified, so `current.json` names the only runnable build in `dist/`.
 
 The title-bar × now goes through a host `window_command` instead of the optional webview
 window API, so it always has an effect: hide to the tray, and quit outright when no tray
