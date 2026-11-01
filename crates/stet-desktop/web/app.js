@@ -412,6 +412,9 @@ function renderReview(state) {
   }
 
   const documentNode = byId("review");
+  // Placeholder and provisional text is a message, not a document. Centring it keeps a
+  // single line from being stranded at the top of a tall empty paper while it is working.
+  documentNode.classList.toggle("is-placeholder", model.documentKind !== "diff");
   if (model.documentKind === "diff") {
     const identity = String(state.job) + ":" + String(state.revision);
     const segments = reviewSegments(state);
@@ -1927,7 +1930,15 @@ async function sendChat() {
   const draft = input.value;
   const text = draft.trim();
   if (!text) { input.focus(); return; }
-  if (chatSubmitting || !chatModel(data, draft).canSend) return;
+  if (chatSubmitting) return;
+  const model = chatModel(data, draft);
+  if (!model.canSend) {
+    // Enter used to return silently, so a message that could not be sent looked like a
+    // dead keyboard. Name the reason and keep the draft where it is.
+    notice(model.disabledReason || "Chat cannot send this message yet.", "info");
+    input.focus();
+    return;
+  }
   chatSubmitting = true;
   try {
     const accepted = await send("chat_send", { text: text });

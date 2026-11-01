@@ -282,6 +282,28 @@ pub fn hide(app: &AppHandle) -> Result<(), OsdError> {
     Ok(())
 }
 
+/// Whether a tidy-up may clear the current status. A loading status has no timer of its own
+/// and must be cleared; every other kind is dismissed by its own timer and must be left alone.
+pub(crate) fn clears_on_tidy(payload: &Option<Value>) -> bool {
+    payload
+        .as_ref()
+        .map(|payload| payload["kind"] == "loading")
+        .unwrap_or(true)
+}
+
+/// Hide only a status that has no dismissal of its own.
+///
+/// A `Loading` message stays until it is replaced, so a worker tidying up after an unrelated
+/// operation must clear it. Every other kind owns its timer: cutting it short is how a
+/// delivered silent-copy notice used to disappear before anyone could read it.
+pub fn hide_transient(app: &AppHandle) -> Result<(), OsdError> {
+    if clears_on_tidy(&lock_current()) {
+        hide(app)
+    } else {
+        Ok(())
+    }
+}
+
 fn ensure_window(app: &AppHandle, message: &str) -> Result<WebviewWindow, OsdError> {
     if let Some(window) = app.get_webview_window(OSD_WINDOW_LABEL) {
         return Ok(window);
@@ -436,4 +458,31 @@ fn lock_current() -> MutexGuard<'static, Option<Value>> {
     CURRENT
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tidy_up_clears_only_a_status_that_cannot_dismiss_itself() {
+        assert!(clears_on_tidy(&None));
+        assert!(clears_on_tidy(&Some(payload(
+            1,
+            "Correcting selection",
+            OsdKind::Loading
+        ))));
+        // A notice carries its own timer. The worker used to hide the window on the way out,
+        // which is why a delivered silent copy looked like nothing had happened at all.
+        assert!(!clears_on_tidy(&Some(payload(
+            2,
+            "Copied the corrected text",
+            OsdKind::Success
+        ))));
+        assert!(!clears_on_tidy(&Some(payload(
+            3,
+            "Silent mode copied nothing",
+            OsdKind::Warning
+        ))));
+    }
 }

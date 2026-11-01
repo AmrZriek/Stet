@@ -310,7 +310,13 @@
 
   <section class="view" id="view-about" aria-label="About and diagnostics">
     <div class="window">
-      <div class="btn-row"><button class="btn compact" type="button" data-view-target="settings" data-settings-page="general">Open Settings</button></div>
+      <div class="page-head">
+        <div>
+          <h2>About &amp; Diagnostics</h2>
+          <p class="page-lead">Version, updates, diagnostics and the known limitations.</p>
+        </div>
+        <button class="btn compact" type="button" data-view-target="settings" data-settings-page="general">Open Settings</button>
+      </div>
       <div class="about-mount" id="about-mount"></div>
       <details class="model-requests request-diagnostics"><summary>Model request inspection</summary><p class="helper">Requests can include selected text and chat messages. They stay in memory until the review or conversation is cleared.</p><h3>Writing requests</h3><div id="requests-writing"></div><h3>Chat requests</h3><div id="requests-chat"></div></details>
     </div>
