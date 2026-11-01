@@ -62,6 +62,7 @@ first and do not re-diagnose:
 | `cargo clippy -p stet-v2-desktop --all-targets --locked -- -D warnings` | clean |
 | `cargo fmt -p stet-v2-desktop --check` | clean |
 | Real-engine reproduction (`admission-repro`) | `Admission(Protection(LayoutMismatch))`, `breaks_equal=false` |
+| Published build `build-52dd156-20261102T000500`, launched from an isolated `STET_DATA_ROOT` | window "Stet V2" appeared; logged `build_identity` matched the published `82cc6511…`, then the smoke instance was stopped |
 
 Native acceptance is still the owner's: the status card on both displays (100% primary,
 150% secondary), the streaming alignment in the installed panel, and the new refusal sentence.
