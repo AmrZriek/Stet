@@ -84,6 +84,30 @@ fn a_work_area_smaller_than_the_card_still_gets_an_on_screen_origin() {
 }
 
 #[test]
+fn the_work_area_clamps_the_card_in_logical_units_on_a_scaled_display() {
+    // 300 x 66 physical at 150% is 200 x 44 logical: the card is clamped by what the display
+    // can show, not by the physical pixels the other direction would have compared against.
+    let placement = osd::placement(work_area(0, 0, 300, 66), 1.5, &"x".repeat(400));
+    assert_eq!(placement.size, LogicalSize::new(200.0, 44.0));
+    assert_eq!(placement.position.x, 0);
+    assert_eq!(placement.position.y, 0);
+    // The card still occupies the whole work area at that factor: 300 x 66 physical.
+    assert_eq!((placement.size.width * 1.5).round() as i32, 300);
+}
+
+#[test]
+fn a_scale_factor_that_cannot_be_used_falls_back_to_one() {
+    let reference = osd::placement(work_area(100, 50, 1920, 1080), 1.0, "Done");
+    for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            osd::placement(work_area(100, 50, 1920, 1080), scale, "Done"),
+            reference,
+            "scale {scale}"
+        );
+    }
+}
+
+#[test]
 fn a_newer_message_supersedes_an_older_dismissal_generation() {
     let sequence = Sequence::new();
     let first = sequence.next();

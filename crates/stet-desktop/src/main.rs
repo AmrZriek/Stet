@@ -495,13 +495,13 @@ fn set(shared: &Arc<Mutex<Shared>>, apply: impl FnOnce(&mut Value)) {
     }
 }
 
-/// How many times longer the model's answer is than the selection, when it is long enough to
-/// read as an answer rather than a correction.
+/// How many times longer the model's answer is than the selection, when it is at least twice
+/// as long and long enough to read as an answer rather than a correction.
 ///
 /// A correction stays close to the length of what it corrects. A refusal that follows an
-/// answer roughly three times the selected length is not the model reflowing a paragraph: it
-/// did what the text asked instead of editing it, which is what a small model does with
-/// content that is itself a request. Whitespace is ignored so layout changes cannot hide it.
+/// answer at least twice the selected length is not the model reflowing a paragraph: it did
+/// what the text asked instead of editing it, which is what a model does with content that is
+/// itself a request. Whitespace is ignored so a layout change cannot hide it.
 fn answer_multiple(original: &str, answer: &str) -> Option<usize> {
     let selected = original.chars().filter(|c| !c.is_whitespace()).count();
     let written = answer.chars().filter(|c| !c.is_whitespace()).count();
@@ -514,8 +514,9 @@ fn answer_multiple(original: &str, answer: &str) -> Option<usize> {
 /// Name the one refusal cause the model's own gate cannot see: it answered the text.
 ///
 /// The gate refuses what it can measure; it cannot tell a correction from a reply. The
-/// length ratio can, cheaply and without reading the text, and saying so turns "the model
-/// changed the layout" into the cause the owner can act on.
+/// length ratio can, cheaply and without reading the text. The cause leads, so the reason's
+/// own closing advice ("choose a different model…") stays the only next action in the
+/// sentence.
 fn name_answer_instead_of_correction(
     reason: String,
     error: &EngineError,
@@ -527,7 +528,7 @@ fn name_answer_instead_of_correction(
     }
     match answer_multiple(original, answer) {
         Some(times) => format!(
-            "{reason} It wrote about {times} times as much text as you selected, which usually means it answered the text instead of correcting it: use a model that follows instructions, or select text that is not itself a request."
+            "The model wrote about {times} times as much text as you selected, which usually means it answered the text instead of correcting it. {reason}"
         ),
         None => reason,
     }
@@ -5162,6 +5163,13 @@ mod operation_tests {
             reason.contains("answered the text instead of correcting it"),
             "{reason}"
         );
+        // The cause leads and the reason's own advice stays last, so the sentence offers one
+        // next action instead of two competing ones.
+        assert!(
+            reason.starts_with("The model wrote about 3 times as much text"),
+            "{reason}"
+        );
+        assert!(reason.ends_with("correct a smaller selection."), "{reason}");
         // Transport failures are not admission refusals and never carry the sentence.
         let cancelled = EngineError::Cancelled;
         let reason = name_answer_instead_of_correction(
