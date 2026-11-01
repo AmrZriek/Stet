@@ -97,6 +97,13 @@ repository's evidence verified is the digest recorded in the committed report, a
 travels with its own `MANIFEST.json`. Publishing therefore never leaves uncommitted source
 behind, and `current.json` stays the one pointer to read.
 
+## Retention
+
+Only the current build is kept. Once a new build is published and its re-hashed manifest
+verifies, the superseded `build-*` directories are removed, so `current.json` always names
+the single runnable build in this directory. `release-<version>/` holds the installer and is
+a separate artifact; it is not pruned with the builds.
+
 ## Verification state
 
 `MANIFEST.json` records `verified` exactly as the publisher set it; nothing is inferred.
