@@ -339,17 +339,23 @@ impl BoundedLog {
             .map_err(|error| read_io(IoOperation::Inspect, &active, error))?
             .len();
         if length.saturating_add(attempted) > MAX_FILE_BYTES {
-            let Some(slot) = (1..MAX_FILES).find(|index| !self.rotated_path(*index).exists())
-            else {
-                return Ok(AppendOutcome::Full {
-                    reason: format!(
-                        "diagnostic storage is full ({} files of {} bytes); recording stopped and existing records were retained",
-                        MAX_FILES, MAX_FILE_BYTES
-                    ),
-                });
-            };
-            let rotated = self.rotated_path(slot);
-            rotate_log_file(&file, &rotated)?;
+            // A fixed rolling window, never a hard stop: the oldest rotated file is dropped
+            // and everything newer shifts down, so recording always continues and the
+            // directory can never exceed MAX_FILES * MAX_FILE_BYTES.
+            let last = MAX_FILES.saturating_sub(1);
+            let oldest = self.rotated_path(last);
+            if oldest.exists() {
+                fs::remove_file(&oldest)
+                    .map_err(|error| write_io(IoOperation::Rotate, &oldest, error))?;
+            }
+            for index in (1..last).rev() {
+                let from = self.rotated_path(index);
+                if from.exists() {
+                    fs::rename(&from, self.rotated_path(index + 1))
+                        .map_err(|error| write_io(IoOperation::Rotate, &from, error))?;
+                }
+            }
+            rotate_log_file(&file, &self.rotated_path(1))?;
             file = open_log_file(&active, true)?;
             length = 0;
         }

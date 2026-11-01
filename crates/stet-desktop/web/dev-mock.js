@@ -262,10 +262,19 @@
       row.mode = args.mode;
       row.taskId = args.taskId;
     },
+    shortcut_add: function (args) {
+      var count = state.shortcuts.filter(function (item) { return /^custom-\d+$/.test(item.id); }).length;
+      state.shortcuts.push({ id: "custom-" + (count + 1), binding: args.binding, mode: args.mode,
+        taskId: args.taskId, taskName: "Full Correction", taskKind: "task", taskAvailable: true,
+        taskReason: null, conflict: null });
+    },
     shortcut_reset: function (args) {
       var defaults = { review: "F9", silent: "F10", rewrite: "Shift+F9" };
       var row = state.shortcuts.find(function (item) { return item.id === args.id; });
       if (row && defaults[args.id]) { row.binding = defaults[args.id]; row.conflict = null; }
+    },
+    shortcut_remove: function (args) {
+      state.shortcuts = state.shortcuts.filter(function (item) { return item.id !== args.id; });
     },
     strength_select: function (args) { state.settings.writing.default_strength = args.id; state.settings.writing.default_template = null; },
     strength_upsert: function (args) {
@@ -396,10 +405,15 @@
       return null;
     }
     if (command === "clipboard_copy") {
+      if (payload.source === "chat") {
+        var last = (state.chat && state.chat.turns ? state.chat.turns : []).filter(function (turn) { return turn.role === "assistant"; }).pop();
+        return last && last.text ? [...last.text].length : 0;
+      }
       var selection = payload.selection;
       var text = typeof selection === "string" && selection.length > 0 ? selection : "";
       return text ? [...text].length : 0;
     }
+    if (command === "window_command") return null;
     if (command === "set_diagnostics") { state.diagnostics = payload.enabled === true; return null; }
     if (command === "shortcut_recording") return null; // DOM recording only; no OS hotkeys in the preview.
     if (command === "choose_update_archive") return "C:/mock/stet-v2-0.2.0.zip";

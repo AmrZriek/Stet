@@ -234,22 +234,28 @@ impl Host {
         ) -> Result<crate::hotkeys::BindingUpdate, String>,
     ) -> Result<(), String> {
         let previous = self.settings.bindings();
-        let id = args["id"].as_str().unwrap_or("review");
+        // Adding picks the id here so no surface can invent one the build does not understand.
+        let id = if name == "shortcut_add" {
+            shortcuts::next_custom_id(&previous)?
+        } else {
+            args["id"].as_str().unwrap_or("review").to_owned()
+        };
         let proposed = match name {
-            "shortcut_set" => shortcuts::apply(
+            "shortcut_set" | "shortcut_add" => shortcuts::apply(
                 &previous,
-                id,
+                &id,
                 args["binding"].as_str().ok_or("Missing binding")?,
                 args["mode"].as_str().unwrap_or("panel"),
                 args["taskId"].as_str().ok_or("Missing task")?,
                 &self.settings,
             ),
-            "shortcut_reset" => shortcuts::reset(&previous, id),
+            "shortcut_reset" => shortcuts::reset(&previous, &id),
+            "shortcut_remove" => shortcuts::remove(&previous, &id),
             "settings_reset" if args["section"] == "shortcuts" => Ok(shortcuts::default_entries()),
             _ => Err("Unknown shortcut change".into()),
         }
         .inspect_err(|error| {
-            self.shortcut_conflict = Some((id.to_owned(), error.clone()));
+            self.shortcut_conflict = Some((id.clone(), error.clone()));
         })?;
         let requests = |entries: &[Value]| {
             shortcuts::from_entries(entries)
@@ -266,7 +272,7 @@ impl Host {
             let error = update.error.unwrap_or_else(|| {
                 "Shortcut registration failed; saved bindings were kept.".into()
             });
-            self.shortcut_conflict = Some((id.to_owned(), error.clone()));
+            self.shortcut_conflict = Some((id.clone(), error.clone()));
             return Err(error);
         }
         if let Err(error) = self.settings.set_bindings(proposed) {
@@ -282,7 +288,7 @@ impl Host {
                 }
             };
             let error = format!("Shortcut settings were not saved: {error}. {detail}");
-            self.shortcut_conflict = Some((id.to_owned(), error.clone()));
+            self.shortcut_conflict = Some((id.clone(), error.clone()));
             return Err(error);
         }
         self.shortcut_conflict = None;
@@ -306,10 +312,30 @@ impl Host {
         let events = crate::runtime_events::RuntimeEvents::new(&root);
         let settings = SettingsDocument::open(&root);
         let warning = settings.warning().map(str::to_owned);
-        let history = HistoryUi::open(&root);
+        let mut history = HistoryUi::open(&root);
+        // A saved request is a real request: recording resumes at launch instead of waiting
+        // for the owner to toggle a checkbox that already reads "on".
+        let mut warning = warning.clone();
+        // Only a settings document this build actually read can start recording. A document
+        // it had to repair or that belongs to a newer schema is not consent, so an unreadable
+        // profile never begins recording even though the in-memory default asks for it.
+        if settings.stored_readable()
+            && settings.boolean("history.requested_enabled") == Some(true)
+            && !history.enabled()
+            && let Err(error) = history.set_enabled(true)
+        {
+            warning = Some(format!("History recording could not start: {error}"));
+        }
         let update = UpdateState::open(&root);
-        let diagnostics = ContentDiagnostics::with_document(root.join("logs"), "corrections.jsonl")
-            .expect("the static diagnostics document is valid");
+        let mut diagnostics =
+            ContentDiagnostics::with_document(root.join("logs"), "corrections.jsonl")
+                .expect("the static diagnostics document is valid");
+        // Recording is on for every session unless the owner turned it off. Captured text
+        // stays redacted by default, so this keeps a local record of what is running
+        // without keeping the text itself; the logs roll at a fixed size.
+        if settings.boolean("diagnostics.content_recording") != Some(false) {
+            diagnostics.enable();
+        }
         let shortcuts_entries = settings.bindings();
         let shortcut_status = shortcuts::from_entries(&shortcuts_entries)
             .into_iter()
@@ -768,8 +794,10 @@ impl Host {
             name,
             "settings_set"
                 | "settings_reset"
+                | "shortcut_add"
                 | "shortcut_set"
                 | "shortcut_reset"
+                | "shortcut_remove"
                 | "strength_select"
                 | "strength_upsert"
                 | "template_select"
@@ -902,13 +930,17 @@ impl Host {
                 });
                 Ok(None)
             }
-            "shortcut_set" => {
-                let id = args["id"].as_str().ok_or("Missing shortcut id")?;
+            "shortcut_add" | "shortcut_set" => {
+                let entries = self.settings.bindings();
+                let id = if name == "shortcut_add" {
+                    shortcuts::next_custom_id(&entries)?
+                } else {
+                    args["id"].as_str().ok_or("Missing shortcut id")?.to_owned()
+                };
                 let binding = args["binding"].as_str().ok_or("Missing binding")?;
                 let mode = args["mode"].as_str().unwrap_or("panel");
                 let task_id = args["taskId"].as_str().ok_or("Missing task")?;
-                let entries = self.settings.bindings();
-                match shortcuts::apply(&entries, id, binding, mode, task_id, &self.settings) {
+                match shortcuts::apply(&entries, &id, binding, mode, task_id, &self.settings) {
                     Ok(updated) => {
                         self.settings.set_bindings(updated)?;
                         self.shortcut_conflict = None;
@@ -920,7 +952,7 @@ impl Host {
                         Ok(None)
                     }
                     Err(message) => {
-                        self.shortcut_conflict = Some((id.to_owned(), message.clone()));
+                        self.shortcut_conflict = Some((id.clone(), message.clone()));
                         Err(message)
                     }
                 }
@@ -932,6 +964,16 @@ impl Host {
                     .set_bindings(shortcuts::reset(&entries, id)?)?;
                 self.shortcut_conflict = None;
                 self.refresh_shortcut_status();
+                Ok(None)
+            }
+            "shortcut_remove" => {
+                let id = args["id"].as_str().ok_or("Missing shortcut id")?;
+                let entries = self.settings.bindings();
+                self.settings
+                    .set_bindings(shortcuts::remove(&entries, id)?)?;
+                self.shortcut_conflict = None;
+                self.refresh_shortcut_status();
+                self.pending_notice = Some("Shortcut removed.".into());
                 Ok(None)
             }
             "strength_select" => {
@@ -1551,8 +1593,8 @@ mod tests {
             Some(false)
         );
         assert!(
-            !reopened.diagnostics.is_enabled(),
-            "recording consent stays session-only"
+            reopened.diagnostics.is_enabled(),
+            "recording is on by default and survives a relaunch"
         );
     }
 
@@ -1571,7 +1613,9 @@ mod tests {
         let host = temporary_host("history-settings-readonly");
         let root = host.root.clone();
         drop(host);
-        let future = br#"{"schema":999,"future":"preserve"}"#;
+        // A document this build cannot read at all: the profile holds no readable consent, so
+        // nothing may start recording and the failed enable must not change that.
+        let future = b"this is not a settings document";
         std::fs::write(root.join(crate::settings_store::DOCUMENT), future).unwrap();
         let mut host = Host::open(root.clone(), Some("history".into()));
         let mut view = json!({"busy":false,"job":0,"availability":"Unloaded"});
@@ -1626,17 +1670,24 @@ mod tests {
             host.action(&mut view, "history_enable", &json!({"enabled":true}))
                 .is_err()
         );
-        assert!(!host.history.enabled());
+        assert!(
+            !host.history.enabled(),
+            "a failed enable must not start recording"
+        );
+        // The rollback restores what the profile asked for before the attempt. Recording is
+        // requested by default now, so that is what a fresh profile holds.
         assert_eq!(
             host.settings.boolean("history.requested_enabled"),
-            Some(false)
+            Some(true)
         );
         assert_eq!(
             Host::open(root.clone(), None)
                 .settings
                 .boolean("history.requested_enabled"),
-            Some(false)
+            Some(true)
         );
+        // An unreadable journal still never yields an open recording session.
+        assert!(!Host::open(root.clone(), None).history.enabled());
         assert_eq!(
             std::fs::read(root.join(stet_v2_store::history::HISTORY_DOCUMENT)).unwrap(),
             future

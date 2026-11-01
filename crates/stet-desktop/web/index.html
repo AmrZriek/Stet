@@ -40,7 +40,9 @@
         <label class="label inline" for="strength-select">Correction</label>
         <select class="field" id="strength-select" aria-label="Correction strength for the next capture"></select>
         <span class="grow"></span>
-        <button class="btn quiet compact" type="button" data-view-target="settings" data-settings-page="models">Model settings</button>
+        <button class="btn quiet compact model-chip" type="button" id="review-model" data-view-target="settings" data-settings-page="models" title="Which model is in use — open model settings">
+          <i class="lamp lamp-warn" id="review-model-lamp" aria-hidden="true"></i><span id="review-model-name">No model selected</span>
+        </button>
       </div>
       <div class="template-strip" id="template-strip" aria-label="Templates for the next capture">
         <span class="strip-label">Templates</span>
@@ -168,7 +170,7 @@
             <p class="helper" id="shortcut-recording-status" role="status">Focus the shortcut field and press your key combination. Save applies it.</p>
             <div class="btn-row"><button class="btn compact primary" type="button" data-action="shortcut-save">Save shortcut</button><button class="btn compact" type="button" data-action="shortcut-cancel">Cancel</button></div>
           </div>
-          <div class="btn-row section-actions"><button class="btn compact" type="button" data-action="reset-section" data-section="shortcuts">Reset shortcuts to defaults</button></div>
+          <div class="btn-row section-actions"><button class="btn compact primary" type="button" data-action="shortcut-add">Add shortcut</button><button class="btn compact" type="button" data-action="reset-section" data-section="shortcuts">Reset built-in shortcuts</button></div>
         </div>
 
         <div class="setting-page" id="settings-writing" aria-label="Writing settings">

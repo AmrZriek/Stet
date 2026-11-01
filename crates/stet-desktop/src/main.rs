@@ -1638,6 +1638,11 @@ fn set_diagnostics(state: State<Controller>, enabled: bool) -> Result<(), String
         } else {
             host.diagnostics.disable();
         }
+        // The choice outlives the session; "off every launch" made the record useless for
+        // reporting a problem that already happened.
+        let _ = host
+            .settings
+            .set("diagnostics.content_recording", serde_json::json!(enabled));
     }
     shared.view["diagnostics"] = enabled.into();
     shared.view["diagnosticError"] = Value::Null;
@@ -1719,8 +1724,10 @@ fn action(
                 .map_err(|_| "Application state unavailable")?;
             let Shared { view, host, .. } = &mut *shared;
             let host = host.as_mut().ok_or("Host surfaces are unavailable")?;
-            let rebinding = matches!(name.as_str(), "shortcut_set" | "shortcut_reset")
-                || (name == "settings_reset" && args["section"] == "shortcuts");
+            let rebinding = matches!(
+                name.as_str(),
+                "shortcut_add" | "shortcut_set" | "shortcut_reset" | "shortcut_remove"
+            ) || (name == "settings_reset" && args["section"] == "shortcuts");
             let result = if rebinding {
                 let pump = app.try_state::<hotkeys::HotkeyController>();
                 host.shortcut_update(&name, &args, |requests| {
@@ -1847,11 +1854,15 @@ fn clipboard_copy(
         .shared
         .lock()
         .map_err(|_| "Application state unavailable")?;
-    if shared.view["busy"] == true {
+    // A chat answer is already complete when it is on screen, so copying it does not depend
+    // on the correction surfaces being idle. Every other source is job-scoped evidence.
+    let chat_answer = source == "chat";
+    if !chat_answer && shared.view["busy"] == true {
         return Err("An operation is running. Wait before copying text.".into());
     }
-    if shared.view["job"].as_u64() != Some(job)
-        || shared.view["revision"].as_u64() != Some(revision)
+    if !chat_answer
+        && (shared.view["job"].as_u64() != Some(job)
+            || shared.view["revision"].as_u64() != Some(revision))
     {
         return Err("Application state changed. Refresh before copying text.".into());
     }
@@ -1874,6 +1885,11 @@ fn clipboard_copy(
         "original" => shared.view["original"]
             .as_str()
             .ok_or("No captured original to copy")?,
+        "chat" => shared
+            .host
+            .as_ref()
+            .and_then(|host| host.chat.last_answer())
+            .ok_or("No chat answer to copy")?,
         _ => return Err("Unknown copy source".into()),
     };
     let text = selection.as_deref().unwrap_or(admitted);
@@ -1955,6 +1971,43 @@ fn project_link(target: &str) -> Result<&'static str, String> {
         "support" => Ok("https://ko-fi.com/amrzriek"),
         "releases" => Ok("https://github.com/AmrZriek/Stet/releases/latest"),
         _ => Err("Unknown project link; no page was opened.".into()),
+    }
+}
+
+/// Window controls that must keep working even when the JavaScript window API is not
+/// available in the webview. Closing means hide-to-tray, the same meaning the title bar's ×
+/// has; when no tray exists nothing could reopen the window, so closing means quitting.
+/// What a title-bar control means once the process state is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowAction {
+    Minimize,
+    /// Hide to the tray; the app keeps running and the tray can reopen it.
+    Hide,
+    /// Quit: with no tray, a hidden window could never be reopened.
+    Exit,
+}
+
+fn window_action(command: &str, tray_available: bool) -> Result<WindowAction, String> {
+    match command {
+        "minimize" => Ok(WindowAction::Minimize),
+        "close" if tray_available => Ok(WindowAction::Hide),
+        "close" => Ok(WindowAction::Exit),
+        other => Err(format!("{other} is not a window command.")),
+    }
+}
+
+#[tauri::command]
+fn window_command(app: tauri::AppHandle, command: String) -> Result<(), String> {
+    let window = app
+        .get_webview_window(MAIN_WINDOW)
+        .ok_or("The main window is not available.")?;
+    match window_action(&command, app.try_state::<tray::TrayHandles>().is_some())? {
+        WindowAction::Minimize => window.minimize().map_err(|error| error.to_string()),
+        WindowAction::Hide => window.hide().map_err(|error| error.to_string()),
+        WindowAction::Exit => {
+            app.exit(0);
+            Ok(())
+        }
     }
 }
 
@@ -3716,9 +3769,15 @@ fn correct(
     sampling: Sampling,
     cancel: CancellationToken,
 ) -> Result<(), String> {
-    let each_line = shared
+    let explicit_each_line = shared
         .lock()
         .is_ok_and(|state| state.view["operationName"] == "correct_each_line");
+    // Multi-line text is corrected line by line by default. The whole-document route lets the
+    // model join lines together, which is refused as a layout mismatch, so every multi-line
+    // correction used to end in a failure and a manual recovery press. Line boundaries are now
+    // guaranteed; the surfaces say that grammar across lines is not checked.
+    let multiline = job.original().contains(['\r', '\n']);
+    let each_line = explicit_each_line || multiline;
     let identity = job.identity();
     let preview = job.stream_preview();
     let raw_stream = std::cell::RefCell::new(String::new());
@@ -3989,6 +4048,9 @@ fn main() {
         .any(|arg| arg == startup::START_IN_TRAY_ARG);
     let startup = host.view.clone();
     let mut view = initial_view(&startup);
+    // The About surface and the first paint both read this, so the checkbox starts in the
+    // state the profile actually has instead of always reading "off".
+    view["diagnostics"] = json!(host.diagnostics.is_enabled());
     if let Some(warning) = host.warning.clone() {
         view["hostWarning"] = json!(warning);
     }
@@ -4035,7 +4097,8 @@ fn main() {
             choose_update_archive,
             export_diagnostics,
             open_logs,
-            open_project_link
+            open_project_link,
+            window_command
         ])
         .setup(move |app| {
             let main = app.get_webview_window(MAIN_WINDOW).zip(
@@ -4926,6 +4989,13 @@ mod operation_tests {
             let reason = reported_engine_reason(&controller.shared, event, &error);
             assert!(!reason.is_empty());
         }
+        // Content logging is on by default now, so this turns it off explicitly: the point is
+        // that a typed failure still reaches the routine event log without it.
+        if let Some(host) = controller.shared.lock().unwrap().host.as_mut() {
+            host.settings
+                .set("diagnostics.content_recording", json!(false))
+                .unwrap();
+        }
         drop(controller);
         let reopened = Host::open(root.clone(), None);
         assert!(!reopened.diagnostics.is_enabled());
@@ -5305,6 +5375,12 @@ mod operation_tests {
         let event: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
         assert_eq!(event["event"], "model_error");
         assert_eq!(event["outcome"], "failed");
+        // The routine record is content-free whatever the content-logging default is.
+        if let Some(host) = controller.shared.lock().unwrap().host.as_mut() {
+            host.settings
+                .set("diagnostics.content_recording", json!(false))
+                .unwrap();
+        }
         drop(controller);
         let reopened = Host::open(root, None);
         assert!(!reopened.diagnostics.is_enabled());
@@ -6025,7 +6101,21 @@ mod operation_tests {
     }
 
     #[test]
-    fn a_new_session_starts_without_content_logging_and_publishes_every_contract_key() {
+    fn the_title_bar_close_control_always_has_an_effect() {
+        // The reported defect was a button that did nothing at all: the old handler was a
+        // no-op whenever the webview window API was unavailable. Every path now resolves to
+        // an action, and a window with no tray quits instead of leaving a stray process.
+        assert_eq!(window_action("close", true).unwrap(), WindowAction::Hide);
+        assert_eq!(window_action("close", false).unwrap(), WindowAction::Exit);
+        assert_eq!(
+            window_action("minimize", false).unwrap(),
+            WindowAction::Minimize
+        );
+        assert!(window_action("explode", true).is_err());
+    }
+
+    #[test]
+    fn the_initial_view_publishes_every_contract_key() {
         let initial = initial_view("review");
         assert_eq!(initial["diagnostics"], false);
         assert!(initial["diagnosticError"].is_null());

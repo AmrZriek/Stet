@@ -57,6 +57,15 @@ function idOf(value) {
   return null;
 }
 
+// A GGUF is identified by its file name; every surface that has room for one path shows the
+// full path, and every surface that does not needs this instead of a truncated prefix.
+export function modelFileName(path) {
+  var text = typeof path === "string" ? path.trim() : "";
+  if (text === "") return "";
+  var parts = text.split(/[\\/]/);
+  return (parts[parts.length - 1] || "").replace(/\.gguf$/i, "");
+}
+
 export function availabilityModel(state) {
   var availability = typeof state?.availability === "string" ? state.availability : null;
   var reason = availabilityReasonLabel(typeof state?.availabilityReason === "string" ? state.availabilityReason : null);
@@ -213,7 +222,9 @@ export function shortcutFooter(state) {
   if (usable.length === rows.length) {
     return usable.map(function (row) { return row.binding + " " + (row.id || row.taskId); }).join(" \u00b7 ");
   }
-  return usable.length + " of " + rows.length + " shortcuts configured";
+  // "Configured" read as "nothing is set" when keys were stored but the OS had not granted
+  // them yet; the count is about what is live.
+  return usable.length + " of " + rows.length + " shortcuts active";
 }
 
 // A long host reason is shown as its first complete clause so the row stays
@@ -611,8 +622,9 @@ export function generalModel(state) {
     startupChecked: startup.effective === true,
     startupReason: typeof startup.reason === "string" ? startup.reason : "Windows startup has not been checked.",
     historyEnabled: history.enabled === true,
+    // History keeps a fixed window: an entry ceiling and a byte ceiling, oldest dropped first.
     historySummary: history.enabled === true
-      ? formatCount(count) + " of " + formatCount(cap) + " stored locally"
+      ? formatCount(count) + " of " + formatCount(cap) + " stored locally (8 MiB limit)"
       : "Recording is off; " + formatCount(count) + " of " + formatCount(cap) + " retained locally.",
     welcomeSettable: isSettable(state, "general.show_welcome"),
     startupSettable: isSettable(state, "general.startup_requested") && ["enabled", "disabled"].includes(startup.status),

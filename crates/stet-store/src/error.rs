@@ -30,6 +30,8 @@ pub enum IoOperation {
     CopyBackup,
     /// Copying an unreadable document to a quarantine name.
     CopyQuarantine,
+    /// Shifting or dropping a rotated log file.
+    Rotate,
 }
 
 impl IoOperation {
@@ -45,6 +47,7 @@ impl IoOperation {
             IoOperation::Replace => "replace document",
             IoOperation::CopyBackup => "copy backup",
             IoOperation::CopyQuarantine => "copy quarantine",
+            IoOperation::Rotate => "rotate log file",
         }
     }
 }

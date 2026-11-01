@@ -11,6 +11,29 @@ pub const MOD_NOREPEAT: u32 = 0x4000;
 
 pub const IDS: [&str; 3] = ["review", "silent", "rewrite"];
 pub const MODES: [&str; 2] = ["panel", "silent"];
+/// Built-in plus owner-added bindings. The ceiling exists because every binding occupies a
+/// system-wide registration slot; it is not a product limit anyone should hit.
+pub const MAX_BINDINGS: usize = 8;
+
+/// True for an id the owner added. Built-in ids are frozen by the contract; additions use
+/// `custom-N`, which no future built-in can collide with.
+pub fn is_custom_id(id: &str) -> bool {
+    id.strip_prefix("custom-").is_some_and(|number| {
+        !number.is_empty() && number.len() <= 3 && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
+/// The id to give the next added shortcut.
+pub fn next_custom_id(entries: &[Value]) -> Result<String, String> {
+    (1..=99)
+        .map(|number| format!("custom-{number}"))
+        .find(|id| {
+            !entries
+                .iter()
+                .any(|entry| entry["id"].as_str() == Some(id.as_str()))
+        })
+        .ok_or_else(|| "All custom shortcut slots are in use.".to_owned())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Key {
@@ -46,7 +69,8 @@ pub fn default_entries() -> Vec<Value> {
 /// names (shortcut/task/resolved_task) or omit an entry entirely.
 pub fn from_entries(entries: &[Value]) -> Vec<Binding> {
     let defaults = default_entries();
-    IDS.iter()
+    let mut bindings: Vec<Binding> = IDS
+        .iter()
         .map(|id| {
             let stored = entries
                 .iter()
@@ -70,7 +94,33 @@ pub fn from_entries(entries: &[Value]) -> Vec<Binding> {
                 binding: normalise(&binding).unwrap_or(binding),
             }
         })
-        .collect()
+        .collect();
+    // Owner-added rows follow the built-ins in stored order. Anything that is not a
+    // `custom-N` id is ignored rather than resurrected, so an imported document cannot invent
+    // a shortcut the product does not understand.
+    for entry in entries {
+        let Some(id) = entry["id"].as_str() else {
+            continue;
+        };
+        if !is_custom_id(id) || bindings.iter().any(|known| known.id == id) {
+            continue;
+        }
+        let binding = entry["binding"]
+            .as_str()
+            .or_else(|| entry["shortcut"].as_str())
+            .unwrap_or_default();
+        bindings.push(Binding {
+            id: id.to_owned(),
+            mode: entry["mode"].as_str().unwrap_or("panel").to_owned(),
+            task_id: entry["task"]
+                .as_str()
+                .or_else(|| entry["resolved_task"].as_str())
+                .unwrap_or("full")
+                .to_owned(),
+            binding: normalise(binding).unwrap_or_else(|_| binding.to_owned()),
+        });
+    }
+    bindings
 }
 
 /// Parse a binding string into a Win32 key. Unknown keys and unknown modifiers are refused;
@@ -167,8 +217,14 @@ pub fn apply(
     task_id: &str,
     settings: &SettingsDocument,
 ) -> Result<Vec<Value>, String> {
-    if !IDS.contains(&id) {
+    if !IDS.contains(&id) && !is_custom_id(id) {
         return Err(format!("{id} is not a shortcut in this build."));
+    }
+    let adding = !from_entries(entries).iter().any(|known| known.id == id);
+    if adding && from_entries(entries).len() >= MAX_BINDINGS {
+        return Err(format!(
+            "At most {MAX_BINDINGS} shortcuts can be active. Remove one before adding another."
+        ));
     }
     if !MODES.contains(&mode) {
         return Err(format!("{mode} is not a shortcut mode."));
@@ -221,6 +277,24 @@ pub fn reset(entries: &[Value], id: &str) -> Result<Vec<Value>, String> {
         None => updated.push(default),
     }
     Ok(updated)
+}
+
+/// Remove one owner-added shortcut. Built-in ids are part of the product contract and are
+/// re-bound rather than removed, so every surface always has its three guaranteed controls.
+pub fn remove(entries: &[Value], id: &str) -> Result<Vec<Value>, String> {
+    if IDS.contains(&id) {
+        return Err(format!(
+            "{id} is a built-in shortcut. Change its binding instead of removing it."
+        ));
+    }
+    if !is_custom_id(id) {
+        return Err(format!("{id} is not a shortcut in this build."));
+    }
+    Ok(entries
+        .iter()
+        .filter(|entry| entry["id"].as_str() != Some(id))
+        .cloned()
+        .collect())
 }
 
 /// The inspect array. A pending conflict from the last shortcut_set is shown on its entry

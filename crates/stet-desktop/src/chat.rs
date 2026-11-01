@@ -56,6 +56,17 @@ impl ChatState {
         }
     }
 
+    /// The last complete answer. Copy is the only way a chat reply leaves this window, so the
+    /// host owns that one read instead of the surface writing arbitrary text to the clipboard.
+    pub fn last_answer(&self) -> Option<&str> {
+        self.messages
+            .iter()
+            .rev()
+            .find(|turn| turn["role"] == "assistant")
+            .and_then(|turn| turn["text"].as_str())
+            .filter(|text| !text.trim().is_empty())
+    }
+
     pub fn push_user(&mut self, text: &str) -> Result<(), String> {
         let trimmed = Self::validate_message(text)?;
         if !self.conversation {
