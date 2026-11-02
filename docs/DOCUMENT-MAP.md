@@ -7,10 +7,13 @@ Where it disagrees with a document it links, that document wins.
 Start implementation at [README](README.md). This map answers "what is that file and
 do I need it", not "what should I do next".
 
-The [2026-11-01 handoff](HANDOFF-2026-11-01-MODEL-LOAD-AND-PREVIEW.md) is the current
-continuation: the status card's mixed-DPI size, the streaming preview's centring, the
-answer-instead-of-correction refusals, the settled model-load diagnosis and the open catalog
-decision.
+The [2026-11-02 handoff](HANDOFF-2026-11-02-ENTER-ACCEPT.md) is the current continuation: the
+Enter report read from the live log, the arriving-window fix, what was verified on the product
+surface, and the publish and Codex checks still open.
+
+The [2026-11-01 handoff](HANDOFF-2026-11-01-MODEL-LOAD-AND-PREVIEW.md) owns the status card's
+mixed-DPI size, the streaming preview's centring, the answer-instead-of-correction refusals, the
+settled model-load diagnosis and the open catalog decision.
 
 The [public-release handoff](HANDOFF-2026-10-26-PUBLIC-RELEASE.md) records the
 remaining release and owner checks. The older [owner follow-up handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md)
