@@ -340,14 +340,21 @@ Only you can observe: the message wording you actually see.
 
 ### OV-REV-08 — Streaming text is never copyable or replaceable
 Steps: capture a long selection so the review streams, and during streaming try Copy corrected and Replace
-(keyboard and mouse), then let it complete and retry.
+(keyboard and mouse), then let it complete and retry. Also press Enter once on the panel as it appears and
+then leave the keyboard alone.
 
-Pass: during streaming, Copy and Replace are disabled or refuse with a reason; after completion they work.
-No partial text ever reaches the clipboard or the document.
-Automated evidence: `web/tests/review.test.mjs:24` (busy disables every native action with a visible reason)
-and `crates/stet-desktop/src/main.rs:2445` plus the completeness tests in
-[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md).
-Only you can observe: that no partial text escaped.
+Pass: during streaming, Copy refuses with a reason and the Replace control is disabled. Enter during streaming
+never applies anything there and then: the status line says "Correcting… Enter will replace the selection as
+soon as the correction is ready", and the one press replaces exactly once after the correction completes, or
+not at all if the capture, the view or a dialog changed first. No partial text ever reaches the clipboard or
+the document.
+Automated evidence: `web/tests/review.test.mjs:24` (busy disables every native action with a visible reason),
+`web/tests/interactions.test.mjs` ("Enter while the correction is arriving replaces once when it lands" and
+"Enter on the review sends the Replace control's own request") and
+`crates/stet-desktop/src/main.rs:2445` plus the completeness tests in
+[P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md). Live product-surface reproduction in
+[Enter accept evidence](evidence/enter-accept-2026-11-02.md).
+Only you can observe: that no partial text escaped and that the deferred press landed exactly once.
 
 ### OV-REV-09 — Long, Unicode, RTL and emoji content renders and copies exactly
 Steps: capture a 2,000+ character mixed passage including Arabic or Hebrew, emoji, combining accents and a
@@ -795,10 +802,12 @@ Steps: open Chat; click into the message list; press Enter; then click into the 
 finally open a correction proof, focus the proof and press Enter.
 
 Pass: Enter in the message list does nothing; Enter in the composer sends one message; Enter on a proof never
-sends a chat message and accepts a complete pasteable correction only; during an edit or an open menu, Enter
-does not accept anything.
+sends a chat message and accepts a complete pasteable correction only; during an edit, an open menu, or with
+focus inside a control (a field, a button, a link, a changed word) Enter does not accept anything. With focus
+anywhere else on the Review, Enter sends the very same request as the Replace control.
 Automated evidence: `web/tests/chat.test.mjs:20` (composer send rules) and `:56` (Enter sends only in the
-composer).
+composer), plus `web/tests/interactions.test.mjs` ("Enter on the review sends the Replace control's own
+request" and "Enter keeps its owner inside a field, a changed word or an open editor").
 Only you can observe: real focus behaviour combined with your keyboard/IME.
 
 ### OV-CHAT-02 — No path from a chat reply to the clipboard or the document

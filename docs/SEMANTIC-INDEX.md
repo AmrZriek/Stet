@@ -3,14 +3,20 @@
 Added 2026-10-11. Navigation aid only: it owns no requirement, decision, gate, plan or
 evidence, and where it disagrees with a document it points at, that document wins.
 
-**2026-10-27 availability:** the shared database contains vectors but no recorded
-`embedding_model_sha256`. The current indexer refuses both search and incremental
-rebuild when vector provenance is unknown. Do not add a fingerprint to old vectors
-or treat the rejected rebuild as complete. A fresh, separate audit index was built
-at `.runtime/scratch/audit-2026-10-27/stet-audit.sqlite` with the current model
-fingerprint; the canonical database has not been replaced. This ignored scratch copy
-must be refreshed after source changes. Verify retrieved hits against the current files.
-To query it:
+**2026-11-02 availability:** the canonical `stet` corpus is queryable again. The 2026-10-27
+blocker — vectors without a recorded `embedding_model_sha256` — was resolved by rebuilding the
+canonical database with the current model fingerprint, so the audit scratch copy described
+below is no longer the only searchable index and should not be preferred over the registry.
+Two practical rules learned since:
+
+- The rebuild needs the embedding endpoint; it does **not** start by itself in every
+  environment. Start `E:\AI\eg2-index\serve_embed.bat` (llama-server, CPU,
+  `http://127.0.0.1:8099`) first, otherwise `build_corpora.py` exits with
+  `no embedding server at http://127.0.0.1:8099`.
+- After substantive edits, rebuild before trusting a hit; a stale hit against a file you just
+  changed is a defect in the index, not evidence about the code.
+
+The 2026-10-27 audit index is retained only as a historical measurement:
 
 ```powershell
 E:\AI\eg2-index\.venv\Scripts\python.exe -B E:\AI\eg2-index\egindex.py search --db D:\Projects\Software\Stet\.runtime\scratch\audit-2026-10-27\stet-audit.sqlite --query "your question" --task code
@@ -22,19 +28,21 @@ To refresh the audit copy with the registered exclusions:
 E:\AI\eg2-index\.venv\Scripts\python.exe -B E:\AI\eg2-index\egindex.py build --root D:\Projects\Software\Stet --db D:\Projects\Software\Stet\.runtime\scratch\audit-2026-10-27\stet-audit.sqlite --exclude archive --exclude target --exclude .runtime --exclude .semantic-index --exclude dist --task code --prune
 ```
 
-Current state, 2026-10-26: the canonical corpus registry is
+Current state, 2026-11-02: the canonical corpus registry is
 `E:\AI\Harness\tools\semantic_corpora.py`; its `stet` entry points at
 `D:/Projects/Software/Stet` and `E:\AI\eg2-index\indexes\stet.sqlite` — the same
 database the OpenCode/OMP MCP registries and `semsearch -c stet` read.
 `.semantic-index\rebuild.cmd` and `search.cmd` delegate to those canonical tools.
 The build excludes `archive`, `target`, `.runtime`, `.semantic-index` and `dist`;
-`spikes/` and `docs/evidence/` are eligible. The first full build is thousands of
-chunks and takes hours on the CPU embedder, so run it as a background task. The
-October 11 historical build remains at `E:\AI\eg2-index\indexes\stet-v2.sqlite`
-(179 files / 2,439 chunks) and is not a second queryable corpus. The
-project-local `.semantic-index\stet-v2.sqlite` is an empty ignored placeholder.
-Raw output belongs under the excluded `.runtime/` tree. Source documents remain
-unchanged on disk.
+`spikes/` and `docs/evidence/` are eligible. Measured on 2026-11-02: an incremental rebuild
+after a documentation-and-frontend edit re-indexed 38 changed files into 1,171 chunks in
+12.3 minutes on the CPU embedder, leaving **587 files / 6,809 chunks** in the canonical
+database. Treat that as the working scale: minutes per handful of changed documents, so
+run it as a background task and do not block a reply on it. The October 11 historical
+build remains at `E:\AI\eg2-index\indexes\stet-v2.sqlite` (179 files / 2,439 chunks) and
+is not a second queryable corpus. The project-local `.semantic-index\stet-v2.sqlite` is
+an empty ignored placeholder. Raw output belongs under the excluded `.runtime/` tree.
+Source documents remain unchanged on disk.
 
 The 2026-10-11 census counted 185 Markdown files and 23,256 files including probe
 output. Those counts and the corpus statistics below are historical measurements,
@@ -46,8 +54,9 @@ handful of chunks that actually match, so a session can read two files instead o
 
 ## Use it
 
-The embedding endpoint must be running (local, no network). Harnesses auto-start it;
-outside a harness, start it once:
+The embedding endpoint must be running (local, no network). Harnesses auto-start it in
+most environments; when `build_corpora.py` reports
+`no embedding server at http://127.0.0.1:8099`, start it once:
 
 ```bat
 E:\AI\eg2-index\serve_embed.bat      REM serves http://127.0.0.1:8099
@@ -91,9 +100,9 @@ finished count and build time; a partial build must not be presented as complete
 | Historical corpus, 2026-10-11 | 179 files / 2,439 chunks; retained at `E:\AI\eg2-index\indexes\stet-v2.sqlite` |
 | Current build includes | Source, docs, tools, fixtures, `spikes/` and `docs/evidence/`, subject to the registry excludes |
 | Current build excludes | `archive/`, `target/`, `.runtime/`, `.semantic-index/`, `dist/` |
-| Scale | ~487 files / ~5,449 chunks before spike trees; the CPU embedder takes hours for a first full build |
+| Scale | 587 files / 6,809 chunks measured 2026-11-02; an incremental rebuild costs minutes, not hours |
 | Model | EmbeddingGemma 2 (768-d, local, Apache 2.0) via llama.cpp |
-| Rebuild | `build_corpora.py stet` — incremental; unchanged files are skipped, seconds for a docs-only edit |
+| Rebuild | `build_corpora.py stet` — incremental; unchanged files are skipped, minutes per handful of changed documents |
 
 Two hygiene rules earn their keep, measured on 2026-10-11: the pre-edit snapshots were
 byte-identical twins of current documents that outranked them (dropping them and the

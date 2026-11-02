@@ -2,6 +2,23 @@
 
 Updated 2026-10-24. The [approved baseline](contracts/DECISION-BRIEF.md) retains the detailed product/native/engine/data contracts. Amendments below supersede conflicting clauses. The [current plan](IMPLEMENTATION-PLAN.md) owns execution. Earlier engineering attempts/provider stories are preserved in the [pre-edit ledger](archive/2026-09-30-consolidation/pre-edit/docs/DECISIONS.md); they are not current implementation instructions.
 
+## Keyboard accept is one command with the Replace control, 2026-11-02
+
+- The owner reported Enter not pasting while the Replace control worked. The live log settled
+  it: three captures produced zero replace requests, so nothing was sent, and the panel is on
+  screen about 1.3 s before the correction is replaceable.
+- Enter and the Replace control now share one `acceptReplacement()`; the keyboard is accepted
+  anywhere on the Review except inside a control that owns Enter (text field, open
+  editor/confirmation, focused button/link/menu item, changed word). Focus is no longer
+  required to be exactly the document body or the review surface.
+- A press made while the correction is still arriving is remembered for that same capture and
+  sent once when it is ready. It is never applied early, never replayed, and dropped when the
+  capture, the view or an open dialog changes. A press that cannot be honoured states the
+  reason instead of doing nothing.
+- This does not relax delivery policy: revision, eligibility, fresh-target validation, one
+  attempt and no replay are unchanged. Evidence:
+  [Enter accept](evidence/enter-accept-2026-11-02.md).
+
 ## DeepSeek takeover amendments, 2026-10-20
 
 - Active local set: Ling 3.0 tiny UD-Q4_K_XL, Qwen3.8 2B distill Q8_0, Qwen3.8 4B distill Q4_K_M. Gemma is retired; Swift remains historical. Development comparisons are evidence, never a default winner without owner confirmation.
