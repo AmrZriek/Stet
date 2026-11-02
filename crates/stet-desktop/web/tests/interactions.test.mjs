@@ -92,7 +92,7 @@ function harness(invoke = async () => {}) {
     .replace(/^import\s+[\s\S]*?from\s+"[^"]+";\r?\n/gm, "");
   vm.runInContext(source + `\n globalThis.testApi = {
     setState(value) { data = value; }, getState() { return data; }, applyStreamEvent,
-    sendChat, askConfirm, openEditor, openMenu, pollDelay, buildAboutMount, renderAboutMount, renderReview,
+    sendChat, askConfirm, openEditor, openMenu, pollDelay, buildAboutMount, renderAboutMount, renderReview, render,
     renderChat, renderSettings, renderWelcome, renderHistory, descriptionRow, copy,
     renderBanners, bootFailure, retryBoot, renderRequests,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
@@ -530,6 +530,72 @@ test("Enter on an empty replacement keeps the editor open", async () => {
   assert.equal(node("editor-error").hidden, false);
   assert.equal(calls.length, 0);
 });
+
+test("Enter on the review sends the Replace control's own request", async () => {
+  const { api, node, calls, documentHandlers } = harness();
+  api.render(readyReview());
+  let prevented = false;
+  documentHandlers.get("keydown")({ key: "Enter", target: node("review"), preventDefault() { prevented = true; } });
+  await new Promise(setImmediate);
+  assert.equal(prevented, true, "the review owns the key and must not also open a control");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].payload.name, "replace");
+  assert.deepEqual(calls[0].payload.args, { revision: 7 });
+  api.click["replace"]();
+  await new Promise(setImmediate);
+  assert.deepEqual(calls[1].payload.args, calls[0].payload.args, "the pointer sends the identical request");
+  assert.equal(calls[1].payload.name, calls[0].payload.name);
+});
+
+test("Enter keeps its owner inside a field, a changed word or an open editor", async () => {
+  const { api, node, calls, documentHandlers } = harness();
+  api.render(readyReview());
+  const keydown = documentHandlers.get("keydown");
+  const field = { closest: (selector) => (/input|textarea/.test(selector) ? node("replacement") : null) };
+  const changedWord = { closest: (selector) => (/\.change/.test(selector) ? node("change-1") : null) };
+  keydown({ key: "Enter", target: field, preventDefault() {} });
+  keydown({ key: "Enter", target: changedWord, preventDefault() {} });
+  keydown({ key: "Enter", target: node("review"), shiftKey: true, preventDefault() {} });
+  node("editor").open = true;
+  keydown({ key: "Enter", target: node("review"), preventDefault() {} });
+  node("editor").open = false;
+  assert.equal(calls.length, 0, "no owned key may replace the selection");
+});
+
+test("Enter while the correction is arriving replaces once when it lands", async () => {
+  const { api, node, calls, documentHandlers } = harness();
+  const arriving = readyReview({ busy: true, corrected: null, eligible: false, revision: 8,
+    operationName: "capture", operationPhase: "Correcting", stream: "the fi" });
+  api.render(arriving);
+  documentHandlers.get("keydown")({ key: "Enter", target: node("review"), preventDefault() {} });
+  assert.equal(calls.length, 0, "nothing may be applied before the correction exists");
+  assert.match(node("status").textContent, /Enter will replace/);
+  api.render(arriving);
+  assert.equal(calls.length, 0, "the press waits instead of being dropped");
+  api.render(readyReview({ revision: 9 }));
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 1, "the one press replaces as soon as the correction lands");
+  assert.deepEqual(calls[0].payload.args, { revision: 9 });
+  api.render(readyReview({ revision: 9 }));
+  assert.equal(calls.length, 1, "one press can never replace twice");
+});
+
+test("Enter on a correction that cannot be replaced states the reason", async () => {
+  const { api, node, calls, documentHandlers } = harness();
+  api.render(readyReview({ corrected: null, eligible: false, revision: 3 }));
+  documentHandlers.get("keydown")({ key: "Enter", target: node("review"), preventDefault() {} });
+  assert.equal(calls.length, 0);
+  assert.match(node("status").textContent, /No complete correction/);
+});
+
+function readyReview(overrides = {}) {
+  return inspect({
+    view: "review",
+    settings: { general: { show_welcome: false } },
+    job: 4, revision: 7, corrected: "the fixed text", eligible: true, segments: [],
+    ...overrides,
+  });
+}
 
 test("a rejected chat send preserves the draft", async () => {
   const { api, node } = harness(async () => { throw new Error("worker stopped"); });

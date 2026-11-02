@@ -409,6 +409,12 @@ The controls below are the minimum. Labels are free; the data they read/write is
   task-rerun notice ("template/task changed; rerun from original"), chunk/diagnostic line for
   the last run, and the existing inline diff actions, Copy corrected/original, Replace, Undo,
   Retry, Discard. Actions disabled during generation and on ineligible proofs.
+  Enter accepts exactly what the Replace control would send whenever the Review owns the key —
+  that is, every place except a text field, an open editor or confirmation, a focused
+  button/link/menu item, and a changed word, which keep their own Enter. A press made while a
+  correction is still arriving replaces once, when that same capture is ready, and never
+  earlier or twice; a press that cannot be honoured yet says why in the status line instead of
+  doing nothing.
 - **History** — enable switch (off for fresh profiles, explicit consent text naming that
   original+corrected text is stored locally), count/cap, entries with task/strength/delivery,
   read-only detail view, explicit Clear history (also clears RAM undo), and the statement that

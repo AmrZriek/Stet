@@ -43,11 +43,20 @@ verification objective active; a source edit or passing unit test is not live ac
 
 - [ ] Fix and verify click/right-click on changed words and the review surface:
       Keep original/revert and Edit must be reachable and behave correctly.
-- [ ] Diagnose Enter and Retry replacement against the owner's Codex report.
+- [x] Diagnose Enter and Retry replacement against the owner's Codex report.
       The observed refusal was `target_mismatch`, with zero paste events and the
       clipboard untouched. Preserve fresh target validation and no replay.
       The owner has restored the review shortcut to **F9**; the old verification
       binding Ctrl+Alt+F8 is not an explanation for the current failure.
+      **2026-11-02:** the owner's repeat report was read from the live log instead of
+      guessed at: three captures at 13:11:35–13:12:04 produced **no replace operation at
+      all**, while the button at 13:12:06 did. The panel is on screen for about 1.3 s
+      before the correction is replaceable, and Enter in that window was dropped in
+      silence. Enter now goes through the same request as the Replace control, is no
+      longer dropped inside a live review, remembers one press for the same capture and
+      fires it the moment that correction is ready, and states the reason when it cannot.
+      Verified on the real product surface (see [evidence](evidence/enter-accept-2026-11-02.md)).
+      Still owner-observed: the Codex `target_mismatch` case is separate and unchanged.
 - [ ] A new shortcut press with a fresh selection must start a new review without
       requiring an action on the previous idle review. Preserve busy/cancel handling,
       stale-job rejection and one replacement attempt per captured authority.

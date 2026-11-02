@@ -1,5 +1,21 @@
 # Stet V2 status
 
+**2026-11-02 owner report: Enter did not replace, the button did.**
+Read from the live log first: three captures at 13:11:35–13:12:04 produced **zero**
+replace operations, and the editor's selected text never changed, so the keystroke
+never became a request. The panel is on screen about 1.3 s before a correction is
+replaceable, and Enter in that window returned silently — the old handler required
+focus to be exactly the document body or the review surface and then dropped the press
+without a word. Enter now sends the same `acceptReplacement()` request as the Replace
+control, is accepted anywhere on the Review except inside a control that owns Enter
+(text field, open editor/confirmation, focused button/link/menu item, changed word),
+remembers one press for the same capture and fires it when that correction is ready,
+and states the reason when it cannot act. Verified on the product surface with a
+physical hotkey capture and a CDP-dispatched Enter: provisional stream → single Enter
+at +6 ms → "Enter will replace…" → "Replacement verified." once. Frontend suite 246/246.
+The owner's Codex `target_mismatch` report is separate and untouched.
+See [evidence](evidence/enter-accept-2026-11-02.md); contract §8 Review bullet.
+
 **2026-11-01 owner request pass: title-bar close, shortcuts, model identity, logging defaults.**
 The running build was four days stale (`c7fea05`); the tree is now published as
 `dist/build-703bd0f-...` (dirty tree: the inherited CRLF copy of `base-v1-full.txt`,
