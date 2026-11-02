@@ -1506,6 +1506,7 @@ function render(state) {
   }
   if (localStatus && localStatus.serverStatus !== state.status) localStatus = null;
   renderReview(state);
+  releaseArmedAccept(state);
   renderHistory(state);
   renderSettings(state);
   renderChat(state);
@@ -1672,7 +1673,7 @@ const CLICK_ACTIONS = {
   "ask": function () { showView("chat", null, { dispatch: true }); },
   "copy-original": function () { copy("original"); },
   "copy-corrected": function () { copy("corrected"); },
-  "replace": function () { send("replace", { revision: data.revision }); },
+  "replace": function () { acceptReplacement(); },
   "keep-all": function () { send("keep_all", { revision: data.revision }); },
   "edit-correction": function () { if (reviewModel(data).actions.edit.available) openEditor({ id: null, text: data.corrected }); },
   "clipboard-restore": function () { send("clipboard_restore", {}); },
@@ -2257,6 +2258,49 @@ document.addEventListener("pointerdown", function (event) {
   if (menu && !menu.hidden && !menu.contains(event.target)) closeMenu(false);
 });
 
+/* ------------------------------------------------------------- accept key */
+
+// Enter belongs to whatever control the user is actually in: a text field, an open editor,
+// a focused button, link or menu item, or a changed word, whose own Enter opens its menu.
+// Anywhere else on Review the keyboard accept is the very same request as the Replace
+// control, so the two can never disagree about the envelope or the revision.
+const ENTER_OWNERS = "input, textarea, select, button, a[href], summary, [contenteditable=''], [contenteditable='true'], [role='menuitem'], .change";
+
+function enterOwnedByControl(target) {
+  return Boolean(target && typeof target.closest === "function" && target.closest(ENTER_OWNERS));
+}
+
+function acceptReplacement() {
+  if (!data) return Promise.resolve(false);
+  return send("replace", { revision: data.revision });
+}
+
+// A correction that is still arriving cannot be replaced yet, and the panel is on screen
+// before it is ready. Swallowing that Enter reads as a dead key, so the press is remembered
+// for that same capture and runs once the correction is ready. Nothing is applied early, and
+// a different job, another view or a refusal that will not clear drops the press instead.
+let armedAccept = null;
+
+function armAccept() {
+  armedAccept = { job: Number(data.job) || 0 };
+  tell("Correcting\u2026 Enter will replace the selection as soon as the correction is ready.");
+}
+
+function releaseArmedAccept(state) {
+  if (!armedAccept) return;
+  // A press is only dropped on purpose: the capture changed, another surface took the
+  // keyboard, or the user opened a dialog or menu over the review before the correction
+  // arrived. That press never silently applies itself behind their back.
+  if (!state || currentView !== "review" || Number(state.job) !== armedAccept.job
+      || byId("editor").open || byId("confirm-dialog").open || byId("actions").hidden === false) {
+    armedAccept = null;
+    return;
+  }
+  if (state.busy === true) return;
+  armedAccept = null;
+  if (reviewModel(state).actions.replace.available) acceptReplacement();
+}
+
 document.addEventListener("keydown", function (event) {
   if (event.key === "Escape" && currentView === "chat" && !byId("editor").open && !byId("confirm-dialog").open) {
     if (event.target === byId("chat-input")) return;
@@ -2269,11 +2313,15 @@ document.addEventListener("keydown", function (event) {
   if (byId("editor").open || byId("confirm-dialog").open) return;
   if (byId("actions").hidden === false) return;
   if (currentView !== "review" || !data) return;
-  if (event.target !== document.body && event.target !== byId("review")) return;
+  if (enterOwnedByControl(event.target)) return;
   const actions = reviewModel(data).actions;
-  if (!actions.replace.available) return;
+  if (!actions.replace.available) {
+    if (data.busy === true && Number(data.job) !== 0) armAccept();
+    else tell(actions.replace.reason || "There is nothing to replace yet.");
+    return;
+  }
   event.preventDefault();
-  send("replace", { revision: data.revision });
+  acceptReplacement();
 });
 
 document.addEventListener("copy", function (event) {
