@@ -97,11 +97,11 @@ pub fn catalog_view() -> Value {
 }
 
 /// Separate, exact limits for the reviewed backend archives. App-update defaults
-/// stay unchanged. Sizes/counts come from the hash-verified b11669 ZIP inventory.
+/// stay unchanged. Sizes/counts come from the hash-verified b12110 ZIP inventory.
 fn extraction_policy(kind: BackendKind) -> ExtractionPolicy {
     let (max_entries, max_entry_bytes, max_total_bytes) = match kind {
-        BackendKind::Cpu => (51, 9_259_520, 49_893_149),
-        BackendKind::Cuda12Backend => (52, 575_425_024, 625_318_173),
+        BackendKind::Cpu => (52, 11_473_920, 63_965_981),
+        BackendKind::Cuda12Backend => (53, 607_684_096, 671_650_077),
         BackendKind::Cuda12Runtime => (3, 473_551_360, 574_138_880),
     };
     ExtractionPolicy {
@@ -317,18 +317,18 @@ mod tests {
         assert_eq!(
             extraction_policy(BackendKind::Cpu),
             ExtractionPolicy {
-                max_entries: 51,
-                max_entry_bytes: 9_259_520,
-                max_total_bytes: 49_893_149,
+                max_entries: 52,
+                max_entry_bytes: 11_473_920,
+                max_total_bytes: 63_965_981,
                 ..defaults
             }
         );
         assert_eq!(
             extraction_policy(BackendKind::Cuda12Backend),
             ExtractionPolicy {
-                max_entries: 52,
-                max_entry_bytes: 575_425_024,
-                max_total_bytes: 625_318_173,
+                max_entries: 53,
+                max_entry_bytes: 607_684_096,
+                max_total_bytes: 671_650_077,
                 ..defaults
             }
         );

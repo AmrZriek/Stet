@@ -149,17 +149,17 @@ pub fn sampling_preset(id: &str) -> Result<(f64, u64, f64, f64), CatalogError> {
         _ => Err(CatalogError::UnknownArtifact),
     }
 }
-pub const BACKEND_CPU_ID: &str = "llama-b11669-cpu-x64";
-pub const BACKEND_CUDA12_ID: &str = "llama-b11669-cuda-12.4-x64";
-pub const BACKEND_CUDART12_ID: &str = "cudart-b11669-cuda-12.4-x64";
+pub const BACKEND_CPU_ID: &str = "llama-b12110-cpu-x64";
+pub const BACKEND_CUDA12_ID: &str = "llama-b12110-cuda-12.4-x64";
+pub const BACKEND_CUDART12_ID: &str = "cudart-b12110-cuda-12.4-x64";
 
 const HF_HOSTS: &[&str] = &["huggingface.co", "us.aws.cdn.hf.co"];
 const GITHUB_HOSTS: &[&str] = &["github.com", "release-assets.githubusercontent.com"];
 
-const LLAMA_LICENSE: &str = "https://raw.githubusercontent.com/ggml-org/llama.cpp/b11669/LICENSE";
+const LLAMA_LICENSE: &str = "https://raw.githubusercontent.com/ggml-org/llama.cpp/b12110/LICENSE";
 const LLAMA_RELEASE_ASSETS: &str =
-    "https://github.com/ggml-org/llama.cpp/releases/expanded_assets/b11669";
-const LLAMA_RELEASE_TAG: &str = "https://github.com/ggml-org/llama.cpp/releases/tag/b11669";
+    "https://github.com/ggml-org/llama.cpp/releases/expanded_assets/b12110";
+const LLAMA_RELEASE_TAG: &str = "https://github.com/ggml-org/llama.cpp/releases/tag/b12110";
 const CUDA_12_4_EULA: &str = "https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html";
 
 /// Reviewed active candidates; listing order is not a quality ranking.
@@ -226,13 +226,13 @@ pub const BACKENDS: &[BackendArtifact] = &[
         id: BACKEND_CPU_ID,
         backend: BackendKind::Cpu,
         repository: "ggml-org/llama.cpp",
-        source_revision: "b11669",
-        source_commit_prefix: "620d2225c",
-        build_label: "0.7.0-dev11669",
-        file_name: "llama-b11669-bin-win-cpu-x64.zip",
-        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b11669/llama-b11669-bin-win-cpu-x64.zip",
-        expected_bytes: 19_537_886,
-        expected_sha256: "37b3efcf962847ca869745fd4ccf7f5e7e8dacfeff9fa3523b4ca8cdc66d632b",
+        source_revision: "b12110",
+        source_commit_prefix: "cd959bae9",
+        build_label: "0.9.0-dev12110",
+        file_name: "llama-b12110-bin-win-cpu-x64.zip",
+        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-cpu-x64.zip",
+        expected_bytes: 24_708_445,
+        expected_sha256: "98901e327c252875accaf2d1bf364e10e868843b0b63468baad1aa945cdc5da2",
         redirect_hosts: GITHUB_HOSTS,
         license_label: "MIT (llama.cpp project)",
         license_reference: LLAMA_LICENSE,
@@ -243,13 +243,13 @@ pub const BACKENDS: &[BackendArtifact] = &[
         id: BACKEND_CUDA12_ID,
         backend: BackendKind::Cuda12Backend,
         repository: "ggml-org/llama.cpp",
-        source_revision: "b11669",
-        source_commit_prefix: "620d2225c",
-        build_label: "0.7.0-dev11669",
-        file_name: "llama-b11669-bin-win-cuda-12.4-x64.zip",
-        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b11669/llama-b11669-bin-win-cuda-12.4-x64.zip",
-        expected_bytes: 266_582_698,
-        expected_sha256: "c2da1f73ed176ae093ac5aceb978a7b167a16113f6d74c6789eeaee2135cb8dc",
+        source_revision: "b12110",
+        source_commit_prefix: "cd959bae9",
+        build_label: "0.9.0-dev12110",
+        file_name: "llama-b12110-bin-win-cuda-12.4-x64.zip",
+        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-cuda-12.4-x64.zip",
+        expected_bytes: 287_014_657,
+        expected_sha256: "1ce755bc3a061889234048f88e33328e17971eaad73c4666cfeb26026b317fee",
         redirect_hosts: GITHUB_HOSTS,
         license_label: "MIT (llama.cpp project)",
         license_reference: LLAMA_LICENSE,
@@ -260,11 +260,11 @@ pub const BACKENDS: &[BackendArtifact] = &[
         id: BACKEND_CUDART12_ID,
         backend: BackendKind::Cuda12Runtime,
         repository: "ggml-org/llama.cpp",
-        source_revision: "b11669",
-        source_commit_prefix: "620d2225c",
-        build_label: "0.7.0-dev11669",
+        source_revision: "b12110",
+        source_commit_prefix: "cd959bae9",
+        build_label: "0.9.0-dev12110",
         file_name: "cudart-llama-bin-win-cuda-12.4-x64.zip",
-        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b11669/cudart-llama-bin-win-cuda-12.4-x64.zip",
+        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12110/cudart-llama-bin-win-cuda-12.4-x64.zip",
         expected_bytes: 391_443_627,
         expected_sha256: "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
         redirect_hosts: GITHUB_HOSTS,
