@@ -1,5 +1,21 @@
 # Stet V2 status
 
+**2026-11-04 owner report: LFM3 still not usable, and the app "runs off the CPU" — backend
+bumped to b12110, the running instance is on the GPU again.** The profile pointed at b11554
+(LFM3 unsupported, and the 2026-11-02 launch had fitted **0 GPU layers** — the running child
+used no VRAM while captures took 2.4–33 s on 8 CPU threads). The app now runs on `b12110`
+(v0.9.0-dev, designated by `v0.9.0`, commit `cd959bae9`), acquired with all three archives
+hash-verified against GitHub's digests and a 55/55 control matrix on the RTX 3060; the profile
+was repointed (backup `config.v2.json.pre-backend-b12110`) and the published build relaunched,
+moving GPU use from 1.6 to 5.7 GB. LFM3-1.7B-Q8_0 now loads and runs on CUDA0 (~0.4 s per
+request, the 2026-10-30 `</think>` budget leak is gone upstream) and admits 6/8 of the
+eight-case matrix — typo (delimiter echo + commentary) and the protected case (marker
+mismatch) still refuse; it is **not** qualified as the corrector, so Ling stays the model and
+the stored selection did not change. The catalog `BACKENDS` pin is still `b11669` (updating it
+needs the `-UpdateCatalog -AcceptExtractionBounds` path and a rebuilt publish, deliberately
+not done here); native capture latency through the real editor is unverified.
+See [evidence](evidence/backend-b12110-2026-11-04.md).
+
 **2026-11-02 owner report: Enter did not replace, the button did.**
 Read from the live log first: three captures at 13:11:35–13:12:04 produced **zero**
 replace operations, and the editor's selected text never changed, so the keystroke
