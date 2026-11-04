@@ -1,5 +1,17 @@
 # Stet V2 status
 
+**2026-11-05 incident (owner F9, right after the publish): first F9 refused `target_mismatch`,
+then corrections silently did nothing — the corrector had been switched to LFM3.** The routine
+log shows the first capture refused `target_mismatch` (619 ms — the selection-control class,
+"The text control changed since the selection was read", not model-related), and the second
+captured in 1.6 s but its rerun was rejected with `admission_layout_mismatch`: the corrections
+log's `template_sha256 f45005c5…` is LFM3's template — the owner had switched the corrector to
+LFM3-1.7B-Q8_0 in the Models page at 23:53 on 2026-11-04 (config mtime; the Ling selection was
+backed up as `config.v2.json.pre-lfm3-switch`). LFM3 returned 653 characters for a 483-character
+passage (preamble/notes), so the layout admission gate refused it and the app output nothing.
+Selection restored to Ling, backup kept, app restarted (`model_ready` 17.8 s, GPU-registered);
+LFM3 remains unqualified for the correction wrapper (6/8, typo/protected refuse).
+
 **2026-11-05 owner request: update everything to the latest compatible working backend —
 catalog pinned to b12110 and the rebuilt app published.** The catalog `BACKENDS` now pins
 llama.cpp `b12110` (v0.9.0-dev, commit `cd959bae9`): archives re-verified against GitHub
