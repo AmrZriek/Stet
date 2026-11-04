@@ -1,5 +1,18 @@
 # Stet V2 status
 
+**2026-11-05 owner request: update everything to the latest compatible working backend —
+catalog pinned to b12110 and the rebuilt app published.** The catalog `BACKENDS` now pins
+llama.cpp `b12110` (v0.9.0-dev, commit `cd959bae9`): archives re-verified against GitHub
+digests, `-UpdateCatalog -AcceptExtractionBounds` applied (extraction bounds re-measured:
+CPU 52/11,473,920 B/63,965,981 B, CUDA 53/607,684,096 B/671,650,077 B), the five hand-review
+files updated, `check-backend-release.ps1 -Channel release` verdict CURRENT, desktop catalog
+tests 8/8, downloads-contract 5/5, the **live CPU download** passed through the catalog
+path, and the real CUDA bundle extracted through the new limits. The release was rebuilt and
+published as `dist/build-7fb7b4f-20261105T002548` (MANIFEST records the dirty owner tree;
+`build-94a01a1-20261102T004500` kept for rollback) and the app was restarted onto it
+(`build_identity af83739a…`, `model_ready` 8.2 s, GPU-registered). Commit `7fb7b4f`.
+Native capture latency through the real editor remains unverified.
+
 **2026-11-04 owner report: LFM3 still not usable, and the app "runs off the CPU" — backend
 bumped to b12110, the running instance is on the GPU again.** The profile pointed at b11554
 (LFM3 unsupported, and the 2026-11-02 launch had fitted **0 GPU layers** — the running child
@@ -11,9 +24,8 @@ moving GPU use from 1.6 to 5.7 GB. LFM3-1.7B-Q8_0 now loads and runs on CUDA0 (~
 request, the 2026-10-30 `</think>` budget leak is gone upstream) and admits 6/8 of the
 eight-case matrix — typo (delimiter echo + commentary) and the protected case (marker
 mismatch) still refuse; it is **not** qualified as the corrector, so Ling stays the model and
-the stored selection did not change. The catalog `BACKENDS` pin is still `b11669` (updating it
-needs the `-UpdateCatalog -AcceptExtractionBounds` path and a rebuilt publish, deliberately
-not done here); native capture latency through the real editor is unverified.
+the stored selection did not change. Native capture latency through the real editor is
+unverified; the catalog pin it noted as deferred was completed on 2026-11-05 (see above).
 See [evidence](evidence/backend-b12110-2026-11-04.md).
 
 **2026-11-02 owner report: Enter did not replace, the button did.**
