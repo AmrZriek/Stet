@@ -13,3 +13,17 @@ test("the welcome sample keeps both readings in an inline diff", () => {
   assert.equal(corrected, "We were late because the meeting ran long.");
   assert.equal(sample.segments.filter((segment) => typeof segment !== "string").length, 2);
 });
+
+test("welcomeModel exposes startup visibility and model autoload settings", () => {
+  const defaults = welcomeModel(inspect());
+  assert.equal(defaults.showWelcome, true);
+  assert.equal(defaults.autoload, true);
+  const customized = welcomeModel(inspect({
+    settings: {
+      general: { show_welcome: false },
+      models: { correction: { autoload: false } },
+    },
+  }));
+  assert.equal(customized.showWelcome, false);
+  assert.equal(customized.autoload, false);
+});

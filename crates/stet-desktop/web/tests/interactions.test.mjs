@@ -346,18 +346,20 @@ test("a refused correction keeps its output labelled and cannot be copied or rep
     rejected: { job: 3, code: "target_mismatch", reason: "The selection changed before the correction finished.", text: "teh package" } });
   api.setState(state);
   api.renderReview(state);
-  const fragment = node("review").children[0];
-  assert.equal(fragment.children[0].className, "pane-note");
-  assert.match(fragment.children[0].textContent, /refused/i);
-  assert.equal(fragment.children[1].className, "pane-label");
-  assert.equal(fragment.children[2].className, "rejected-preview");
-  assert.equal(fragment.children[2].textContent, "teh package");
+  const pane = node("review");
+  assert.equal(pane.classList.contains("is-evidence"), true, "refused output is laid out as a document");
+  assert.equal(pane.classList.contains("is-placeholder"), false, "refused output is not a centred message");
+  const fragment = pane.children[0];
+  assert.equal(fragment.children[0].className, "pane-label");
+  assert.equal(fragment.children[1].className, "rejected-preview");
+  assert.equal(fragment.children[1].textContent, "teh package");
   assert.equal(node("copy-all").disabled, true, "refused output is not the correction to copy");
   assert.equal(node("replace").disabled, true, "refused output must not be applied");
   assert.equal(node("review-refusal").hidden, false);
-  assert.match(node("review-refusal-title").textContent, /Not accepted/);
+  assert.equal(node("review-refusal-title").textContent, "Nothing was applied");
   assert.match(node("review-refusal-reason").textContent, /selection changed/);
-  assert.equal(node("review-refusal-rerun").disabled, false);
+  assert.equal(node("review-refusal-lines").hidden, true, "line recovery is only offered for a multiline layout refusal");
+  assert.equal(node("action-reason").hidden, true, "the banner already explains why nothing can be applied");
 });
 
 test("a failed read states the failure once and leaves a retry", () => {
@@ -419,8 +421,12 @@ test("provisional output reads as a document, not a centred message", () => {
   for (const [kind, state] of Object.entries(cases)) {
     api.setState(state);
     api.renderReview(state);
-    assert.equal(review.classList.contains("is-placeholder"), kind !== "streaming",
-      kind + " must " + (kind === "streaming" ? "not " : "") + "be centred as a message");
+    const message = kind === "empty" || kind === "incomplete";
+    assert.equal(review.classList.contains("is-placeholder"), message,
+      kind + " must " + (message ? "" : "not ") + "be centred as a message");
+    const evidence = kind === "rejected" || kind === "cancelled";
+    assert.equal(review.classList.contains("is-evidence"), evidence,
+      kind + " must " + (evidence ? "" : "not ") + "be laid out as a document");
   }
 });
 
@@ -936,15 +942,6 @@ test("clearing GPU layers requests Auto rather than silently selecting CPU-only"
   assert.equal(calls[0].payload.args.value, null);
 });
 
-test("the Models device select sends the shared backend device request", async () => {
-  const { calls, documentHandlers } = harness();
-  await documentHandlers.get("change")({target: {
-    value: "cpu", dataset: {backendDevice: "1"},
-    matches(selector) { return selector === "[data-backend-device]"; },
-  }});
-  assert.deepEqual(calls[0].payload.args, { key: "device", value: "cpu" });
-});
-
 test("download controls dispatch only the chosen catalog ID", async () => {
   const { api, node, calls } = harness();
   api.setState(inspect({job:0,availability:"Unloaded"}));
@@ -952,6 +949,56 @@ test("download controls dispatch only the chosen catalog ID", async () => {
   await api.click["download-model"]();
   assert.equal(calls[0].payload.name,"download_start");
   assert.deepEqual(calls[0].payload.args,{kind:"model",id:"qwen2b-family"});
+});
+
+test("the active model selector shows the model in use and adopts a recent one", async () => {
+  const { api, node, calls, documentHandlers } = harness();
+  const state = inspect({
+    availability: "Ready",
+    settings: {
+      backend: { executable: { path: "C:/llama/llama-server.exe", unavailable: false } },
+      models: {
+        correction: { path: "C:/models/in-use.gguf", unavailable: false },
+        recents: [
+          { path: "C:/models/in-use.gguf", unavailable: false },
+          { path: "C:/models/older.gguf", unavailable: false },
+          { path: "C:/models/gone.gguf", unavailable: true },
+        ],
+      },
+    },
+  });
+  api.setState(state);
+  api.renderSettings(state);
+  const select = node("model-active-select");
+  const [placeholder, current, older, gone] = select.children;
+  assert.equal(placeholder.text, "Choose a model\u2026");
+  assert.equal(placeholder.selected, false, "a model in use is the visible choice, not the placeholder");
+  assert.equal(current.text, "in-use \u00b7 in use");
+  assert.equal(current.selected, true);
+  assert.equal(current.disabled, true, "the model in use is not offered as a switch");
+  assert.equal(older.disabled, false);
+  assert.equal(gone.text, "gone \u00b7 missing");
+  assert.equal(gone.disabled, true, "a missing file cannot be adopted");
+  assert.match(node("model-active-note").textContent, /Switching here changes the model/);
+  await documentHandlers.get("change")({target: {
+    value: "C:/models/older.gguf",
+    matches(selector) { return selector === "#model-active-select"; },
+  }});
+  assert.equal(calls[0].payload.name, "recents_use");
+  assert.deepEqual(calls[0].payload.args, {path: "C:/models/older.gguf", kind: "correction"});
+});
+
+test("a profile with no known model still explains how to choose one", () => {
+  const { api, node } = harness();
+  const state = inspect({availability: "Unloaded"});
+  api.setState(state);
+  api.renderSettings(state);
+  const select = node("model-active-select");
+  assert.equal(select.children.length, 1);
+  assert.equal(select.children[0].text, "No models yet \u2014 choose a GGUF file");
+  assert.equal(select.children[0].selected, true);
+  assert.equal(select.disabled, true);
+  assert.match(node("model-active-note").textContent, /No other model is known yet/);
 });
 
 test("model sampling is an explicit writing-only catalog request", async () => {

@@ -1,0 +1,34 @@
+{
+ "schema": "hardware-fallback-receipt/1",
+ "note": "hardware-smoke with the CPU-only backend and device=cuda. The engine records fell_back_to_cpu, which is set only after the CUDA request was refused with DeviceUnavailable and the CPU retry started the server. status generation_error is the documented LFM3 spelling admission failure, not a launch failure.",
+ "requested": {
+  "status": "requested",
+  "device": "cuda",
+  "gpu_layers": 12,
+  "flash_attention": "on"
+ },
+ "mode": "cuda",
+ "fell_back_to_cpu": true,
+ "launch": {
+  "status": "launched",
+  "source": "launch-args",
+  "device": "none",
+  "gpu_layers": 0,
+  "flash_attention": "off",
+  "fit": "on",
+  "context_size": 1024
+ },
+ "observed": {
+  "status": "observed",
+  "source": "startup-log",
+  "layers_on_gpu": 0,
+  "total_layers": 25,
+  "device": null,
+  "devices": [],
+  "mixed": false,
+  "flash_attention": "off",
+  "flash_note": null
+ },
+ "generation_error": "Admission(Protection(SyntaxMismatch))",
+ "loading_milliseconds": 12280
+}

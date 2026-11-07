@@ -108,6 +108,7 @@ fn run(executable: &Path, model: &Path, device: BackendDevice) -> Result<Value, 
     };
     report["status"] = json!("ready");
     report["loading_milliseconds"] = json!(started.elapsed().as_millis());
+    report["fell_back_to_cpu"] = json!(backend.fell_back_to_cpu());
     report["launch"] = backend.launch_report();
     report["observed"] = backend.hardware_observation();
     report["build_info"] = backend.properties["build_info"].clone();

@@ -357,7 +357,7 @@ function renderReview(state) {
   setText("document-label", model.documentLabel);
 
   setText("changes", model.headline);
-  setText("chunk-note", model.chunkNote);
+  setText("chunk-note", [model.captureNote, model.chunkNote].filter(Boolean).join(" \u00b7 "));
   setText("delivery", model.delivery);
   setText("hotkey", shortcutFooter(state) || state.hotkey || "");
   setText("size", state.original ? [...String(state.original)].length.toLocaleString() + " characters" : "");
@@ -396,7 +396,9 @@ function renderReview(state) {
   // do. A reason line belongs to a correction that exists and cannot be replaced.
   const reason = byId("action-reason");
   if (reason) {
-    const showReason = Number(state.job) !== 0 && !model.actions.replace.available;
+    // The refusal banner already explains why nothing can be applied; a second
+    // "Replace unavailable" line under it is noise, not information.
+    const showReason = Number(state.job) !== 0 && !model.actions.replace.available && !model.refusal;
     reason.hidden = !showReason;
     reason.textContent = showReason ? "Replace unavailable: " + model.actions.replace.reason : "";
   }
@@ -415,10 +417,12 @@ function renderReview(state) {
   const documentNode = byId("review");
   // Centring is for a message in the paper, not for a document. Provisional streamed text
   // is the correction arriving; centring it put the reader's eye in the middle and then
-  // snapped it left when the diff took over.
+  // snapped it left when the diff took over. A refused attempt is evidence text, so it is
+  // laid out as a document too.
   documentNode.classList.toggle("is-placeholder",
-    model.documentKind === "empty" || model.documentKind === "incomplete"
-    || model.documentKind === "rejected" || model.documentKind === "cancelled");
+    model.documentKind === "empty" || model.documentKind === "incomplete");
+  documentNode.classList.toggle("is-evidence",
+    model.documentKind === "rejected" || model.documentKind === "cancelled");
   if (model.documentKind === "diff") {
     const identity = String(state.job) + ":" + String(state.revision);
     const segments = reviewSegments(state);
@@ -474,15 +478,17 @@ function renderReview(state) {
     setHidden("diff-key", true);
   } else if (model.documentKind === "rejected" || model.documentKind === "cancelled") {
     // A refused or cancelled attempt keeps the model's text on screen as evidence of
-    // what was refused, clearly labelled and never merged into the diff, so the owner
-    // can see why nothing was applied instead of watching text appear then vanish.
+    // what was refused, clearly labelled and never merged into the diff. It is read as a
+    // document: the compact banner above states the outcome, and this pane shows the
+    // model's own words at reading size with one scrollbar, never a clipped strip.
     renderedRevision = null;
     if (signature("refusal-pane", [state.job, state.revision, model.documentKind, model.documentPreview])) {
       const fragment = document.createDocumentFragment();
-      fragment.append(el("p", "pane-note", model.documentText));
       if (model.documentPreview !== "") {
         fragment.append(el("div", "pane-label", model.documentKind === "cancelled" ? "Model output before you cancelled" : "Model output that was refused"));
         fragment.append(el("div", "rejected-preview", model.documentPreview));
+      } else if (model.documentText !== "") {
+        fragment.append(el("p", "pane-note", model.documentText));
       }
       documentNode.replaceChildren(fragment);
     }
@@ -507,19 +513,16 @@ function renderRefusal(model) {
     return;
   }
   panel.classList.toggle("is-cancelled", refusal.kind === "cancelled");
-  setText("review-refusal-title", refusal.kind === "cancelled" ? "Cancelled \u2014 nothing applied" : "Not accepted \u2014 nothing applied");
+  setText("review-refusal-title", "Nothing was applied");
   setText("review-refusal-reason", refusal.reason);
-  for (const [id, action] of [
-    ["review-refusal-rerun", model.actions.rerun],
-    ["review-refusal-lines", model.actions.correctEachLine],
-    ["review-refusal-copy", model.actions.copyOriginal],
-    ["review-refusal-discard", model.actions.discard],
-  ]) {
-    const button = byId(id);
-    if (!button) continue;
-    button.hidden = !action.visible;
-    button.disabled = !action.available;
-    button.title = action.reason;
+  // Rerun, Copy original and Discard live once, in the footer. The banner carries only
+  // the recovery path the footer does not have, so the same three buttons never appear
+  // twice on one screen.
+  const line = byId("review-refusal-lines");
+  if (line) {
+    line.hidden = !model.actions.correctEachLine.visible;
+    line.disabled = !model.actions.correctEachLine.available;
+    line.title = model.actions.correctEachLine.reason;
   }
   setHidden("review-line-note", !model.actions.correctEachLine.visible);
 }
@@ -727,18 +730,9 @@ function buildHardware(containerId = "hardware-fields") {
   const container = byId(containerId);
   if (!container || container.dataset.built === "1" || !data) return;
   container.dataset.built = "1";
-  const deviceLabel = el("label", "param");
-  deviceLabel.append(el("small", null, "Backend device"));
-  const device = el("select", "field");
-  device.dataset.backendDevice = "1";
-  for (const value of ["auto", "cpu", "cuda"]) {
-    device.append(new Option(value === "auto" ? "Auto" : value.toUpperCase(), value));
-  }
-  deviceLabel.append(device);
-  const deviceNote = el("small", null, "");
-  deviceNote.dataset.backendDeviceNote = "1";
-  deviceLabel.append(deviceNote);
-  container.append(deviceLabel);
+  // No device control: Stet asks the server for a GPU and falls back to CPU, so the
+  // shared device is not a user-facing choice. The launch and observed facts stay
+  // visible in the backend-device line and the measured-state disclosure.
   for (const row of hardwareRows(data)) {
     const label = el("label", "param");
     label.append(el("small", null, row.label));
@@ -817,6 +811,15 @@ function renderSettings(state) {
     ensureChecked(showWelcome, general.showWelcome);
     showWelcome.disabled = !isSettable(state, "general.show_welcome");
     showWelcome.title = showWelcome.disabled ? "The host has not published general.show_welcome as settable." : "";
+  }
+  const generalAutoload = byId("general-autoload-model");
+  if (generalAutoload) {
+    const correctionLifecycle = lifecycleModel(state, "correction");
+    ensureChecked(generalAutoload, correctionLifecycle.autoload);
+    generalAutoload.disabled = state.busy === true || !correctionLifecycle.autoloadSettable;
+    generalAutoload.title = generalAutoload.disabled
+      ? (state.busy === true ? "Wait for the current operation to finish." : "The host has not published this setting as settable.")
+      : "";
   }
   const startup = byId("general-startup");
   if (startup) {
@@ -1013,42 +1016,52 @@ function renderSettings(state) {
     control.disabled = !controls[key].enabled;
     control.title = controls[key].reason;
   }
-  if (signature("recents", paths.recents)) {
-    const select = byId("model-recents");
-    select.replaceChildren();
-    select.append(new Option(paths.recents.length ? "Choose a recent model\u2026" : "No recent models", "", true, true));
+  // One model switcher: the model in use plus every recent model the host knows about.
+  // Picking a row is the same verified path as a file pick (the host checks the file),
+  // so a single click switches models without a separate "recent models" menu.
+  const activeSelect = byId("model-active-select");
+  if (activeSelect) {
+    const current = paths.model;
+    const rows = [];
+    if (current !== "") rows.push({ path: current, name: modelFileName(current), unavailable: paths.modelUnavailable, current: true });
     for (const recent of paths.recents) {
-      const label = recent.path + (recent.unavailable ? " (missing)" : "");
-      const option = new Option(label, recent.path);
-      option.title = recent.path;
-      select.append(option);
+      if (recent.path === current || recent.path === "") continue;
+      rows.push({ path: recent.path, name: modelFileName(recent.path), unavailable: recent.unavailable, current: false });
     }
-    select.disabled = paths.recents.length === 0;
+    if (signature("active-model", rows)) {
+      activeSelect.replaceChildren();
+      // With a model in use the control shows that model, not the placeholder: the placeholder
+      // is only selected when there is nothing to show.
+      activeSelect.append(new Option(rows.length ? "Choose a model\u2026" : "No models yet \u2014 choose a GGUF file", "", rows.length === 0, rows.length === 0));
+      for (const row of rows) {
+        const option = new Option(row.name + (row.current ? " \u00b7 in use" : "") + (row.unavailable ? " \u00b7 missing" : ""), row.path);
+        option.title = row.path;
+        option.selected = row.current;
+        option.disabled = row.unavailable || row.current;
+        activeSelect.append(option);
+      }
+    }
+    const switchable = rows.filter(function (row) { return !row.unavailable && !row.current; }).length;
+    setText("model-active-note", switchable === 0
+      ? "No other model is known yet. Choose a GGUF file below, or download one at the bottom of this page."
+      : "Switching here changes the model your next correction loads.");
   }
   setText("backend-preference", paths.preference.text);
   buildHardware();
   buildHardware("chat-hardware-fields");
   const hardwareLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Ready", "Loading", "Stopping"].includes(state.availability);
-  for (const id of ["model-server", "model-path", "model-recents"]) {
+  for (const id of ["model-server", "model-path", "model-active-select"]) {
     const field = byId(id);
-    if (field) field.disabled = hardwareLocked || (id === "model-recents" && paths.recents.length === 0);
+    if (field) field.disabled = hardwareLocked || (id === "model-active-select" && activeSelect && activeSelect.children.length <= 1);
   }
   for (const action of ["choose-server", "choose-model", "paths-save"]) {
     const button = document.querySelector('[data-action="' + action + '"]');
     if (button) {button.disabled = hardwareLocked; button.title = hardwareLocked ? "Close the open review and unload the model before changing files." : "";}
   }
-  const deviceLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Loading", "Stopping"].includes(state.availability);
   const device = backendDeviceModel(state);
-  for (const deviceSelect of document.querySelectorAll("[data-backend-device]")) {
-    if (device.requested === null) deviceSelect.selectedIndex = -1;
-    else deviceSelect.value = device.requested;
-    deviceSelect.disabled = deviceLocked;
-    deviceSelect.title = deviceLocked
-      ? "Wait for the current operation to finish before changing the device."
-      : "Shared by correction and chat. A loaded model reloads with the new device; the saved request is kept even when CUDA is unavailable.";
-    const deviceNote = deviceSelect.parentElement?.querySelector("[data-backend-device-note]");
-    if (deviceNote) deviceNote.textContent = device.note + " " + device.launchedText + " " + device.observedText;
-  }
+  // The device is automatic; the three distinct states (saved request, launch flags,
+  // server report) stay stated rather than presented as a choice.
+  setText("backend-device-state", device.note + " " + device.launchedText + " " + device.observedText);
   for (const input of document.querySelectorAll("[data-hardware-key]")) {
     const row = hardwareRows(state).find(function (entry) { return entry.key === input.dataset.hardwareKey; });
     if (!row) continue;
@@ -1451,6 +1464,12 @@ function renderWelcome(state) {
     ? model.shortcuts.map(function (row) { return row.binding + " \u00b7 " + row.modeLabel + " \u00b7 " + row.taskName; }).join("  \u00b7  ")
     : "No shortcuts are reported by the host.");
   ensureChecked(byId("welcome-history"), model.historyEnabled);
+  ensureChecked(byId("welcome-show-every-time"), model.showWelcome);
+  const welcomeAutoload = byId("welcome-autoload-model");
+  if (welcomeAutoload) {
+    ensureChecked(welcomeAutoload, model.autoload);
+    welcomeAutoload.disabled = state.busy === true || !isSettable(state, "models.correction.autoload");
+  }
 }
 
 // A failed read is stated once, with a retry, and never replaces the views: the
@@ -2116,10 +2135,6 @@ document.addEventListener("change", async function (event) {
     send("sampling_set", { scope: target.dataset.samplingScope, key: target.dataset.samplingKey, value: value });
     return;
   }
-  if (target.matches("[data-backend-device]")) {
-    if (target.value) send("hardware_set", { key: "device", value: target.value });
-    return;
-  }
   if (target.matches("[data-hardware-key]")) {
     const raw = target.value;
     const value = target.dataset.hardwareKey === "flash_attn" ? flashAttentionPayload(raw)
@@ -2141,7 +2156,7 @@ document.addEventListener("change", async function (event) {
     send("chat_mode_set", { conversation: target.value === "conversation" });
     return;
   }
-  if (target.matches("#model-recents")) {
+  if (target.matches("#model-active-select")) {
     if (target.value) send("recents_use", { path: target.value, kind: "correction" });
     return;
   }

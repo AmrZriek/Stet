@@ -89,3 +89,43 @@ fn a_scripted_newer_copy_is_preserved_and_not_overwritten() {
     assert_eq!(captured.original(), "hello");
     assert_eq!(session.capture_clipboard_verdict(), "newer_copy_preserved");
 }
+
+#[test]
+fn unsupported_capture_with_windowless_uia_element_hwnd_zero_succeeds() {
+    let _guard = GATE_LOCK.lock().unwrap();
+    let fixture = Fixture::new(123, fixture_pid(), "hello world", "hello");
+    let script = StandinScript {
+        outcome: "selected".to_string(),
+        ..Default::default()
+    };
+    // Real Chromium / Electron / WebView2 / WPF elements have no own native HWND
+    // (`CurrentNativeWindowHandle() == 0`) while residing inside top-level `hwnd == 123`.
+    let config = stet_v2_native::SidecarConfig {
+        exe: common::standin_exe(),
+        args: Vec::new(),
+        first_response_budget_ms: 250,
+    };
+    let _ = session_with_clipboard(
+        &fixture,
+        &script,
+        &["pre=old clipboard", "copy=hello", "inserted=4"],
+    );
+    unsafe {
+        std::env::set_var("STET_STANDIN_ELEMENT_HWND", "0");
+    }
+    let mut session = stet_v2_native::NativeSession::start_for_test_with_clipboard(
+        config,
+        std::sync::Arc::clone(&fixture.window),
+        &["pre=old clipboard", "copy=hello", "inserted=4"],
+    )
+    .expect("test session starts");
+    let captured = session
+        .capture(1, 0x78)
+        .expect("windowless UIA element fallback capture should succeed");
+    assert_eq!(captured.original(), "hello");
+    assert!(captured.capture_method().is_fallback());
+    assert_eq!(
+        captured.provenance_summary()["method"].as_str(),
+        Some("clipboard_capture")
+    );
+}

@@ -193,6 +193,11 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .row-item .btn-row{margin:0}
 .model-requests{margin:8px 0;min-width:0;max-width:100%;font-size:12px}
 .model-requests summary{cursor:pointer;color:var(--sub);padding:4px 0}
+/* Downloads are a submenu at the bottom of Models, never a second chooser under the
+   active model. Collapsed by default: the page opens on the model in use. */
+.model-downloads-section{margin:14px 0 0;border-top:1px solid var(--rule-soft);padding-top:8px}
+.model-downloads-section>summary{cursor:pointer;color:var(--ink);font-size:12px;font-weight:600;padding:4px 0}
+.model-downloads-section[open]>summary{margin-bottom:4px}
 /* Cap tall request payloads inside the card that owns them. The disclosure is a
    child of .window, not of .view: a .view > child selector matches nothing here,
    which let an expanded payload push Rerun/Discard below a non-scrolling viewport. */
@@ -225,7 +230,6 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 /* A message is centred in the paper; a document is not. Provisional streamed text stays
    left-aligned so the live correction does not jump when the diff replaces it. */
 .review-document.is-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px;color:var(--muted)}
-.review-document.is-placeholder .rejected-preview{text-align:left;width:100%}
 .review-document.is-placeholder .pane-note{max-width:46ch}
 .about-section{margin-bottom:20px}
 .about-section h3{margin-top:0}
@@ -335,16 +339,20 @@ dialog textarea{min-height:96px;resize:vertical}
 /* Transfer progress shares the platform control and the existing accent. */
 .download-progress { display: block; width: 100%; height: 8px; margin: 8px 0 14px; accent-color: var(--amber); }
 
-/* Refusal and the non-applied output. A refused or cancelled attempt is evidence,
-   never an editable diff: the note says what happened, the preview is muted and
-   bounded so it cannot be mistaken for the correction in review. */
+/* Refused and cancelled attempts: the model's output is read as a document in the
+   paper, at the same size and spacing as a correction, with the paper's one scrollbar.
+   The compact banner above it states the outcome, so the pane never shrinks to a slit. */
+.review-document.is-evidence{display:block;color:var(--ink)}
+.review-document.is-evidence .pane-label:first-child{margin-top:0}
 .pane-note{margin:0 0 6px;color:var(--ink);font-size:12px;line-height:1.5}
 .pane-label{margin:4px 0 3px;color:var(--muted);font-size:10px;letter-spacing:.06em;text-transform:uppercase}
-.rejected-preview{margin:0;padding:7px 9px;border:1px solid var(--rule);border-left:2px solid var(--red);background:var(--raised);color:var(--muted);font-family:Georgia,"Iowan Old Style",serif;font-size:13px;line-height:1.6;white-space:pre-wrap;max-height:132px;overflow-y:auto;scrollbar-color:var(--rule) var(--base)}
-.refusal{margin:6px 9px 0;padding:7px 9px;border:1px solid var(--red);background:var(--red-bg)}
+.rejected-preview{margin:0;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+/* One compact banner, announced, with the reason once. Rerun, Copy original and Discard
+   live in the footer; only recovery paths the footer lacks appear here. */
+.refusal{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:6px 14px 0;padding:6px 10px;border:1px solid var(--red);border-left-width:3px;background:var(--red-bg)}
 .refusal-title{margin:0;color:var(--red);font-size:12px;font-weight:600}
-.refusal-reason{margin:3px 0 6px;color:var(--ink);font-size:11px;line-height:1.5}
-.refusal .btn-row{margin:0}
+.refusal-reason{margin:0;color:var(--ink);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.refusal .helper{margin:0;color:var(--sub);font-size:11px;line-height:1.45}
 .refusal.is-cancelled{border-color:var(--rule);background:var(--raised)}
 .refusal.is-cancelled .refusal-title{color:var(--ink)}
 
@@ -358,9 +366,7 @@ dialog textarea{min-height:96px;resize:vertical}
 .banner-stop p{flex:1}
 
 @media(max-height:539px){
-  .rejected-preview{max-height:76px;font-size:12px}
-  .refusal{margin:4px 9px 0;padding:5px 8px}
-  .refusal .btn-row{gap:5px}
+  .refusal{margin:4px 9px 0;padding:5px 8px;gap:3px}
   .banner{padding:5px 8px;font-size:11px}
 }
 .download-progress[hidden] { display: none; }

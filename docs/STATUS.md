@@ -1,5 +1,102 @@
 # Stet V2 status
 
+**2026-11-07 (later session) owner report: a refused correction was unreadable, Settings · Models
+put the download menus under the model chooser, LFM3 was missing from the catalog, and the backend
+device should not be a user-facing choice; LFM3 with the default correction "does absolutely
+nothing".**
+1. **Plain text could not be corrected at all.** `syntax_signature` kept a token for every
+   non-prose source span, including spans that are only whitespace. A selection whose first line
+   carried a two-space indent (`pulldown-cmark` reports that indent, and each soft break, outside
+   its text events) therefore produced `["", ""]`, and a model that trimmed the indent produced
+   `[""]` — a `SyntaxMismatch` on text with no markup at all. Whitespace-only spans now produce no
+   token; the document-level boundary (BOM, leading blank lines) is restored from the original
+   instead of refused. Line structure is still governed by `break_runs`, so merging or adding
+   breaks remains refused.
+2. **The refusal screen repeated everything and clipped the evidence.** The refused output was
+   centred in a 132 px (76 px at the minimum height) box, the same sentence appeared in the status
+   line, the pane note and the banner, and Rerun / Copy original / Discard appeared twice. The
+   banner is now a compact `role="alert"` above the document, the refused text is laid out as
+   document text at reading size with the paper's one scrollbar, `headline` is empty (the banner
+   states the outcome), the status line is one short phrase ("Correction refused — nothing was
+   applied." and the matching capture/replace variants), and only "Correct each line" remains in
+   the banner. `captureInfo.className` is filtered to a short ordinary class name, so a web app's
+   utility-class list never reaches the capture note. `dev.html` gained a `refused` scenario, and
+   the view was checked at 760×560 and 620×480.
+3. **Settings · Models opened on download menus.** It now opens on "Model in use": one
+   `#model-active-select` (the model in use plus every known recent, missing files disabled, a
+   single click adopts one), the GGUF and server paths, and the load/unload actions. Downloads,
+   presets and the read-only server preference moved into a collapsed
+   `<details id="model-downloads">Download models and local server</details>` at the bottom. The
+   device select is gone; a `#backend-device-state` line still states the requested device, the
+   launch flags and the server's report.
+4. **LFM3 joined the catalog** (`lfm3-1.7b`, LFM Open License v1.0, 1,846,238,496 bytes,
+   `8f6b2418…20b6`, greedy preset). The pinned revision is the repository commit actually serving
+   the artifact, `cd0c74c575b5c416f3011b5b4c298077f26ca8c2`; the handoff's `f45005c5…` is the
+   chat-template digest, not a repository commit.
+5. **Automatic CPU fallback.** An older profile that still stores `cuda` no longer dead-ends: when
+   the server advertises CUDA but reports no usable device, `start_cancelable_request` retries the
+   same launch on CPU and records `fell_back_to_cpu`. Proven end-to-end with the CPU-only backend
+   requested as `cuda`: `fell_back_to_cpu` is true and the server loaded with `device none`,
+   `gpu_layers 0`, Flash Attention off
+   ([receipt](evidence/hardware-fallback-2026-11-07.json)).
+6. **Prompt matrix, four models × seven tasks × seven cases.** The shipped bodies are at a local
+   optimum for this corpus: 14 prompt candidates (line-break rules, examples, short positive
+   directives, marker rules) either changed nothing on Ling/Qwen 2B/4B or made refusals worse;
+   the bodies are unchanged. LFM3 remains **unqualified** with measured causes (reasoning written
+   as content, delimiter echo, no-op on grammar, 1024 reasoning tokens and no content on
+   multiline). Full numbers, refusal classes and candidate results:
+   [prompt-matrix-2026-11-07](evidence/prompt-matrix-2026-11-07.md). The repo also pins
+   `rust-toolchain.toml` to 1.98.1 so checks stop depending on a broken default toolchain.
+
+**2026-11-07 owner report: shortcut refuses at random ("loads the model then refuses to work any
+further", no identifier of what changed between attempts), startup screen / startup load pause
+options, and LFM3 gibberish diagnosis.** Investigated from `%LOCALAPPDATA%\Stet\V2\logs`:
+1. **Desktop & Start Menu shortcuts (`Stet.lnk`) were stale** (`dist/build-94a01a1-20261102T004500`,
+   PID `28684`, running on `b11554` where LFM3 is unsupported and `llama-server` exits with code 1),
+   while `dist/current.json` had moved to `build-7fb7b4f-20261105T002548`.
+2. **Cold-start `load_on_capture` race & `HotkeyAction::ShowBusy` focus theft (`crates/stet-desktop/src/main.rs`)**:
+   - Previously, `load_on_capture` raised and focused the Stet window and waited 14–18 s to load the
+     model **before** capturing the selection from the active editor (`66%` of cold-start shortcuts
+     in `routine.jsonl` failed with `empty` or `own_window` after model load finished, and if the
+     initial capture failed, `operation_finished` settled as `load` and flipped `modelState` to
+     `Error` even though no model load was attempted). `load_on_capture` now captures and protects
+     the selection from the foreground editor **first** (`t = 0 ms`, before raising Stet or starting
+     `llama-server`), publishes `original` and `captureInfo`, raises the status window without stealing
+     focus, loads the model, and immediately corrects the already-captured text.
+   - `HotkeyAction::ShowBusy` (pressing F9 while startup model load is already running) previously
+     called `show()`, which invoked `window.set_focus()` and stole foreground focus from the user's
+     editor so the next F9 press failed with `own_window`. It now uses `show_status_without_focus`
+     and displays an OSD notice keeping focus in the editor.
+   - `enqueue` now also rewrites `"capture"` to `"load_on_capture"` when `modelState == "Error"`
+     (matching `"Unloaded"`), so pressing F9 after a cancelled or failed load automatically retries
+     loading the model instead of refusing every subsequent shortcut press.
+3. **Windowless UIA element `hwnd == 0` false `target_mismatch` (`crates/stet-native/src/transaction.rs`)
+   and pre-injection focus-settle retry**:
+   - `capture_via_clipboard` checked `data.hwnd != hwnd.0 as usize as u64` on the UIA witness reply,
+     where `data.hwnd` is `CurrentNativeWindowHandle().unwrap_or(0)` (`0` on windowless Chromium,
+     Electron, WebView2, and WPF elements, or a child HWND on Win32 child controls), even though
+     `resolve_capture_element` in `stet-uia` already verified same-PID and root/parent `hwnd`
+     ancestry. Removed the redundant `data.hwnd` check and added Gate 9 regression test
+     `unsupported_capture_with_windowless_uia_element_hwnd_zero_succeeds`.
+   - Wired `token::retry_allowed` (`MAX_VERIFY_CHECKS = 2`, 25 ms settle) into live pre-injection
+     verification in `capture`, `capture_via_clipboard`, and `replace_authorized`.
+4. **Capture provenance & previous-attempt identifier (`captureInfo` & `previousFailure`)**:
+   - Every capture now publishes `captureInfo` (`method`: `"uia"` vs `"clipboard_capture"`,
+     `controlType`, `className`, `selectionUnits`) and retains `previousFailure` from the prior
+     attempt, rendered in the Review sub-header (`Captured via UIA/Clipboard fallback (…) · Previous
+     attempt failed: …`) so the user can see what changed between attempts.
+5. **Startup screen & model autoload controls (`welcome.mjs`, `index.html`, `app.js`)**:
+   - Added `Show this startup screen every time Stet opens` (`general.show_welcome`),
+     `Load model automatically on startup` (`models.correction.autoload`), `Pause startup load` on
+     the Welcome screen, and `Open startup screen` + `Model on launch` in `Settings -> General -> Startup`.
+6. **LFM3 gibberish / leaked marker & reasoning diagnosis**:
+   - `LFM3-1.7B-Q8_0.gguf` is a hybrid-reasoning model whose chat template injects `<think>\n</think>\n\n`
+     when `enable_thinking=false`; on correction prompts it either echoes `<<<STET_CONTENT_…>>>`
+     delimiters, mutates `STET_PROTECT_` markers, or appends reasoning commentary (`Wait, …`,
+     `Edits: …`, `Polished version: …`). `name_answer_instead_of_correction` now explicitly detects
+     leaked `STET_CONTENT_` / `<think>` markers and multi-draft reasoning commentary and explains
+     this in the Review refusal notice.
+
 **2026-11-05 incident (owner F9, right after the publish): first F9 refused `target_mismatch`,
 then corrections silently did nothing — the corrector had been switched to LFM3.** The routine
 log shows the first capture refused `target_mismatch` (619 ms — the selection-control class,

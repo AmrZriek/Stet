@@ -68,6 +68,17 @@ impl CapturedTarget {
     pub fn capture_method(&self) -> CaptureMethod {
         self.token.capture_method
     }
+
+    /// Non-content provenance summary for UI diagnostics (how and from what
+    /// control signature the selection was captured).
+    pub fn provenance_summary(&self) -> serde_json::Value {
+        serde_json::json!({
+            "method": self.token.capture_method.code(),
+            "controlType": self.token.control_signature.control_type,
+            "className": self.token.control_signature.class_name,
+            "selectionUnits": self.token.selection_range.len_units(),
+        })
+    }
 }
 
 /// Native delivery and clipboard settlement are independent outcomes.
@@ -483,65 +494,83 @@ impl NativeSession {
         if self.platform.foreground() != hwnd || self.platform.process_start(pid) != Some(start) {
             return Err("refused(target_lost)".into());
         }
-        let reply = self
-            .sidecar
-            .capture(hwnd.0 as usize as u64, pid, 1000)
-            .map_err(|e| e.to_string())?;
-        if reply.outcome == CaptureOutcome::Unsupported {
-            return self.capture_via_clipboard(
-                job,
-                trigger,
-                hwnd,
+        let mut checks = 0;
+        let capture = loop {
+            checks += 1;
+            let reply = self
+                .sidecar
+                .capture(hwnd.0 as usize as u64, pid, 1000)
+                .map_err(|e| e.to_string())?;
+            if reply.outcome == CaptureOutcome::Unsupported {
+                return self.capture_via_clipboard(
+                    job,
+                    trigger,
+                    hwnd,
+                    pid,
+                    start,
+                    focus_epoch,
+                    input_epoch,
+                    &reply,
+                );
+            }
+            require_selection(&reply, "capture")?;
+            let data = reply.data.ok_or("refused(ambiguous)")?;
+            if data.is_password {
+                return Err("refused(protected)".into());
+            }
+            let range = data.single_range().ok_or("refused(multiple_ranges)")?;
+            let original = data
+                .text
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or("refused(known_empty)")?;
+            let document = data
+                .document_text
+                .as_deref()
+                .filter(|_| data.document_complete)
+                .ok_or("refused(unsupported)")?;
+            if crate::verify::DocumentExpectation::new(document, range, original, original)
+                .is_none()
+            {
+                return Err("refused(ambiguous)".into());
+            }
+            let token = TargetToken::new(
                 pid,
                 start,
+                hwnd.0 as usize as u64,
+                data.element_runtime_id.clone(),
+                data.control_signature(),
+                range,
+                original,
+                document,
+                CaptureMethod::Uia,
                 focus_epoch,
                 input_epoch,
-                &reply,
+                crate::clip::now_ms(),
             );
-        }
-        require_selection(&reply, "capture")?;
-        let data = reply.data.ok_or("refused(ambiguous)")?;
-        if data.is_password {
-            return Err("refused(protected)".into());
-        }
-        let range = data.single_range().ok_or("refused(multiple_ranges)")?;
-        let original = data
-            .text
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .ok_or("refused(known_empty)")?;
-        let document = data
-            .document_text
-            .as_deref()
-            .filter(|_| data.document_complete)
-            .ok_or("refused(unsupported)")?;
-        if crate::verify::DocumentExpectation::new(document, range, original, original).is_none() {
-            return Err("refused(ambiguous)".into());
-        }
-        let token = TargetToken::new(
-            pid,
-            start,
-            hwnd.0 as usize as u64,
-            data.element_runtime_id.clone(),
-            data.control_signature(),
-            range,
-            original,
-            document,
-            CaptureMethod::Uia,
-            focus_epoch,
-            input_epoch,
-            crate::clip::now_ms(),
-        );
-        let capture = CapturedTarget {
-            job,
-            token,
-            document: document.into(),
-            trigger,
-            consumed: false,
+            let capture = CapturedTarget {
+                job,
+                token,
+                document: document.into(),
+                trigger,
+                consumed: false,
+            };
+            let observation = self.observe(&capture)?;
+            match crate::token::verify_before_injection(&capture.token, &observation) {
+                Ok(()) => break capture,
+                Err(crate::token::PreInjectionRefusal::TargetMismatch)
+                    if !self.platform.simulated()
+                        && crate::token::retry_allowed(checks)
+                        && self.platform.foreground() == hwnd
+                        && self.platform.process_start(pid) == Some(start)
+                        && self.epochs.focus() == focus_epoch
+                        && self.epochs.input() == input_epoch =>
+                {
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(e) => return Err(format!("refused({})", e.reason_code())),
+            }
         };
-        let observation = self.observe(&capture)?;
-        crate::token::verify_before_injection(&capture.token, &observation)
-            .map_err(|e| format!("refused({})", e.reason_code()))?;
         self.undo = None;
         Ok(capture)
     }
@@ -677,7 +706,13 @@ impl NativeSession {
         if data.is_password {
             return Err("refused(protected)".into());
         }
-        if data.pid != pid || data.hwnd != hwnd.0 as usize as u64 {
+        // `data.hwnd` is `CurrentNativeWindowHandle().unwrap_or(0)`, which is 0
+        // for windowless UIA elements (Chromium, Electron, WebView2, WPF) and a
+        // child HWND for nested Win32 controls. `resolve_capture_element` in the
+        // sidecar has already verified that the focused element belongs to `pid`
+        // and is a descendant of `hwnd`; matching `pid` here keeps the fallback
+        // aligned with the primary UIA path while Binding the token to `hwnd`.
+        if data.pid != pid {
             return Err("refused(target_mismatch)".into());
         }
         let range = data.single_range().ok_or("refused(multiple_ranges)")?;
@@ -720,9 +755,28 @@ impl NativeSession {
             trigger,
             consumed: false,
         };
-        let observation = self.observe(&capture)?;
-        crate::token::verify_before_injection(&capture.token, &observation)
-            .map_err(|e| format!("refused({})", e.reason_code()))?;
+        let mut checks = 0;
+        loop {
+            checks += 1;
+            match self.observe(&capture) {
+                Ok(observation) => {
+                    match crate::token::verify_before_injection(&capture.token, &observation) {
+                        Ok(()) => break,
+                        Err(e) => return Err(format!("refused({})", e.reason_code())),
+                    }
+                }
+                Err(e)
+                    if !self.platform.simulated()
+                        && crate::token::retry_allowed(checks)
+                        && e == "refused(target_mismatch)"
+                        && self.platform.foreground() == hwnd
+                        && self.platform.process_start(pid) == Some(start) =>
+                {
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(e) => return Err(e),
+            }
+        }
         self.undo = None;
         Ok(capture)
     }
@@ -893,12 +947,39 @@ impl NativeSession {
                 let _ = SetForegroundWindow(hwnd);
             }
         }
-        let observation = match self.observe(captured) {
-            Ok(o) => o,
-            Err(e) => return stopped(&e),
-        };
-        if let Err(e) = crate::token::verify_before_injection(t, &observation) {
-            return stopped(&format!("refused({})", e.reason_code()));
+        let mut checks = 0;
+        loop {
+            checks += 1;
+            if cancel.is_cancelled() {
+                return stopped("cancelled");
+            }
+            let observation = match self.observe(captured) {
+                Ok(o) => o,
+                Err(e)
+                    if !self.platform.simulated()
+                        && crate::token::retry_allowed(checks)
+                        && e == "refused(target_mismatch)" =>
+                {
+                    std::thread::sleep(Duration::from_millis(25));
+                    continue;
+                }
+                Err(e) => return stopped(&e),
+            };
+            match crate::token::verify_before_injection(&captured.token, &observation) {
+                Ok(()) => break,
+                Err(
+                    crate::token::PreInjectionRefusal::TargetMismatch
+                    | crate::token::PreInjectionRefusal::FocusLost,
+                ) if !self.platform.simulated() && crate::token::retry_allowed(checks) => {
+                    if restore_focus && self.platform.foreground() != hwnd {
+                        unsafe {
+                            let _ = SetForegroundWindow(hwnd);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(e) => return stopped(&format!("refused({})", e.reason_code())),
+            }
         }
         if cancel.is_cancelled() {
             return stopped("cancelled");

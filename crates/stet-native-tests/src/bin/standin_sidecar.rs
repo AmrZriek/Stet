@@ -71,10 +71,15 @@ static ANSWERED: AtomicU32 = AtomicU32::new(0);
 
 static ENV: LazyLock<Env> = LazyLock::new(|| {
     let get = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+    let top_hwnd = get("STET_STANDIN_HWND", "0").parse().unwrap_or(0);
+    let element_hwnd = std::env::var("STET_STANDIN_ELEMENT_HWND")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(top_hwnd);
     Env {
         outcome: get("STET_STANDIN_CAPTURE_OUTCOME", "selected"),
         is_password: get("STET_STANDIN_IS_PASSWORD", "0") == "1",
-        hwnd: get("STET_STANDIN_HWND", "0").parse().unwrap_or(0),
+        hwnd: element_hwnd,
         pid: get("STET_STANDIN_PID", "0").parse().unwrap_or(0),
         document: get("STET_STANDIN_DOCUMENT", "hello world"),
         sel_start: get("STET_STANDIN_SELECTION_START", "0")

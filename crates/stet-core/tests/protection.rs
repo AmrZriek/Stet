@@ -405,6 +405,82 @@ fn admitted_normalization_is_provably_content_preserving() {
 }
 
 #[test]
+fn plain_text_indentation_and_soft_breaks_are_not_syntax() {
+    // The owner's refusal: a plain-text passage whose first line carried a 2-space indent.
+    // pulldown-cmark reports that indent and each soft break as source gaps outside its
+    // text events, so the signature turned them into empty tokens; a model trimming the
+    // indent then looked like a markup change on text that has no markup at all.
+    let source = "  teh first line of hte passage\nand teh second line stays here.";
+    let document = full_correction(source, &[]).unwrap();
+    assert_eq!(document.masked(), source);
+    assert_eq!(
+        document.reconstruct("The first line of the passage\nand the second line stays here."),
+        Ok("The first line of the passage\nand the second line stays here.".into())
+    );
+    // Reindentation is spacing the model owns, as long as the line structure survives.
+    assert_eq!(
+        document.reconstruct("   The first line\n  and the second line stays here."),
+        Ok("   The first line\n  and the second line stays here.".into())
+    );
+    // Four spaces would make the first line a code block: that is a real syntax change.
+    refused_syntax(
+        &document,
+        "    The first line\n  and the second line stays here.",
+    );
+    // Indented continuation lines and blank-line-separated paragraphs round-trip exactly.
+    for source in [
+        "  teh item\n   deeper teh item\n\nteh final",
+        "teh one\r\nteh two",
+    ] {
+        assert_exact(source);
+    }
+    // Adding a line break is still a structure change and stays refused.
+    refused_layout(
+        &document,
+        "The first line\n\nand the second line stays here.",
+    );
+}
+
+#[test]
+fn the_document_boundary_is_restored_not_refused() {
+    // A BOM and leading blank lines are a document-level boundary, not content: a model
+    // that trims or echoes them gets the original bytes back instead of a refusal.
+    for source in [
+        "\u{FEFF}teh cat sat.",
+        "\n\nteh cat sat.",
+        "\u{FEFF}\n\nteh cat sat.",
+        "\r\n\r\nteh cat sat.",
+    ] {
+        let document = full_correction(source, &[]).unwrap();
+        let boundary = &source[..source.len() - "teh cat sat.".len()];
+        let corrected = "The cat sat.";
+        assert_eq!(
+            document.reconstruct(corrected),
+            Ok(format!("{boundary}{corrected}")),
+            "{source:?}"
+        );
+        assert_eq!(
+            document.reconstruct(&format!("{boundary}{corrected}")),
+            Ok(format!("{boundary}{corrected}")),
+            "{source:?}"
+        );
+    }
+    // Blank lines the model adds before the first word are its own structure change.
+    let plain = full_correction("teh cat sat.", &[]).unwrap();
+    refused_layout(&plain, "\n\nthe cat sat.");
+    // A model may echo the BOM while dropping the boundary's blank lines; the BOM is not
+    // whitespace, so without an explicit strip it would be prepended twice.
+    let bom_and_blanks = full_correction("\u{FEFF}\n\nteh cat sat.", &[]).unwrap();
+    for reply in ["\u{FEFF}The cat sat.", " \u{FEFF}The cat sat."] {
+        assert_eq!(
+            bom_and_blanks.reconstruct(reply),
+            Ok("\u{FEFF}\n\nThe cat sat.".into()),
+            "{reply:?}"
+        );
+    }
+}
+
+#[test]
 fn deleted_duplicated_or_reordered_markers_are_refused_with_the_original_retained() {
     let source = "---\nkey: Teh\n---\nteh `one` [l](https://ex.test) 1.2.3 done";
     let document = full_correction(source, &[]).unwrap();

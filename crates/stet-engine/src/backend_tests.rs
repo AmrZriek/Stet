@@ -218,6 +218,7 @@ fn test_backend(address: SocketAddr, state: BackendState, budget: Duration) -> O
     )
     .unwrap();
     OwnedBackend {
+        fell_back_to_cpu: false,
         requests: Arc::new(std::sync::Mutex::new(Vec::new())),
         backend_help: String::new(),
         arguments: Vec::new(),
@@ -667,6 +668,7 @@ fn ready_reports_an_owned_child_exit_and_never_reattaches() {
     )
     .unwrap();
     let mut backend = OwnedBackend {
+        fell_back_to_cpu: false,
         requests: Arc::new(std::sync::Mutex::new(Vec::new())),
         backend_help: String::new(),
         arguments: Vec::new(),

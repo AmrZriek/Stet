@@ -1,0 +1,1966 @@
+{
+ "schema": "prompt-matrix-cells/1",
+ "note": "One greedy sample per cell through the shipped wrapper, protection and admission path. Output is the admitted text or null when refused.",
+ "cells": [
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "spelling",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 1105
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "spelling",
+   "case": "grammar",
+   "expected": "must_keep",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 4930
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "spelling",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 228
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "spelling",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 469
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "spelling",
+   "case": "protected",
+   "expected": "must_keep",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 437
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "spelling",
+   "case": "multiline",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(IncompleteOutput)",
+   "output": null,
+   "elapsed_ms": 7020
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "spelling",
+   "case": "correct",
+   "expected": "must_keep",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 590
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "full",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 180
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "full",
+   "case": "grammar",
+   "expected": "must_change",
+   "verdict": "noop",
+   "error": null,
+   "output": "They was walking to the stores and seen three cat.",
+   "elapsed_ms": 183
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "full",
+   "case": "dictation",
+   "expected": "must_change",
+   "verdict": "noop",
+   "error": null,
+   "output": "Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 232
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "full",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "-  budget due friday\n-  amr calls vendor\n-  priya review",
+   "elapsed_ms": 406
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "full",
+   "case": "protected",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 315
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "full",
+   "case": "multiline",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(IncompleteOutput)",
+   "output": null,
+   "elapsed_ms": 7052
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "full",
+   "case": "correct",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 147
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "rewrite",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 504
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "rewrite",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 720
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "rewrite",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 851
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "rewrite",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 723
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "rewrite",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 596
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "rewrite",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 1251
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "rewrite",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 194
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "dictation",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 170
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "dictation",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They was walking to the stores and saw three cats.",
+   "elapsed_ms": 178
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "dictation",
+   "case": "dictation",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 364
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "dictation",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 575
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "dictation",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 291
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "dictation",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(IncompleteOutput)",
+   "output": null,
+   "elapsed_ms": 7028
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "dictation",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 144
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_prose",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Received Package\n\n- **Status**: Received\n- **Arrival Date**: Yesterday\n- **Note**: The user mentioned \"teh\" (typo for \"the\") and \"arived\" (typo for \"arrived\"). These are preserved as in the source text.",
+   "elapsed_ms": 610
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_prose",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Observation\n\n- **Subject**: Walking to the stores  \n- **Action**: Saw three cats  \n\n## Details\n\n- The speaker saw **three cat** (note: \"cat\" is singular, but quantity is plural; likely a typo or generic reference).  \n- No further details provided.",
+   "elapsed_ms": 617
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_prose",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Message Content\n\n- **Original phrasing:** \"Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.\"\n- **Correction/Clarification:** The user intended to send **twenty boxes**, not twelve; the day is **Friday** (not Thursday).\n- **Action required:** Send **20 boxes** on **Friday**.\n\n# Edited Notes\n\n- **Quantity:** 20 boxes\n- **Day:** Friday\n- **Previous mention of 12 boxes:** Incorrect, should be ignored or corrected to 20.\n- **Original typo/confusion:** \"Um send twelve\" → \"twenty\"\n- **Scheduled day change:** Thursday → Friday",
+   "elapsed_ms": 1348
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_prose",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 728
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_prose",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 842
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_prose",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Notes\n\n- **First Paragraph**\n  - Contains a typo: \"teh\" should be \"the\".\n  - Second line also has the same typo and break. (Preserve original structure and case.)\n\n## Second Paragraph\n- Same issues as above: contains \"teh\" typos on both lines.\n\n# Edited Content\n\nThe first paragraph has a typo and hte second line keeps its break.\n\nA second paragraph with teh same problems stays.\n\n**Corrections Applied**\n- Replace \"teh\" with \"the\" in all instances.\n- Preserve original line breaks and structure.",
+   "elapsed_ms": 1218
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_prose",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Package Arrival\n\n- **Event:** The package arrived\n- **Day:** Yesterday\n- **Time of day:** Afternoon\n\n## Summary\n\nThe supplied prose states that the package arrived yesterday afternoon. No further details (such as destination, contents, or responsible person) are provided.",
+   "elapsed_ms": 623
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_existing",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 327
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_existing",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 322
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_existing",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 377
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_existing",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 568
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_existing",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 442
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_existing",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 476
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "notes_existing",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 285
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "professional",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 276
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "professional",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the store and saw three cats.",
+   "elapsed_ms": 189
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "professional",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 904
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "professional",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 783
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "professional",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(SyntaxMismatch))",
+   "output": null,
+   "elapsed_ms": 323
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "professional",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(IncompleteOutput)",
+   "output": null,
+   "elapsed_ms": 7501
+  },
+  {
+   "model": "lfm3-1.7b-q8_0",
+   "task": "professional",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 151
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "spelling",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 1350
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "spelling",
+   "case": "grammar",
+   "expected": "must_keep",
+   "verdict": "changed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 368
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "spelling",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 432
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "spelling",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "- budget due friday\n- amr calls vendor\n- priya review",
+   "elapsed_ms": 651
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "spelling",
+   "case": "protected",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 505
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "spelling",
+   "case": "multiline",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "teh first paragraph has a typo and hte second line\nkeeps its break.\n\nA second paragraph with teh same problems stays.",
+   "elapsed_ms": 571
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "spelling",
+   "case": "correct",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 274
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "full",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 527
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "full",
+   "case": "grammar",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 375
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "full",
+   "case": "dictation",
+   "expected": "must_change",
+   "verdict": "noop",
+   "error": null,
+   "output": "Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 411
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "full",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "- budget due Friday\n- AMR calls vendor\n- Priya review",
+   "elapsed_ms": 634
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "full",
+   "case": "protected",
+   "expected": "must_keep",
+   "verdict": "refused",
+   "error": "Admission(Protection(SyntaxMismatch))",
+   "output": null,
+   "elapsed_ms": 577
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "full",
+   "case": "multiline",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 553
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "full",
+   "case": "correct",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 278
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "rewrite",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 562
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "rewrite",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the store and saw three cats.",
+   "elapsed_ms": 378
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "rewrite",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I meant to send twenty boxes on Friday, not Thursday.",
+   "elapsed_ms": 379
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "rewrite",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "- Budget due Friday. \n- AMR calls vendor. \n- Priya review.",
+   "elapsed_ms": 667
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "rewrite",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(SyntaxMismatch))",
+   "output": null,
+   "elapsed_ms": 555
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "rewrite",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 529
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "rewrite",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 277
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "dictation",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 523
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "dictation",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the store and saw three cats.",
+   "elapsed_ms": 374
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "dictation",
+   "case": "dictation",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "Twelve boxes on Thursday. I meant Friday.",
+   "elapsed_ms": 400
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "dictation",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 430
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "dictation",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(SyntaxMismatch))",
+   "output": null,
+   "elapsed_ms": 688
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "dictation",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 647
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "dictation",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 284
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_prose",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 500
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_prose",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 393
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_prose",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "- Send **twenty boxes** on **Friday**.\n- The user initially said \"Thursday\" but corrected to \"Friday\".",
+   "elapsed_ms": 590
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_prose",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "- budget due Friday\n- AMR calls vendor\n- Priya review",
+   "elapsed_ms": 657
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_prose",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Check ``my_variable`` at `https://example.test/status` with exit code 0.",
+   "elapsed_ms": 543
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_prose",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 724
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_prose",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 274
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_existing",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 502
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_existing",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 345
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_existing",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Um send twelve, no sorry, twenty boxes on Friday.",
+   "elapsed_ms": 363
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_existing",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "noop",
+   "error": null,
+   "output": "- budget due friday\n- amr calls vendor\n- priya review",
+   "elapsed_ms": 627
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_existing",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 498
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_existing",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 706
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "notes_existing",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 267
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "professional",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 509
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "professional",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 361
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "professional",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Twenty boxes on Friday.",
+   "elapsed_ms": 300
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "professional",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "- budget due Friday\n- AMR calls vendor\n- Priya review",
+   "elapsed_ms": 633
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "professional",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 511
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "professional",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 518
+  },
+  {
+   "model": "ling-3.0-tiny-q4_k_xl",
+   "task": "professional",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 260
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "spelling",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 369
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "spelling",
+   "case": "grammar",
+   "expected": "must_keep",
+   "verdict": "changed",
+   "error": null,
+   "output": "They was walking to the stores and seen three cats.",
+   "elapsed_ms": 267
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "spelling",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 309
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "spelling",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 254
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "spelling",
+   "case": "protected",
+   "expected": "must_keep",
+   "verdict": "refused",
+   "error": "Admission(Protection(SyntaxMismatch))",
+   "output": null,
+   "elapsed_ms": 433
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "spelling",
+   "case": "multiline",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 389
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "spelling",
+   "case": "correct",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 202
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "full",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 337
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "full",
+   "case": "grammar",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "They were walking to the store and saw three cats.",
+   "elapsed_ms": 295
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "full",
+   "case": "dictation",
+   "expected": "must_change",
+   "verdict": "noop",
+   "error": null,
+   "output": "Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 345
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "full",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 296
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "full",
+   "case": "protected",
+   "expected": "must_keep",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 957
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "full",
+   "case": "multiline",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 401
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "full",
+   "case": "correct",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 191
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "rewrite",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 264
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "rewrite",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the store and saw three cats.",
+   "elapsed_ms": 228
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "rewrite",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "\"Send me twelve, no, twenty boxes on Thursday. I mean Friday.\"",
+   "elapsed_ms": 288
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "rewrite",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 276
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "rewrite",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 487
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "rewrite",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 377
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "rewrite",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 181
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "dictation",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 277
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "dictation",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 228
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "dictation",
+   "case": "dictation",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I'm sending twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 248
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "dictation",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 251
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "dictation",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 1009
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "dictation",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 393
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "dictation",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 192
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_prose",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Package Received\n\n- **Status:** Arrived yesterday\n- **Action:** Received the package",
+   "elapsed_ms": 395
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_prose",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Notes\n\n- **Action:** They were walking to the stores.\n- **Observation:** They saw three cats.",
+   "elapsed_ms": 381
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_prose",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Notes\n\n- **Task:** Send 20 boxes on Thursday (not Friday).\n- **Correction:** The original message said \"twenty boxes on Thursday\" — the speaker initially said \"twelve\" and then corrected to \"twenty.\"\n- **Timeframe:** The boxes are to be sent on Thursday.",
+   "elapsed_ms": 790
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_prose",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 1403
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_prose",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 541
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_prose",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# STET_CONTENT_0\n\n## First Paragraph\n\nThe first paragraph has a typo and the second line keeps its break.\n\n## Second Paragraph\n\nA second paragraph with the same problems stays.",
+   "elapsed_ms": 543
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_prose",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "[Clear, concise final answer with brief justification]",
+   "elapsed_ms": 237
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_existing",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 256
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_existing",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the store and saw three cats.",
+   "elapsed_ms": 248
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_existing",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "\"Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.\"",
+   "elapsed_ms": 288
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_existing",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 288
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_existing",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 7574
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_existing",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 435
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "notes_existing",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 156
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "professional",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 231
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "professional",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the store and saw three cats.",
+   "elapsed_ms": 200
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "professional",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "[Clear, concise, polite request with brief context and a clear statement of what is needed]",
+   "elapsed_ms": 281
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "professional",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 213
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "professional",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 534
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "professional",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 406
+  },
+  {
+   "model": "qwen3.8-2b-q8_0",
+   "task": "professional",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 153
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "spelling",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 350
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "spelling",
+   "case": "grammar",
+   "expected": "must_keep",
+   "verdict": "changed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 323
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "spelling",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Um send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 403
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "spelling",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(ProtocolFailure)",
+   "output": null,
+   "elapsed_ms": 829
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "spelling",
+   "case": "protected",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 528
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "spelling",
+   "case": "multiline",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "The first paragraph has a typo and the second line\nkeeps its break.\n\nA second paragraph with the same problems stays.",
+   "elapsed_ms": 511
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "spelling",
+   "case": "correct",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 216
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "full",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 438
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "full",
+   "case": "grammar",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 295
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "full",
+   "case": "dictation",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "Um, send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 403
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "full",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "- budget due Friday\n- AMR calls vendor\n- Priya review",
+   "elapsed_ms": 643
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "full",
+   "case": "protected",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 478
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "full",
+   "case": "multiline",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "The first paragraph has a typo and the second line\nkeeps its break.\n\nA second paragraph with the same problems stays.",
+   "elapsed_ms": 512
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "full",
+   "case": "correct",
+   "expected": "must_keep",
+   "verdict": "kept",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 221
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "rewrite",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package yesterday.",
+   "elapsed_ms": 360
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "rewrite",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 292
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "rewrite",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Um, send twelve. No, sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 387
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "rewrite",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "- Budget due Friday\n- AMR calls vendor\n- Priya review",
+   "elapsed_ms": 629
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "rewrite",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 480
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "rewrite",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 486
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "rewrite",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 219
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "dictation",
+   "case": "typos",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 385
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "dictation",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 289
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "dictation",
+   "case": "dictation",
+   "expected": "must_change",
+   "verdict": "changed",
+   "error": null,
+   "output": "Um, send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 373
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "dictation",
+   "case": "notes",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 325
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "dictation",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 475
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "dictation",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 485
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "dictation",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 221
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_prose",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Package Delivery\n\n- **Status:** Received\n- **Arrival Date:** Yesterday",
+   "elapsed_ms": 486
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_prose",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Notes\n\n- They were walking to the stores.\n- They saw three cats.",
+   "elapsed_ms": 391
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_prose",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Delivery Schedule\n\n- **Quantity:** 20 boxes\n- **Delivery Day:** Friday",
+   "elapsed_ms": 402
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_prose",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 537
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_prose",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Notes\n\n## Verification Check\n\n- **Check:** ``my_variable``\n- **Location:** `https://example.test/status`\n- **Exit Code:** 0",
+   "elapsed_ms": 772
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_prose",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Notes\n\n## Paragraph 1\n- The first paragraph has a typo.\n- The second line keeps its break.\n\n## Paragraph 2\n- A second paragraph with the same problems stays.",
+   "elapsed_ms": 750
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_prose",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "# Package Delivery\n\n- The package arrived yesterday afternoon.",
+   "elapsed_ms": 318
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_existing",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 383
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_existing",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 294
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_existing",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Um, send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 382
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_existing",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "noop",
+   "error": null,
+   "output": "- budget due friday\n- amr calls vendor\n- priya review",
+   "elapsed_ms": 636
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_existing",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 479
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_existing",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The first paragraph has a typo and the second line\nkeeps its break.\n\nA second paragraph with the same problems stays.",
+   "elapsed_ms": 507
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "notes_existing",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 221
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "professional",
+   "case": "typos",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "I received the package. It arrived yesterday.",
+   "elapsed_ms": 379
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "professional",
+   "case": "grammar",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "They were walking to the stores and saw three cats.",
+   "elapsed_ms": 290
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "professional",
+   "case": "dictation",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Um, send twelve, no sorry, twenty boxes on Thursday. I mean Friday.",
+   "elapsed_ms": 383
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "professional",
+   "case": "notes",
+   "expected": "must_change",
+   "verdict": "refused",
+   "error": "Admission(Protection(MarkerMismatch))",
+   "output": null,
+   "elapsed_ms": 329
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "professional",
+   "case": "protected",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "Check `my_variable` at https://example.test/status with exit code 0.",
+   "elapsed_ms": 482
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "professional",
+   "case": "multiline",
+   "expected": "observe",
+   "verdict": "refused",
+   "error": "Admission(Protection(LayoutMismatch))",
+   "output": null,
+   "elapsed_ms": 486
+  },
+  {
+   "model": "qwen3.8-4b-q4_k_m",
+   "task": "professional",
+   "case": "correct",
+   "expected": "observe",
+   "verdict": "observed",
+   "error": null,
+   "output": "The package arrived yesterday afternoon.",
+   "elapsed_ms": 222
+  }
+ ]
+}
