@@ -1150,9 +1150,14 @@ Steps: with no paths configured, choose a server and a GGUF through Browse; use 
 Settings · Models each time. Then use a recent entry and a missing recent entry.
 
 Pass: Load and Unload change the reported availability; Browse opens a native picker and the chosen path
-appears in Settings · Models without a settings error; Recent models lists file names, a missing one is
-disabled, and choosing one adopts it.
-Automated evidence: Load requires both paths and Unload requires Ready, both unit-tested; the picker is yours.
+appears in Settings · Models without a settings error; the Active model selector lists the model in use
+plus recent file names, keeps a missing file disabled, adopts a chosen one, and its helper says whether any
+other model is known. The download controls stay collapsed under "Download models and local server" at the
+bottom of the page.
+Automated evidence: Load requires both paths and Unload requires Ready, both unit-tested; the active-model
+list (placeholder, the model in use, a missing recent disabled, duplicate suppressed), the
+`recents_use {kind: "correction"}` dispatch and the collapsed `<details>` downloads section are
+unit-tested in the web suite; the picker is yours.
 
 ### OV-TRAY-08 — Help & Diagnostics entries
 Steps: use Check for updates, Open log folder, Copy debug info, and Stage update archive…

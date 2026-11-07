@@ -6,9 +6,12 @@ export function welcomeModel(state) {
   var availability = availabilityModel(state);
   var settings = state && state.settings && typeof state.settings === "object" ? state.settings : {};
   var general = settings.general && typeof settings.general === "object" ? settings.general : {};
+  var models = settings.models && typeof settings.models === "object" ? settings.models : {};
+  var correction = models.correction && typeof models.correction === "object" ? models.correction : {};
   var history = state && state.history && typeof state.history === "object" ? state.history : {};
   return {
     showWelcome: general.show_welcome === true,
+    autoload: correction.autoload !== false,
     modelReady: availability.level === "ok",
     modelLabel: availability.text,
     modelReason: availability.reason,

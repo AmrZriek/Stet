@@ -267,6 +267,7 @@ fn backend(address: SocketAddr) -> OwnedBackend {
     )
     .unwrap();
     OwnedBackend {
+        fell_back_to_cpu: false,
         requests: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
         backend_help: String::new(),
         arguments: Vec::new(),

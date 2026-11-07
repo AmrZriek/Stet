@@ -440,7 +440,7 @@ export function backendDeviceModel(state) {
   var notes = {
     auto: "Auto lets the server choose. Requested layers and Flash Attention are sent; no GPU use is claimed.",
     cpu: "CPU launches the server with no offload (0 GPU layers) and Flash Attention off. Your stored GPU-layer and Flash Attention requests stay saved.",
-    cuda: "CUDA uses a device the server actually reports. If none is available, loading stops with an explanation and the request stays saved.",
+    cuda: "CUDA uses a device the server actually reports. If none is available, the launch runs on CPU and the saved request stays.",
   };
   var requestedText = requested === null
     ? "Unsupported stored value: " + String(raw)

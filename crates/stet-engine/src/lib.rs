@@ -386,6 +386,15 @@ pub struct OwnedBackend {
     pub last_run: Option<Value>,
     /// Bounded pre-stream transient retries already used by the current request.
     retries: usize,
+    /// This launch asked for CUDA, the probe reported no usable device, and the CPU retry
+    /// started the server. Recorded so callers can state the fallback instead of inferring it.
+    fell_back_to_cpu: bool,
+}
+
+impl OwnedBackend {
+    pub fn fell_back_to_cpu(&self) -> bool {
+        self.fell_back_to_cpu
+    }
 }
 
 async fn bounded_json(
@@ -450,12 +459,39 @@ impl OwnedBackend {
         }
         let budget = config.loading_budget;
         let deadline = Instant::now() + budget;
-        cancel_or(&cancel, async {
-            tokio::time::timeout(budget, Self::start_inner(config, request, deadline))
+        let started = cancel_or(&cancel, async {
+            tokio::time::timeout(budget, Self::start_inner(config.clone(), request, deadline))
                 .await
                 .map_err(|_| EngineError::LoadingDeadline)?
         })
-        .await
+        .await;
+        // An older profile may still request CUDA explicitly. If the server advertises CUDA
+        // but reports no usable device, this launch runs on CPU instead of leaving the owner
+        // in an error state. The stored request is untouched; only this launch falls back.
+        if request.device == BackendDevice::Cuda
+            && matches!(&started, Err(EngineError::DeviceUnavailable))
+        {
+            let retried = cancel_or(&cancel, async {
+                tokio::time::timeout(
+                    budget,
+                    Self::start_inner(
+                        config,
+                        LaunchRequest {
+                            hardware: request.hardware,
+                            device: BackendDevice::Cpu,
+                        },
+                        deadline,
+                    ),
+                )
+                .await
+                .map_err(|_| EngineError::LoadingDeadline)?
+            })
+            .await?;
+            let mut retried = retried;
+            retried.fell_back_to_cpu = true;
+            return Ok(retried);
+        }
+        started
     }
     async fn start_inner(
         config: BackendConfig,
@@ -518,6 +554,7 @@ impl OwnedBackend {
             properties: Value::Null,
             last_run: None,
             retries: 0,
+            fell_back_to_cpu: false,
         };
         loop {
             if let Some(code) = backend
@@ -1843,6 +1880,7 @@ mod correction_tests {
         .unwrap();
         (
             OwnedBackend {
+                fell_back_to_cpu: false,
                 requests: Arc::new(Mutex::new(Vec::new())),
                 backend_help: String::new(),
                 arguments: Vec::new(),

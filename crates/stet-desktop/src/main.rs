@@ -316,6 +316,7 @@ impl Controller {
         shared.view["rerunSelection"] = Value::Null;
         shared.view["capturedStrength"] = Value::Null;
         shared.view["capturedTemplate"] = Value::Null;
+        shared.view["captureInfo"] = Value::Null;
         shared.view["revision"] = (shared.view["revision"].as_u64().unwrap_or(0) + 1).into();
         shared.view["status"] =
             "A fresh operation worker started. The previous review cannot be replaced; capture again to continue."
@@ -428,6 +429,13 @@ fn panel_failure_notice(error: &str) -> &str {
     error.split_once(". ").map_or(error, |(lead, _)| lead)
 }
 
+/// Operations whose failure can reach the Review banner, which exists only for a job with no
+/// accepted output. Their status line names the outcome in a few words; the banner carries the
+/// full reason once.
+fn correction_operation(code: &str) -> bool {
+    matches!(code, "capture" | "rerun" | "correct_each_line")
+}
+
 /// Publish a failed operation so every surface can explain it: the status line, the reusable
 /// failure record for Models/Welcome, and a factual model sentence instead of a stale action.
 fn settle_failure(
@@ -446,7 +454,21 @@ fn settle_failure(
             view["lastFailure"] = Value::Null;
             return;
         }
-        view["status"] = error.clone().into();
+        // The Review banner quotes the full reason only while a refused correction still has no
+        // accepted output. A failed Replace or manual edit keeps its correction on screen, so
+        // its status line must keep the real cause.
+        let banner_carries_reason =
+            view["job"].as_u64().unwrap_or(0) != 0 && view["corrected"].is_null();
+        view["status"] = if banner_carries_reason && correction_operation(failure_operation) {
+            match failure_operation {
+                "capture" => "Capture failed \u{2014} nothing was corrected.",
+                "replace" => "Replacement failed \u{2014} your original is unchanged.",
+                _ => "Correction refused \u{2014} nothing was applied.",
+            }
+            .into()
+        } else {
+            error.clone().into()
+        };
         view["lastFailure"] = json!({
             "operation": failure_operation,
             "reason": error,
@@ -511,12 +533,33 @@ fn answer_multiple(original: &str, answer: &str) -> Option<usize> {
     Some((written + selected / 2) / selected)
 }
 
-/// Name the one refusal cause the model's own gate cannot see: it answered the text.
+fn protocol_or_reasoning_leak(original: &str, answer: &str) -> bool {
+    if !original.contains("STET_CONTENT_") && answer.contains("STET_CONTENT_") {
+        return true;
+    }
+    if !original.contains("<think>")
+        && !original.contains("</think>")
+        && (answer.contains("<think>") || answer.contains("</think>"))
+    {
+        return true;
+    }
+    [
+        "\nWait,",
+        "\nEdits:",
+        "\n(Note:",
+        "\nNote:",
+        "\nPolished version:",
+    ]
+    .iter()
+    .any(|marker| !original.contains(marker) && answer.contains(marker))
+}
+
+/// Name the one refusal cause the model's own gate cannot see: it answered the text or leaked
+/// wrapper/reasoning tokens.
 ///
-/// The gate refuses what it can measure; it cannot tell a correction from a reply. The
-/// length ratio can, cheaply and without reading the text. The cause leads, so the reason's
-/// own closing advice ("choose a different model…") stays the only next action in the
-/// sentence.
+/// The gate refuses what it can measure; it cannot tell a correction from a reply or a
+/// reasoning spill. The cause leads, so the reason's own closing advice ("choose a different
+/// model…") stays the only next action in the sentence.
 fn name_answer_instead_of_correction(
     reason: String,
     error: &EngineError,
@@ -525,6 +568,11 @@ fn name_answer_instead_of_correction(
 ) -> String {
     if !matches!(error, EngineError::Admission(_)) {
         return reason;
+    }
+    if protocol_or_reasoning_leak(original, answer) {
+        return format!(
+            "The model leaked internal prompt markers or reasoning notes into its reply instead of returning only the edited text (common with hybrid-reasoning models such as LFM3-1.7B). {reason}"
+        );
     }
     match answer_multiple(original, answer) {
         Some(times) => format!(
@@ -565,8 +613,8 @@ fn engine_reason(error: &EngineError) -> String {
         EngineError::Http => "The request to the local server failed or timed out. Load the model again before retrying.".into(),
         EngineError::BackendStatus { endpoint, status } => format!("The local server rejected {endpoint} (HTTP {status}). This server build may not support that request."),
         EngineError::UnsupportedHardware => "The selected local server does not report the launch options Stet needs. Choose a server build that supports them.".into(),
-        EngineError::DeviceUnavailable => "CUDA was requested, but the local server reported no usable CUDA device. Choose Auto or CPU, or use a server with a working CUDA device.".into(),
-        EngineError::HardwareConflict => "CUDA cannot be combined with 0 GPU layers. Choose Auto or CPU, or raise the GPU-layer request.".into(),
+        EngineError::DeviceUnavailable => "No usable CUDA device was reported by the local server.".into(),
+        EngineError::HardwareConflict => "CUDA cannot be combined with 0 GPU layers, so this saved combination cannot be launched.".into(),
         EngineError::Cancelled => "The operation was cancelled before any replacement. Your original is retained; rerun from the original if you still want the correction.".into(),
     }
 }
@@ -1209,7 +1257,13 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
             request.args["id"].as_str().unwrap_or(""),
         )?;
     }
-    if request.name == "capture" && shared.view["modelState"] == "Unloaded" {
+    if request.name == "capture"
+        && matches!(
+            shared.view["modelState"].as_str(),
+            Some("Unloaded" | "Error")
+        )
+        && shared.view["availability"] != "Missing"
+    {
         let (server, model) = shared
             .host
             .as_ref()
@@ -1252,6 +1306,13 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
     // for how long, using measured elapsed time instead of a guessed percentage.
     shared.view["operationPhase"] = operation_phase(&request.name).into();
     shared.view["operationStartedAt"] = now_ms().into();
+    if matches!(
+        request.name.as_str(),
+        "capture" | "load_on_capture" | "retry_capture"
+    ) && !shared.view["lastFailure"].is_null()
+    {
+        shared.view["previousFailure"] = shared.view["lastFailure"].take();
+    }
     shared.view["lastFailure"] = Value::Null;
     shared.view["operation"] = (shared.view["operation"].as_u64().unwrap_or(0) + 1).into();
     shared.view["eligible"] = false.into();
@@ -2553,6 +2614,7 @@ fn discard_review(
         view["rerunSelection"] = Value::Null;
         view["capturedStrength"] = Value::Null;
         view["capturedTemplate"] = Value::Null;
+        view["captureInfo"] = Value::Null;
         view["revision"] = (view["revision"].as_u64().unwrap_or(0) + 1).into();
     });
 }
@@ -2744,6 +2806,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             };
             show_silent_status(&app, message, osd::OsdKind::Loading);
         }
+        let mut model_load_attempted = false;
         let mut pass = |operation: &str| -> Result<(), String> {
             match operation {
                 "clipboard_restore" => {
@@ -2821,7 +2884,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         });
                     }
                 }
-                "load" | "load_on_capture" => {
+                "load" => {
                     if job.is_some() {
                         return Err("Discard the current proof before changing the model".into());
                     }
@@ -2838,6 +2901,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             "Selected server or model is missing. Choose existing files.".into(),
                         );
                     }
+                    model_load_attempted = true;
                     if let Some(mut old) = backend.take() {
                         old.stop();
                     }
@@ -2847,7 +2911,100 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Loading",
                         "Loading the selected local model… Cancel is available.",
                     );
-                    if operation == "load_on_capture" && !silent {
+                    let loaded = runtime
+                        .block_on(OwnedBackend::start_cancelable_request(
+                            BackendConfig {
+                                executable: server,
+                                model,
+                                context: settings_context(&shared)?,
+                                loading_budget: Duration::from_secs(120),
+                                request_budget: Duration::from_secs(120),
+                            },
+                            settings_hardware(&shared, false)?,
+                            cancel.clone(),
+                        ))
+                        .map_err(|error| {
+                            record_event(
+                                &shared,
+                                "model_load_failed",
+                                RoutineOutcome::Failed,
+                                Some(engine_code(&error)),
+                                operation_started.elapsed(),
+                            );
+                            note_hardware_error(&shared, &error);
+                            format!("Model load failed: {}", engine_reason(&error))
+                        })?;
+                    backend = Some(loaded);
+                    model_phase(
+                        &shared,
+                        "Ready",
+                        "Model ready. Select text in your editor and press your review shortcut.",
+                    );
+                }
+                "load_on_capture" => {
+                    if job.is_some() {
+                        return Err("Discard the current proof before changing the model".into());
+                    }
+                    let (server, model, selection) = {
+                        let state = shared.lock().map_err(|_| "Application state unavailable")?;
+                        let host = state.host.as_ref().ok_or("Settings unavailable")?;
+                        (
+                            PathBuf::from(host.settings.backend_executable().unwrap_or_default()),
+                            PathBuf::from(host.settings.correction_path().unwrap_or_default()),
+                            host.run_selection(request.args["taskId"].as_str())?,
+                        )
+                    };
+                    if !server.is_file() || !model.is_file() {
+                        model_load_attempted = true;
+                        return Err(
+                            "Selected server or model is missing. Choose existing files.".into(),
+                        );
+                    }
+                    // Capture the selection from the active foreground editor FIRST, before
+                    // raising Stet's window or waiting 14-18s for the model to load. That way
+                    // an empty selection or own-window press fails in <50ms without starting
+                    // the model, and a valid selection is locked in before the user can click
+                    // away during model startup.
+                    let session = native.as_mut().ok_or(
+                        "Native helper unavailable. Build the complete workspace before launching.",
+                    )?;
+                    next_job += 1;
+                    let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
+                    let target = session
+                        .capture(next_job, trigger)
+                        .map_err(|error| explain_capture_failure(&shared, error))?;
+                    if cancel.is_cancelled() {
+                        return Err("Capture cancelled; no replacement attempted".into());
+                    }
+                    let document = full_correction(target.original(), &selection.terms)
+                        .map_err(|error| {
+                            format!(
+                                "This selection cannot be protected safely ({}). Nothing was replaced; copy the original or select less text.",
+                                protection_phrase(error)
+                            )
+                        })?;
+                    let options = selection.options()?;
+                    let provenance = target.provenance_summary();
+                    let captured_original = target.original().to_owned();
+                    set(&shared, |view| {
+                        view["job"] = next_job.into();
+                        view["original"] = captured_original.into();
+                        view["captureInfo"] = provenance;
+                        view["capturedTask"] = json!(selection.task_id);
+                        view["capturedStrength"] = json!(selection.strength_id);
+                        view["capturedTemplate"] = json!(selection.template_id);
+                    });
+                    model_load_attempted = true;
+                    if let Some(mut old) = backend.take() {
+                        old.stop();
+                    }
+                    model_epoch += 1;
+                    model_phase(
+                        &shared,
+                        "Loading",
+                        "Selection captured. Loading the selected local model… Cancel is available.",
+                    );
+                    if !silent {
                         show_status_without_focus(&app);
                     }
                     let loaded = runtime
@@ -2874,16 +3031,51 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             format!("Model load failed: {}", engine_reason(&error))
                         })?;
                     backend = Some(loaded);
-                    // During load-on-capture the capture step runs immediately, so telling the
-                    // owner to "press your shortcut" there would ask for what just happened.
-                    model_phase(
-                        &shared,
-                        "Ready",
-                        if operation == "load_on_capture" {
-                            "Model ready."
-                        } else {
-                            "Model ready. Select text in your editor and press your review shortcut."
+                    model_load_attempted = false;
+                    model_phase(&shared, "Ready", "Model ready.");
+                    job = Some(CorrectionJob::with_options(
+                        Identity {
+                            job: next_job,
+                            model: model_epoch,
+                            config: model_epoch,
                         },
+                        document,
+                        options,
+                    ));
+                    captured = Some(target);
+                    review = None;
+                    attempted = false;
+                    set(&shared, |view| {
+                        view["delivery"] = Value::Null;
+                        view["retryArmed"] = false.into();
+                        view["undoAvailable"] = false.into();
+                        view["undoCopyOriginal"] = false.into();
+                        view["stream"] = "".into();
+                        view["taskChanged"] = false.into();
+                        view["rerunSelection"] = Value::Null;
+                        view["status"] =
+                            "Correcting captured text… Partial output is display only.".into();
+                    });
+                    if let Some(view) = capture_view(&shared, silent) {
+                        let _ = app.emit("stet://navigate", json!({"view": view}));
+                        show(&app);
+                    }
+                    correct(
+                        &runtime,
+                        &app,
+                        &shared,
+                        backend.as_mut().ok_or("Model unavailable")?,
+                        job.as_mut().ok_or("Capture unavailable")?,
+                        &mut review,
+                        host_sampling(&shared, "writing"),
+                        cancel.clone(),
+                    )?;
+                    remember_history(
+                        &shared,
+                        &job,
+                        &selection.task_id,
+                        next_job,
+                        &mut last_history,
                     );
                 }
                 "model_unload" => {
@@ -2994,6 +3186,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             )
                         })?;
                     let options = selection.options()?;
+                    let provenance = target.provenance_summary();
                     job = Some(CorrectionJob::with_options(
                         Identity {
                             job: next_job,
@@ -3008,6 +3201,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     attempted = false;
                     set(&shared, |view| {
                         view["job"] = next_job.into();
+                        view["captureInfo"] = provenance;
                         view["delivery"] = Value::Null;
                         view["retryArmed"] = false.into();
                         view["undoAvailable"] = false.into();
@@ -3227,10 +3421,12 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 admission_phrase(&error)
                             )
                         })?;
+                    let provenance = target.provenance_summary();
                     captured = Some(target);
                     attempted = false;
                     proof_view(&shared, proof, &review, true);
                     set(&shared, |view| {
+                        view["captureInfo"] = provenance;
                         view["retryArmed"] = false.into();
                         view["delivery"] = Value::Null;
                         view["status"] = "Original selection matched. Review the saved correction and choose Replace selection.".into();
@@ -3270,12 +3466,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             Ok(())
         };
         let mut operation = request.name.clone();
-        let mut result = pass(&operation);
-        if result.is_ok() && operation == "load_on_capture" {
+        let result = pass(&operation);
+        if operation == "load_on_capture" && !model_load_attempted {
             operation = "capture".to_owned();
-            result = pass(&operation);
         }
-        drop(pass);
         let success = result.is_ok();
         record_event(
             &shared,
@@ -4020,7 +4214,7 @@ fn initial_view(startup_view: &str) -> Value {
     json!({
         "server": null, "model": null, "modelState": "Unloaded", "modelStatus": "", "nativeReady": false, "nativeError": null,
         "job": 0, "revision": 0, "operation": 0, "operationName": null,
-        "operationPhase": null, "operationStartedAt": null, "lastFailure": null,
+        "operationPhase": null, "operationStartedAt": null, "lastFailure": null, "previousFailure": null, "captureInfo": null,
         "retryArmed": false, "pathsRevision": 0, "workerStopped": false,
         "segments": [], "original": "", "corrected": null, "stream": "", "streamSequence": 0, "rejected": null,
         "delivery": null, "undoAvailable": false, "undoCopyOriginal": false, "undoExpiresAt": null,
@@ -4399,7 +4593,14 @@ fn main() {
                                     }
                                 }
                             }
-                            HotkeyAction::ShowBusy => show(&hotkey_handle),
+                            HotkeyAction::ShowBusy => {
+                                show_status_without_focus(&hotkey_handle);
+                                show_silent_status(
+                                    &hotkey_handle,
+                                    "Stet is busy. Keep your editor focused and press your shortcut when ready.",
+                                    osd::OsdKind::Loading,
+                                );
+                            }
                             HotkeyAction::Capture(request) => capture(request),
                         }
                     }
@@ -5182,6 +5383,31 @@ mod operation_tests {
     }
 
     #[test]
+    fn a_refusal_names_leaked_prompt_markers_or_reasoning_notes() {
+        let original = "I think there is an issue with the shortcut refusing to work.";
+        let layout =
+            EngineError::Admission(CorrectionError::Protection(ProtectionError::LayoutMismatch));
+        for leaked in [
+            "I think there is an issue.\nSTET_CONTENT_0_BEGIN\nI think there is an issue.",
+            "<think>\nLet me check the grammar.\n</think>\nI think there is an issue.",
+            "I think there is an issue.\nWait, the content is:\nI think there is an issue.",
+            "I think there is an issue.\n(Note: I fixed the punctuation.)",
+        ] {
+            let reason = name_answer_instead_of_correction(
+                engine_reason(&layout),
+                &layout,
+                original,
+                leaked,
+            );
+            assert!(
+                reason.contains("leaked internal prompt markers or reasoning notes"),
+                "{reason}"
+            );
+            assert!(reason.contains("LFM3-1.7B"), "{reason}");
+        }
+    }
+
+    #[test]
     fn a_short_selection_never_gains_the_answer_sentence() {
         // Below 200 non-whitespace characters the ratio is noise: a one-word notice has no
         // room to be an answer.
@@ -5284,6 +5510,7 @@ mod operation_tests {
     fn a_failed_operation_publishes_one_explainable_record_for_every_surface() {
         let (controller, _) = fixture(initial_view("review"));
         set(&controller.shared, |view| {
+            view["job"] = 7.into();
             view["availability"] = "Ready".into();
             view["modelStatus"] =
                 "Model ready. Select text in your editor and press your review shortcut.".into();
@@ -5304,10 +5531,37 @@ mod operation_tests {
                 .unwrap()
                 .contains("rejected")
         );
-        assert_eq!(state.view["status"], state.view["lastFailure"]["reason"]);
+        assert_eq!(
+            state.view["status"],
+            "Capture failed \u{2014} nothing was corrected."
+        );
         assert_eq!(state.view["eligible"], false);
         // A model fact must not keep instructing the owner after the failure.
         assert_eq!(state.view["modelStatus"], "Model ready.");
+    }
+
+    #[test]
+    fn a_failed_replace_keeps_its_real_reason_in_the_status_line() {
+        // A failed Replace still has its correction on screen, so the Review banner is absent
+        // and the status line is the only place the cause can appear.
+        let (controller, _) = fixture(initial_view("review"));
+        set(&controller.shared, |view| {
+            view["job"] = 9.into();
+            view["corrected"] = "The corrected text.".into();
+            view["busy"] = true.into();
+        });
+        settle_failure(
+            &controller.shared,
+            "replace",
+            "The editor text changed since the capture, so nothing was replaced.".into(),
+            false,
+        );
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(
+            state.view["status"],
+            "The editor text changed since the capture, so nothing was replaced."
+        );
+        assert_eq!(state.view["lastFailure"]["operation"], "replace");
     }
 
     #[test]
@@ -5404,7 +5658,29 @@ mod operation_tests {
         assert_eq!(state.view["operationPhase"], "Loading model");
         assert!(state.view["operationStartedAt"].as_u64().unwrap_or(0) > 0);
         assert_eq!(state.view["lastFailure"], Value::Null);
+        assert_eq!(state.view["previousFailure"]["reason"], "older failure");
         assert_eq!(state.view["busy"], true);
+    }
+
+    #[test]
+    fn capture_when_model_state_is_error_rewrites_to_load_on_capture() {
+        let mut view = initial_view("review");
+        view["modelState"] = "Error".into();
+        view["availability"] = "Error".into();
+        let (controller, receiver) = fixture(view);
+        enqueue(
+            &controller,
+            Request {
+                name: "capture".into(),
+                job: 0,
+                args: json!({"trigger": 0x78, "mode": "panel", "binding": "F9"}),
+            },
+        )
+        .expect("capture in Error state should retry model load");
+        let queued = receiver.recv().unwrap();
+        assert_eq!(queued.name, "load_on_capture");
+        assert_eq!(queued.args["mode"], "panel");
+        assert_eq!(queued.args["binding"], "F9");
     }
 
     #[test]

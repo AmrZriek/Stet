@@ -148,6 +148,7 @@ fn set_standin_env(fixture: &Fixture, script: &StandinScript) {
                 .unwrap_or_default(),
         );
         std::env::set_var("STET_STANDIN_HWND", fixture.hwnd.to_string());
+        std::env::remove_var("STET_STANDIN_ELEMENT_HWND");
         std::env::set_var("STET_STANDIN_PID", fixture.pid.to_string());
         std::env::set_var("STET_STANDIN_DOCUMENT", &fixture.document);
         std::env::set_var(

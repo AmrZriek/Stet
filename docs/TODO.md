@@ -1,6 +1,22 @@
 # Stet V2 task list
 
-Updated 2026-10-25. Follow [STATUS](STATUS.md). The 2026-10-17 non-blocking push closed all 12 board
+Updated 2026-11-07. Follow [STATUS](STATUS.md).
+- **2026-11-07 later-session repairs completed**: protection signature no longer refuses plain
+  text on its own indentation/soft breaks (whitespace spans carry no syntax; the document boundary
+  is restored), the Review refusal screen is a compact banner over readable document text with one
+  set of actions and a one-phrase status line, Settings · Models opens on a single active-model
+  selector with downloads collapsed at the bottom, the backend device is automatic with a CPU
+  fallback, `lfm3-1.7b` is in the catalog, `rust-toolchain.toml` pins 1.98.1, and the prompt matrix
+  measured four models (record: [prompt-matrix-2026-11-07](evidence/prompt-matrix-2026-11-07.md)).
+- **Open from that pass**: LFM3 remains unqualified for correction (reasoning-as-content, delimiter
+  echo, no-op on grammar, no content on multiline) — no prompt candidate changed that, so the
+  bodies stay frozen; a future fix needs a model-side/template-side solution, not another wrapper
+  sentence. The matrix is synthetic and greedy-only, and no owner document was used. The LFM3
+  catalog entry still needs a real download-and-verify pass through the app's own downloader (the
+  local file was hash-verified against the pinned repository tree, not fetched by Stet).
+- **2026-11-07 repairs completed**: Fixed cold-start `load_on_capture` ordering (capture selection at `t = 0 ms` before raising window or loading model), fixed `HotkeyAction::ShowBusy` focus theft during startup load, allowed `capture` when `modelState == "Error"` to trigger `load_on_capture`, removed redundant `data.hwnd` check on windowless UIA elements in `capture_via_clipboard`, wired `token::retry_allowed` into live pre-injection checks, surfaced `captureInfo` and `previousFailure` on Review, added Welcome/General startup screen & model autoload pause controls, and added explicit refusal diagnostics for leaked prompt markers / reasoning commentary (e.g. LFM3-1.7B).
+
+The 2026-10-17 non-blocking push closed all 12 board
 cards it was given for Packages 4–9; its per-card record is the [dated report](evidence/p4-p9-backlog-2026-10-17.md).
 The board now carries 20 done cards, but the 2026-10-18 release correction (tab strip, tray, capture evidence,
 these docs) has no card of its own — its record is the [p6 report's §12](evidence/p6-product-surfaces-2026-10-17.md#12-addendum--2026-10-18-release-correction).

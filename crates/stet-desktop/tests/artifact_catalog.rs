@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use acquisition::{AcquisitionPolicy, DEFAULT_MAX_REDIRECTS};
 use artifact_catalog::{
     ArtifactKind, BACKEND_CPU_ID, BACKEND_CUDA12_ID, BACKEND_CUDART12_ID, BACKENDS, BackendKind,
-    CatalogError, MODELS, ModelRole, QWEN2B_MODEL_ID, backend, model, sampling_preset,
+    CatalogError, LFM3_MODEL_ID, MODELS, ModelRole, QWEN2B_MODEL_ID, backend, model,
+    sampling_preset,
 };
 
 fn sink(label: &str) -> PathBuf {
@@ -157,6 +158,7 @@ fn sampling_presets_exist_only_for_active_catalog_models() {
     }
     assert_eq!(sampling_preset(QWEN2B_MODEL_ID), Ok((0.6, 20, 0.95, 0.0)));
     assert_eq!(sampling_preset("ling-challenger"), Ok((1.0, 20, 0.95, 0.0)));
+    assert_eq!(sampling_preset(LFM3_MODEL_ID), Ok((0.0, 1, 1.0, 0.0)));
 }
 
 #[test]
@@ -194,7 +196,12 @@ fn ids_are_unique_and_active_models_are_only_owner_selected_candidates() {
     assert_eq!(ids.len(), MODELS.len() + BACKENDS.len());
     assert_eq!(
         MODELS.iter().map(|entry| entry.id).collect::<BTreeSet<_>>(),
-        BTreeSet::from([QWEN2B_MODEL_ID, "ling-challenger", "qwen4b-family"])
+        BTreeSet::from([
+            LFM3_MODEL_ID,
+            QWEN2B_MODEL_ID,
+            "ling-challenger",
+            "qwen4b-family"
+        ])
     );
     for artifact in MODELS {
         assert_eq!(artifact.kind(), ArtifactKind::Model);
@@ -259,6 +266,17 @@ fn active_license_references_stay_pinned_and_cuda_terms_distinct() {
     let ling = model("ling-challenger").unwrap();
     assert!(ling.license_label.contains("MIT"));
     assert!(ling.license_reference.contains(ling.revision));
+    // LFM3's bytes and digest were measured against the downloaded file and the pinned
+    // repository tree; the license is the model card's own, not a guessed SPDX label.
+    let lfm3 = model(LFM3_MODEL_ID).unwrap();
+    assert_eq!(lfm3.expected_bytes, 1_846_238_496);
+    assert_eq!(
+        lfm3.expected_sha256,
+        "8f6b24182258205e9e01e21f1f24a1f208c1e8115578825d202ce39976af20b6"
+    );
+    assert!(lfm3.license_label.contains("LFM Open License"));
+    assert!(lfm3.license_reference.contains(lfm3.revision));
+    assert_eq!(lfm3.base_model, "LiquidAI/LFM3-1.7B");
     let runtime = backend(BACKEND_CUDART12_ID).unwrap();
     assert!(
         runtime

@@ -186,3 +186,38 @@ test("a verified Undo is labelled Undo in both review messages", () => {
   assert.match(model.hint, /^Undo verified\./);
   assert.match(model.delivery, /^Undo verified\./);
 });
+
+test("captureNote identifies the capture method and any previous failed attempt", () => {
+  assert.equal(reviewModel(inspect({ job: 0, captureInfo: { method: "uia" } })).captureNote, "");
+  const uia = reviewModel(inspect({
+    job: 1,
+    captureInfo: { method: "uia", controlType: 50030, className: "RichEditD2DPT" },
+  }));
+  assert.equal(uia.captureNote, "Captured via UIA (50030 \u00b7 RichEditD2DPT)");
+  const recovered = reviewModel(inspect({
+    job: 2,
+    captureInfo: { method: "clipboard_capture", controlType: 50025, className: "Chrome_RenderWidgetHostHWND" },
+    previousFailure: {
+      operation: "capture",
+      reason: "Stet was the active window when you pressed the shortcut. Focus your editor first.",
+    },
+  }));
+  assert.equal(
+    recovered.captureNote,
+    "Captured via Clipboard fallback (50025 \u00b7 Chrome_RenderWidgetHostHWND) \u00b7 Previous attempt failed: Stet was the active window when you pressed the shortcut",
+  );
+  // A web or Electron app reports its DOM class list as the class name. A utility list is
+  // framework noise, not a control the owner can read, so it never reaches the note.
+  const web = reviewModel(inspect({
+    job: 3,
+    captureInfo: { method: "uia", controlType: 50030,
+      className: "max-h-[300px] rounded-md cursor-text overflow-y-auto leading-6 p-2 outline-none transition-all duration-100 text-sm pointer-coarse:text-base" },
+  }));
+  assert.equal(web.captureNote, "Captured via UIA (50030)");
+  // A single long token is not a control class name either.
+  const longName = "SomeVeryLongCustomControlClassNameThatNoStandardControlUses";
+  assert.equal(
+    reviewModel(inspect({ job: 3, captureInfo: { method: "uia", className: longName } })).captureNote,
+    "Captured via UIA",
+  );
+});

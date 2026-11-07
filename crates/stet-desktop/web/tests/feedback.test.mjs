@@ -143,8 +143,10 @@ test("a cancelled correction is never reported as unaccepted work", () => {
   const model = review.reviewModel(inspect({ job: 4, busy: false, cancelled: true, corrected: null, original: "text" }));
   assert.equal(model.documentKind, "cancelled");
   assert.equal(model.refusal.kind, "cancelled");
-  assert.match(model.documentText, /cancelled/i);
-  assert.doesNotMatch(model.documentText, /No complete correction/i);
+  assert.match(model.refusal.reason, /cancelled/i);
+  assert.doesNotMatch(model.refusal.reason, /No complete correction/i);
+  assert.equal(model.documentText, "", "the banner states the outcome once; the pane is the model output");
+  assert.equal(model.statusLine, "Cancelled");
   assert.equal(model.actions.replace.available, false);
   assert.equal(model.actions.copyCorrected.available, false);
   assert.equal(model.actions.copyOriginal.available, true);
@@ -155,10 +157,12 @@ test("a refusal keeps the model output as evidence and nothing else", () => {
     rejected: { job: 6, code: "target_mismatch", reason: "The selection changed.", text: "teh package" } }));
   assert.equal(model.documentKind, "rejected");
   assert.equal(model.documentPreview, "teh package");
-  assert.notEqual(model.documentText, "teh package", "the preview must never be mistaken for the correction");
+  assert.equal(model.documentText, "", "the banner states the outcome; the pane is the evidence");
   assert.equal(model.actions.replace.available, false);
   assert.equal(model.actions.copyCorrected.available, false);
   assert.equal(model.refusal.reason, "The selection changed.");
+  assert.equal(model.statusLine, "Correction refused");
+  assert.equal(model.headline, "", "the heading must not repeat the refusal");
 });
 
 test("delivery verdicts reach the owner as words", () => {
@@ -177,7 +181,7 @@ test("the markup carries the setup sentence, refusal block and retry", () => {
   const html = read("index.html");
   assert.ok(html.includes(settings.SETUP_SENTENCE), "the first run must name the two choices");
   for (const id of ["review-refusal", "review-refusal-title", "review-refusal-reason",
-    "review-refusal-rerun", "review-refusal-copy", "review-refusal-discard",
+    "review-refusal-lines",
     "boot-error", "boot-error-text", "worker-stopped", "worker-stopped-text",
     "model-operation-failure", "welcome-model-failure"]) {
     assert.ok(html.includes('id="' + id + '"'), "missing element " + id);

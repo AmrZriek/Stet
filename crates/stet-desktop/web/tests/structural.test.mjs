@@ -196,3 +196,18 @@ test("the request-disclosure cap matches the card that owns it", () => {
   const chat = html.slice(html.indexOf('<section class="view" id="view-chat"'), html.indexOf('<section class="view" id="view-about"'));
   assert.doesNotMatch(review + chat, /Model request inspection/);
 });
+
+test("download menus are a collapsed submenu below the model in use", () => {
+  // The Models page opens on the active model; downloads must not read as a second model
+  // chooser directly under it. Both shipped and preview markup carry the same details block.
+  for (const [name, markup] of [["index.html", html], ["dev.html", dev]]) {
+    const at = markup.indexOf('id="model-downloads"');
+    assert.ok(at > 0, name + " is missing the downloads section");
+    const open = markup.lastIndexOf("<details", at);
+    assert.ok(open > 0 && open < at, name + ": model-downloads must be a <details> element");
+    assert.ok(!markup.slice(open, at).includes(" open"), name + ": downloads must start collapsed");
+    assert.match(markup.slice(at, at + 120), /<summary>[^<]+<\/summary>/, name + ": details needs a summary");
+    const modelInUse = markup.indexOf("Model in use");
+    assert.ok(modelInUse > 0 && modelInUse < at, name + ": Model in use must precede downloads");
+  }
+});

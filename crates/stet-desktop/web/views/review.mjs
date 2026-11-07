@@ -64,6 +64,33 @@ function failureForReview(lastFailure) {
   return failure.reason;
 }
 
+// Web and Electron hosts report whatever their accessibility node carries. A utility
+// class list (Tailwind and friends) is framework noise, not a control name the owner
+// can read, so only a short, ordinary class name survives.
+function controlClass(value) {
+  var name = typeof value === "string" ? value.trim() : "";
+  if (name === "" || name.length > 32 || !/^[A-Za-z][A-Za-z0-9_.-]*$/.test(name)) return "";
+  return name;
+}
+
+function captureNoteOf(state, job) {
+  if (job === 0) return "";
+  var info = object(state && state.captureInfo);
+  if (!info || typeof info.method !== "string" || info.method === "") return "";
+  var method = info.method === "clipboard_capture" ? "Clipboard fallback" : "UIA";
+  var controlType = info.controlType !== undefined && info.controlType !== null && info.controlType !== ""
+    ? String(info.controlType)
+    : "";
+  var control = [controlType, controlClass(info.className)].filter(Boolean).join(" \u00b7 ");
+  var line = "Captured via " + method + (control ? " (" + control + ")" : "");
+  var previous = object(state && state.previousFailure);
+  if (previous && typeof previous.reason === "string" && previous.reason !== "") {
+    var summary = previous.reason.split(". ")[0].replace(/\.$/, "");
+    line += " \u00b7 Previous attempt failed: " + summary;
+  }
+  return line;
+}
+
 export function reviewModel(state, now) {
   var data = state && typeof state === "object" ? state : {};
   var binding = typeof data.reviewBinding === "string" ? data.reviewBinding : (Array.isArray(data.shortcuts) ? data.shortcuts : []).find(function (row) { return row.id === "review"; })?.binding || "your Review shortcut";
@@ -111,12 +138,12 @@ export function reviewModel(state, now) {
     documentLabel = "Model output \u2014 provisional, not accepted";
   } else if (cancelled) {
     documentKind = "cancelled";
-    documentText = "You cancelled this correction. Nothing was applied; your original is unchanged.";
+    documentText = "";
     documentLabel = "Model output \u2014 stopped, not applied";
     documentPreview = rejectedText;
   } else if (rejected !== null) {
     documentKind = "rejected";
-    documentText = "The model's output was refused, so nothing was applied. Your original is unchanged.";
+    documentText = "";
     documentLabel = "Model output \u2014 refused";
     documentPreview = rejectedText;
   } else {
@@ -161,7 +188,7 @@ export function reviewModel(state, now) {
   var statusLine;
   if (busy) statusLine = phaseLine(data, now);
   else if (workerStopped) statusLine = "Operation worker stopped";
-  else if (job !== 0) statusLine = corrected !== null ? "Reviewing correction" : (cancelled ? "Cancelled" : "Not accepted");
+  else if (job !== 0) statusLine = corrected !== null ? "Reviewing correction" : (cancelled ? "Cancelled" : "Correction refused");
   else statusLine = delivery ? "Delivered" : "No correction yet";
 
   var modelHint = "";
@@ -175,8 +202,10 @@ export function reviewModel(state, now) {
     operation: operation,
     phase: phase,
     changes: changes,
+    // The banner above the document states the outcome once; the heading keeps only the
+    // document's name, so a refusal is not repeated across the same screen.
     headline: corrected === null
-      ? (job === 0 ? "" : (busy ? "Provisional \u2014 not accepted yet" : (cancelled ? "Cancelled \u2014 nothing applied" : "Not accepted \u2014 nothing applied")))
+      ? (busy ? "Provisional \u2014 not accepted yet" : "")
       : changes + " " + plural(changes, "change", "changes"),
     documentKind: documentKind,
     documentLabel: documentLabel,
@@ -186,6 +215,7 @@ export function reviewModel(state, now) {
     refusal: refusal,
     hint: hint,
     delivery: delivery ? deliveryProse(delivery.outcome, delivery.clipboard, data.operationName) : "",
+    captureNote: captureNoteOf(data, job),
     chunkNote: job === 0 ? "" : "Chunking: " + chunkCount + " " + plural(chunkCount, "chunk", "chunks") + chunkReason,
     modelHint: modelHint,
     actions: {

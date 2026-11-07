@@ -130,7 +130,7 @@
       settings: settings,
       hardware: {
         requested: { device: settings.backend.device, gpu_layers: settings.models.shared_hardware.gpu_layers, flash_attention: settings.models.shared_hardware.flash_attn },
-        launched: { status: "launched", device: settings.backend.device === "cpu" ? "none" : "auto", gpu_layers: settings.models.shared_hardware.gpu_layers, flash_attention: settings.models.shared_hardware.flash_attn, fit: "on" },
+        launched: { status: "launched", source: "launch-args", device: settings.backend.device === "cpu" ? "none" : "auto", gpu_layers: settings.models.shared_hardware.gpu_layers.auto === true ? "auto" : settings.models.shared_hardware.gpu_layers, flash_attention: settings.models.shared_hardware.flash_attn, fit: "on" },
         observed: { status: "unknown", source: null, layers_on_gpu: null, total_layers: null, device: null, flash_attention: null, flash_note: null },
         error: null
       },
@@ -221,6 +221,7 @@
     ],
     models:[
       {id:"qwen2b-family",name:"Qwen3.8-2B-Q8_0.gguf",bytes:2076674432,candidate:true,license:"Apache 2.0",licenseUrl:"https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/blob/f4f73582d0b149595450c719b9a7521a03894f9c/README.md",samplingPreset:{temperature:0.6,top_k:20,top_p:0.95,min_p:0}},
+      {id:"lfm3-1.7b",name:"LFM3-1.7B-Q8_0.gguf",bytes:1846238496,candidate:true,license:"LFM Open License v1.0",licenseUrl:"https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LICENSE",samplingPreset:{temperature:0,top_k:1,top_p:1,min_p:0}},
       {id:"ling-challenger",name:"Ling-3.0-tiny-UD-Q4_K_XL.gguf",bytes:5340611552,candidate:true,license:"MIT",licenseUrl:"https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/blob/9abc60203407b59a4f22eaeeb09b789717643fb0/README.md",samplingPreset:{temperature:1,top_k:20,top_p:0.95,min_p:0}},
       {id:"qwen4b-family",name:"Qwen3.8-4B-Q4_K_M.gguf",bytes:2783446304,candidate:true,license:"Apache 2.0",licenseUrl:"https://huggingface.co/empero-ai/Qwen3.8-4B-Distill-GGUF/blob/391fc7d103e3942a408def3e4f51c2f85d464417/README.md",samplingPreset:{temperature:0.6,top_k:20,top_p:0.95,min_p:0}}
     ]
@@ -233,6 +234,18 @@
     state.download = {status:scenario === "download" ? "downloading" : "error",
       name:"Qwen3.8-2B-Q8_0.gguf",receivedBytes:1200000000,totalBytes:2076674432,
       error:scenario === "download-error" ? "Connection stopped. Partial files were retained; retry or choose a local file." : null};
+  }
+  if (scenario === "refused") {
+    // A refused correction keeps the model's output as evidence and states why nothing
+    // was applied. This is the layout the owner asked to be readable at 760x560.
+    state.corrected = null;
+    state.delivery = null;
+    state.rejected = {
+      job: state.job,
+      code: "admission_syntax_mismatch",
+      reason: "The model's output was rejected: it changed the document's formatted syntax or markup. Nothing was replaced and your original is retained.",
+      text: "The algorithm performance is great, but we need to fix the memry bottleneck before the next release.\n\nThe model also returned a note about its own reasoning, which is refused as evidence."
+    };
   }
   mock.state = state;
 

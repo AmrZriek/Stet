@@ -11,7 +11,7 @@
 //! acquisition, extraction, compatibility and launch readiness stay outside this catalog:
 //! a downloaded artifact is not Ready.
 //!
-//! The active owner-selected candidates are Ling and Qwen3.8 2B/4B. No quality
+//! The active owner-selected candidates are LFM3 1.7B, Ling and Qwen3.8 2B/4B. No quality
 //! winner or fresh-install default has been selected. Imported paths stay untouched.
 //! Backend CPU, CUDA 12 backend and the separate CUDA 12 runtime archive are distinct
 //! IDs with an explicit dependency; CUDA never silently falls back to CPU.
@@ -136,6 +136,7 @@ impl BackendArtifact {
 }
 
 pub const QWEN2B_MODEL_ID: &str = "qwen2b-family";
+pub const LFM3_MODEL_ID: &str = "lfm3-1.7b";
 
 /// Vendor sampling starting points, not correction-quality qualifications.
 /// Explicit opt-in only: selecting/downloading a model never overwrites sampling.
@@ -146,6 +147,9 @@ pub fn sampling_preset(id: &str) -> Result<(f64, u64, f64, f64), CatalogError> {
     match active.id {
         QWEN2B_MODEL_ID | "qwen4b-family" => Ok((0.6, 20, 0.95, 0.0)),
         "ling-challenger" => Ok((1.0, 20, 0.95, 0.0)),
+        // Greedy decoding for a 1.7B model: sampling noise on a small model is a correction
+        // it cannot recover from, and the vendor card ships no correction-specific preset.
+        LFM3_MODEL_ID => Ok((0.0, 1, 1.0, 0.0)),
         _ => Err(CatalogError::UnknownArtifact),
     }
 }
@@ -164,6 +168,24 @@ const CUDA_12_4_EULA: &str = "https://docs.nvidia.com/cuda/archive/12.4.0/eula/i
 
 /// Reviewed active candidates; listing order is not a quality ranking.
 pub const MODELS: &[ModelArtifact] = &[
+    ModelArtifact {
+        id: LFM3_MODEL_ID,
+        role: ModelRole::Challenger,
+        repository: "LiquidAI/LFM3-1.7B-GGUF",
+        base_model: "LiquidAI/LFM3-1.7B",
+        revision: "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+        file_name: "LFM3-1.7B-Q8_0.gguf",
+        source_url: "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LFM3-1.7B-Q8_0.gguf",
+        expected_bytes: 1_846_238_496,
+        expected_sha256: "8f6b24182258205e9e01e21f1f24a1f208c1e8115578825d202ce39976af20b6",
+        redirect_hosts: HF_HOSTS,
+        license_label: "LFM Open License v1.0 (model-card label)",
+        license_reference: "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LICENSE",
+        provenance_references: &[
+            "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/tree/cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+            "https://huggingface.co/LiquidAI/LFM3-1.7B",
+        ],
+    },
     ModelArtifact {
         id: QWEN2B_MODEL_ID,
         role: ModelRole::Challenger,

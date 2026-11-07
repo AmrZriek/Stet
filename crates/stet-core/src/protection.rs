@@ -264,6 +264,27 @@ impl ProtectedDocument {
             }
             result.truncate(result_tail);
             result.push_str(original_tail);
+            // The document-level boundary (a BOM and leading blank lines) is likewise exact
+            // original bytes, not editable content: a model that trimmed or echoed it is
+            // restored, while blank lines it added there stay refused.
+            let boundary = &self.original[..boundary_offset(&self.original)];
+            if !boundary.is_empty() {
+                // A body may echo the boundary's BOM without its blank lines; the BOM is not
+                // whitespace, so it is stripped explicitly before the boundary is prepended.
+                let body = result
+                    .strip_prefix(boundary)
+                    .unwrap_or_else(|| {
+                        result
+                            .trim_start()
+                            .trim_start_matches('\u{feff}')
+                            .trim_start()
+                    })
+                    .to_owned();
+                if line_breaks(&result[..result.len() - body.len()]) > line_breaks(boundary) {
+                    return Err(ProtectionError::LayoutMismatch);
+                }
+                result = format!("{boundary}{body}");
+            }
             if break_runs(&result) != break_runs(&self.original) {
                 return Err(ProtectionError::LayoutMismatch);
             }
@@ -452,17 +473,25 @@ fn syntax_signature(source: &str) -> Result<Vec<String>, ProtectionError> {
     spans.extend(markdown_spans(source)?);
     spans.extend(ENTITIES.find_iter(source).map(|m| m.range()));
     spans.sort_by_key(|span| (span.start, span.end));
-    Ok(spans
-        .into_iter()
-        .map(|span| signature_token(&source[span]))
-        .collect())
+    Ok(span_tokens(source, spans))
 }
 
 fn xml_signature(source: &str) -> Result<Vec<String>, ProtectionError> {
-    Ok(xml_spans(source)?
+    Ok(span_tokens(source, xml_spans(source)?))
+}
+
+/// A run of whitespace between or around prose carries no syntax, so it produces no token.
+/// Plain text therefore has an empty signature, and the model's own spacing (indentation on
+/// the first line, soft-break padding) can never look like a markup change. Line structure is
+/// still verified separately from the applied separator runs.
+fn span_tokens(source: &str, spans: Vec<Range<usize>>) -> Vec<String> {
+    spans
         .into_iter()
-        .map(|span| signature_token(&source[span]))
-        .collect())
+        .filter_map(|span| {
+            let token = signature_token(&source[span]);
+            (!token.is_empty()).then_some(token)
+        })
+        .collect()
 }
 
 /// The signature is a fingerprint of the source's syntax tokens, not of its spacing: the
