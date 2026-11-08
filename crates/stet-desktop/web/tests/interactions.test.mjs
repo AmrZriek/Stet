@@ -110,6 +110,21 @@ test("the app-bar lamp follows backend availability on every review render", () 
   }
 });
 
+test("the title-bar close button sends the host window command", async () => {
+  const { node, calls } = harness();
+  await node("app-close").fire("click");
+  await new Promise(setImmediate);
+  assert.equal(calls[0].name, "window_command");
+  assert.equal(calls[0].payload.command, "close");
+});
+
+test("a failed close request reports the host error", async () => {
+  const { node } = harness(async () => { throw new Error("window hide failed"); });
+  await node("app-close").fire("click");
+  await new Promise(setImmediate);
+  assert.match(node("notice").textContent, /window hide failed/);
+});
+
 test("both About surfaces expose donation, release checking and persisted log redaction", async () => {
   const { api, node, calls } = harness();
   for (const id of ["about-mount", "settings-about-mount"]) {

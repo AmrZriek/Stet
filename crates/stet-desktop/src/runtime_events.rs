@@ -71,6 +71,55 @@ impl RuntimeEvents {
         }
     }
 
+    /// Keep delivery diagnostics useful without retaining text, window ids, or app names.
+    pub fn record_delivery(&self, outcome: &str, checks: &serde_json::Value) -> Result<(), String> {
+        let code = outcome
+            .strip_prefix("refused(")
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(outcome);
+        let code = if !code.is_empty()
+            && code.len() <= 64
+            && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        {
+            code
+        } else {
+            "unknown_delivery"
+        };
+        let mut record = Self::record_value(
+            "replacement_finished",
+            if outcome == "verified" {
+                RoutineOutcome::Completed
+            } else {
+                RoutineOutcome::Failed
+            },
+            Some(code),
+            Duration::ZERO,
+        )?;
+        for key in [
+            "window_exists",
+            "process_alive",
+            "process_lifetime_matches",
+            "foreground_window_matches",
+            "foreground_process_matches",
+            "control_signature_matches",
+            "runtime_identity_matches",
+            "selection_range_matches",
+            "selected_text_matches",
+            "document_matches",
+        ] {
+            if let Some(value) = checks[key].as_bool() {
+                record = record
+                    .count(key, u64::from(value))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let log = self
+            .0
+            .lock()
+            .map_err(|_| "Routine logging stopped after a worker failure.")?;
+        Self::append(&log, &record)
+    }
+
     /// A native capture refusal: the code as the reason plus the numeric UIA facts that are
     /// too noisy for the panel but decide the diagnosis.
     pub fn record_capture_refusal(
@@ -211,6 +260,36 @@ pub fn admission_code(error: &CorrectionError) -> &'static str {
 #[cfg(test)]
 mod admission_code_tests {
     use super::*;
+
+    #[test]
+    fn replacement_failures_record_the_failed_checks_without_content() {
+        let root = std::env::temp_dir().join(format!(
+            "stet-delivery-events-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let events = RuntimeEvents::new(&root);
+        events
+            .record_delivery(
+                "refused(target_mismatch)",
+                &serde_json::json!({
+                    "foreground_window_matches":false, "runtime_identity_matches":true,
+                    "selected_text":"private selected words"
+                }),
+            )
+            .unwrap();
+        let text = std::fs::read_to_string(root.join("logs/events.jsonl")).unwrap();
+        let record: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(record["event"], "replacement_finished");
+        assert_eq!(record["outcome"], "failed");
+        assert_eq!(record["reason"], "target_mismatch");
+        assert_eq!(record["counts"]["foreground_window_matches"], 0);
+        assert_eq!(record["counts"]["runtime_identity_matches"], 1);
+        assert!(!text.contains("private selected words"));
+    }
 
     #[test]
     fn every_admission_subtype_has_its_own_content_free_code() {

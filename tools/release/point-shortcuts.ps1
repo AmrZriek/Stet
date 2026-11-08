@@ -15,8 +15,11 @@
     - Desktop\<Name>.lnk
     - Start Menu\Programs\<Name>.lnk
 
-  It writes only those two files. It does not start the application, touch the
-  profile, or delete anything.
+  It also retargets an existing StetV2 Windows startup command when both the old
+  and new commands name versioned builds under this repo's dist directory. Existing
+  executables must match their manifests; retired old folders may be missing.
+  Missing/foreign registrations are preserved. It does not start
+  the application, change whether startup is enabled, touch the profile, or delete anything.
 
 .PARAMETER RepoRoot
   Repository root. Defaults to two levels above this script (tools/release/).
@@ -46,6 +49,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "startup-target.ps1")
 
 function Fail([string]$message, [int]$code = 1) {
   [Console]::Error.WriteLine("point-shortcuts: FAILED - $message")
@@ -116,8 +120,25 @@ foreach ($path in $shortcutPaths) {
 "working:    $buildDir"
 ""
 
+$startupKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$startupEntry = Get-ItemProperty -LiteralPath $startupKey -Name StetV2 -ErrorAction SilentlyContinue
+$startupPrevious = if ($null -ne $startupEntry) { $startupEntry.StetV2 } else { $null }
+$startupNext = $null
+if ($null -ne $startupPrevious) {
+  try {
+    if ((Get-Item -LiteralPath $startupKey).GetValueKind('StetV2') -ne [Microsoft.Win32.RegistryValueKind]::String) {
+      throw 'StetV2 has an unfamiliar registry value type; it was preserved.'
+    }
+    $startupNext = Resolve-StetStartupTarget $startupPrevious $desktopPath $distRoot
+  } catch {
+    Write-Warning $_.Exception.Message
+  }
+}
 if ($DryRun) {
   foreach ($path in $shortcutPaths) { "[dry run] would write $path" }
+  if ($null -ne $startupNext -and $startupNext -cne $startupPrevious) {
+    "[dry run] would retarget the existing StetV2 startup command to $startupNext"
+  }
   exit 0
 }
 
@@ -141,3 +162,11 @@ foreach ($path in $shortcutPaths) {
 }
 ""
 "both shortcuts now launch $desktopPath"
+if ($null -ne $startupNext -and $startupNext -cne $startupPrevious) {
+  $observed = (Get-ItemProperty -LiteralPath $startupKey -Name StetV2 -ErrorAction Stop).StetV2
+  if ($observed -cne $startupPrevious) { Fail 'StetV2 startup changed during publication; it was preserved.' 2 }
+  Set-ItemProperty -LiteralPath $startupKey -Name StetV2 -Value $startupNext -Type String
+  $observed = (Get-ItemProperty -LiteralPath $startupKey -Name StetV2 -ErrorAction Stop).StetV2
+  if ($observed -cne $startupNext) { Fail 'StetV2 startup readback did not match the selected build.' 2 }
+  '[ok] the existing StetV2 startup entry now uses the same build'
+}

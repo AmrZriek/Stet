@@ -1320,6 +1320,7 @@ fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> 
         shared.view["busy"] = false.into();
         return Err(error);
     }
+    shared.view["windowDismissed"] = false.into();
     Ok(())
 }
 
@@ -2097,13 +2098,20 @@ fn window_action(command: &str, tray_available: bool) -> Result<WindowAction, St
 }
 
 #[tauri::command]
-fn window_command(app: tauri::AppHandle, command: String) -> Result<(), String> {
+fn window_command(
+    app: tauri::AppHandle,
+    state: State<Controller>,
+    command: String,
+) -> Result<(), String> {
     let window = app
         .get_webview_window(MAIN_WINDOW)
         .ok_or("The main window is not available.")?;
     match window_action(&command, app.try_state::<tray::TrayHandles>().is_some())? {
         WindowAction::Minimize => window.minimize().map_err(|error| error.to_string()),
-        WindowAction::Hide => window.hide().map_err(|error| error.to_string()),
+        WindowAction::Hide => {
+            set(&state.shared, |view| view["windowDismissed"] = true.into());
+            window.hide().map_err(|error| error.to_string())
+        }
         WindowAction::Exit => {
             app.exit(0);
             Ok(())
@@ -2143,12 +2151,27 @@ fn copy_debug_info(app: &tauri::AppHandle, controller: &Controller) {
 }
 
 fn show(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        // show() is a no-op on a minimized window; tray navigation must bring it back.
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if window_dismissed(&handle) {
+            return;
+        }
+        if let Some(window) = handle.get_webview_window("main") {
+            // show() is a no-op on a minimized window; tray navigation must bring it back.
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
+}
+
+fn window_dismissed(app: &tauri::AppHandle) -> bool {
+    app.try_state::<Controller>().is_some_and(|state| {
+        state
+            .shared
+            .lock()
+            .is_ok_and(|state| state.view["windowDismissed"] == true)
+    })
 }
 
 fn capture_view(shared: &Arc<Mutex<Shared>>, silent: bool) -> Option<&'static str> {
@@ -2166,7 +2189,11 @@ fn capture_view(shared: &Arc<Mutex<Shared>>, silent: bool) -> Option<&'static st
 
 fn show_status_without_focus(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
+        let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
+            if window_dismissed(&handle) {
+                return;
+            }
             if let Ok(hwnd) = window.hwnd() {
                 unsafe {
                     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -2282,6 +2309,9 @@ fn tray_click(app: &tauri::AppHandle, id: &str) {
     // window can be hidden (e.g. after a verified Replace), and a navigation that changes an
     // unobserved view is a lie; the design's tray is the quick control point.
     if let Some(view) = tray::navigation_for_menu_id(id) {
+        set(&controller.shared, |state| {
+            state["windowDismissed"] = false.into()
+        });
         show(app);
         navigate(view);
         return;
@@ -2960,79 +2990,90 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             "Selected server or model is missing. Choose existing files.".into(),
                         );
                     }
-                    // Capture the selection from the active foreground editor FIRST, before
-                    // raising Stet's window or waiting 14-18s for the model to load. That way
-                    // an empty selection or own-window press fails in <50ms without starting
-                    // the model, and a valid selection is locked in before the user can click
-                    // away during model startup.
-                    let session = native.as_mut().ok_or(
+                    // Freeze the selection before loading or showing a window. Keep capture
+                    // failure separate: the shortcut must still make the model ready.
+                    next_job += 1;
+                    let preparation = (|| {
+                        let session = native.as_mut().ok_or(
                         "Native helper unavailable. Build the complete workspace before launching.",
                     )?;
-                    next_job += 1;
-                    let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
-                    let target = session
-                        .capture(next_job, trigger)
-                        .map_err(|error| explain_capture_failure(&shared, error))?;
-                    if cancel.is_cancelled() {
-                        return Err("Capture cancelled; no replacement attempted".into());
-                    }
-                    let document = full_correction(target.original(), &selection.terms)
+                        let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
+                        let target = session
+                            .capture(next_job, trigger)
+                            .map_err(|error| explain_capture_failure(&shared, error))?;
+                        if cancel.is_cancelled() {
+                            return Err("Capture cancelled; no replacement attempted".into());
+                        }
+                        let document = full_correction(target.original(), &selection.terms)
                         .map_err(|error| {
                             format!(
                                 "This selection cannot be protected safely ({}). Nothing was replaced; copy the original or select less text.",
                                 protection_phrase(error)
                             )
                         })?;
-                    let options = selection.options()?;
-                    let provenance = target.provenance_summary();
-                    let captured_original = target.original().to_owned();
-                    set(&shared, |view| {
-                        view["job"] = next_job.into();
-                        view["original"] = captured_original.into();
-                        view["captureInfo"] = provenance;
-                        view["capturedTask"] = json!(selection.task_id);
-                        view["capturedStrength"] = json!(selection.strength_id);
-                        view["capturedTemplate"] = json!(selection.template_id);
-                    });
-                    model_load_attempted = true;
-                    if let Some(mut old) = backend.take() {
-                        old.stop();
+                        let options = selection.options()?;
+                        let provenance = target.provenance_summary();
+                        let captured_original = target.original().to_owned();
+                        set(&shared, |view| {
+                            view["job"] = next_job.into();
+                            view["original"] = captured_original.into();
+                            view["captureInfo"] = provenance;
+                            view["capturedTask"] = json!(selection.task_id);
+                            view["capturedStrength"] = json!(selection.strength_id);
+                            view["capturedTemplate"] = json!(selection.template_id);
+                        });
+                        Ok((target, document, options))
+                    })();
+                    if cancel.is_cancelled() {
+                        return Err("Capture cancelled; no replacement attempted".into());
                     }
-                    model_epoch += 1;
-                    model_phase(
-                        &shared,
-                        "Loading",
-                        "Selection captured. Loading the selected local model… Cancel is available.",
-                    );
-                    if !silent {
-                        show_status_without_focus(&app);
-                    }
-                    let loaded = runtime
-                        .block_on(OwnedBackend::start_cancelable_request(
-                            BackendConfig {
-                                executable: server,
-                                model,
-                                context: settings_context(&shared)?,
-                                loading_budget: Duration::from_secs(120),
-                                request_budget: Duration::from_secs(120),
+                    let had_capture = preparation.is_ok();
+                    let (target, document, options) = load_for_capture(preparation, || {
+                        model_load_attempted = true;
+                        if let Some(mut old) = backend.take() {
+                            old.stop();
+                        }
+                        model_epoch += 1;
+                        model_phase(
+                            &shared,
+                            "Loading",
+                            if had_capture {
+                                "Selection captured. Loading the selected local model… Cancel is available."
+                            } else {
+                                "Loading the selected local model… Cancel is available."
                             },
-                            settings_hardware(&shared, false)?,
-                            cancel.clone(),
-                        ))
-                        .map_err(|error| {
-                            record_event(
-                                &shared,
-                                "model_load_failed",
-                                RoutineOutcome::Failed,
-                                Some(engine_code(&error)),
-                                operation_started.elapsed(),
-                            );
-                            note_hardware_error(&shared, &error);
-                            format!("Model load failed: {}", engine_reason(&error))
-                        })?;
-                    backend = Some(loaded);
-                    model_load_attempted = false;
-                    model_phase(&shared, "Ready", "Model ready.");
+                        );
+                        if !silent {
+                            show_status_without_focus(&app);
+                        }
+                        let loaded = runtime
+                            .block_on(OwnedBackend::start_cancelable_request(
+                                BackendConfig {
+                                    executable: server,
+                                    model,
+                                    context: settings_context(&shared)?,
+                                    loading_budget: Duration::from_secs(120),
+                                    request_budget: Duration::from_secs(120),
+                                },
+                                settings_hardware(&shared, false)?,
+                                cancel.clone(),
+                            ))
+                            .map_err(|error| {
+                                record_event(
+                                    &shared,
+                                    "model_load_failed",
+                                    RoutineOutcome::Failed,
+                                    Some(engine_code(&error)),
+                                    operation_started.elapsed(),
+                                );
+                                note_hardware_error(&shared, &error);
+                                format!("Model load failed: {}", engine_reason(&error))
+                            })?;
+                        backend = Some(loaded);
+                        model_load_attempted = false;
+                        model_phase(&shared, "Ready", "Model ready.");
+                        Ok(())
+                    })?;
                     job = Some(CorrectionJob::with_options(
                         Identity {
                             job: next_job,
@@ -3345,6 +3386,15 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     let delivery =
                         session.replace(target, proof.identity().job, &text, &native_cancel);
                     let checks = session.replacement_check();
+                    let events = shared
+                        .lock()
+                        .ok()
+                        .and_then(|state| state.host.as_ref().map(|host| host.events.clone()));
+                    if let Some(events) = events
+                        && let Err(error) = events.record_delivery(&delivery.outcome, &checks)
+                    {
+                        set(&shared, |view| view["routineLogError"] = error.into());
+                    }
                     set(&shared, |view| {
                         view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original, "checks": checks});
                         view["undoAvailable"] = delivery.undo_available.into();
@@ -3915,6 +3965,16 @@ fn status_without_focus(operation: &str, success: bool) -> bool {
     operation == "load_on_capture" || (!success && matches!(operation, "capture" | "retry_capture"))
 }
 
+/// Capturing must precede model startup so focus cannot change the source. A failed
+/// capture must still honour the shortcut's request to make the model ready.
+fn load_for_capture<T>(
+    capture: Result<T, String>,
+    load: impl FnOnce() -> Result<(), String>,
+) -> Result<T, String> {
+    load()?;
+    capture
+}
+
 /// What one settled operation publishes about the proof it leaves behind.
 ///
 /// A correction is complete when the job holds an admitted output. A cancellation requested after
@@ -4231,7 +4291,7 @@ fn initial_view(startup_view: &str) -> Value {
                  "modelState": "Unloaded", "stream": ""},
         "update": {"currentVersion": env!("CARGO_PKG_VERSION"), "availableVersion": null,
                    "stagedVersion": null, "signatureStatus": "unsigned", "error": null, "busy": false},
-        "tray": {"available": false}, "chunks": {"count": 0, "reason": null},
+        "tray": {"available": false}, "windowDismissed": false, "chunks": {"count": 0, "reason": null},
         "sampling": {"writing": {"requested": null, "effective": null, "note": "No correction run measured yet."},
                      "chat": {"requested": null, "effective": null, "note": "No chat turn measured yet."}},
         "capturedTask": null, "capturedStrength": null, "capturedTemplate": null,
@@ -4364,15 +4424,17 @@ fn main() {
                     {
                         hotkeys.clear_recording();
                     }
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        if window_for_event
+                    if let WindowEvent::CloseRequested { api, .. } = event
+                        && window_for_event
                             .app_handle()
                             .try_state::<tray::TrayHandles>()
                             .is_some()
                         {
+                            api.prevent_close();
+                            if let Some(state) = window_for_event.app_handle().try_state::<Controller>() {
+                                set(&state.shared, |view| view["windowDismissed"] = true.into());
+                            }
                             let _ = window_for_event.hide();
-                        }
                     }
                 });
             }
@@ -6492,6 +6554,70 @@ mod operation_tests {
             WindowAction::Minimize
         );
         assert!(window_action("explode", true).is_err());
+    }
+
+    #[test]
+    fn a_new_capture_reopens_a_dismissed_window() {
+        let mut view = initial_view("review");
+        view["windowDismissed"] = true.into();
+        let (controller, receiver) = fixture(view);
+        enqueue(
+            &controller,
+            Request {
+                name: "capture".into(),
+                job: 0,
+                args: json!({}),
+            },
+        )
+        .unwrap();
+        assert!(receiver.try_recv().is_ok());
+        assert_eq!(
+            controller.shared.lock().unwrap().view["windowDismissed"],
+            false
+        );
+    }
+
+    #[test]
+    fn a_rejected_request_does_not_reopen_a_dismissed_window() {
+        let mut view = initial_view("review");
+        view["windowDismissed"] = true.into();
+        view["busy"] = true.into();
+        let (controller, _) = fixture(view);
+        assert!(
+            enqueue(
+                &controller,
+                Request {
+                    name: "capture".into(),
+                    job: 0,
+                    args: json!({})
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(
+            controller.shared.lock().unwrap().view["windowDismissed"],
+            true
+        );
+    }
+
+    #[test]
+    fn capture_failure_still_loads_the_model_and_keeps_its_own_reason() {
+        let mut loaded = false;
+        let capture: Result<(), String> = Err("No selected text".into());
+        let result = load_for_capture(capture, || {
+            loaded = true;
+            Ok(())
+        });
+        assert!(loaded);
+        assert_eq!(result, Err("No selected text".into()));
+    }
+
+    #[test]
+    fn a_failed_load_is_reported_even_when_capture_succeeded() {
+        assert_eq!(
+            load_for_capture(Ok("selection"), || Err("Model failed to load".into())),
+            Err("Model failed to load".into())
+        );
     }
 
     #[test]

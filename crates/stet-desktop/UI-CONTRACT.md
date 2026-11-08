@@ -77,7 +77,9 @@ settings sub-views: General · Shortcuts · Writing · Models · Chat · About &
 The window carries one 40 px app-owned title row (`#app-bar`, `decorations:false`) instead of the
 OS title bar and any in-page masthead: Stet lockup, current view name, model status, then Help,
 Minimize and Close on the right, drawn by the app. Close hides the window to the tray exactly as
-the OS close button does; Help opens About & Diagnostics. The row is the only drag region.
+the OS close button does; background completion must preserve that dismissal. A new accepted
+operation or explicit tray navigation may reopen the window. Without a tray either close path
+exits. Help opens About & Diagnostics. The row is the only drag region.
 
 There is **no persistent tab strip** (the prototype strip is prototype screen navigation, §12).
 A surface is reached from the tray (§7), from `stet://navigate`, or from a contextual control
@@ -335,7 +337,7 @@ pickers. Additive commands, only if an action cannot carry the data:
 | `export_diagnostics` | opens its own native save dialog (rfd); exported text follows persisted `diagnostics.redact_text` (default true); no path is accepted from the webview |
 | `open_logs` | opens the logs directory in Explorer (no deletion) |
 | `open_project_link` | accepts only `support` or `releases`; opens the fixed project URL in the default browser on an explicit click; arbitrary URLs are refused |
-| `window_command` | `{command:"minimize"\|"close"}`. The title-bar controls never depend on the optional webview window API. `close` hides to the tray, and **quits** when no tray exists so no windowless process survives. |
+| `window_command` | `{command:"minimize"\|"close"}`. The title-bar controls never depend on the optional webview window API. `close` hides to the tray and retains session dismissal through background completion; it **quits** when no tray exists. Errors are displayed. |
 
 `clipboard_copy` accepts `source:"chat"` for the last complete answer. It needs no job or
 revision match and is not blocked by a running operation, because a finished answer is not
@@ -618,7 +620,10 @@ things. They are part of the contract.
     inherits the correction model shares that process and clock; a separate Chat backend has its
     own. Chat availability means "a turn can start", not "the backend is loaded", and
     `inspect.chat.modelState` reports the chat backend's real state. Manual Unload and Restart stop
-    both backends. Startup autoload uses the ordinary `load` request, and `STET_VERIFY=1` suppresses
+    both backends. A cold capture snapshots selection before loading or presenting a window. If
+    selection capture/protection fails, it still loads the configured correction model and then
+    reports the separate capture failure; cancellation prevents or stops loading. Startup autoload
+    uses the ordinary `load` request, and `STET_VERIFY=1` suppresses
     it. The UI shows the stored choice and the period; it never invents a countdown or a release
     time it cannot observe.
 ## 15. Verification hook (host-only, 2026-10-17)

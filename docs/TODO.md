@@ -1,6 +1,10 @@
 # Stet V2 task list
 
-Updated 2026-11-07. Follow [STATUS](STATUS.md).
+Updated 2026-11-08. Follow [STATUS](STATUS.md).
+- **2026-11-08:** close/load repairs and automated private-desktop regression are implemented;
+  exact-output correction qualification and delivery diagnostics are added. The owner's actual
+  failed Replace target and reliable LFM3 basic correction remain open. No model or prompt was
+  silently switched. See [current evidence](evidence/desktop-regressions-2026-11-08.md).
 - **2026-11-07 later-session repairs completed**: protection signature no longer refuses plain
   text on its own indentation/soft breaks (whitespace spans carry no syntax; the document boundary
   is restored), the Review refusal screen is a compact banner over readable document text with one

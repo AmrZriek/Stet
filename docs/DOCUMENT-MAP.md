@@ -7,6 +7,10 @@ Where it disagrees with a document it links, that document wins.
 Start implementation at [README](README.md). This map answers "what is that file and
 do I need it", not "what should I do next".
 
+[Desktop regressions, 2026-11-08](evidence/desktop-regressions-2026-11-08.md) owns the current
+close-during-load reproduction and repair, cold-load change, native delivery logging gap,
+exact-output LFM3/Qwen/Ling checks, and the remaining unverified Replace target.
+
 The [2026-11-02 handoff](HANDOFF-2026-11-02-ENTER-ACCEPT.md) is the current continuation: the
 Enter report read from the live log, the arriving-window fix, what was verified on the product
 surface, and the publish and Codex checks still open.

@@ -1,5 +1,21 @@
 # Stet V2 status
 
+**2026-11-08 — close/load regression repairs and correction qualification.** Closing during
+model loading was undone by the worker's final `show()`; session dismissal now survives
+background presentation, with a passing real WebView2 test on an inactive Windows desktop.
+Cold shortcuts load the configured model even if capture fails, retaining the capture error
+separately. Windows startup also pointed at a removed October 27 build; shortcut publication
+now retargets an existing, owned Stet startup command with manifest/hash checks.
+Enter/button dispatch passes; the owner's failed native delivery remains unproven
+because the old log omitted its reason. New text-free delivery events record the outcome and
+failed checks. An exact-output model gate reproduces LFM3's dictation/basic-mode difference:
+LFM3 2/9, Qwen 4B 6/9, Ling 8/9; no prompt or default-model change was adopted. Full evidence,
+remaining limits and reproduction commands:
+[desktop-regressions-2026-11-08](evidence/desktop-regressions-2026-11-08.md).
+Verification: 1,010 Rust tests passed, 20 physical tests ignored; 252 frontend tests passed;
+clippy is clean; full release build and isolated native close regression passed. This is a
+local repair build; LFM3 correction and the owner's failed native replacement remain open.
+
 **2026-11-07 (later session) owner report: a refused correction was unreadable, Settings · Models
 put the download menus under the model chooser, LFM3 was missing from the catalog, and the backend
 device should not be a user-facing choice; LFM3 with the default correction "does absolutely
