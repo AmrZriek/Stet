@@ -8,6 +8,7 @@
 //! are preserved.
 mod chunk;
 mod hardware;
+mod lfm3;
 mod metadata;
 #[cfg(windows)]
 mod process;
@@ -311,6 +312,7 @@ struct Measured {
     input_tokens: usize,
     selected_content_tokens: usize,
     output_tokens: usize,
+    response_format: Option<Value>,
 }
 
 impl Measured {
@@ -724,10 +726,21 @@ impl OwnedBackend {
         user: &str,
         selected: &str,
     ) -> Result<Measured, EngineError> {
+        self.measure_format(system, user, selected, None).await
+    }
+    async fn measure_format(
+        &self,
+        system: &str,
+        user: &str,
+        selected: &str,
+        format: Option<Value>,
+    ) -> Result<Measured, EngineError> {
         let turns = json!([{"role":"system","content":system},{"role":"user","content":user}]);
-        let template = self
-            .post("/apply-template", &json!({"messages":turns}))
-            .await?;
+        let mut request = json!({"messages":turns});
+        if let Some(format) = &format {
+            request["response_format"] = format.clone();
+        }
+        let template = self.post("/apply-template", &request).await?;
         let prompt = template["prompt"]
             .as_str()
             .ok_or(EngineError::UnsupportedTemplate)?;
@@ -742,6 +755,7 @@ impl OwnedBackend {
             input_tokens,
             selected_content_tokens,
             output_tokens: output_reservation(selected_content_tokens)?,
+            response_format: format,
         })
     }
     async fn token_count(&self, content: &str, special: bool) -> Result<usize, EngineError> {
@@ -773,16 +787,20 @@ impl OwnedBackend {
     /// One streaming completion request under an already measured admission.
     async fn stream_completion(
         &self,
-        turns: &Value,
+        measured: &Measured,
         output_tokens: usize,
         sampling: Sampling,
         display: &mut impl FnMut(&str) -> bool,
     ) -> Result<stream::Output, EngineError> {
         let body = with_sampling(
-            json!({"messages":turns, "stream":true,
+            json!({"messages":measured.turns, "stream":true,
             "max_tokens":output_tokens, "stream_options":{"include_usage":true}}),
             sampling,
         );
+        let mut body = body;
+        if let Some(format) = &measured.response_format {
+            body["response_format"] = format.clone();
+        }
         self.trace_request("/v1/chat/completions", &body);
         let response = self
             .client
@@ -1302,7 +1320,7 @@ impl OwnedBackend {
         let mut attempts = Vec::new();
         loop {
             let output = self
-                .stream_completion(&measured.turns, budget, sampling, display)
+                .stream_completion(measured, budget, sampling, display)
                 .await?;
             attempts.push(json!({"output_tokens": budget, "slot_capacity": capacity, "raw_output": output.text,
                 "finish_reason": output.finish, "usage": output.usage}));
@@ -1351,6 +1369,11 @@ impl OwnedBackend {
             .exit_code()?
         {
             return Err(EngineError::Exited(code));
+        }
+        if let Some(task) = lfm3::task(job, &self.template_sha256) {
+            return self
+                .correct_lfm3(job, identity, task, sampling, &mut display, reset)
+                .await;
         }
         let whole = self
             .measure(&messages.system, &messages.user, job.original())

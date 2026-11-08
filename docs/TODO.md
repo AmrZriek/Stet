@@ -1,10 +1,14 @@
 # Stet V2 task list
 
 Updated 2026-11-08. Follow [STATUS](STATUS.md).
-- **2026-11-08:** close/load repairs and automated private-desktop regression are implemented;
-  exact-output correction qualification and delivery diagnostics are added. The owner's actual
-  failed Replace target and reliable LFM3 basic correction remain open. No model or prompt was
-  silently switched. See [current evidence](evidence/desktop-regressions-2026-11-08.md).
+- **2026-11-08:** close/load repairs and automated private-desktop regression are implemented.
+  LFM3 stays selected; its three basic built-in modes now pass 9/9 original and 24/24 additional
+  exact synthetic cases through the real engine using a template-specific structured protocol.
+  Default text-free logs now cover native delivery checks, pre-worker queue refusals and worker
+  failures. Physical acceptance of the owner's intermittent native Replace failure remains open;
+  the missing historical reason cannot be recovered. See the
+  [current protocol and limits](evidence/lfm3-edit-protocol-2026-11-08.md) and
+  [close/load evidence](evidence/desktop-regressions-2026-11-08.md).
 - **2026-11-07 later-session repairs completed**: protection signature no longer refuses plain
   text on its own indentation/soft breaks (whitespace spans carry no syntax; the document boundary
   is restored), the Review refusal screen is a compact banner over readable document text with one
@@ -12,10 +16,9 @@ Updated 2026-11-08. Follow [STATUS](STATUS.md).
   selector with downloads collapsed at the bottom, the backend device is automatic with a CPU
   fallback, `lfm3-1.7b` is in the catalog, `rust-toolchain.toml` pins 1.98.1, and the prompt matrix
   measured four models (record: [prompt-matrix-2026-11-07](evidence/prompt-matrix-2026-11-07.md)).
-- **Open from that pass**: LFM3 remains unqualified for correction (reasoning-as-content, delimiter
-  echo, no-op on grammar, no content on multiline) — no prompt candidate changed that, so the
-  bodies stay frozen; a future fix needs a model-side/template-side solution, not another wrapper
-  sentence. The matrix is synthetic and greedy-only, and no owner document was used. The LFM3
+- **Remaining from that pass**: the broader matrix is synthetic and greedy-only; the November 8
+  protocol supersedes its three basic-mode failures for the tested LFM3 template, while general
+  quality acceptance remains open. No owner document was used. The LFM3
   catalog entry still needs a real download-and-verify pass through the app's own downloader (the
   local file was hash-verified against the pinned repository tree, not fetched by Stet).
 - **2026-11-07 repairs completed**: Fixed cold-start `load_on_capture` ordering (capture selection at `t = 0 ms` before raising window or loading model), fixed `HotkeyAction::ShowBusy` focus theft during startup load, allowed `capture` when `modelState == "Error"` to trigger `load_on_capture`, removed redundant `data.hwnd` check on windowless UIA elements in `capture_via_clipboard`, wired `token::retry_allowed` into live pre-injection checks, surfaced `captureInfo` and `previousFailure` on Review, added Welcome/General startup screen & model autoload pause controls, and added explicit refusal diagnostics for leaked prompt markers / reasoning commentary (e.g. LFM3-1.7B).

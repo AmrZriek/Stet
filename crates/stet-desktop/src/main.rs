@@ -379,6 +379,41 @@ fn record_event(
     }
 }
 
+fn record_action_refusal(shared: &Arc<Mutex<Shared>>, event: &str, action: &str, error: &str) {
+    let snapshot = shared.lock().ok().and_then(|state| {
+        state.host.as_ref().map(|host| {
+            (
+                host.events.clone(),
+                state.view["job"].as_u64().unwrap_or(0),
+                state.view["revision"].as_u64().unwrap_or(0),
+                state.view["operation"].as_u64().unwrap_or(0),
+            )
+        })
+    });
+    let code = match error {
+        "No eligible correction. Rerun from the original to recover." => "no_eligible_correction",
+        "Busy. The next selection is not queued." => "busy",
+        "This review is stale. Refresh the current job." => "stale_job",
+        "The proof changed. Review the current result before acting." => "stale_revision",
+        "Replacement already attempted" => "already_attempted",
+        "No completed correction" | "No complete review" => "no_completed_correction",
+        "Native helper unavailable" => "native_unavailable",
+        "No native target authority" => "missing_capture",
+        WORKER_STOPPED | WORKER_ACTION_INTERRUPTED => "worker_stopped",
+        value if value.starts_with("The task selection changed after this capture.") => {
+            "task_changed"
+        }
+        value if value.starts_with("This correction cannot be replaced") => "correction_ineligible",
+        _ => "operation_refused",
+    };
+    if let Some((events, job, revision, operation)) = snapshot
+        && let Err(error) =
+            events.record_action_refusal(event, action, code, job, revision, operation)
+    {
+        set(shared, |view| view["routineLogError"] = json!(error));
+    }
+}
+
 fn operation_code(name: &str) -> &'static str {
     match name {
         "load" | "load_on_capture" => "model_load",
@@ -444,6 +479,12 @@ fn settle_failure(
     error: String,
     cancelled_model_load: bool,
 ) {
+    record_action_refusal(
+        shared,
+        "operation_failed",
+        operation_code(operation),
+        &error,
+    );
     let failure_operation = operation_code(operation);
     set(shared, |view| {
         view["eligible"] = false.into();
@@ -1130,7 +1171,16 @@ fn revise_review(
     Ok(())
 }
 
-fn enqueue(controller: &Controller, mut request: Request) -> Result<(), String> {
+fn enqueue(controller: &Controller, request: Request) -> Result<(), String> {
+    let action = operation_code(&request.name);
+    let result = enqueue_checked(controller, request);
+    if let Err(error) = &result {
+        record_action_refusal(&controller.shared, "request_refused", action, error);
+    }
+    result
+}
+
+fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), String> {
     let mut shared = controller
         .shared
         .lock()
@@ -5324,6 +5374,54 @@ mod operation_tests {
                     .any(|entry| entry["event"] == event && entry["reason"] == reason)
             );
         }
+    }
+
+    #[test]
+    fn refused_replace_is_logged_by_default_before_it_reaches_the_worker() {
+        let (controller, receiver) = fixture(initial_view("review"));
+        let root = std::env::temp_dir().join(format!(
+            "stet-request-refusal-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let mut host = Host::open(root.clone(), None);
+        host.settings
+            .set("diagnostics.content_recording", json!(false))
+            .unwrap();
+        host.diagnostics.disable();
+        controller.shared.lock().unwrap().host = Some(host);
+        set(&controller.shared, |view| {
+            view["job"] = 7.into();
+            view["revision"] = 9.into();
+        });
+        assert!(
+            enqueue(
+                &controller,
+                Request {
+                    name: "replace".into(),
+                    job: 7,
+                    args: json!({"revision":9})
+                }
+            )
+            .is_err()
+        );
+        assert!(receiver.try_recv().is_err());
+        drop(controller);
+        let reopened = Host::open(root.clone(), None);
+        assert!(!reopened.diagnostics.is_enabled());
+        let log = std::fs::read_to_string(root.join("logs/events.jsonl"))
+            .expect("refusal must survive closing the app without content logging");
+        let events: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let event = events
+            .iter()
+            .find(|e| e["event"] == "request_refused")
+            .expect("request refusal event");
+        assert_eq!(event["reason"], "no_eligible_correction");
+        assert_eq!(event["counts"]["job"], 7);
+        assert_eq!(event["counts"]["revision"], 9);
     }
 
     #[test]

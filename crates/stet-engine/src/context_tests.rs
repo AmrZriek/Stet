@@ -229,11 +229,14 @@ fn serve(
         "/v1/chat/completions" => {
             let served = completions.fetch_add(1, Ordering::SeqCst);
             let (_, user) = messages(&body);
-            let masked = user
-                .split_once('\n')
-                .and_then(|(_, rest)| rest.rsplit_once('\n'))
-                .map(|(masked, _)| masked)
-                .unwrap();
+            let masked = if body.get("response_format").is_some() {
+                user.as_str()
+            } else {
+                user.split_once('\n')
+                    .and_then(|(_, rest)| rest.rsplit_once('\n'))
+                    .map(|(masked, _)| masked)
+                    .unwrap()
+            };
             let (content, finish) = if fail_after.is_some_and(|limit| match limit {
                 Limit::After(limit) => served >= limit,
                 Limit::Once(limit) => served == limit,
@@ -302,6 +305,176 @@ fn job(number: u64, original: &str) -> CorrectionJob {
         },
         stet_v2_core::protection::full_correction(original, &[]).unwrap(),
     )
+}
+
+fn structured_review(user: &str) -> String {
+    let value: Value = serde_json::from_str(user).unwrap();
+    json!({"errors":["spelling"],"text":value["text"].as_str().unwrap().replace("recieved", "received")}).to_string()
+}
+
+fn structured_words(user: &str) -> String {
+    let value: Value = serde_json::from_str(user).unwrap();
+    let context = value.get("quotation").is_some();
+    let words = value.get("words").unwrap_or(&value).as_object().unwrap();
+    Value::Object(
+        words
+            .keys()
+            .map(|word| {
+                let replacement = match word.as_str() {
+                    "comming" => "coming",
+                    "was" if context => "were",
+                    _ => word,
+                };
+                (word.clone(), json!(replacement))
+            })
+            .collect(),
+    )
+    .to_string()
+}
+
+#[tokio::test]
+async fn lfm3_sends_the_measured_schema_and_only_previews_decoded_text() {
+    let server = Server::start(8192, Tokens::Quarter, structured_review, None, None);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = job(1, "I recieved `my_variable`.\r\n\r\nI recieved it.  \r\n");
+    let id = job.identity();
+    let mut preview = String::new();
+    let sampling = Sampling {
+        top_p: Some(1.0),
+        min_p: Some(0.0),
+        ..Sampling::default()
+    };
+    let report = backend
+        .correct_cancelable_sampled(&mut job, id, sampling, CancellationToken::new(), |text| {
+            preview.push_str(text);
+            true
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        job.corrected(),
+        Some("I received `my_variable`.\r\n\r\nI received it.  \r\n")
+    );
+    assert!(!preview.contains("errors"));
+    assert!(!preview.contains("{\""));
+    assert_eq!(report["adapter"], lfm3::ID);
+    assert!(report["input_tokens"].as_u64().unwrap() > 0);
+    let requests = backend.requests.lock().unwrap();
+    let completions: Vec<_> = requests
+        .iter()
+        .filter(|r| r["endpoint"] == "/v1/chat/completions")
+        .collect();
+    assert_eq!(completions.len(), 2);
+    for request in completions {
+        assert_eq!(
+            request["body"]["response_format"]["json_schema"]["schema"]["required"],
+            json!(["errors", "text"])
+        );
+        assert_eq!(request["body"]["top_p"], 1.0);
+        assert_eq!(request["body"]["min_p"], 0.0);
+        assert!(requests.iter().any(|r| r["endpoint"] == "/apply-template"
+            && r["body"]["response_format"] == request["body"]["response_format"]));
+    }
+    assert!(requests.iter().any(|r| {
+        r["endpoint"] == "/tokenize"
+            && r["body"]["content"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("{\"errors\":"))
+    }));
+    drop(requests);
+    server.stop();
+    backend.stop();
+}
+
+#[tokio::test]
+async fn lfm3_spelling_runs_both_views_without_applying_context_only_grammar_edits() {
+    let server = Server::start(8192, Tokens::Quarter, structured_words, None, None);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = CorrectionJob::with_task(
+        Identity {
+            job: 1,
+            model: 1,
+            config: 1,
+        },
+        stet_v2_core::protection::full_correction("They was comming.", &[]).unwrap(),
+        stet_v2_core::correction::Task::Spelling,
+    );
+    let id = job.identity();
+    backend
+        .correct_cancelable(&mut job, id, CancellationToken::new(), |_| true)
+        .await
+        .unwrap();
+    assert_eq!(job.corrected(), Some("They was coming."));
+    assert_eq!(server.stop().1, 2);
+    backend.stop();
+}
+
+fn invalid_structured(_: &str) -> String {
+    r#"{"text":"received"}"#.into()
+}
+fn changes_structure(_: &str) -> String {
+    r#"{"errors":[],"text":"received\nnew line"}"#.into()
+}
+
+#[tokio::test]
+async fn lfm3_never_admits_malformed_or_structurally_changed_json() {
+    for reply in [invalid_structured as Correct, changes_structure] {
+        let server = Server::start(8192, Tokens::Quarter, reply, None, None);
+        let mut backend = backend(server.address());
+        backend.template_sha256 = lfm3::TEMPLATE.into();
+        let mut job = job(1, "recieved");
+        let id = job.identity();
+        assert!(
+            backend
+                .correct_cancelable(&mut job, id, CancellationToken::new(), |_| true)
+                .await
+                .is_err()
+        );
+        assert_eq!(job.corrected(), None);
+        assert_eq!(job.take_replacement(id), Err(CorrectionError::NotComplete));
+        server.stop();
+        backend.stop();
+    }
+}
+
+#[tokio::test]
+async fn lfm3_cancellation_and_token_overflow_cannot_produce_partial_replacement() {
+    for overflow in [false, true] {
+        let tokens = if overflow {
+            Tokens::Marker("recieved", 9000)
+        } else {
+            Tokens::Quarter
+        };
+        let server = Server::start(8192, tokens, structured_review, None, None);
+        let mut backend = backend(server.address());
+        backend.template_sha256 = lfm3::TEMPLATE.into();
+        let mut job = job(1, "recieved\nrecieved");
+        let id = job.identity();
+        let result = backend
+            .correct_cancelable(&mut job, id, CancellationToken::new(), |_| false)
+            .await;
+        assert_eq!(
+            result,
+            Err(if overflow {
+                EngineError::ContextOverflow
+            } else {
+                EngineError::Cancelled
+            })
+        );
+        assert_eq!(job.corrected(), None);
+        assert_eq!(
+            job.take_replacement(id),
+            Err(if overflow {
+                CorrectionError::NotComplete
+            } else {
+                CorrectionError::Cancelled
+            })
+        );
+        assert_eq!(server.stop().1, usize::from(!overflow));
+        backend.stop();
+    }
 }
 #[tokio::test]
 async fn astral_token_count_governs_admission_not_character_count() {
