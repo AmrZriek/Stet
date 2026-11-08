@@ -49,7 +49,8 @@ installer assembled by `tools/packaging/build-installer.ps1`:
 
 A `.lnk` holds one literal path, but every publish creates a new build directory, so the
 shortcuts have to be moved onto the new one. `point-shortcuts.ps1` does that from the
-pointer; it validates the build first and writes only the two shortcut files:
+pointer; it validates the build first, writes the two shortcut files, and keeps an existing
+owned `StetV2` Windows startup command aligned with that build:
 
 ```bat
 pwsh -NoProfile -File tools/release/point-shortcuts.ps1 -DryRun
@@ -60,6 +61,9 @@ It writes `Desktop\Stet.lnk` and `Start Menu\Programs\Stet.lnk` for the current 
 targeting the build `current.json` names, with that build directory as the working
 directory. Run it again after each publish; nothing re-points them automatically. The
 installer's own Start-menu shortcut is separate and follows the installed version.
+The startup ownership and manifest checks are implemented in
+[startup-target.ps1](../tools/release/startup-target.ps1). Missing registrations and foreign
+startup commands are preserved; running this script does not enable startup or launch Stet.
 
 ## Data and profiles
 

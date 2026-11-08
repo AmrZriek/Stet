@@ -46,6 +46,41 @@ interaction behaviour - those stay in the owner checklist
 | `audit-evidence-set.ps1` | Post-run gate: one binary hash across product views and tray, provenance + observations, image hashes, labelled tall/min sizes, tray set. |
 | `scroll.ps1`, `capture-scrolled.ps1` | Retained probe only: the WebView2 accessibility tree exposes no `ScrollPattern` here, so scrolling does not work. Use `capture-sized.ps1` instead; do not fake a scroll. |
 
+## Private desktop regression
+
+`private-desktop-smoke.ps1` tests the shipped close handler and real WebView2/native bridge
+while an actual local model loads. It creates an inactive Windows desktop and a fresh profile
+under `%LOCALAPPDATA%/Temp`, with no hotkeys. It never switches desktops, captures the user's
+selection, sends physical input, or accesses the clipboard. Isolation failure stops the test;
+there is no fallback to the user's desktop. Only the test-owned Stet process is stopped.
+
+After building the complete workspace, run:
+
+```powershell
+./tools/verify/private-desktop-smoke.ps1 `
+  -Executable ./target/debug/stet-v2-desktop.exe `
+  -Server <existing-llama.exe> -Model <existing-model.gguf> `
+  -PlaywrightModule <absolute-path-to-playwright-core/index.mjs>
+```
+
+The test uses Node 22+ and an existing Playwright installation, starts CDP on fixed port 9403,
+checks the native load reaches Ready, then reads the real window visibility from its private
+desktop. An occupied port is an error. The fresh synthetic profile is retained as evidence.
+This tests window lifecycle, not physical capture, replacement, or clipboard delivery.
+
+Real model correction checks are separate:
+
+```powershell
+cargo run -p stet-v2-engine --example correction-regression --locked -- `
+  <existing-llama.exe> <existing-model.gguf> .runtime/regression/<new-run-directory>
+```
+
+This exits nonzero for any wrong or refused answer in nine exact synthetic cases. It checks
+actual spelling/grammar output, unchanged correct text, the spelling-only boundary, source
+instructions treated as data, and protected code/URL bytes. A response that merely changes
+the input does not pass. These are narrow regression fixtures, not general quality clearance.
+The gate loads its own model and changes no selected model or user profile.
+
 ## Prerequisites
 
 - Windows, signed-in interactive desktop session (refused otherwise).

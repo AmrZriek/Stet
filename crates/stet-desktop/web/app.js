@@ -2372,11 +2372,20 @@ function appWindow() {
 // window call is only the fallback for a webview that predates the command.
 function windowCommand(name) {
   if (typeof invokeNative === "function") {
-    return invokeNative("window_command", { command: name }).catch(function () { return false; });
+    return invokeNative("window_command", { command: name }).catch(function (error) {
+      notice("Could not " + name + " Stet: " + messageOf(error), "error");
+      return false;
+    });
   }
   const win = appWindow();
-  if (!win) return Promise.resolve(false);
-  return Promise.resolve(name === "close" ? win.close() : win.minimize()).catch(function () { return false; });
+  if (!win) {
+    notice("The native window controls are unavailable.", "error");
+    return Promise.resolve(false);
+  }
+  return Promise.resolve(name === "close" ? win.close() : win.minimize()).catch(function (error) {
+    notice("Could not " + name + " Stet: " + messageOf(error), "error");
+    return false;
+  });
 }
 
 byId("app-minimize").addEventListener("click", function () {
