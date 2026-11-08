@@ -1,20 +1,30 @@
 # Stet V2 status
 
-**2026-11-08 — close/load regression repairs and correction qualification.** Closing during
+**2026-11-08 — LFM3 correction and default refusal diagnostics repaired.** LFM3 stays selected.
+Its three basic built-in modes now use a template-specific structured editing protocol:
+Full Correction/Rewrite review errors before writing, and Spelling Only uses independent
+and contextual spelling checks with scope validation. The real engine passes the original
+9/9 exact cases (previously 2/9) and 24/24 additional cases, including bad grammar, spelling
+scope, formatting, protected code/URLs and mixed-language preservation. These are bounded
+synthetic regressions, not general model-quality acceptance. Custom/overridden bodies and
+other task/model routes retain their existing behavior. Queue refusals and worker failures
+now persist safe reason/action codes and review identifiers even with text recording off;
+native delivery outcomes and failed target checks are also logged automatically. Full
+protocol, limitations, results and reproduction:
+[lfm3-edit-protocol-2026-11-08](evidence/lfm3-edit-protocol-2026-11-08.md).
+
+The preceding close/load repair remains included. Closing during
 model loading was undone by the worker's final `show()`; session dismissal now survives
 background presentation, with a passing real WebView2 test on an inactive Windows desktop.
 Cold shortcuts load the configured model even if capture fails, retaining the capture error
 separately. Windows startup also pointed at a removed October 27 build; shortcut publication
 now retargets an existing, owned Stet startup command with manifest/hash checks.
-Enter/button dispatch passes; the owner's failed native delivery remains unproven
-because the old log omitted its reason. New text-free delivery events record the outcome and
-failed checks. An exact-output model gate reproduces LFM3's dictation/basic-mode difference:
-LFM3 2/9, Qwen 4B 6/9, Ling 8/9; no prompt or default-model change was adopted. Full evidence,
-remaining limits and reproduction commands:
+Enter/button dispatch passes; the owner's vanished intermittent native failure cannot be
+reconstructed because the old log omitted its reason. Physical editor replacement acceptance
+remains open. The initial investigation and close/load reproduction commands:
 [desktop-regressions-2026-11-08](evidence/desktop-regressions-2026-11-08.md).
-Verification: 1,010 Rust tests passed, 20 physical tests ignored; 252 frontend tests passed;
-clippy is clean; full release build and isolated native close regression passed. This is a
-local repair build; LFM3 correction and the owner's failed native replacement remain open.
+The current local artifact and its exact verification are identified by `dist/current.json`
+and the selected build's `MANIFEST.json`. No test injected input or used the owner's clipboard.
 
 **2026-11-07 (later session) owner report: a refused correction was unreadable, Settings · Models
 put the download menus under the model chooser, LFM3 was missing from the catalog, and the backend
@@ -58,10 +68,11 @@ nothing".**
 6. **Prompt matrix, four models × seven tasks × seven cases.** The shipped bodies are at a local
    optimum for this corpus: 14 prompt candidates (line-break rules, examples, short positive
    directives, marker rules) either changed nothing on Ling/Qwen 2B/4B or made refusals worse;
-   the bodies are unchanged. LFM3 remains **unqualified** with measured causes (reasoning written
+   the shared bodies are unchanged. That pass left LFM3 **unqualified** with measured causes (reasoning written
    as content, delimiter echo, no-op on grammar, 1024 reasoning tokens and no content on
    multiline). Full numbers, refusal classes and candidate results:
-   [prompt-matrix-2026-11-07](evidence/prompt-matrix-2026-11-07.md). The repo also pins
+   [prompt-matrix-2026-11-07](evidence/prompt-matrix-2026-11-07.md). The November 8 protocol above
+   supersedes that basic-mode result for the tested LFM3 template. The repo also pins
    `rust-toolchain.toml` to 1.98.1 so checks stop depending on a broken default toolchain.
 
 **2026-11-07 owner report: shortcut refuses at random ("loads the model then refuses to work any

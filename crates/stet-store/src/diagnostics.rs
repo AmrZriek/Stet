@@ -54,7 +54,7 @@ const MAX_CODE_CHARS: usize = 64;
 const MAX_KEPT_TEXT_CHARS: usize = 64;
 
 /// Keys whose values are owner content and are never exported verbatim.
-const CONTENT_KEYS: [&str; 16] = [
+const CONTENT_KEYS: [&str; 17] = [
     "original",
     "corrected",
     "correction",
@@ -71,6 +71,8 @@ const CONTENT_KEYS: [&str; 16] = [
     "system",
     "user",
     "provisional_output",
+    // LFM spelling schemas use source words as property names.
+    "response_format",
 ];
 
 /// A routine field value that is not a safe code name.

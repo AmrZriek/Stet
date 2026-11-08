@@ -1,6 +1,6 @@
 //! Real-model regression gate. Exact synthetic outputs, not just "something changed".
 //! No native input, clipboard, profile writes, default-model selection, or network service reuse.
-//! Usage: correction-regression SERVER MODEL NEW-EVIDENCE-DIRECTORY
+//! Usage: correction-regression SERVER MODEL NEW-EVIDENCE-DIRECTORY [SYNTHETIC-CASES.json]
 use serde_json::json;
 use std::{path::PathBuf, time::Duration};
 use stet_v2_core::{
@@ -10,10 +10,17 @@ use stet_v2_core::{
 use stet_v2_engine::{BackendConfig, OwnedBackend, Sampling};
 use tokio_util::sync::CancellationToken;
 
+struct Case {
+    name: String,
+    task: String,
+    source: String,
+    expected: String,
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    if args.len() != 3 {
-        return Err("usage: correction-regression SERVER MODEL NEW-EVIDENCE-DIRECTORY".into());
+    if !(3..=4).contains(&args.len()) {
+        return Err("usage: correction-regression SERVER MODEL NEW-EVIDENCE-DIRECTORY [SYNTHETIC-CASES.json]".into());
     }
     std::fs::create_dir_all(
         args[2]
@@ -35,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ))
         .map_err(|e| format!("backend start: {e:?}"))?;
     let mut rows = Vec::new();
-    for (index, (name, task, source, expected)) in [
+    let defaults = [
         (
             "full_spelling",
             Task::FullCorrection,
@@ -90,10 +97,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "I recieved `my_variable` at https://example.test/a.",
             "I received `my_variable` at https://example.test/a.",
         ),
-    ]
-    .into_iter()
-    .enumerate()
+    ];
+    let cases: Vec<Case> = if let Some(path) = args.get(3) {
+        let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        value
+            .as_array()
+            .ok_or("cases must be an array")?
+            .iter()
+            .map(|row| {
+                Ok(Case {
+                    name: row["name"].as_str().ok_or("missing case name")?.into(),
+                    task: row["task"].as_str().ok_or("missing task")?.into(),
+                    source: row["source"].as_str().ok_or("missing source")?.into(),
+                    expected: row["expected"]
+                        .as_str()
+                        .ok_or("missing expected text")?
+                        .into(),
+                })
+            })
+            .collect::<Result<Vec<_>, &str>>()?
+    } else {
+        defaults
+            .into_iter()
+            .map(|(name, task, source, expected)| Case {
+                name: name.into(),
+                task: task.id().into(),
+                source: source.into(),
+                expected: expected.into(),
+            })
+            .collect()
+    };
+    let total = cases.len();
+    if total == 0 {
+        return Err("the regression gate needs at least one case".into());
+    }
+    for (
+        index,
+        Case {
+            name,
+            task,
+            source,
+            expected,
+        },
+    ) in cases.into_iter().enumerate()
     {
+        let task = Task::from_id(&task)?;
         let identity = Identity {
             job: index as u64 + 1,
             model: 1,
@@ -101,7 +149,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let mut job = CorrectionJob::with_task(
             identity,
-            full_correction(source, &[]).map_err(|e| format!("protection: {e:?}"))?,
+            full_correction(&source, &[]).map_err(|e| format!("protection: {e:?}"))?,
             task,
         );
         let result = runtime.block_on(backend.correct_cancelable_sampled(
@@ -111,13 +159,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             CancellationToken::new(),
             |_| true,
         ));
-        let passed = result.is_ok() && job.corrected() == Some(expected);
+        let passed = result.is_ok() && job.corrected() == Some(expected.as_str());
         println!("{} {name}", if passed { "PASS" } else { "FAIL" });
         rows.push(json!({"name":name,"task":task.id(),"input":source,"expected":expected,
             "actual":job.corrected(),"passed":passed,"error":result.err().map(|e|format!("{e:?}")),"engine":backend.last_run}));
     }
     let failed = rows.iter().filter(|r| r["passed"] != true).count();
-    let report = json!({"scope":"nine exact synthetic correction regressions; no general quality claim",
+    let report = json!({"scope":"exact synthetic correction regressions; no general quality claim", "total":total,
         "server":args[0],"model":args[1],"launch":backend.launch_report(),"failed":failed,"cases":rows});
     std::fs::write(
         args[2].join("results.json"),
@@ -125,7 +173,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     backend.stop();
     if failed != 0 {
-        return Err(format!("{failed}/9 correction regressions failed; see results.json").into());
+        return Err(
+            format!("{failed}/{total} correction regressions failed; see results.json").into(),
+        );
     }
     Ok(())
 }

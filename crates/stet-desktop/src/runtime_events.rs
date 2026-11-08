@@ -120,6 +120,36 @@ impl RuntimeEvents {
         Self::append(&log, &record)
     }
 
+    pub fn record_action_refusal(
+        &self,
+        event: &str,
+        action: &str,
+        code: &str,
+        job: u64,
+        revision: u64,
+        operation: u64,
+    ) -> Result<(), String> {
+        let outcome = if event == "request_refused" {
+            RoutineOutcome::Refused
+        } else {
+            RoutineOutcome::Failed
+        };
+        let record = Self::record_value(event, outcome, Some(code), Duration::ZERO)?
+            .count(action, 1)
+            .map_err(|e| e.to_string())?
+            .count("job", job)
+            .map_err(|e| e.to_string())?
+            .count("revision", revision)
+            .map_err(|e| e.to_string())?
+            .count("operation", operation)
+            .map_err(|e| e.to_string())?;
+        let log = self
+            .0
+            .lock()
+            .map_err(|_| "Routine logging stopped after a worker failure.")?;
+        Self::append(&log, &record)
+    }
+
     /// A native capture refusal: the code as the reason plus the numeric UIA facts that are
     /// too noisy for the panel but decide the diagnosis.
     pub fn record_capture_refusal(

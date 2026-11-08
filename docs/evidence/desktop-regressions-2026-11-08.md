@@ -1,5 +1,9 @@
 # Desktop regressions — 2026-11-08
 
+The LFM3/basic-mode and default-logging follow-up is now recorded in
+[LFM3 edit protocol](lfm3-edit-protocol-2026-11-08.md); the model scores below are the
+original baseline, before that repair. Close/load evidence below remains applicable.
+
 The owner reported an unloaded model on a shortcut press, a recurring dead close button,
 Enter/Replace doing nothing, and LFM3 correcting dictation while failing the basic modes.
 The investigation and automation preserved the owner's desktop input and clipboard.

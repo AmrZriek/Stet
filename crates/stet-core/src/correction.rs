@@ -424,6 +424,19 @@ impl CorrectionJob {
             self.options.structured_notes(),
         )
     }
+    /// Model adapters may specialize only untouched built-ins, never owner-authored bodies.
+    pub fn builtin_task(&self) -> Option<Task> {
+        match self.options.body {
+            Body::Builtin(task) => Some(task),
+            _ => None,
+        }
+    }
+    pub fn additional_instruction(&self) -> Option<&str> {
+        self.options.additional.as_deref()
+    }
+    pub fn protected_atoms(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.document.protected()
+    }
     /// Protected source before wire newline normalization. Sequential recovery uses
     /// only these known source separators; it never guesses them from model output.
     pub fn masked_original(&self) -> &str {

@@ -4,6 +4,67 @@ use std::sync::LazyLock;
 
 pub const MAX_INPUT_SCALARS: usize = 100_000;
 
+/// Words in masked prose, excluding complete protected markers. Byte ranges retain all
+/// original separators; spelling adapters never reconstruct formatting from model output.
+pub fn spelling_word_spans(masked: &str) -> Vec<Range<usize>> {
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"__STET_[0-9]+_[0-9]+__|[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*")
+            .expect("static spelling word pattern")
+    });
+    WORDS
+        .find_iter(masked)
+        .filter(|word| !word.as_str().starts_with("__STET_"))
+        .map(|word| word.range())
+        .collect()
+}
+
+/// A spelling edit stays one word in the original script. Unsupported scripts are kept
+/// unchanged rather than treating a translation/transliteration as a spelling correction.
+pub fn same_spelling_script(original: &str, replacement: &str) -> bool {
+    static SCRIPTS: LazyLock<RegexSet> = LazyLock::new(|| {
+        let names = [
+            "Latin",
+            "Greek",
+            "Cyrillic",
+            "Arabic",
+            "Hebrew",
+            "Han",
+            "Hiragana",
+            "Katakana",
+            "Hangul",
+            "Devanagari",
+            "Bengali",
+            "Tamil",
+            "Telugu",
+            "Gujarati",
+            "Gurmukhi",
+            "Kannada",
+            "Malayalam",
+            "Sinhala",
+            "Thai",
+            "Lao",
+            "Tibetan",
+            "Myanmar",
+            "Khmer",
+            "Georgian",
+            "Armenian",
+            "Ethiopic",
+        ];
+        let mut patterns: Vec<String> = names.iter().map(|name| format!(r"\p{{{name}}}")).collect();
+        let known = patterns.join("");
+        patterns.push(format!(r"[\p{{L}}--[{known}]]"));
+        RegexSet::new(patterns).expect("static spelling script patterns")
+    });
+    let spans = spelling_word_spans(replacement);
+    if spans.len() != 1 || spans[0] != (0..replacement.len()) {
+        return false;
+    }
+    let source: Vec<_> = SCRIPTS.matches(original).into_iter().collect();
+    !source.is_empty()
+        && !source.contains(&(SCRIPTS.len() - 1))
+        && source == SCRIPTS.matches(replacement).into_iter().collect::<Vec<_>>()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProtectionError {
     EmptySelection,

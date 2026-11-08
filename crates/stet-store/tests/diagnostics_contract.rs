@@ -26,6 +26,17 @@ fn bounded_log(root: &Path) -> BoundedLog {
     BoundedLog::new(root, "corrections.jsonl").unwrap()
 }
 
+#[test]
+fn structured_response_schemas_cannot_leak_source_words_as_keys() {
+    let record = json!({"body":{"response_format":{"json_schema":{"schema":{
+        "properties":{"privateword":{"type":"string"}},"required":["privateword"]
+    }}}},"event":"request"});
+    let redacted = redact_value(&record).to_string();
+    assert!(!redacted.contains("privateword"));
+    assert!(redacted.contains("redacted response_format"));
+    assert!(redacted.contains("request"));
+}
+
 #[cfg(windows)]
 #[test]
 fn diagnostic_reads_and_exports_refuse_links_including_dangling_slots() {
