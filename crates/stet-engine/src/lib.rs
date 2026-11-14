@@ -793,8 +793,13 @@ impl OwnedBackend {
         display: &mut impl FnMut(&str) -> bool,
     ) -> Result<stream::Output, EngineError> {
         let body = with_sampling(
-            json!({"messages":measured.turns, "stream":true,
-            "max_tokens":output_tokens, "stream_options":{"include_usage":true}}),
+            json!({
+                "messages": measured.turns,
+                "stream": true,
+                "cache_prompt": true,
+                "max_tokens": output_tokens,
+                "stream_options": {"include_usage": true}
+            }),
             sampling,
         );
         let mut body = body;

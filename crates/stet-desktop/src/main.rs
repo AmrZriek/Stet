@@ -4379,6 +4379,10 @@ fn correct(
     let each_line = explicit_each_line || multiline;
     let identity = job.identity();
     let preview = job.stream_preview();
+    let start_instant = std::time::Instant::now();
+    let first_display_ms = std::cell::Cell::new(None::<u64>);
+    let display_frames = std::cell::Cell::new(0_u64);
+    let reset_count = std::cell::Cell::new(0_u64);
     let raw_stream = std::cell::RefCell::new(String::new());
     // Push each preview frame to the webview instead of waiting for its poll. Coalesced so a fast
     // CPU/GPU model cannot flood the IPC channel; the preview text is small and plain.
@@ -4427,6 +4431,10 @@ fn correct(
         if cancel.is_cancelled() {
             return false;
         }
+        display_frames.set(display_frames.get() + 1);
+        if first_display_ms.get().is_none() {
+            first_display_ms.set(Some(start_instant.elapsed().as_millis() as u64));
+        }
         raw_stream.borrow_mut().push_str(chunk);
         let text = preview.render(&raw_stream.borrow());
         set(shared, |view| {
@@ -4440,6 +4448,7 @@ fn correct(
         if cancel.is_cancelled() {
             return false;
         }
+        reset_count.set(reset_count.get() + 1);
         *raw_stream.borrow_mut() = prefix.to_owned();
         let text = preview.render(prefix);
         set(shared, |view| {
@@ -4474,6 +4483,38 @@ fn correct(
                 )
                 .await
         }
+    });
+    let ttff_ms = first_display_ms.get().unwrap_or(0);
+    let preview_frames = display_frames.get();
+    let fallback_resets = reset_count.get();
+    let noop_chunks = backend
+        .last_run
+        .as_ref()
+        .and_then(|run| run.get("chunk_reports"))
+        .and_then(Value::as_array)
+        .map(|chunks| {
+            chunks
+                .iter()
+                .filter(|c| {
+                    let user = c["messages"]
+                        .as_array()
+                        .and_then(|m| m.get(1))
+                        .and_then(|m| m["content"].as_str())
+                        .unwrap_or_default();
+                    let raw = c["raw_output"].as_str().unwrap_or_default();
+                    !user.is_empty() && raw.contains(user)
+                })
+                .count() as u64
+        })
+        .unwrap_or(0);
+    record_routine_event(shared, |events| {
+        events.record_correction_telemetry(
+            ttff_ms,
+            preview_frames,
+            noop_chunks,
+            fallback_resets,
+            start_instant.elapsed(),
+        )
     });
     log_run(
         shared,
@@ -5715,6 +5756,15 @@ mod operation_tests {
         }
     }
 
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            if self.0.exists() {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+
     #[test]
     fn active_engine_failures_retain_typed_reasons_without_content_logging() {
         let (controller, _) = fixture(initial_view("review"));
@@ -5723,6 +5773,7 @@ mod operation_tests {
             std::process::id(),
             now_ms()
         ));
+        let _guard = TempDirGuard(root.clone());
         controller.shared.lock().unwrap().host = Some(Host::open(root.clone(), None));
         for (event, error) in [
             ("correction_failed", EngineError::Protocol),
