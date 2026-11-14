@@ -9,13 +9,33 @@ $ErrorActionPreference = "Stop"
 $script:GitHubApi = "https://api.github.com/repos/ggml-org/llama.cpp"
 $script:UserAgent = "Stet-backend-pipeline/1"
 
+function Get-GitHubToken {
+    foreach ($name in @("GITHUB_TOKEN", "GH_TOKEN")) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    $gh = Get-Command gh -ErrorAction SilentlyContinue
+    if ($gh) {
+        try {
+            $token = (& $gh.Source auth token 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($token)) { return $token }
+        } catch {
+            # Unauthenticated local environment: keep public requests unauthenticated.
+        }
+    }
+    return $null
+}
+
 function Invoke-GitHubJson {
     param([Parameter(Mandatory = $true)][string] $Uri)
+    $headers = @{
+        "User-Agent" = $script:UserAgent
+        "Accept"     = "application/vnd.github+json"
+    }
+    $token = Get-GitHubToken
+    if ($token) { $headers["Authorization"] = "Bearer $token" }
     try {
-        return Invoke-RestMethod -Uri $Uri -Headers @{
-            "User-Agent" = $script:UserAgent
-            "Accept"     = "application/vnd.github+json"
-        } -TimeoutSec 45
+        return Invoke-RestMethod -Uri $Uri -Headers $headers -TimeoutSec 45
     } catch {
         $status = $null
         if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }

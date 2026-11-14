@@ -317,6 +317,10 @@ continues, so the directory never exceeds 3 x 2 MiB. Nothing stops for size.
 
 Download additions to `inspect`: `downloadCatalog` contains host-owned model/backend
 IDs, display sizes and licence references; it never accepts frontend transport metadata.
+The model entries include `recommended` and `candidate` booleans and an explicit
+`samplingPreset`. LFM3 1.7B is the sole first-run recommendation and first catalog
+entry; Ling and Qwen3.8 2B/4B remain selectable. The recommendation never replaces
+a saved model path or silently applies a sampler. A preset is a separate writing-only action.
 `downloadBlockedReason` explains a settings write block before acquisition.
 `download` reports `status`, `name`, `part`, `parts`, `totalBytes`, `receivedBytes`
 and `error`. Status is idle/starting/downloading/extracting/verified/complete/cancelled/error.
@@ -729,3 +733,11 @@ the remaining release gates.
   only `--start-in-tray`. The main window begins hidden for that flag; tray
   creation failure shows it. Settings and tray project registration rather than
   treating a stored request as registration. Normal launches stay visible.
+# Review edit provenance
+
+Saving a whole-document edit preserves the existing model/manual label when a
+change retains the same original range and replacement text. New or altered
+changes are marked manually edited; merged or split diff ranges are conservatively
+marked edited. The label is presentation metadata and does not grant edit authority.
+Removed text is red and struck through; the replacement is green for a model
+suggestion or blue when manually edited.

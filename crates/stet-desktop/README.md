@@ -10,10 +10,28 @@ Load the model, select text in another editor, and press F9 (or the visible conf
 
 With saved server/model paths and an unloaded model, F9 captures the selection before loading or showing a window, then loads and corrects that retained selection on the same press. If capture fails, the model still loads and the selection failure is reported separately; Cancel stops the load. The loading status never takes focus. Enter from the completed proof surface requests Replace at the current revision; menus, editors, ordinary focused controls, composition, generation and ineligible proofs retain their separate behavior. These paths still require physical desktop qualification.
 
-Close hides to the tray and keeps the window hidden when background work finishes. A new accepted operation or explicit tray navigation may reopen it. Without a tray, both the app button and OS close exit. Native regression automation runs on an inactive Windows desktop; see [the verification tools](../../tools/verify/README.md#private-desktop-regression).
+## Lifecycle, Telemetry & Single Instance
+
+- **Single-Instance Window Activation**: When a second Stet instance hits `LeaseError::Busy`, it signals the running instance's profile-scoped Win32 auto-reset activation event (`Local\StetV2.Activate.<volume-serial>.<file-id>`) with `AllowSetForegroundWindow(ASFW_ANY)` + `SetEvent` and exits with code 0 instead of showing a modal error dialog. The active instance's `ActivationListener` clears `view["windowDismissed"]`, records `single_instance_activated`, and calls `show()` (calling `unminimize()` only when `is_minimized()` is true so non-minimized windows keep their maximized/restored state).
+- **Clean Shutdown Handling**: Close hides to the tray and keeps the window hidden when background work finishes. When Windows initiates a system shutdown or restart (`GetSystemMetrics(SM_SHUTTINGDOWN) != 0`), `WindowEvent::CloseRequested` bypasses `prevent_close()`, ensuring clean window destruction and preventing Tao event loop panics (`cannot move state from Destroyed`).
+- **Deep Content-Free Telemetry & Panic Logs**: `RuntimeEvents` writes sanitized, content-free operational events to `logs/events.jsonl`: panic locations (`process_panic`, preserving crate/file suffix and line number via `sanitize_panic_location` after stripping `Users\<account>` and user profile prefixes), hotkey lifecycle (`hotkey_startup`, `hotkey_reconfigure`, `hotkey_status_changed` with configured/active/conflict counts), capture lifecycle (`capture_completed` by method, `capture_refused`, `capture_protection_refused`, `capture_retry_mismatch`), startup warnings (`startup_warning`), and `single_instance_activated`. On panic, `eprintln!` and `logs/panic.log` also write the sanitized panic location and a static redacted-payload notice (`panic recorded (payload redacted)`)—never raw file paths or panic payload text—before delegating to the previous panic hook.
+- **Startup Command Capacity**: `MAX_COMMAND_UNITS` in `startup.rs` is expanded to 1024 UTF-16 code units (well within Windows Run registry limits) to guarantee reliable autostart registration for deep installation paths.
+- **Global Shortcut Collision Backoff**: Win32 error 1409 hotkey collisions (`hotkeys.rs`) use a bounded 5-attempt retry timer with exponential backoff (`[2000, 4000, 8000, 16000, 30000]` ms) before terminating the timer, avoiding indefinite polling loops while allowing external apps to release contested keys. Opening or closing the Shortcut Recorder leaves `retry_attempts` and the active backoff timer intact.
+- **Transient Status Cards**: A panel shortcut pressed while an operation runs raises the window and reports the busy state in a self-dismissing `Info` card, never a sticky `Loading` card: the operation can settle between the pump's snapshot and the card, leaving a sticky one with no replacement. Every settle also clears a loading card the worker owns (`osd::hide_transient`), so no progress card outlives its operation.
 
 Cancel works from the UI and F10 where registration succeeds. Cancelling inference stops only the owned model process. Reload and rerun creates a new model/job identity from the retained original. Busy triggers are refused rather than queued. A changed review revision cannot authorize an old context-menu edit or Replace. A delayed Cancel must match both the job and operation generation. Protected-byte edits that fail validation clear eligibility and offer rerun from original.
 
 Component reuse: Tauri 2.11.5 and tauri-build 2.6.3; `similar` 3.2.0 Unicode diff, `rfd` 0.16.0 native file selection, Microsoft `windows-sys` 0.61.2 bindings, and the accepted P0 hotkey pump adapted to official bindings and F10. Guarded clipboard publication and readback are owned by `stet-native`. Rust core/engine/native/wire modules own job/protection/completion/target/settlement policy. Model text is inserted using DOM `textContent`, never executable HTML. The V1 `reference.ico` is retained for provenance; the executable no longer selects it.
 
+Adversarial lifecycle, lease concurrency, startup path, and hotkey backoff regressions are permanently maintained in `crates/stet-desktop/tests/adversarial_challenge.rs`.
+
 Verification is in [the current journey record](../../docs/evidence/p3-journey-2026-10-03.md). New source is not a passed desktop gate. Single-display/English-input hardware cannot prove mixed-DPI or real IME behavior.
+
+## Current model setup and verification
+
+LFM3 1.7B is the first-run catalog recommendation. Other catalog models remain
+selectable; imported paths and saved sampling values are preserved. Recommendation
+and preset application are separate actions. The catalog's backend pin is b12359.
+See the [prompt contract](../../docs/contracts/PROMPT-ENGINEERING-REVIEW.md) and
+[2026-11-13 verification](../../docs/evidence/verification-2026-11-13.md) for the
+expanded LFM3 route, current checks and acceptance limits.

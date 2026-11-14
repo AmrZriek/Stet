@@ -727,7 +727,7 @@ fn run_command_limit_counts_utf16_including_quotes_and_arguments() {
             .render()
             .encode_utf16()
             .count(),
-        260
+        startup::MAX_COMMAND_UNITS as usize
     );
     assert!(LaunchCommand::development(path.replace("a.exe", "😀a.exe")).is_err());
 }

@@ -1,102 +1,102 @@
-# Stet 2
+# Stet — local spelling, grammar and writing help for Windows
 
-**A local writing assistant for Windows.** Select text in the app you're using, make a correction, and decide what to keep.
+**Revise selected text in the app you are already using.** Stet runs a language model on your computer, highlights its edits, and lets you choose what goes back.
 
-[![Download Stet](https://img.shields.io/badge/Download-Stet%20for%20Windows-e0ad78?style=for-the-badge&logo=windows&logoColor=16181b)](https://github.com/AmrZriek/Stet/releases/latest)
+[Download for Windows](https://github.com/AmrZriek/Stet/releases) · [Gumroad](https://amrzriek.gumroad.com/l/stet) · [Support development](https://ko-fi.com/amrzriek)
 
-[All releases](https://github.com/AmrZriek/Stet/releases) · [Stet on Gumroad](https://amrzriek.gumroad.com/l/stet) · [Support on Ko-fi](https://ko-fi.com/amrzriek)
+![Stet Review showing red removals, green corrections and a blue manual edit](assets/fresh/stet-v2-review-preview.png)
 
-![Stet 2 review window showing a completed correction](assets/fresh/stet-v2-hero.png)
+*Review interface preview with synthetic example text: red marks removed text, green marks corrections, and blue marks a manual edit.*
 
-## Your words, with room to revise
+Select a passage in a compatible Windows app and press **F9**. Review the proposed correction, keep individual original words, edit the result yourself, copy it, or replace the captured selection. Stet checks the original target before replacement and reports when it cannot complete or verify delivery.
 
-Stet helps you correct and refine text without moving your writing into a separate document. Select a passage, press a shortcut, and review the result. You can keep an original word, edit a suggestion, copy the result, or replace the selection when the target is still valid.
+Stet is useful for messages, emails, drafts, dictated text and Markdown notes. It is a local AI writing assistant: suggestions still need your judgment, especially for names, numbers, technical writing and anything consequential.
 
-The example below is a real correction made in Stet. The review window highlights the changes so you can see what happened before deciding what goes back.
+## Choose the edit you want
 
-![Before and after a real correction: spelling and agreement changes are highlighted](assets/fresh/stet-v2-before-after.png)
+![Original and corrected writing side by side, with individual changes highlighted](assets/fresh/stet-v2-before-after.png)
 
-## Choose how much to change
-
-![Stet's three correction strengths and four built-in templates](assets/fresh/stet-v2-writing-modes.png)
-
-**Spelling Only** focuses on spelling and obvious typing errors. **Full Correction** also addresses grammar, punctuation, capitalization, and incorrect word use while aiming to preserve your phrasing. **Rewrite & Polish** gives the model more room to improve clarity and flow.
-
-Templates handle more specific work: clean up dictation, turn prose into notes, edit existing notes, or adjust a message for a professional tone. You can edit the built-in instructions or create your own strengths and templates. Protected terms tell Stet which names and phrases to preserve.
-
-![Stet writing settings with editable correction strengths](assets/screenshots/writing-settings-clean.jpg)
-
-## Start writing
-
-1. Download Stet from the [latest release](https://github.com/AmrZriek/Stet/releases/latest) and install or open the Windows build supplied there.
-2. Open **Settings > Models**, choose a compatible local server and GGUF model, and load the model. Model and server downloads require a connection; correction runs through the local backend you select.
-3. Select text in another application and press **F9** to open Review. Choose a strength or template and inspect the result.
-4. Copy the corrected text, or choose **Replace selection** to send it back to the original target. Stet checks the captured target before attempting a replacement.
-
-The screenshots use a separate test profile with custom shortcuts. The defaults are below; you can change them in **Settings > Shortcuts**.
-
-| Shortcut | Action |
+| Mode or template | Intended result |
 | --- | --- |
-| **F9** | Open Review with Full Correction. |
-| **F10** | Run Spelling Only in silent mode and copy an accepted result to the clipboard. |
-| **Shift + F9** | Open Review with Rewrite & Polish. |
+| **Spelling Only** | Correct typos and misspellings while keeping grammar and phrasing. Real-word mistakes can remain. |
+| **Full Correction** | Fix spelling, grammar, punctuation, capitalization and incorrect word use with minimal rewriting. |
+| **Rewrite & Polish** | Improve clarity and flow while preserving the message and tone. |
+| **Dictation Cleanup** | Remove fillers, stutters and abandoned phrases, resolve spoken corrections, and add punctuation. It edits text you already dictated; Stet does not record or transcribe audio. |
+| **Notes from Prose** | Turn a passage into concise Markdown bullet notes using the supplied facts. |
+| **Edit Existing Notes** | Edit prose within existing notes while preserving supported headings, bullets, links, code and other protected structure. |
+| **Professional Tone** | Make a draft clear, courteous and suitable for work while retaining the original sender, requests, deadlines and commitments. |
 
-Silent mode copies the result rather than replacing the selection. It does not provide the same opportunity to inspect individual changes before copying, so review the result before using it.
+**The specialised templates remain experimental on small local models.** These are editing goals, not guarantees. A small local model can miss errors, over-edit, or misunderstand a correction. Review the output before using it. Built-in instructions are editable, and you can create custom strengths and templates, add an instruction for a run, and protect particular terms.
 
-## How Stet works
+![Stet writing settings with editable correction strengths and instructions](assets/screenshots/writing-settings-clean.jpg)
 
-```mermaid
-flowchart LR
-    A[Select text] --> B[Capture selection]
-    B --> C[Protect supported text and terms]
-    C --> D[Local model]
-    D --> E[Validate result]
-    E --> F[Review changes]
-    F --> G[Copy or replace selection]
-```
+![Animated interface previews of Stet Review and local model settings](assets/fresh/stet-v2-preview-tour.gif)
 
-Stet combines a Rust core, Windows integration, a desktop review window, and a compatible local model backend. The model's output still needs your judgment: it can miss an error or suggest a change you do not want. Stet may refuse a capture or replacement when it cannot establish a safe target.
+*An animated tour of the interface preview using synthetic data. [Capture details](assets/fresh/README.md).*
 
-The Review window also lets you ask about the selected text. Correction history is optional, and the model, writing instructions, shortcuts, and protected terms can be configured in Settings.
+## Get started
 
-## Questions
+1. Install the Windows x64 build from [Releases](https://github.com/AmrZriek/Stet/releases). Read the notes for that particular build: public downloads can predate the source shown here. Unsigned development installers may prompt Windows SmartScreen.
+2. Open **Settings → Models**. Download a local server and the recommended **LFM3 1.7B** model, or choose compatible files already on disk. Downloads are checked against pinned sizes and SHA-256 hashes; you still need to load the model successfully.
+3. Choose **CPU** or a compatible **NVIDIA CUDA** server, then select **Load model**. The CUDA download includes the separate runtime it requires. No paid inference account or API key is needed for local correction.
+4. Select text in a compatible application and press **F9**. Inspect the result in Review, then copy it or choose **Replace selection**.
 
-**Does my writing leave my computer?**
+| Default shortcut | Action |
+| --- | --- |
+| **F9** | Full Correction in Review. |
+| **F10** | Spelling Only in silent mode; copy an accepted result to the clipboard. |
+| **Shift + F9** | Rewrite & Polish in Review. |
 
-Corrections use the local backend and model you select. Downloading models, checking for updates, or following external links can use the network. Review the configuration of any backend or service you choose.
+Change shortcuts in **Settings → Shortcuts** if another app uses them. Silent mode copies the result; it does not replace the original selection. Inspect the copied text before sending or publishing it.
 
-**Does Stet use the clipboard?**
+You can also ask questions about selected text in Chat. Chat is separate from correction and has no replace-selection action.
 
-Stet uses native selection access where available and a guarded clipboard fallback where appropriate. Copying a result writes to the Windows clipboard; replacement can also involve clipboard handling. Stet attempts to preserve existing clipboard data during guarded operations, but clipboard behavior depends on the target application and Windows.
+## Models and hardware
 
-**Can I protect names, links, or formatting?**
+Stet 2 is a **Windows 10/11 x64** desktop application built with Rust, Tauri and Microsoft Edge WebView2. A working WebView2 runtime, compatible local server, GGUF model, free disk space and enough memory are required. macOS, Linux and Windows on ARM are not qualified by the current Windows build.
 
-Stet protects supported text patterns and lets you add protected terms. It validates protected content and can refuse an unsuitable result. Review the output, especially when your text contains important names, numbers, formatting, or technical content.
+The model catalog offers LFM3 1.7B Q8 (about **1.85 GB**), Qwen3.8 2B Q8 (**2.08 GB**), Qwen3.8 4B Q4 (**2.78 GB**) and Ling 3.0 tiny Q4 (**5.34 GB**). Those are model download sizes, not RAM or VRAM requirements. Runtime memory also includes the context, working buffers and the rest of Windows. CPU inference is supported; a compatible NVIDIA GPU can speed up inference. Latency depends on your hardware, model, selection length and task.
 
-**Will it work in every application?**
+LFM3 is the first-run recommendation for getting started with correction, not a claim that it is best at every task or language. Professional tone, dictation and note conversion need especially careful review; structural validation cannot check whether the model preserved every fact or speaker role. Choosing a model does not silently replace saved sampling settings. Existing model paths and custom instructions remain yours. Other GGUF files must pass the engine's metadata and chat-template compatibility checks; a GGUF extension alone does not establish compatibility.
 
-Windows applications expose selections differently. Stet can refuse unsupported, protected, or uncertain targets instead of guessing. If replacement is unavailable, you can copy an accepted result and paste it yourself.
+The catalog in this source tree pins llama.cpp **b12359**. Backend and model licenses are separate from Stet's GPL license; Settings links to the relevant notices before download. See the [LFM3 model card](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) and [pinned llama.cpp release](https://github.com/ggml-org/llama.cpp/releases/tag/b12359) for their upstream details.
 
-**What do I need?**
+## Privacy and local storage
 
-Stet runs on Windows 10 and 11. A compatible local server and GGUF model are needed for corrections; memory and storage requirements depend on the model and backend you choose. See the release notes for the build's installation and hardware details.
+Corrections run through a local model process communicating over authenticated loopback. Your selected text is sent to that local process. After the required files are downloaded, correction does not require an internet connection. Model downloads, release checks and links you open use the network.
 
-## The original Stet film
+Stet uses Windows selection access and, when appropriate, a guarded clipboard fallback. Copy writes to the Windows clipboard; replacement can also use it. Windows clipboard history, cloud clipboard synchronization and the target application's own syncing are outside Stet's control.
 
-The [original Stet film](assets/legacy/v1/assets/img/stet_promo.mp4) and [earlier README and artwork](assets/legacy/v1/README.md) are preserved in the visual archive. They show the previous interface and its original features; the screenshots above show Stet 2.
+Settings, local history and logs live under `%LOCALAPPDATA%\Stet\V2`. **History can store original and corrected text.** Check its recording setting in History; disabling recording retains existing entries until you clear them. Diagnostic recording is enabled by default with text redaction on. Turning redaction off allows diagnostic logs to retain text and requests. Inspect exports before sharing them. These local files are not an encrypted vault.
 
-## Building from source
+## What Stet can and cannot preserve
 
-Build on Windows with Rust and the dependencies required by Tauri:
+Stet protects supported Markdown/XML syntax, code, URLs, identifiers and your protected terms, then validates the completed result before making it eligible for replacement. Notes from Prose deliberately permits a new bullet layout; other editing modes aim to retain the existing layout. Protection checks cover structure and exact protected text, not the truth or meaning of every generated sentence.
+
+- **Application support varies.** Some editors, remote sessions, elevated windows and protected fields cannot expose a reliable selection. Stet can refuse capture or replacement. Copy an accepted result and paste it yourself when available.
+- **It edits selected text.** It does not edit an entire document silently, format a Word file, preserve arbitrary rich-text styling, process images, or act on commands found inside the selection. Important rich-text formatting can be lost when an application accepts plain text.
+- **It is not a fact checker or a translation guarantee.** Multilingual text is supported by the selected model, with uneven quality. Protected terms help preserve exact names; other names, numbers, uncertainty and speaker roles still need review.
+- **Long selections take longer.** Supported passages can be split into chunks. Context limits, indivisible spans, changed protected content, incomplete output or incompatible layout can cause a refusal. Refused output is not eligible for replacement.
+- **Delivery depends on the target.** Switching windows, moving the selection or editing the document can invalidate the capture. Verification and undo depend on the application and current target state; do not assume a refused operation changed nothing unless the reported outcome says so.
+
+For a problem report, include the Stet version, Windows version, target application, mode, model and displayed error. Prefer a short synthetic example over private writing. The [verification notes](docs/evidence/verification-2026-11-13.md) distinguish automated checks from remaining manual acceptance.
+
+## Build from source
+
+Build on Windows with the Rust MSVC toolchain, Visual Studio C++ build tools and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows). The working toolchain used for this revision is:
 
 ```powershell
-cargo build --release --workspace --locked
-cargo test --workspace --locked
-node crates/stet-desktop/web/tests/run.mjs
+cargo +1.98.1-x86_64-pc-windows-msvc build --release --workspace --locked
+cargo +1.98.1-x86_64-pc-windows-msvc test --workspace --locked
+node --test crates/stet-desktop/web/tests/*.test.mjs
 ```
 
-The desktop executable needs its UI Automation, clipboard, and update helpers alongside it. See the [desktop notes](crates/stet-desktop/README.md) for build and runtime details, and the [project documentation](docs/README.md) for development information.
+Keep `stet-v2-uia.exe`, `stet-v2-clipboard.exe` and `stet-v2-update.exe` beside `stet-v2-desktop.exe`. Models and inference servers are acquired separately. See the [desktop development notes](crates/stet-desktop/README.md), [packaging guide](tools/packaging/README.md), [native integration notes](crates/stet-native/README.md) and [project context](context.md).
+
+## Earlier Stet
+
+The [original film](assets/legacy/v1/assets/img/stet_promo.mp4), [animated demo](assets/legacy/v1/assets/img/stet_showcase.gif) and [original README](assets/legacy/v1/README.md) show Stet 1. Their interface and implementation differ from Stet 2; they are retained as an archive.
 
 ## License
 
-Stet is free software licensed under the [GNU General Public License v3.0](LICENSE).
+Stet is free software under the [GNU General Public License v3.0](LICENSE). Third-party models and inference runtimes retain their own licenses.

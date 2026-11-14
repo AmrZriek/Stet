@@ -117,6 +117,21 @@ impl ProfileLease {
         }
     }
 
+    /// Per-profile signal token usable from another thread to await second-instance launches.
+    pub fn activation_token(&self) -> Option<ActivationToken> {
+        #[cfg(windows)]
+        {
+            Some(ActivationToken {
+                serial: self.inner.serial,
+                file_id: self.inner.file_id,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
     /// Release the mutex and close its handles on the acquiring thread.
     ///
     /// Reports both `ReleaseMutex` and `CloseHandle` failures. `Drop` performs
@@ -133,9 +148,72 @@ impl ProfileLease {
     }
 }
 
+/// Handle allowing the lease owner's setup closure to listen for second-instance launches.
+#[derive(Clone, Copy, Debug)]
+pub struct ActivationToken {
+    #[cfg(windows)]
+    serial: u64,
+    #[cfg(windows)]
+    file_id: [u8; 16],
+}
+
+/// Active background waiter listening for profile-scoped second-instance activations.
+pub struct ActivationListener {
+    #[cfg(windows)]
+    stop_event: usize,
+    #[cfg(windows)]
+    wait_event: usize,
+    #[cfg(windows)]
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ActivationToken {
+    /// Start the event-driven activation listener; stops cleanly when the returned guard drops.
+    pub fn start_listener(
+        self,
+        on_activate: impl Fn() + Send + 'static,
+    ) -> Option<ActivationListener> {
+        #[cfg(windows)]
+        {
+            windows_impl::start_activation_listener(self.serial, &self.file_id, on_activate)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = on_activate;
+            None
+        }
+    }
+}
+
+impl Drop for ActivationListener {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        {
+            windows_impl::stop_activation_listener(
+                self.stop_event,
+                self.wait_event,
+                self.thread.take(),
+            );
+        }
+    }
+}
+
+/// Signal the running instance owning `profile_root` to surface its window cleanly.
+pub fn signal_existing_instance(profile_root: impl AsRef<std::path::Path>) -> bool {
+    #[cfg(windows)]
+    {
+        windows_impl::signal_existing_instance(profile_root.as_ref())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = profile_root;
+        false
+    }
+}
+
 #[cfg(windows)]
 mod windows_impl {
-    use super::LeaseError;
+    use super::{ActivationListener, LeaseError};
     use std::marker::PhantomData;
     use std::path::Path;
     use std::ptr::null;
@@ -149,13 +227,19 @@ mod windows_impl {
     };
     use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
     use windows_sys::Win32::System::Threading::{
-        CreateMutexExW, MUTEX_MODIFY_STATE, ReleaseMutex, WaitForSingleObject,
+        CreateEventW, CreateMutexExW, EVENT_MODIFY_STATE, INFINITE, MUTEX_MODIFY_STATE, OpenEventW,
+        ReleaseMutex, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
     const MUTEX_NAME_PREFIX: &str = "Global\\StetV2.ProfileWriter.";
+    const ACTIVATE_EVENT_PREFIX: &str = "Local\\StetV2.Activate.";
 
     pub(super) struct OwnedLease {
         mutex: HANDLE,
+        activate_event: HANDLE,
+        pub(super) serial: u64,
+        pub(super) file_id: [u8; 16],
         _directory: stet_v2_store::HeldDirectory,
         owner: ThreadId,
         _not_send_sync: PhantomData<Rc<()>>,
@@ -175,7 +259,7 @@ mod windows_impl {
                 })?;
             let directory = admit_profile_guard_directory(root).map_err(LeaseError::Admission)?;
             let (serial, file_id) = directory.file_identity().map_err(LeaseError::Admission)?;
-            let name = mutex_name(serial, &file_id);
+            let name = prefixed_identity_name(MUTEX_NAME_PREFIX, serial, &file_id);
             let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
             let mutex = unsafe {
                 CreateMutexExW(null(), wide.as_ptr(), 0, SYNCHRONIZE | MUTEX_MODIFY_STATE)
@@ -188,12 +272,29 @@ mod windows_impl {
             }
             let wait = unsafe { WaitForSingleObject(mutex, 0) };
             match wait {
-                WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Self {
-                    mutex,
-                    _directory: directory,
-                    owner: std::thread::current().id(),
-                    _not_send_sync: PhantomData,
-                }),
+                WAIT_OBJECT_0 | WAIT_ABANDONED => {
+                    let event_wide: Vec<u16> =
+                        prefixed_identity_name(ACTIVATE_EVENT_PREFIX, serial, &file_id)
+                            .encode_utf16()
+                            .chain(Some(0))
+                            .collect();
+                    let activate_event = unsafe { CreateEventW(null(), 0, 0, event_wide.as_ptr()) };
+                    let activate_event =
+                        if activate_event == INVALID_HANDLE_VALUE || activate_event.is_null() {
+                            std::ptr::null_mut()
+                        } else {
+                            activate_event
+                        };
+                    Ok(Self {
+                        mutex,
+                        activate_event,
+                        serial,
+                        file_id,
+                        _directory: directory,
+                        owner: std::thread::current().id(),
+                        _not_send_sync: PhantomData,
+                    })
+                }
                 WAIT_TIMEOUT => {
                     unsafe { CloseHandle(mutex) };
                     Err(LeaseError::Busy)
@@ -220,6 +321,10 @@ mod windows_impl {
 
         pub(super) fn release(mut self) -> Result<(), LeaseError> {
             let mutex = std::mem::replace(&mut self.mutex, std::ptr::null_mut());
+            let activate_event = std::mem::replace(&mut self.activate_event, std::ptr::null_mut());
+            if !activate_event.is_null() {
+                unsafe { CloseHandle(activate_event) };
+            }
             if mutex.is_null() {
                 return Ok(());
             }
@@ -254,6 +359,12 @@ mod windows_impl {
 
     impl Drop for OwnedLease {
         fn drop(&mut self) {
+            if !self.activate_event.is_null() {
+                unsafe {
+                    CloseHandle(self.activate_event);
+                }
+                self.activate_event = std::ptr::null_mut();
+            }
             if self.mutex.is_null() {
                 return;
             }
@@ -271,8 +382,8 @@ mod windows_impl {
         }
     }
 
-    fn mutex_name(serial: u64, file_id: &[u8; 16]) -> String {
-        let mut name = String::from(MUTEX_NAME_PREFIX);
+    fn prefixed_identity_name(prefix: &str, serial: u64, file_id: &[u8; 16]) -> String {
+        let mut name = String::from(prefix);
         name.push_str(&format!("{serial:016X}."));
         for byte in file_id {
             name.push_str(&format!("{byte:02X}"));
@@ -280,12 +391,102 @@ mod windows_impl {
         name
     }
 
+    pub(super) fn signal_existing_instance(root: &Path) -> bool {
+        let Ok(directory) = admit_profile_guard_directory(root) else {
+            return false;
+        };
+        let Ok((serial, file_id)) = directory.file_identity() else {
+            return false;
+        };
+        let wide: Vec<u16> = prefixed_identity_name(ACTIVATE_EVENT_PREFIX, serial, &file_id)
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let event = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, wide.as_ptr()) };
+        if event == INVALID_HANDLE_VALUE || event.is_null() {
+            return false;
+        }
+        unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        let signaled = unsafe { SetEvent(event) } != 0;
+        unsafe { CloseHandle(event) };
+        signaled
+    }
+
+    pub(super) fn start_activation_listener(
+        serial: u64,
+        file_id: &[u8; 16],
+        on_activate: impl Fn() + Send + 'static,
+    ) -> Option<ActivationListener> {
+        let stop_event = unsafe { CreateEventW(null(), 1, 0, null()) };
+        if stop_event == INVALID_HANDLE_VALUE || stop_event.is_null() {
+            return None;
+        }
+        let wide: Vec<u16> = prefixed_identity_name(ACTIVATE_EVENT_PREFIX, serial, file_id)
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let wait_event = unsafe { OpenEventW(SYNCHRONIZE, 0, wide.as_ptr()) };
+        if wait_event == INVALID_HANDLE_VALUE || wait_event.is_null() {
+            unsafe { CloseHandle(stop_event) };
+            return None;
+        }
+        let stop_raw = stop_event as usize;
+        let wait_raw = wait_event as usize;
+        let thread = std::thread::Builder::new()
+            .name("stet-single-instance".into())
+            .spawn(move || {
+                let handles = [stop_raw as HANDLE, wait_raw as HANDLE];
+                loop {
+                    let waited =
+                        unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                    if waited == WAIT_OBJECT_0 + 1 {
+                        on_activate();
+                    } else {
+                        break;
+                    }
+                }
+            });
+        match thread {
+            Ok(handle) => Some(ActivationListener {
+                stop_event: stop_raw,
+                wait_event: wait_raw,
+                thread: Some(handle),
+            }),
+            Err(_) => {
+                unsafe {
+                    CloseHandle(wait_event);
+                    CloseHandle(stop_event);
+                }
+                None
+            }
+        }
+    }
+
+    pub(super) fn stop_activation_listener(
+        stop_event: usize,
+        wait_event: usize,
+        thread: Option<std::thread::JoinHandle<()>>,
+    ) {
+        if stop_event != 0 {
+            unsafe { SetEvent(stop_event as HANDLE) };
+        }
+        if let Some(handle) = thread {
+            let _ = handle.join();
+        }
+        if wait_event != 0 {
+            unsafe { CloseHandle(wait_event as HANDLE) };
+        }
+        if stop_event != 0 {
+            unsafe { CloseHandle(stop_event as HANDLE) };
+        }
+    }
+
     /// Test-only handle on the same mutex name, without acquiring ownership.
     #[cfg(test)]
     pub(super) fn test_waiter_handle(root: &Path) -> Result<HANDLE, LeaseError> {
         let directory = admit_profile_guard_directory(root).map_err(LeaseError::Admission)?;
         let (serial, file_id) = directory.file_identity().map_err(LeaseError::Admission)?;
-        let wide: Vec<u16> = mutex_name(serial, &file_id)
+        let wide: Vec<u16> = prefixed_identity_name(MUTEX_NAME_PREFIX, serial, &file_id)
             .encode_utf16()
             .chain(Some(0))
             .collect();
@@ -348,5 +549,32 @@ mod tests {
         // The abandoned object is now cleanly released for later use.
         let lease = ProfileLease::acquire(&root).expect("reacquire after abandoned");
         drop(lease);
+    }
+
+    #[test]
+    fn profile_scoped_activation_signals_only_matching_profile() {
+        let root_a = scratch("activate-a");
+        let root_b = scratch("activate-b");
+        let lease_a = ProfileLease::acquire(&root_a).expect("acquire profile A");
+        let token_a = lease_a.activation_token().expect("activation token");
+
+        let (tx, rx) = mpsc::channel();
+        let listener = token_a
+            .start_listener(move || {
+                let _ = tx.send(());
+            })
+            .expect("listener starts");
+
+        // Signaling another profile never wakes profile A.
+        assert!(!signal_existing_instance(&root_b));
+        assert!(rx.recv_timeout(Duration::from_millis(120)).is_err());
+
+        // Signaling profile A wakes its listener promptly.
+        assert!(signal_existing_instance(&root_a));
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("profile A activation signal must be delivered");
+
+        drop(listener);
+        lease_a.release().expect("clean release");
     }
 }

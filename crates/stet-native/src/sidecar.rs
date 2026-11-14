@@ -701,10 +701,77 @@ pub fn outcome_for_error_code(code: &str) -> Option<CaptureOutcome> {
         "E_PROTECTED_FIELD" => CaptureOutcome::Protected,
         "E_ACCESS_DENIED" => CaptureOutcome::Denied,
         "E_TARGET_LOST" => CaptureOutcome::TargetLost,
-        "E_ELEVATED_TARGET" => CaptureOutcome::Elevated,
+        "E_ELEVATED_TARGET" | "E_ELEVATED" => CaptureOutcome::Elevated,
         "E_TERMINAL_TARGET" => CaptureOutcome::Terminal,
         _ => return None,
     })
+}
+
+/// Map a refusal `CaptureOutcome` onto the `E_*` code recognized by
+/// [`outcome_for_error_code`].
+pub fn error_code_for_outcome(outcome: CaptureOutcome) -> Option<&'static str> {
+    Some(match outcome {
+        CaptureOutcome::Selected => return None,
+        CaptureOutcome::Empty => "E_EMPTY_SELECTION",
+        CaptureOutcome::Unsupported => "E_NO_TEXT_PATTERN",
+        CaptureOutcome::Timeout => "E_DEADLINE_EXCEEDED",
+        CaptureOutcome::Ambiguous => "E_AMBIGUOUS_RANGE",
+        CaptureOutcome::MultipleRanges => "E_MULTIPLE_RANGES",
+        CaptureOutcome::Truncated => "E_TRUNCATED",
+        CaptureOutcome::Protected => "E_PROTECTED_FIELD",
+        CaptureOutcome::Denied => "E_ACCESS_DENIED",
+        CaptureOutcome::TargetLost => "E_TARGET_LOST",
+        CaptureOutcome::Elevated => "E_ELEVATED_TARGET",
+        CaptureOutcome::Terminal => "E_TERMINAL_TARGET",
+    })
+}
+
+/// Interpret a frame as a `read_range` reply for `range`.
+///
+/// Real `stet-v2-uia.exe` reports zero-length `read_range` queries (`0..0`
+/// post-paste document readback) with `outcome: "empty"`, `error: "E_EMPTY_SELECTION"`,
+/// and complete document data. That payload is parsed only when `range.start == range.end`;
+/// non-empty range refusals and missing-data replies remain errors, and un-errored
+/// non-`selected` outcomes map through [`error_code_for_outcome`].
+pub fn read_range_reply(
+    frame: SidecarFrame,
+    range: SelectionRange,
+) -> Result<ReadRangeReply, SidecarError> {
+    let empty_range_document = frame.ok
+        && range.start == range.end
+        && frame.outcome == Some(CaptureOutcome::Empty)
+        && matches!(frame.error.as_deref(), None | Some("E_EMPTY_SELECTION"))
+        && frame.data.is_some();
+    if !empty_range_document
+        && (!frame.ok
+            || frame
+                .outcome
+                .is_some_and(|outcome| outcome != CaptureOutcome::Selected)
+            || frame.error.is_some())
+    {
+        let code = frame.error.unwrap_or_else(|| {
+            frame
+                .outcome
+                .and_then(error_code_for_outcome)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    frame
+                        .outcome
+                        .map(|outcome| format!("OUTCOME_{}", outcome.code().to_ascii_uppercase()))
+                        .unwrap_or_default()
+                })
+        });
+        return Err(SidecarError::Remote {
+            code,
+            detail: frame.detail,
+        });
+    }
+    match frame.data.as_ref() {
+        Some(data) => ReadRangeReply::parse(data),
+        None => Err(SidecarError::Protocol(
+            "read_range reply without data".to_string(),
+        )),
+    }
 }
 
 /// The focused control's identity, including the runtime id §5 compares.
@@ -1308,18 +1375,7 @@ impl SidecarClient {
             expected_sha256,
         ))?;
         let frame = self.await_frame(receiver, "read_range", &deadline)?;
-        if !frame.ok {
-            return Err(SidecarError::Remote {
-                code: frame.error.unwrap_or_default(),
-                detail: frame.detail,
-            });
-        }
-        match frame.data.as_ref() {
-            Some(data) => ReadRangeReply::parse(data),
-            None => Err(SidecarError::Protocol(
-                "read_range reply without data".to_string(),
-            )),
-        }
+        read_range_reply(frame, range)
     }
 
     /// Re-select an observed, digest-bound undo range. This never edits text.
@@ -1931,5 +1987,93 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, SidecarError::NotRunning);
         client.shutdown();
+    }
+
+    #[test]
+    fn read_range_accepts_zero_length_empty_document_readback_and_rejects_non_empty() {
+        let line = r#"{"id":1,"ok":true,"outcome":"empty","error":"E_EMPTY_SELECTION","data":{"text":"","text_utf8_len":0,"text_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","document_text":"Hello world","document_complete":true,"document_units_total":11,"element_runtime_id":[1,2],"control_type":"Edit","class_name":"Edit","automation_id":"edit-main"}}"#;
+        let frame = parse_response(line, 1).unwrap();
+        let reply = read_range_reply(frame.clone(), SelectionRange::new(0, 0)).unwrap();
+        assert!(reply.document_complete);
+        assert_eq!(reply.document_text.as_deref(), Some("Hello world"));
+        assert_eq!(reply.element_runtime_id, vec![1, 2]);
+        assert_eq!(
+            reply.control_signature,
+            Some(crate::token::ControlSignature::new(
+                "Edit",
+                "Edit",
+                "edit-main"
+            ))
+        );
+
+        // Non-empty range must still reject `empty` / `E_EMPTY_SELECTION`.
+        let err = read_range_reply(frame, SelectionRange::new(0, 5)).unwrap_err();
+        assert_eq!(
+            err,
+            SidecarError::Remote {
+                code: "E_EMPTY_SELECTION".to_string(),
+                detail: None
+            }
+        );
+
+        // Zero-length `empty` without `data` or with `ok: false` must stay rejected.
+        let no_data = parse_response(
+            r#"{"id":2,"ok":true,"outcome":"empty","error":"E_EMPTY_SELECTION"}"#,
+            2,
+        )
+        .unwrap();
+        assert_eq!(
+            read_range_reply(no_data, SelectionRange::new(0, 0)).unwrap_err(),
+            SidecarError::Remote {
+                code: "E_EMPTY_SELECTION".to_string(),
+                detail: None
+            }
+        );
+
+        let not_ok = parse_response(
+            r#"{"id":3,"ok":false,"outcome":"empty","error":"E_EMPTY_SELECTION","data":{"document_text":"Hello world","document_complete":true,"document_units_total":11}}"#,
+            3,
+        )
+        .unwrap();
+        assert_eq!(
+            read_range_reply(not_ok, SelectionRange::new(0, 0)).unwrap_err(),
+            SidecarError::Remote {
+                code: "E_EMPTY_SELECTION".to_string(),
+                detail: None
+            }
+        );
+    }
+
+    #[test]
+    fn read_range_maps_un_errored_non_selected_outcomes_through_error_taxonomy() {
+        for outcome in [
+            CaptureOutcome::Empty,
+            CaptureOutcome::Unsupported,
+            CaptureOutcome::Timeout,
+            CaptureOutcome::Ambiguous,
+            CaptureOutcome::MultipleRanges,
+            CaptureOutcome::Truncated,
+            CaptureOutcome::Protected,
+            CaptureOutcome::Denied,
+            CaptureOutcome::TargetLost,
+            CaptureOutcome::Elevated,
+            CaptureOutcome::Terminal,
+        ] {
+            let line = format!(
+                r#"{{"id":7,"ok":true,"outcome":"{}","error":null}}"#,
+                outcome.code()
+            );
+            let frame = parse_response(&line, 7).unwrap();
+            let err = read_range_reply(frame, SelectionRange::new(0, 5)).unwrap_err();
+            let SidecarError::Remote { code, .. } = err else {
+                panic!("expected Remote error for {}, got {err:?}", outcome.code());
+            };
+            assert!(
+                code.starts_with("E_"),
+                "expected E_* error code for {}, got {code}",
+                outcome.code()
+            );
+            assert_eq!(outcome_for_error_code(&code), Some(outcome));
+        }
     }
 }

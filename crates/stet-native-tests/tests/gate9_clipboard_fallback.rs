@@ -129,3 +129,22 @@ fn unsupported_capture_with_windowless_uia_element_hwnd_zero_succeeds() {
         Some("clipboard_capture")
     );
 }
+
+#[test]
+fn gate9_non_uia_fallback_with_unsupported_witness_succeeds() {
+    let _guard = GATE_LOCK.lock().unwrap();
+    let fixture = Fixture::new(123, fixture_pid(), "hello world", "hello");
+    let script = StandinScript {
+        outcome: "unsupported".to_string(),
+        ..Default::default()
+    };
+    let mut session = session_with_clipboard(
+        &fixture,
+        &script,
+        &["pre=old clipboard", "copy=hello", "inserted=4"],
+    );
+    let captured = session.capture(1, 0x78).expect("non-uia fallback capture");
+    assert_eq!(captured.original(), "hello");
+    assert!(captured.capture_method().is_fallback());
+    assert_eq!(session.capture_clipboard_verdict(), "restored");
+}

@@ -966,6 +966,19 @@ test("download controls dispatch only the chosen catalog ID", async () => {
   assert.deepEqual(calls[0].payload.args,{kind:"model",id:"qwen2b-family"});
 });
 
+test("download catalog marks the first-run recommendation without hiding alternatives", () => {
+  const { api, node } = harness();
+  const state = inspect({job:0,availability:"Unloaded",downloadCatalog:{
+    models:[{id:"lfm3-1.7b",name:"LFM3",recommended:true,bytes:1846238496},
+      {id:"qwen2b-family",name:"Qwen",recommended:false,bytes:2076674432}],backends:[]}});
+  api.setState(state);
+  api.renderSettings(state);
+  const choices=node("download-model").children;
+  assert.equal(choices.length,2);
+  assert.match(choices[0].text,/LFM3.*Recommended/);
+  assert.doesNotMatch(choices[1].text,/Recommended/);
+});
+
 test("the active model selector shows the model in use and adopts a recent one", async () => {
   const { api, node, calls, documentHandlers } = harness();
   const state = inspect({

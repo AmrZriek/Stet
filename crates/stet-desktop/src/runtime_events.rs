@@ -1,5 +1,6 @@
 //! Bounded operational evidence. Only codes, numeric facts and a binary digest
 //! enter this log; correction content remains a separate opt-in facility.
+use crate::shortcuts::BindingStatus;
 use sha2::{Digest, Sha256};
 use std::{
     io::Read,
@@ -106,6 +107,10 @@ impl RuntimeEvents {
             "selection_range_matches",
             "selected_text_matches",
             "document_matches",
+            "focused_runtime_identity_matches",
+            "focused_control_signature_matches",
+            "window_stable",
+            "admitted_on_window_only",
         ] {
             if let Some(value) = checks[key].as_bool() {
                 record = record
@@ -222,12 +227,13 @@ impl RuntimeEvents {
 
     /// A panic hook must not block on a lock held by the panicking thread and
     /// must never format the panic payload (it may contain selected text).
-    pub fn record_panic(&self, line: u32) {
+    pub fn record_panic(&self, file: &str, line: u32) {
+        let location = sanitize_panic_location(file, line);
         if let Ok(log) = self.0.try_lock()
             && let Ok(record) = Self::record_value(
                 "process_panic",
                 RoutineOutcome::Failed,
-                Some("panic"),
+                Some(&location),
                 Duration::ZERO,
             )
             && let Ok(record) = record.count("source_line", u64::from(line))
@@ -235,6 +241,134 @@ impl RuntimeEvents {
             let _ = Self::append(&log, &record);
         }
     }
+
+    /// Record global hotkey registration health and conflicted binding IDs (no user text).
+    pub fn record_hotkey_status(
+        &self,
+        event: &str,
+        statuses: &[BindingStatus],
+    ) -> Result<(), String> {
+        let configured = statuses.len() as u64;
+        let conflicts: Vec<String> = statuses
+            .iter()
+            .filter(|status| status.conflict.is_some())
+            .map(|status| sanitize_code_fragment(&status.id))
+            .filter(|id| !id.is_empty())
+            .collect();
+        let conflict_count = statuses
+            .iter()
+            .filter(|status| status.conflict.is_some())
+            .count() as u64;
+        let active = configured.saturating_sub(conflict_count);
+        let reason = if conflict_count == 0 {
+            "all_registered".to_owned()
+        } else if conflicts.is_empty() {
+            "conflict".to_owned()
+        } else {
+            let mut joined = format!("conflict_{}", conflicts.join("_"));
+            joined.truncate(64);
+            joined
+        };
+        let record = Self::record_value(
+            event,
+            if conflict_count == 0 {
+                RoutineOutcome::Completed
+            } else {
+                RoutineOutcome::Failed
+            },
+            Some(&reason),
+            Duration::ZERO,
+        )?
+        .count("configured", configured)
+        .map_err(|e| e.to_string())?
+        .count("active", active)
+        .map_err(|e| e.to_string())?
+        .count("conflicts", conflict_count)
+        .map_err(|e| e.to_string())?;
+        let log = self
+            .0
+            .lock()
+            .map_err(|_| "Routine logging stopped after a worker failure.")?;
+        Self::append(&log, &record)
+    }
+
+    /// Record whether capture succeeded via UIA or clipboard fallback.
+    pub fn record_capture_completed(&self, method: &str) -> Result<(), String> {
+        let code = sanitize_code_fragment(method);
+        let reason = if code.is_empty() {
+            "unknown"
+        } else {
+            code.as_str()
+        };
+        self.record(
+            "capture_completed",
+            RoutineOutcome::Completed,
+            Some(reason),
+            Duration::ZERO,
+        )
+    }
+}
+
+fn sanitize_code_fragment(input: &str) -> String {
+    let mut out: String = input
+        .chars()
+        .map(|c| {
+            let lower = c.to_ascii_lowercase();
+            if lower.is_ascii_lowercase()
+                || lower.is_ascii_digit()
+                || matches!(lower, '.' | '-' | '_')
+            {
+                lower
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.len() > 64 {
+        out.truncate(64);
+    }
+    out
+}
+
+pub fn sanitize_panic_location(file: &str, line: u32) -> String {
+    let raw_segments: Vec<&str> = file
+        .split(['/', '\\'])
+        .filter(|seg| !seg.is_empty())
+        .collect();
+    let (segments, under_users) = if let Some(pos) = raw_segments
+        .iter()
+        .position(|seg| seg.eq_ignore_ascii_case("users"))
+        && !raw_segments[..pos]
+            .iter()
+            .any(|seg| *seg == "crates" || *seg == "src")
+    {
+        // Strip Windows `Users\<account>` prefixes before checking `crates`/`src`
+        // so paths like `C:\Users\SecretAccount\src\main.rs` never retain `<account>`.
+        (&raw_segments[(pos + 2).min(raw_segments.len())..], true)
+    } else {
+        (raw_segments.as_slice(), false)
+    };
+    let tail_start = if let Some(pos) = segments.iter().rposition(|seg| *seg == "crates") {
+        (pos + 1).min(segments.len())
+    } else if let Some(pos) = segments.iter().rposition(|seg| *seg == "src") {
+        pos.saturating_sub(1)
+    } else if under_users {
+        segments.len().saturating_sub(1)
+    } else {
+        segments.len().saturating_sub(2)
+    };
+    let joined = segments[tail_start..].join(".");
+    let mut clean = sanitize_code_fragment(&joined);
+    if clean.is_empty() {
+        clean = "unknown".to_owned();
+    }
+    let suffix = format!("_{line}");
+    let max_prefix = 64usize.saturating_sub(suffix.len());
+    if clean.len() > max_prefix {
+        let start = clean.len() - max_prefix;
+        clean = clean[start..].to_owned();
+    }
+    format!("{clean}{suffix}")
 }
 
 pub fn engine_code(error: &EngineError) -> &'static str {
@@ -264,6 +398,21 @@ pub fn engine_code(error: &EngineError) -> &'static str {
     }
 }
 
+pub fn protection_code(error: &ProtectionError) -> &'static str {
+    match error {
+        ProtectionError::EmptySelection => "admission_empty_selection",
+        ProtectionError::TooLarge => "admission_too_large",
+        ProtectionError::InvalidSpan => "admission_invalid_span",
+        ProtectionError::InvalidTerms => "admission_invalid_terms",
+        ProtectionError::MarkerMismatch => "admission_marker_mismatch",
+        ProtectionError::LayoutMismatch => "admission_layout_mismatch",
+        ProtectionError::SyntaxMismatch => "admission_syntax_mismatch",
+        ProtectionError::EmptyOutput => "admission_empty_output",
+        ProtectionError::AmbiguousEdit => "admission_ambiguous_edit",
+        ProtectionError::UnsupportedSyntax => "admission_unsupported_syntax",
+    }
+}
+
 pub fn admission_code(error: &CorrectionError) -> &'static str {
     match error {
         CorrectionError::StaleResult => "admission_stale_result",
@@ -272,18 +421,7 @@ pub fn admission_code(error: &CorrectionError) -> &'static str {
         CorrectionError::Cancelled => "admission_cancelled",
         CorrectionError::AlreadyAttempted => "admission_already_attempted",
         CorrectionError::NotComplete => "admission_not_complete",
-        CorrectionError::Protection(error) => match error {
-            ProtectionError::EmptySelection => "admission_empty_selection",
-            ProtectionError::TooLarge => "admission_too_large",
-            ProtectionError::InvalidSpan => "admission_invalid_span",
-            ProtectionError::InvalidTerms => "admission_invalid_terms",
-            ProtectionError::MarkerMismatch => "admission_marker_mismatch",
-            ProtectionError::LayoutMismatch => "admission_layout_mismatch",
-            ProtectionError::SyntaxMismatch => "admission_syntax_mismatch",
-            ProtectionError::EmptyOutput => "admission_empty_output",
-            ProtectionError::AmbiguousEdit => "admission_ambiguous_edit",
-            ProtectionError::UnsupportedSyntax => "admission_unsupported_syntax",
-        },
+        CorrectionError::Protection(error) => protection_code(error),
     }
 }
 
@@ -363,5 +501,98 @@ mod admission_code_tests {
             )),
             "admission_syntax_mismatch"
         );
+    }
+
+    #[test]
+    fn panic_and_hotkey_events_keep_diagnostics_useful_and_content_free() {
+        let root = std::env::temp_dir().join(format!(
+            "stet-deep-logging-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let events = RuntimeEvents::new(&root);
+        events.record_panic(
+            r"C:\Users\SecretAccount\.cargo\registry\src\tao-0.30.0\src\platform_impl\windows\event_loop\runner.rs",
+            371,
+        );
+        events.record_panic(r"C:\Users\SecretAccount\Desktop\private_note.rs", 42);
+        events
+            .record_hotkey_status(
+                "hotkey_startup",
+                &[
+                    BindingStatus {
+                        id: "review".into(),
+                        binding: "F9".into(),
+                        conflict: None,
+                    },
+                    BindingStatus {
+                        id: "silent".into(),
+                        binding: "F10".into(),
+                        conflict: Some("Win32 error 1409".into()),
+                    },
+                ],
+            )
+            .unwrap();
+        events
+            .record_capture_completed("clipboard_capture")
+            .unwrap();
+
+        let text = std::fs::read_to_string(root.join("logs/events.jsonl")).unwrap();
+        assert!(!text.contains("SecretAccount"));
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0]["event"], "process_panic");
+        assert_eq!(lines[0]["counts"]["source_line"], 371);
+        assert!(
+            lines[0]["reason"]
+                .as_str()
+                .unwrap()
+                .ends_with("runner.rs_371")
+        );
+        assert_eq!(lines[1]["reason"], "private_note.rs_42");
+        assert_eq!(lines[2]["event"], "hotkey_startup");
+        assert_eq!(lines[2]["outcome"], "failed");
+        assert_eq!(lines[2]["reason"], "conflict_silent");
+        assert_eq!(lines[2]["counts"]["configured"], 2);
+        assert_eq!(lines[2]["counts"]["active"], 1);
+        assert_eq!(lines[2]["counts"]["conflicts"], 1);
+        assert_eq!(lines[3]["event"], "capture_completed");
+        assert_eq!(lines[3]["reason"], "clipboard_capture");
+    }
+
+    #[test]
+    fn sanitize_panic_location_strips_users_account_before_src() {
+        let win_src = sanitize_panic_location(r"C:\Users\SecretAccount\src\main.rs", 42);
+        assert_eq!(win_src, "src.main.rs_42");
+        assert!(!win_src.to_ascii_lowercase().contains("secretaccount"));
+
+        let root_users = sanitize_panic_location(r"\users\SecretAccount\src\main.rs", 99);
+        assert_eq!(root_users, "src.main.rs_99");
+        assert!(!root_users.to_ascii_lowercase().contains("secretaccount"));
+
+        let repo_users_mod = sanitize_panic_location(r"crates\stet-desktop\src\users\mod.rs", 7);
+        assert_eq!(repo_users_mod, "stet-desktop.src.users.mod.rs_7");
+
+        let root = std::env::temp_dir().join(format!(
+            "stet-panic-user-src-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let events = RuntimeEvents::new(&root);
+        events.record_panic(r"C:\Users\SecretAccount\src\main.rs", 42);
+        let text = std::fs::read_to_string(root.join("logs/events.jsonl")).unwrap();
+        assert!(!text.to_ascii_lowercase().contains("secretaccount"));
+        let record: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
+        assert_eq!(record["event"], "process_panic");
+        assert_eq!(record["reason"], "src.main.rs_42");
+        assert_eq!(record["counts"]["source_line"], 42);
     }
 }

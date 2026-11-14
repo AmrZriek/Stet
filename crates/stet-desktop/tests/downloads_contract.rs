@@ -50,6 +50,24 @@ fn selection_refuses_unknown_mismatched_and_runtime_only_ids() {
 }
 
 #[test]
+fn first_run_catalog_recommends_lfm3_and_keeps_every_alternative_selectable() {
+    let catalog = stet_v2_desktop::downloads::catalog_view();
+    let models = catalog["models"].as_array().unwrap();
+    assert_eq!(models[0]["id"], artifact_catalog::LFM3_MODEL_ID);
+    assert_eq!(
+        models.iter().filter(|m| m["recommended"] == true).count(),
+        1
+    );
+    for entry in models {
+        assert!(
+            DownloadChoice::from_id("model", entry["id"].as_str().unwrap())
+                .unwrap()
+                .is_model()
+        );
+    }
+}
+
+#[test]
 fn verified_extraction_refuses_changed_bytes_before_creating_output() {
     let root = support::scratch("download-extract");
     let bytes = support::build_archive(&[support::EntrySpec::stored(
@@ -211,9 +229,9 @@ async fn live_cpu_download_composes_catalog_transport_and_extraction() {
     assert_eq!(std::fs::metadata(&selected).unwrap().len(), 9728);
     assert_eq!(events.last().unwrap().status, "verified");
     assert!(events.iter().any(
-        |event| event.status == "downloading" && event.progress.received_bytes() == 24_708_445
+        |event| event.status == "downloading" && event.progress.received_bytes() == 25_097_509
     ));
     assert!(events.iter().any(|event| event.status == "extracting"));
-    assert_eq!(events.last().unwrap().completed_bytes, 24_708_445);
+    assert_eq!(events.last().unwrap().completed_bytes, 25_097_509);
     println!("SELECTED={}", selected.display());
 }

@@ -602,3 +602,35 @@ fn every_breadth_case_reaches_the_model_as_markers_in_the_user_role() {
     );
     assert_eq!(refused_job.original(), source);
 }
+
+#[test]
+fn paragraph_blank_line_normalization_is_admitted() {
+    // Consecutive blank lines > 2 clamped to 2 (run.min(2)) allows LLM blank line normalization
+    // between paragraphs (e.g. 3 newlines normalized to 2) without triggering LayoutMismatch.
+    let source = "First paragraph.\n\n\nSecond paragraph.\n\n\n\nThird paragraph.";
+    let document = full_correction(source, &[]).unwrap();
+    let normalized = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.";
+    assert_eq!(document.reconstruct(normalized), Ok(normalized.into()));
+
+    // Collapsing a paragraph break to a single newline is still a layout change and refused.
+    refused_layout(
+        &document,
+        "First paragraph.\nSecond paragraph.\n\nThird paragraph.",
+    );
+}
+
+#[test]
+fn markdown_punctuation_refinement_adjacent_to_emphasis_is_admitted() {
+    // Punctuation adjustments adjacent to Markdown tags (e.g. "*word* ," -> "*word*,")
+    // must not trigger SyntaxMismatch because prose punctuation is excluded from delimiter tokens.
+    let source = "hello *world* , test";
+    let document = full_correction(source, &[]).unwrap();
+    let fixed = apply(&document, " , test", ", test");
+    assert_eq!(
+        document.reconstruct(&fixed),
+        Ok("hello *world*, test".into())
+    );
+
+    // Inventing new markdown delimiters in editable prose triggers SyntaxMismatch.
+    refused_syntax(&document, &apply(&document, "test", "~test~"));
+}

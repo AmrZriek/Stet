@@ -17,12 +17,12 @@ use std::{
 };
 use stet_v2_core::{
     correction::{CorrectionError, CorrectionJob, Identity},
-    protection::{ProtectionError, full_correction},
+    protection::{ProtectedDocument, ProtectionError, full_correction},
 };
-use stet_v2_desktop::runtime_events::{RuntimeEvents, engine_code};
+use stet_v2_desktop::runtime_events::{RuntimeEvents, engine_code, protection_code};
 use stet_v2_desktop::{
     downloads, hardware, history_ui, hotkeys, lifecycle, models,
-    profile_lease::ProfileLease,
+    profile_lease::{LeaseError, ProfileLease},
     review, settings_store, shortcuts, startup,
     state::{Deferred, Host},
 };
@@ -725,10 +725,21 @@ struct Refusal<'a> {
     hresult: Option<u32>,
 }
 
+const PANIC_REDACTED_NOTICE: &str = "panic recorded (payload redacted)";
+
+fn format_emergency_panic(file: &str, line: u32, ts: u64) -> (String, String) {
+    let location = stet_v2_desktop::runtime_events::sanitize_panic_location(file, line);
+    (
+        format!("stet panic at {location}: {PANIC_REDACTED_NOTICE}"),
+        format!("[{ts}] {location} - {PANIC_REDACTED_NOTICE}"),
+    )
+}
+
 fn parse_refusal(reason: &str) -> Option<Refusal<'_>> {
     let rest = reason.strip_prefix("refused(")?;
     let code = &rest[..rest.find(')')?];
     if code.is_empty()
+        || code.len() > 64
         || !code
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'))
@@ -849,6 +860,60 @@ fn capture_reason(refusal: &Refusal<'_>) -> String {
     format!("{lead}. {recovery}")
 }
 
+fn record_routine_event(
+    shared: &Arc<Mutex<Shared>>,
+    write: impl FnOnce(&RuntimeEvents) -> Result<(), String>,
+) {
+    let events: Option<RuntimeEvents> = shared
+        .lock()
+        .ok()
+        .and_then(|state| state.host.as_ref().map(|host| host.events.clone()));
+    if let Some(events) = events
+        && let Err(error) = write(&events)
+    {
+        set(shared, |view| view["routineLogError"] = json!(error));
+    }
+}
+
+/// Capture selection via native session and log either the method (`uia`/`clipboard_capture`)
+/// or the exact content-free refusal code into `events.jsonl`.
+fn capture_target_with_log(
+    session: &mut NativeSession,
+    shared: &Arc<Mutex<Shared>>,
+    job: u64,
+    trigger: u32,
+) -> Result<CapturedTarget, String> {
+    let target = session
+        .capture(job, trigger)
+        .map_err(|error| explain_capture_failure(shared, error))?;
+    record_routine_event(shared, |events| {
+        events.record_capture_completed(target.capture_method().code())
+    });
+    Ok(target)
+}
+
+/// Protect captured text and record content-free protection refusals before failing.
+fn protect_capture_selection(
+    shared: &Arc<Mutex<Shared>>,
+    original: &str,
+    terms: &[String],
+) -> Result<ProtectedDocument, String> {
+    full_correction(original, terms).map_err(|error| {
+        record_routine_event(shared, |events| {
+            events.record(
+                "capture_protection_refused",
+                RoutineOutcome::Failed,
+                Some(protection_code(&error)),
+                Duration::ZERO,
+            )
+        });
+        format!(
+            "This selection cannot be protected safely ({}). Nothing was replaced; copy the original or select less text.",
+            protection_phrase(error)
+        )
+    })
+}
+
 /// Report a native capture refusal, then return the sentence the owner reads.
 fn explain_capture_failure(shared: &Arc<Mutex<Shared>>, error: String) -> String {
     let refusal = if let Some(prefix) = error.strip_prefix("sidecar ") {
@@ -866,16 +931,9 @@ fn explain_capture_failure(shared: &Arc<Mutex<Shared>>, error: String) -> String
     } else {
         return error;
     };
-    let events: Option<RuntimeEvents> = shared
-        .lock()
-        .ok()
-        .and_then(|state| state.host.as_ref().map(|host| host.events.clone()));
-    if let Some(events) = events
-        && let Err(error) =
-            events.record_capture_refusal(refusal.code, refusal.control_type, refusal.hresult)
-    {
-        set(shared, |view| view["routineLogError"] = json!(error));
-    }
+    record_routine_event(shared, |events| {
+        events.record_capture_refusal(refusal.code, refusal.control_type, refusal.hresult)
+    });
     let reason = capture_reason(&refusal);
     shared
         .lock()
@@ -1152,7 +1210,7 @@ fn revise_review(
     if let Some(id) = id {
         candidate.change(id, replacement)?;
     } else if let Some(text) = replacement {
-        candidate = review::Review::edited(proof.original(), &text);
+        candidate = current.edited(proof.original(), &text);
     } else {
         candidate.keep_all_original();
     }
@@ -1750,8 +1808,17 @@ fn inspect_snapshot(app: tauri::AppHandle, state: &Arc<Mutex<Shared>>) -> Result
                 .is_none_or(|host| host.shortcut_status != statuses);
         if stale {
             shared.view["hotkey"] = status.into();
-            if let Some(host) = shared.host.as_mut() {
+            let log_result = if let Some(host) = shared.host.as_mut() {
                 host.shortcut_status = statuses;
+                Some(
+                    host.events
+                        .record_hotkey_status("hotkey_status_changed", &host.shortcut_status),
+                )
+            } else {
+                None
+            };
+            if let Some(Err(error)) = log_result {
+                shared.view["routineLogError"] = json!(error);
             }
         }
     }
@@ -1881,12 +1948,26 @@ fn action(
             ) || (name == "settings_reset" && args["section"] == "shortcuts");
             let result = if rebinding {
                 let pump = app.try_state::<hotkeys::HotkeyController>();
-                host.shortcut_update(&name, &args, |requests| {
+                let updated = host.shortcut_update(&name, &args, |requests| {
                     pump.as_ref()
                         .ok_or("Global shortcut registration is not ready")?
                         .reconfigure(requests)
-                })
-                .map(|_| None)
+                });
+                let log_result = match &updated {
+                    Ok(()) => host
+                        .events
+                        .record_hotkey_status("hotkey_reconfigure", &host.shortcut_status),
+                    Err(_) => host.events.record(
+                        "hotkey_reconfigure",
+                        RoutineOutcome::Failed,
+                        Some("reconfigure_failed"),
+                        Duration::ZERO,
+                    ),
+                };
+                if let Err(error) = log_result {
+                    view["routineLogError"] = json!(error);
+                }
+                updated.map(|_| None)
             } else {
                 dispatch_surface_action(host, view, &name, &args, apply_startup)
             };
@@ -2207,8 +2288,11 @@ fn show(app: &tauri::AppHandle) {
             return;
         }
         if let Some(window) = handle.get_webview_window("main") {
-            // show() is a no-op on a minimized window; tray navigation must bring it back.
-            let _ = window.unminimize();
+            // show() is a no-op on a minimized window; tray navigation must bring it back
+            // without unmaximizing a window that is simply hidden/behind.
+            if window.is_minimized().unwrap_or(false) {
+                let _ = window.unminimize();
+            }
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -3048,19 +3132,15 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Native helper unavailable. Build the complete workspace before launching.",
                     )?;
                         let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
-                        let target = session
-                            .capture(next_job, trigger)
-                            .map_err(|error| explain_capture_failure(&shared, error))?;
+                        let target = capture_target_with_log(session, &shared, next_job, trigger)?;
                         if cancel.is_cancelled() {
                             return Err("Capture cancelled; no replacement attempted".into());
                         }
-                        let document = full_correction(target.original(), &selection.terms)
-                        .map_err(|error| {
-                            format!(
-                                "This selection cannot be protected safely ({}). Nothing was replaced; copy the original or select less text.",
-                                protection_phrase(error)
-                            )
-                        })?;
+                        let document = protect_capture_selection(
+                            &shared,
+                            target.original(),
+                            &selection.terms,
+                        )?;
                         let options = selection.options()?;
                         let provenance = target.provenance_summary();
                         let captured_original = target.original().to_owned();
@@ -3263,19 +3343,12 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     )?;
                     next_job += 1;
                     let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
-                    let target = session
-                        .capture(next_job, trigger)
-                        .map_err(|error| explain_capture_failure(&shared, error))?;
+                    let target = capture_target_with_log(session, &shared, next_job, trigger)?;
                     if cancel.is_cancelled() {
                         return Err("Capture cancelled; no replacement attempted".into());
                     }
-                    let document = full_correction(target.original(), &selection.terms)
-                        .map_err(|error| {
-                            format!(
-                                "This selection cannot be protected safely ({}). Nothing was replaced; copy the original or select less text.",
-                                protection_phrase(error)
-                            )
-                        })?;
+                    let document =
+                        protect_capture_selection(&shared, target.original(), &selection.terms)?;
                     let options = selection.options()?;
                     let provenance = target.provenance_summary();
                     job = Some(CorrectionJob::with_options(
@@ -3500,13 +3573,23 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     let proof = job.as_mut().ok_or("No saved review")?;
                     let session = native.as_mut().ok_or("Native helper unavailable")?;
                     next_job += 1;
-                    let target = session
-                        .capture(
-                            next_job,
-                            request.args["trigger"].as_u64().unwrap_or(0x78) as u32,
-                        )
-                        .map_err(|error| explain_capture_failure(&shared, error))?;
+                    let target = capture_target_with_log(
+                        session,
+                        &shared,
+                        next_job,
+                        request.args["trigger"].as_u64().unwrap_or(0x78) as u32,
+                    )?;
                     if cancel.is_cancelled() || target.original() != proof.original() {
+                        if !cancel.is_cancelled() {
+                            record_routine_event(&shared, |events| {
+                                events.record(
+                                    "capture_retry_mismatch",
+                                    RoutineOutcome::Failed,
+                                    Some("original_mismatch"),
+                                    Duration::ZERO,
+                                )
+                            });
+                        }
                         return Err("Fresh selection does not match the saved original, or capture was cancelled. No replacement attempted.".into());
                     }
                     let identity = Identity {
@@ -3718,6 +3801,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         } else {
             show(&app);
         }
+        // The operation that owned a loading card has settled, so whatever that card was
+        // still saying is no longer true. Only a status with no dismissal of its own is
+        // cleared here: a notice shown above keeps its own timer, which is what made a
+        // delivered silent copy readable instead of vanishing with the worker's tidy-up.
+        let _ = osd::hide_transient(&app);
     }
     if let Some(mut backend) = backend {
         backend.stop();
@@ -3725,9 +3813,6 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     if let Some((_, mut backend)) = chat_backend {
         backend.stop();
     }
-    // Only a status with no timer of its own is cleared here; a notice that was just shown
-    // keeps the window until its own dismissal, which is what made a silent copy look inert.
-    let _ = osd::hide_transient(&app);
 }
 
 fn settings_context(shared: &Arc<Mutex<Shared>>) -> Result<usize, String> {
@@ -4048,6 +4133,19 @@ enum HotkeyAction {
     Capture(Request),
 }
 
+/// What a panel press reports while an operation is already running.
+///
+/// This is a state report, not progress: the operation can end between the pump's snapshot
+/// and this call, so a sticky `Loading` card has no settle left to clear it and stayed on
+/// screen over the editor. `Info` carries its own dismissal timer, which is the only owner
+/// that can expire a message no worker will replace.
+fn busy_notice() -> (&'static str, osd::OsdKind) {
+    (
+        "Stet is busy. Keep your editor focused and press your shortcut when ready.",
+        osd::OsdKind::Info,
+    )
+}
+
 /// The binding's stored mode decides how it behaves (contract §3/§8: key, mode, task).
 fn silent_binding(binding: Option<&shortcuts::Binding>, event_id: &str) -> bool {
     match binding {
@@ -4365,6 +4463,10 @@ fn main() {
     let _profile_lease = match ProfileLease::acquire(&root) {
         Ok(lease) => lease,
         Err(error) => {
+            if matches!(error, LeaseError::Busy) {
+                let _ = stet_v2_desktop::profile_lease::signal_existing_instance(&root);
+                std::process::exit(0);
+            }
             eprintln!("{error}");
             rfd::MessageDialog::new()
                 .set_title("Stet could not open this profile")
@@ -4374,7 +4476,8 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut host = Host::open(root, startup_view.clone());
+    let mut activation_token = _profile_lease.activation_token();
+    let mut host = Host::open(root.clone(), startup_view.clone());
     let events = host.events.clone();
     if let Err(error) = events.record_build().and_then(|_| {
         events.record(
@@ -4387,8 +4490,28 @@ fn main() {
         host.warning = Some(format!("Routine diagnostics could not start: {error}"));
     }
     let previous_panic = std::panic::take_hook();
+    let emergency_root = root.clone();
     std::panic::set_hook(Box::new(move |info| {
-        events.record_panic(info.location().map_or(0, |location| location.line()));
+        let file = info
+            .location()
+            .map_or("unknown", |location| location.file());
+        let line = info.location().map_or(0, |location| location.line());
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let (stderr_line, log_line) = format_emergency_panic(file, line, ts);
+        eprintln!("{stderr_line}");
+        let panic_log_path = emergency_root.join("logs").join("panic.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&panic_log_path)
+        {
+            use std::io::Write;
+            let _ = writeln!(f, "{log_line}");
+        }
+        events.record_panic(file, line);
         previous_panic(info);
     }));
     host.startup = startup_status(&host);
@@ -4479,12 +4602,21 @@ fn main() {
                             .app_handle()
                             .try_state::<tray::TrayHandles>()
                             .is_some()
-                        {
+                    {
+                        let shutting_down = unsafe {
+                            windows_sys::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+                                windows_sys::Win32::UI::WindowsAndMessaging::SM_SHUTTINGDOWN,
+                            ) != 0
+                        };
+                        if !shutting_down {
                             api.prevent_close();
-                            if let Some(state) = window_for_event.app_handle().try_state::<Controller>() {
+                            if let Some(state) =
+                                window_for_event.app_handle().try_state::<Controller>()
+                            {
                                 set(&state.shared, |view| view["windowDismissed"] = true.into());
                             }
                             let _ = window_for_event.hide();
+                        }
                     }
                 });
             }
@@ -4520,6 +4652,21 @@ fn main() {
                             None => notice,
                         });
                     }
+                    if tray_error.is_some() || host.warning.is_some() {
+                        let code = if tray_error.is_some() {
+                            "tray_unavailable"
+                        } else {
+                            "host_warning"
+                        };
+                        if let Err(error) = host.events.record(
+                            "startup_warning",
+                            RoutineOutcome::Failed,
+                            Some(code),
+                            Duration::ZERO,
+                        ) {
+                            view["routineLogError"] = json!(error);
+                        }
+                    }
                     view["hostWarning"] =
                         host.warning.clone().map(Value::from).unwrap_or(Value::Null);
                 }
@@ -4527,6 +4674,26 @@ fn main() {
             }
             let handle = app.handle().clone();
             controller.attach(handle.clone());
+            if let Some(token) = activation_token.take() {
+                let activate_handle = handle.clone();
+                let activate_shared = shared.clone();
+                if let Some(listener) = token.start_listener(move || {
+                    set(&activate_shared, |view| {
+                        view["windowDismissed"] = false.into()
+                    });
+                    record_routine_event(&activate_shared, |events| {
+                        events.record(
+                            "single_instance_activated",
+                            RoutineOutcome::Completed,
+                            Some("activated"),
+                            Duration::ZERO,
+                        )
+                    });
+                    show(&activate_handle);
+                }) {
+                    app.manage(listener);
+                }
+            }
             let worker_shared = shared.clone();
             std::thread::spawn(move || worker(handle, worker_shared, receiver));
             // Load the correction model at startup unless the owner chose to wait for the
@@ -4577,21 +4744,29 @@ fn main() {
             let hotkey_controller = controller.clone();
             std::thread::spawn(move || {
                 let pump = hotkeys::start(requests);
-                hotkey_handle.manage(pump.controller());
-                set(&shared, |view| view["hotkey"] = pump.status.clone().into());
-                if let Ok(mut state) = shared.lock()
-                    && let Some(host) = state.host.as_mut()
-                {
-                    host.shortcut_status = pump
-                        .statuses
-                        .iter()
-                        .map(|status| stet_v2_desktop::shortcuts::BindingStatus {
-                            id: status.id.clone(),
-                            binding: status.binding.clone(),
-                            conflict: status.conflict.clone(),
-                        })
-                        .collect();
+                let statuses: Vec<stet_v2_desktop::shortcuts::BindingStatus> = pump
+                    .statuses
+                    .iter()
+                    .map(|status| stet_v2_desktop::shortcuts::BindingStatus {
+                        id: status.id.clone(),
+                        binding: status.binding.clone(),
+                        conflict: status.conflict.clone(),
+                    })
+                    .collect();
+                if let Ok(mut state) = shared.lock() {
+                    let Shared { view, host, .. } = &mut *state;
+                    view["hotkey"] = pump.status.clone().into();
+                    if let Some(host) = host.as_mut() {
+                        host.shortcut_status = statuses;
+                        if let Err(error) = host
+                            .events
+                            .record_hotkey_status("hotkey_startup", &host.shortcut_status)
+                        {
+                            view["routineLogError"] = json!(error);
+                        }
+                    }
                 }
+                hotkey_handle.manage(pump.controller());
                 let controller = hotkey_controller;
                 while running.load(Ordering::Relaxed) {
                     if let Ok(event) = pump.receiver.recv_timeout(Duration::from_millis(100)) {
@@ -4707,11 +4882,8 @@ fn main() {
                             }
                             HotkeyAction::ShowBusy => {
                                 show_status_without_focus(&hotkey_handle);
-                                show_silent_status(
-                                    &hotkey_handle,
-                                    "Stet is busy. Keep your editor focused and press your shortcut when ready.",
-                                    osd::OsdKind::Loading,
-                                );
+                                let (notice, kind) = busy_notice();
+                                show_silent_status(&hotkey_handle, notice, kind);
                             }
                             HotkeyAction::Capture(request) => capture(request),
                         }
@@ -6879,6 +7051,19 @@ mod silent_tests {
     }
 
     #[test]
+    fn a_busy_notice_expires_on_its_own() {
+        // The operation can settle between the pump's snapshot and this card, so nothing is
+        // guaranteed to replace it. A sticky kind leaves that card floating over the editor
+        // until some later operation happens to paint again.
+        let (notice, kind) = busy_notice();
+        assert!(notice.starts_with("Stet is busy"));
+        assert!(
+            kind.auto_dismisses(),
+            "the busy card must own a dismissal timer instead of waiting for a settle"
+        );
+    }
+
+    #[test]
     fn a_verified_silent_result_is_copied_exactly_once_and_never_replaced() {
         let shared = shared(verified_view());
         let (mut job, mut captured, mut review) = (None, None, None);
@@ -7128,5 +7313,34 @@ mod silent_tests {
         let entry = &state.host.as_ref().unwrap().history.view()["entries"][0];
         assert_eq!(entry["delivery"], "copied");
         assert_eq!(entry["undoAuthority"], false);
+    }
+
+    #[test]
+    fn emergency_panic_formatting_redacts_payload_and_user_paths() {
+        let (stderr_line, log_line) =
+            format_emergency_panic(r"C:\Users\SecretAccount\src\main.rs", 42, 1_700_000_000);
+        assert_eq!(
+            stderr_line,
+            "stet panic at src.main.rs_42: panic recorded (payload redacted)"
+        );
+        assert_eq!(
+            log_line,
+            "[1700000000] src.main.rs_42 - panic recorded (payload redacted)"
+        );
+        assert!(!stderr_line.to_ascii_lowercase().contains("secretaccount"));
+        assert!(!log_line.to_ascii_lowercase().contains("secretaccount"));
+    }
+
+    #[test]
+    fn parse_refusal_bounds_code_length_to_64() {
+        let max_code = "a".repeat(64);
+        assert_eq!(
+            parse_refusal(&format!("refused({max_code}) during capture"))
+                .expect("64-char code is allowed")
+                .code,
+            max_code
+        );
+        let over_limit = "a".repeat(65);
+        assert!(parse_refusal(&format!("refused({over_limit}) during capture")).is_none());
     }
 }

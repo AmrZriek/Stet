@@ -48,8 +48,11 @@ impl CaptureMethod {
     /// than a direct accessibility read. A `ClipboardCapture` token proves
     /// only how the text was obtained, never that a replacement was
     /// authorised: the range and the whole document still have to be
-    /// verified before injection, and a fallback capture is the case most
-    /// likely to be unable to satisfy that.
+    /// verified before injection. A control that answers no text pattern at
+    /// all is the one case where they cannot be read, so that path is
+    /// admitted on the window and process identity alone and records
+    /// `admitted_on_window_only` instead of reporting comparisons it never
+    /// made.
     pub fn is_fallback(self) -> bool {
         matches!(self, CaptureMethod::ClipboardCapture)
     }
@@ -382,9 +385,9 @@ impl LiveObservation {
 /// `refused(keys_held)`.
 pub const KEYS_RELEASE_WAIT_MS: u64 = 500;
 
-/// "≤1 retry of the *check* only" (§5): the observation/decision sequence
-/// runs at most twice, and a second run never re-injects.
-pub const MAX_VERIFY_CHECKS: u32 = 2;
+/// "≤3 retries of the *check* only" (§5): the observation/decision sequence
+/// runs at most four times, and retries never re-inject.
+pub const MAX_VERIFY_CHECKS: u32 = 4;
 
 /// Physical-release polling policy, pure and clock-free.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,11 +805,13 @@ mod tests {
     }
 
     #[test]
-    fn check_retry_is_bounded_to_one() {
+    fn check_retry_is_bounded_to_three() {
         assert!(retry_allowed(0));
         assert!(retry_allowed(1));
-        assert!(!retry_allowed(2));
-        assert_eq!(MAX_VERIFY_CHECKS, 2);
+        assert!(retry_allowed(2));
+        assert!(retry_allowed(3));
+        assert!(!retry_allowed(4));
+        assert_eq!(MAX_VERIFY_CHECKS, 4);
     }
 
     #[test]

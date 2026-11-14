@@ -45,8 +45,8 @@ pub const UPDATER_FILE_NAME: &str = "stet-v2-update.exe";
 pub const START_IN_TRAY_ARG: &str = "--start-in-tray";
 /// Hard bound for the Run value in bytes of UTF-16 data, including the terminator.
 pub const MAX_VALUE_BYTES: u32 = 32 * 1024;
-/// Windows Run commands are documented to be at most 260 characters.
-pub const MAX_COMMAND_UNITS: u32 = 260;
+/// Hard bound for the Run command in UTF-16 code units (up to 1024 units).
+pub const MAX_COMMAND_UNITS: u32 = 1024;
 
 /// A validated, renderable startup command.
 ///

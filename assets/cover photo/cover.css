@@ -1,0 +1,582 @@
+@font-face {
+  font-family: "Cormorant Garamond";
+  src: url("assets/fonts/cormorant-garamond-300.woff2") format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  src: url("assets/fonts/cormorant-garamond-300-italic.woff2") format("woff2");
+  font-weight: 300;
+  font-style: italic;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  src: url("assets/fonts/cormorant-garamond-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Montserrat";
+  src: url("assets/fonts/montserrat-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Montserrat";
+  src: url("assets/fonts/montserrat-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Montserrat";
+  src: url("assets/fonts/montserrat-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: block;
+}
+
+:root {
+  --paper: #fdfbf7;
+  --surface: #f4f0e8;
+  --ink: #1a1a1a;
+  --ink-2: #4a4a4a;
+  --muted: #70695f;
+  --gold: #a68d71;
+  --gold-dark: #796244;
+  --gold-light: #dfc196;
+  --red: #b44332;
+  --line: #e6e0d4;
+
+  --frame: 32px;
+  --pad-x: 64px;
+  --pad-y: 40px;
+  --headline-size: 82px;
+  --sub-size: 18px;
+  --sub-width: 600px;
+  --proof-height: 144px;
+  --proof-size: 54px;
+  --mark-height: 116px;
+  --footer-gap: 22px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  position: relative;
+  padding: var(--frame);
+  overflow: hidden;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Montserrat", sans-serif;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(980px 620px at 13% -12%, #ffffff 0%, rgba(255, 255, 255, 0) 64%),
+    radial-gradient(760px 480px at 106% 112%, rgba(166, 141, 113, 0.13) 0%, rgba(166, 141, 113, 0) 62%);
+}
+
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.045;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.55'/%3E%3C/svg%3E");
+}
+
+.poster {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: var(--pad-y) var(--pad-x);
+  border: 1px solid var(--line);
+}
+
+.poster::before,
+.poster::after {
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 0 solid var(--gold);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.poster::before {
+  top: 10px;
+  left: 10px;
+  border-top-width: 1px;
+  border-left-width: 1px;
+}
+
+.poster::after {
+  right: 10px;
+  bottom: 10px;
+  border-right-width: 1px;
+  border-bottom-width: 1px;
+}
+
+/* Masthead */
+
+.masthead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  color: var(--gold-dark);
+}
+
+.brand-name {
+  display: block;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 44px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.meta {
+  padding-top: 3px;
+  text-align: right;
+  font-family: "Montserrat", sans-serif;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.9;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.meta span {
+  display: block;
+}
+
+.meta span:last-child {
+  color: var(--gold-dark);
+}
+
+.rule {
+  height: 1px;
+  margin-top: 18px;
+  background: var(--line);
+}
+
+/* Copy */
+
+.eyebrow {
+  margin: 26px 0 0;
+  font-family: "Montserrat", sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.22em;
+  color: var(--gold-dark);
+}
+
+.eyebrow-dot {
+  margin: 0 0.35em;
+  color: var(--gold);
+}
+
+.headline {
+  margin: 4px 0 0;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: var(--headline-size);
+  font-weight: 300;
+  line-height: 0.96;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+  font-feature-settings: "kern" 1, "liga" 1, "lnum" 1;
+}
+
+.headline-line {
+  display: block;
+}
+
+.headline-line--a {
+  display: inline;
+}
+
+.headline-line--b {
+  font-style: italic;
+}
+
+.headline-break {
+  display: none;
+}
+
+.sub {
+  max-width: var(--sub-width);
+  margin: 16px 0 0;
+  font-family: "Montserrat", sans-serif;
+  font-size: var(--sub-size);
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: -0.005em;
+  color: var(--ink-2);
+}
+
+.sub-break {
+  display: none;
+}
+
+.spacer {
+  flex: 1 1 auto;
+  min-height: 18px;
+}
+
+/* The wide and square layouts break the sub at the sentence stop so the promise
+   sits on its own line; the strip is wide enough to keep it on one. */
+
+html[data-variant="wide"] .sub-break,
+html[data-variant="square"] .sub-break {
+  display: inline;
+}
+
+/* Proof line */
+
+.proof-stage {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.proof-zone {
+  position: relative;
+  height: var(--proof-height);
+  border-bottom: 1px solid var(--line);
+}
+
+.proof-line {
+  position: absolute;
+  bottom: 20px;
+  left: 0;
+  right: calc(var(--mark-height) + 40px);
+  margin: 0;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: var(--proof-size);
+  font-weight: 300;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.typo {
+  position: relative;
+  text-decoration: underline wavy var(--red);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.24em;
+}
+
+.correction {
+  position: absolute;
+  bottom: calc(100% + 0.42em);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.56em;
+  font-style: italic;
+  line-height: 1;
+  letter-spacing: 0;
+  color: var(--gold-dark);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.correction::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: 1px;
+  height: 0.34em;
+  background: var(--gold);
+  opacity: 0.7;
+}
+
+.proof-mark {
+  position: absolute;
+  right: 6px;
+  bottom: 0;
+  height: var(--mark-height);
+  color: var(--gold-dark);
+}
+
+.proof-mark svg {
+  display: block;
+  width: auto;
+  height: 100%;
+}
+
+.proof-scale {
+  position: relative;
+  height: 26px;
+  margin-top: 10px;
+  font-family: "Montserrat", sans-serif;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  color: var(--muted);
+}
+
+.scale-left {
+  position: absolute;
+  top: 4px;
+  left: 0;
+}
+
+.scale-mid {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--gold-dark);
+  white-space: nowrap;
+}
+
+.scale-right {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  text-align: right;
+}
+
+.scale-dot {
+  color: var(--gold);
+}
+
+/* Footer */
+
+.footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 32px;
+  margin-top: var(--footer-gap);
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pills li {
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #ffffff;
+  font-family: "Montserrat", sans-serif;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  color: var(--ink-2);
+}
+
+.pills .pill--gold {
+  border-color: var(--gold-light);
+  background: #fbf5e9;
+  color: var(--gold-dark);
+}
+
+.note {
+  max-width: 330px;
+  margin: 0;
+  text-align: right;
+  font-family: "Montserrat", sans-serif;
+  font-size: 9px;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+}
+
+/* Square: Gumroad thumbnail / Instagram */
+
+html[data-variant="square"] {
+  --frame: 28px;
+  --pad-x: 54px;
+  --pad-y: 44px;
+  --headline-size: 98px;
+  --sub-size: 21px;
+  --sub-width: 720px;
+  --proof-height: 220px;
+  --proof-size: 64px;
+  --mark-height: 150px;
+  --footer-gap: 30px;
+}
+
+html[data-variant="square"] .brand-mark {
+  width: 40px;
+  height: 40px;
+}
+
+html[data-variant="square"] .brand-name {
+  font-size: 54px;
+}
+
+html[data-variant="square"] .meta {
+  font-size: 10px;
+}
+
+html[data-variant="square"] .rule {
+  margin-top: 24px;
+}
+
+html[data-variant="square"] .eyebrow {
+  margin-top: 36px;
+}
+
+html[data-variant="square"] .headline {
+  margin-top: 8px;
+  line-height: 0.98;
+}
+
+html[data-variant="square"] .headline-line--a {
+  display: block;
+}
+
+html[data-variant="square"] .headline-break {
+  display: inline;
+}
+
+html[data-variant="square"] .sub {
+  margin-top: 24px;
+}
+
+html[data-variant="square"] .spacer {
+  display: none;
+}
+
+html[data-variant="square"] .proof-stage {
+  margin-top: 52px;
+}
+
+html[data-variant="square"] .footer {
+  margin-top: auto;
+}
+
+html[data-variant="square"] .proof-line {
+  right: calc(var(--mark-height) + 28px);
+  bottom: 20px;
+}
+
+html[data-variant="square"] .proof-mark {
+  right: 0;
+}
+
+html[data-variant="square"] .proof-zone {
+  display: block;
+}
+
+/* Wide strip: GitHub social preview / OG image */
+
+html[data-variant="strip"] {
+  --frame: 24px;
+  --pad-x: 52px;
+  --pad-y: 32px;
+  --headline-size: 64px;
+  --sub-size: 15px;
+  --sub-width: 700px;
+  --proof-height: 108px;
+  --proof-size: 42px;
+  --mark-height: 88px;
+  --footer-gap: 16px;
+}
+
+html[data-variant="strip"] .brand-mark {
+  width: 26px;
+  height: 26px;
+}
+
+html[data-variant="strip"] .brand-name {
+  font-size: 36px;
+}
+
+html[data-variant="strip"] .meta {
+  padding-top: 2px;
+}
+
+html[data-variant="strip"] .rule {
+  margin-top: 14px;
+}
+
+html[data-variant="strip"] .eyebrow {
+  margin-top: 22px;
+  font-size: 9px;
+}
+
+html[data-variant="strip"] .headline {
+  margin-top: 2px;
+}
+
+html[data-variant="strip"] .sub {
+  margin-top: 12px;
+}
+
+html[data-variant="strip"] .pills li {
+  padding: 7px 11px;
+  font-size: 8px;
+}
+
+html[data-variant="strip"] .note {
+  font-size: 8px;
+}
+
+@media (max-height: 650px) {
+  html[data-variant="strip"] {
+    --headline-size: 60px;
+    --proof-height: 100px;
+    --proof-size: 40px;
+    --mark-height: 82px;
+  }
+}

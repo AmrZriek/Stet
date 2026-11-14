@@ -32,6 +32,8 @@ $PackagingDir = $PSScriptRoot
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PackagingDir)
 $BuildScript = Join-Path $PackagingDir "build-installer.ps1"
 $RealIss = Join-Path $PackagingDir "stet-v2.iss"
+$AppVersion = [string](Get-Content -LiteralPath (Join-Path $RepoRoot "crates/stet-desktop/tauri.conf.json") -Raw | ConvertFrom-Json).version
+if ($AppVersion -notmatch "^\d+\.\d+\.\d+$") { throw "Invalid application version for packaging fixtures" }
 $ScratchRoot = Join-Path $RepoRoot "target\packaging-guard-tests"
 $RunRoot = Join-Path $ScratchRoot ("run-" + [guid]::NewGuid().ToString("N"))
 $ProfileRoot = Join-Path $RunRoot "synthetic-profile"
@@ -77,7 +79,7 @@ Write-Host ""
 
 # Case 1: an existing version directory must be refused, in verify-only mode too.
 $installOne = Join-Path $RunRoot "install-one"
-New-Item -ItemType Directory -Path (Join-Path $installOne "versions\0.1.0") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $installOne "versions\$AppVersion") -Force | Out-Null
 $caseOne = Invoke-Build @("-VerifyOnly", "-InstallRoot", $installOne, "-OutputRoot", (Join-Path $RunRoot "out-one"))
 Assert-Case "existing version directory is refused" (($caseOne.ExitCode -eq 1) -and ($caseOne.Output -match "refusing to package version")) ($caseOne.Output)
 
@@ -94,14 +96,14 @@ foreach ($line in $issLines) {
 }
 Set-Content -LiteralPath $unsafeIss -Value $unsafe
 $installTwo = Join-Path $RunRoot "install-two"
-$caseTwo = Invoke-Build @("-Version", "0.1.0", "-IssPath", $unsafeIss, "-InstallRoot", $installTwo, "-OutputRoot", (Join-Path $RunRoot "out-two"), "-SkipBuild")
+$caseTwo = Invoke-Build @("-Version", $AppVersion, "-IssPath", $unsafeIss, "-InstallRoot", $installTwo, "-OutputRoot", (Join-Path $RunRoot "out-two"), "-SkipBuild")
 Assert-Case "profile-root write in the installer script is refused" (($caseTwo.ExitCode -eq 1) -and ($caseTwo.Output -match "install-contract lint") -and ($caseTwo.Output -match "profile root")) ($caseTwo.Output)
 
 # Case 3: an existing stage folder must never be reused.
 $outThree = Join-Path $RunRoot "out-three"
-New-Item -ItemType Directory -Path (Join-Path $outThree "stage-0.1.0") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $outThree "stage-$AppVersion") -Force | Out-Null
 $installThree = Join-Path $RunRoot "install-three"
-$caseThree = Invoke-Build @("-Version", "0.1.0", "-InstallRoot", $installThree, "-OutputRoot", $outThree, "-SkipBuild")
+$caseThree = Invoke-Build @("-Version", $AppVersion, "-InstallRoot", $installThree, "-OutputRoot", $outThree, "-SkipBuild")
 Assert-Case "existing stage folder is never reused" (($caseThree.ExitCode -eq 1) -and ($caseThree.Output -match "refusing to reuse")) ($caseThree.Output)
 
 # Case 4: -VerifyOnly must write nothing.
@@ -121,7 +123,7 @@ $fakePython = Join-Path $RunRoot "fake-python.cmd"
 Set-Content -LiteralPath $fakePython -Value "@echo off`r`nexit /b 2`r`n"
 $outBlocked = Join-Path $RunRoot "out-blocked"
 $installBlocked = Join-Path $RunRoot "install-blocked"
-$caseBlocked = Invoke-Build @("-Version", "0.1.0", "-SkipBuild", "-PythonPath", $fakePython, "-InstallRoot", $installBlocked, "-OutputRoot", $outBlocked)
+$caseBlocked = Invoke-Build @("-Version", $AppVersion, "-SkipBuild", "-PythonPath", $fakePython, "-InstallRoot", $installBlocked, "-OutputRoot", $outBlocked)
 $blockedWroteNothing = (-not (Test-Path -LiteralPath $outBlocked)) -and (-not (Test-Path -LiteralPath $installBlocked))
 Assert-Case "notice scanner failure refuses before archive/setup" (($caseBlocked.ExitCode -eq 1) -and ($caseBlocked.Output -match "dependency notice check failed") -and ($caseBlocked.Output -match "refusing to build an archive or installer") -and $blockedWroteNothing) ($caseBlocked.Output)
 
@@ -129,7 +131,7 @@ Assert-Case "notice scanner failure refuses before archive/setup" (($caseBlocked
 $missingPython = Join-Path $RunRoot "missing-python.exe"
 $outMissing = Join-Path $RunRoot "out-missing-tool"
 $installMissing = Join-Path $RunRoot "install-missing-tool"
-$caseMissing = Invoke-Build @("-Version", "0.1.0", "-SkipBuild", "-PythonPath", $missingPython, "-InstallRoot", $installMissing, "-OutputRoot", $outMissing)
+$caseMissing = Invoke-Build @("-Version", $AppVersion, "-SkipBuild", "-PythonPath", $missingPython, "-InstallRoot", $installMissing, "-OutputRoot", $outMissing)
 $missingWroteNothing = (-not (Test-Path -LiteralPath $outMissing)) -and (-not (Test-Path -LiteralPath $installMissing))
 Assert-Case "missing Python fails closed before archive/setup" (($caseMissing.ExitCode -eq 1) -and ($caseMissing.Output -match "Python executable not found") -and ($caseMissing.Output -match "refusing to build an archive or installer") -and $missingWroteNothing) ($caseMissing.Output)
 
@@ -146,15 +148,15 @@ if ($releaseArtifactsPresent -and $isccKnown) {
     Write-Host "[info] running a -SkipBuild packaging exercise with existing release binaries; not a source-fresh release claim"
     $outBuild = Join-Path $RunRoot "out-build"
     $installBuild = Join-Path $RunRoot "install-build"
-    $caseBuild = Invoke-Build @("-Version", "0.1.0", "-SkipBuild", "-InstallRoot", $installBuild, "-OutputRoot", $outBuild)
-    $payloadBuild = Join-Path $outBuild "stage-0.1.0\payload"
+    $caseBuild = Invoke-Build @("-Version", $AppVersion, "-SkipBuild", "-InstallRoot", $installBuild, "-OutputRoot", $outBuild)
+    $payloadBuild = Join-Path $outBuild "stage-$AppVersion\payload"
     $licensesBuild = Join-Path $payloadBuild "licenses"
     $inventoryBuild = Join-Path $licensesBuild "dependency-inventory.json"
     $thirdPartyBuild = Join-Path $licensesBuild "THIRD-PARTY-NOTICES.txt"
     $gplBuild = Join-Path $licensesBuild "GPL-3.0.txt"
     $manifestBuild = Join-Path $payloadBuild "stet-update-manifest.txt"
-    $archiveBuild = Join-Path $outBuild "stage-0.1.0\stet-v2-0.1.0.zip"
-    $setupBuild = Join-Path $outBuild "stage-0.1.0\stet-v2-0.1.0-x64-unsigned.exe"
+    $archiveBuild = Join-Path $outBuild "stage-$AppVersion\stet-v2-$AppVersion.zip"
+    $setupBuild = Join-Path $outBuild "stage-$AppVersion\stet-v2-$AppVersion-x64-unsigned.exe"
     $inventoryOk = $false
     if (Test-Path -LiteralPath $inventoryBuild -PathType Leaf) {
         try {

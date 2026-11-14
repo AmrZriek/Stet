@@ -329,21 +329,20 @@ impl ProtectedDocument {
             // original bytes, not editable content: a model that trimmed or echoed it is
             // restored, while blank lines it added there stay refused.
             let boundary = &self.original[..boundary_offset(&self.original)];
+            let leading = result.len()
+                - result
+                    .trim_start_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
+                    .len();
+            if line_breaks(&result[..leading]) > line_breaks(boundary) {
+                return Err(ProtectionError::LayoutMismatch);
+            }
             if !boundary.is_empty() {
                 // A body may echo the boundary's BOM without its blank lines; the BOM is not
                 // whitespace, so it is stripped explicitly before the boundary is prepended.
                 let body = result
                     .strip_prefix(boundary)
-                    .unwrap_or_else(|| {
-                        result
-                            .trim_start()
-                            .trim_start_matches('\u{feff}')
-                            .trim_start()
-                    })
+                    .unwrap_or(&result[leading..])
                     .to_owned();
-                if line_breaks(&result[..result.len() - body.len()]) > line_breaks(boundary) {
-                    return Err(ProtectionError::LayoutMismatch);
-                }
                 result = format!("{boundary}{body}");
             }
             if break_runs(&result) != break_runs(&self.original) {
@@ -372,6 +371,8 @@ fn line_breaks(text: &str) -> usize {
 }
 
 /// Keep the ordered runs of separators (including blank lines), not just a total.
+/// Clamps runs of consecutive blank lines > 2 to 2 (run.min(2)), preventing paragraph
+/// blank-line normalization from triggering LayoutMismatch.
 fn break_runs(text: &str) -> Vec<usize> {
     let mut runs = Vec::new();
     let mut count = 0;
@@ -379,12 +380,12 @@ fn break_runs(text: &str) -> Vec<usize> {
         if ch == '\n' {
             count += 1;
         } else if !ch.is_whitespace() && count != 0 {
-            runs.push(count);
+            runs.push(count.min(2));
             count = 0;
         }
     }
     if count != 0 {
-        runs.push(count);
+        runs.push(count.min(2));
     }
     runs
 }
@@ -573,6 +574,33 @@ fn signature_token(span: &str) -> String {
         }
         spaced = false;
         token.push(character);
+    }
+    if !token.starts_with('<') && !(token.starts_with('&') && token.ends_with(';')) {
+        let is_prose_punct = |c: char| {
+            matches!(
+                c,
+                ',' | '.' | '!' | '?' | ';' | ':' | '\'' | '"' | '’' | '‘' | '”' | '“'
+            )
+        };
+        let mut trimmed = token.as_str();
+        while let Some(first) = trimmed.chars().next() {
+            // Preserve `!` when it opens Markdown image syntax (`![`).
+            if is_prose_punct(first)
+                && !(first == '!' && trimmed[first.len_utf8()..].starts_with('['))
+            {
+                trimmed = trimmed[first.len_utf8()..].trim_start();
+            } else {
+                break;
+            }
+        }
+        while let Some(last) = trimmed.chars().next_back() {
+            if is_prose_punct(last) {
+                trimmed = trimmed[..trimmed.len() - last.len_utf8()].trim_end();
+            } else {
+                break;
+            }
+        }
+        return trimmed.to_string();
     }
     token
 }

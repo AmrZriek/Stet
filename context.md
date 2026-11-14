@@ -1,0 +1,110 @@
+# Stet V2 Context & State
+
+Stet is a Windows desktop application for local text correction and refinement. Model quality, latency and application compatibility depend on the selected model, hardware and target.
+
+## System Architecture
+
+The application is decomposed into focused Rust crates:
+- **`crates/stet-core`**: Pure logic engine for text protection, Markdown/prose parsing, syntax signature verification, chunking, and layout invariance (`break_runs`).
+- **`crates/stet-native`**: Windows integration layer handling selection capture transactions, double-read verification tokens, and clipboard fallback.
+- **`crates/stet-native-tests`**: Deterministic simulated integration tests and guarded clipboard qualification suites.
+- **`crates/stet-uia`**: Standalone UI Automation (UIA) COM helper sidecar for out-of-process text pattern extraction and replacement.
+- **`crates/stet-desktop`**: Desktop GUI host (Tauri 2 / WebView2), single-instance lease manager (`ProfileLease`), Win32 hotkey pump, and panic hooks.
+- **`crates/stet-engine`**: Local inference supervisor managing compatible local inference backend processes, memory budgets, and CPU fallback.
+
+## Operational Invariants & Remediation Status (2026-11-13)
+
+The preceding audit reconciled 74 capture failures across 659 logged events. Current source behavior is summarized below; synthetic tests do not establish compatibility with every Windows editor. Fresh verification and build identities belong to [the dated evidence](docs/evidence/verification-2026-11-13.md).
+
+1. **Correction Admission & Formatting (`stet-core`)**:
+   - `break_runs` clamps runs of consecutive blank lines greater than 2 to 2 (`count.min(2)`), tolerating paragraph blank-line normalization from language models without triggering `LayoutMismatch` (while still rejecting paragraph drops, including leading-paragraph drops).
+   - `signature_token` trims leading and trailing prose punctuation marks from non-HTML/entity Markdown delimiter tokens while preserving `![` image prefixes so links (`[alt](url)`, `[alt][ref]`) and images (`![alt](url)`, `![alt][ref]`) stay distinct, allowing punctuation corrections adjacent to formatting tags without triggering `SyntaxMismatch` and refusing unauthorized `~bold~` delimiter injection.
+
+2. **Native Selection & Fallback (`stet-native`)**:
+   - Double-read verification uses a 4-check loop (`MAX_VERIFY_CHECKS = 4`) with progressive backoff (25ms, 40ms, 55ms, ~120ms total) to accommodate DOM/UIA focus latency in Electron and VS Code.
+   - `SidecarClient::read_range` and `outcome_for_error_code` preserve explicit sidecar refusal outcomes (`E_ELEVATED_TARGET`/`E_ELEVATED`, `Protected`, `Unsupported`, etc.) even when `frame.ok == true`, mapping un-errored non-`Selected` outcomes to canonical `E_*` codes recognized by `outcome_for_error_code` rather than unmapped `OUTCOME_*` labels. For `0..0` post-paste full-document readback (`range.start == range.end`), `read_range` permits `CaptureOutcome::Empty` (`E_EMPTY_SELECTION`) when `frame.data.is_some()` so readback verification and undo minting work while keeping non-empty range refusals strict.
+   - Non-UIA clipboard fallback is decoupled from UIA `document_complete` when UIA reports `Unsupported`. In `observe_fallback`, such a control is admitted on the window and process identity alone (matching foreground HWND and process start time, re-verifying `focused_signature` when a UIA identity was captured alongside `Unsupported`) and only on an explicit `CaptureOutcome::Unsupported`, propagating provider refusals (`Timeout`, `Protected`, `Denied`, `Elevated`, `TargetLost`) and transport `SidecarError`s (`HungBroker`, `Io`) rather than allowing fallback across errors. That path reads no range, selection or document, so `replacement_check` records `admitted_on_window_only`, `content_carried_from_capture`, `document_reread: false` and `selection_reread: false` — never `document_matches`/`selected_text_matches`/`window_stable`, which it did not measure — and no undo is minted because the post-paste document cannot be read back.
+
+3. **Desktop Lifecycle, Shutdown & Telemetry (`stet-desktop`)**:
+   - Launching a second instance on `LeaseError::Busy` signals the active instance's profile-scoped Win32 auto-reset activation event (`Local\StetV2.Activate.<volume-serial>.<file-id>` via `AllowSetForegroundWindow(ASFW_ANY)` + `SetEvent`) and exits with code 0 instead of displaying a modal error dialog; the active instance's `ActivationListener` clears `view["windowDismissed"]`, records `single_instance_activated`, and brings forward the existing window (calling `unminimize()` only when `is_minimized()` is true).
+   - Clean shutdown: `WindowEvent::CloseRequested` checks `GetSystemMetrics(SM_SHUTTINGDOWN) != 0` and bypasses `prevent_close()`, ensuring clean window destruction and preventing Tao line 371 `Destroyed` panics.
+   - Deep content-free telemetry & panic logs: `RuntimeEvents` records sanitized panic locations (`process_panic`, stripping `Users\<account>` and user profile prefixes before `src` matching via `sanitize_panic_location`), hotkey lifecycle (`hotkey_startup`, `hotkey_reconfigure`, `hotkey_status_changed`), capture lifecycle (`capture_completed`, `capture_refused`, `capture_protection_refused`, `capture_retry_mismatch`), startup warnings (`startup_warning`), and `single_instance_activated` in `logs/events.jsonl`; `parse_refusal` bounds refusal codes to `<= 64` chars, and panics write only the sanitized panic location and a static redacted-payload notice (`panic recorded (payload redacted)`) to stderr and `logs/panic.log`.
+   - Autostart path ceiling: `MAX_COMMAND_UNITS` is expanded to 1024 UTF-16 code units in `startup.rs`.
+
+4. **Global Shortcuts (`stet-desktop`)**:
+   - Win32 error 1409 hotkey collisions use a bounded 5-attempt retry timer with exponential backoff (`[2000, 4000, 8000, 16000, 30000]` ms) before terminating the timer; Shortcut Recorder commands preserve `retry_attempts` and active timer backoff.
+
+## Verification and current local artifact
+
+Local release candidate: `dist/build-844e6d9-20261113T215028/`, with a dirty-source
+manifest, unsigned installer and update archive. The [dated verification record](docs/evidence/verification-2026-11-13.md)
+owns hashes and acceptance. Automated workspace/web/backend/packaging checks pass,
+and the release physically passed one synthetic UIA editor flow including Enter
+replacement, same-profile activation and undo. Broader LFM3/template quality,
+private-desktop close-during-load and clean-machine installation remain unqualified.
+There was no public release, owner-profile change or shortcut retargeting.
+
+## Model and prompt state
+
+The catalog pins llama.cpp b12359. LFM3 1.7B Q8 is the first-run recommendation;
+Ling and Qwen3.8 2B/4B remain alternatives. The default recommendation is separate
+from saved model paths and explicit sampling-preset application. Correction uses
+the LFM3 adapter for every job whose verified GGUF chat-template hash matches it,
+including owner instructions. Other supported templates retain their existing
+route. [The prompt contract](docs/contracts/PROMPT-ENGINEERING-REVIEW.md) owns wire
+behavior; [dated verification](docs/evidence/verification-2026-11-13.md) owns measured
+results and remaining semantic limitations.
+
+## Permanent Adversarial Test Suites
+
+Three permanent adversarial test suites safeguard these invariants against regressions:
+- `crates/stet-core/tests/challenger_stress.rs`: Stress tests paragraph deletion rejection (including leading paragraphs), paragraph collapse rejection, extreme newline clamping, ordered list / link-vs-image / `~bold~` unauthorized delimiter guards, and markdown delimiter punctuation edge cases.
+- `crates/stet-desktop/tests/adversarial_challenge.rs`: Concurrency races on `ProfileLease` (16-thread race), rapid sequential lease acquire/release cycles, deep startup paths up to 1024 units, and hotkey retry/reconfigure backoff.
+- `crates/stet-native-tests/tests/challenger_stress_fallback.rs`: Non-UIA clipboard fallback edge cases (empty text, password protected, target loss on foreground switch or process exit, copy timeout, mid-transaction sidecar hang/crash refusal during fallback `replace`, and provenance verification).
+
+## Canonical Documentation
+- `README.md`: End-user overview and quickstart
+- `crates/stet-core/README.md`: Core invariants and admission rules
+- `crates/stet-native/README.md`: Native boundary and clipboard fallback
+- `crates/stet-desktop/README.md`: Desktop lifecycle, telemetry, and shortcuts
+- `docs/STATUS.md`: Detailed chronological project status and evidence logs
+
+## Correction preview (2026-11-14)
+
+The LFM3 structured adapter answers in one JSON object, so the engine used to discard
+every streamed delta and hand the host the whole chunk at once: a correction that took
+4.7 s showed nothing until the end, then the complete text. `lfm3.rs` now decodes the
+reply's `text`/`notes` value as it arrives and emits only text no later delta can change
+(an incomplete escape, a partial wire alias or a possible alias separator is held back),
+restoring wire aliases and source breaks exactly as the final decode does. Frames
+therefore append and never revise, their concatenation is the admitted text, and the
+`errors` portion plus the model's own trailing whitespace are never shown. Units that can
+still fall back to a line-by-line retry are not previewed, so a refused whole-object
+attempt cannot leave text in front of the recovery. Spelling Only is a word map merged
+across two views and still arrives as one chunk. Invariants and tests:
+[crates/stet-core/tests/stream_preview.rs](crates/stet-core/tests/stream_preview.rs),
+`crates/stet-engine/src/lfm3.rs` unit tests and
+`context_tests::lfm3_preview_arrives_in_frames_that_only_ever_append`.
+
+## Session repairs (2026-11-14, second pass)
+
+- **Correction preview** — see the section above; the LFM3 adapter now streams decoded text.
+- **Fallback evidence** (`crates/stet-native/src/transaction.rs`) — a window-only control is
+  still admitted on window and process identity, but the record no longer presents the
+  captured range, selection and document as freshly observed matches. `FallbackSource`
+  distinguishes `ReadBack` from `WindowOnly`, and the window-only branch writes
+  `admitted_on_window_only`, `content_carried_from_capture`, `document_reread: false`,
+  `selection_reread: false` (plus the focused-identity comparison when one existed). The
+  fabricated `window_stable: true` is gone; `RuntimeEvents` counts `admitted_on_window_only`
+  and keeps `window_stable` for older logs. Pinned by
+  `stet-native-tests::challenger_stress_fallback::non_uia_fallback_records_window_only_evidence_and_refuses_on_focus_loss`.
+- **The two documented gates now pass** — `cargo fmt --all --check` (the three
+  `crates/stet-desktop/src/main.rs` hunks from the previous session were unformatted) and
+  `cargo clippy --workspace --all-targets -- -D warnings`
+  (`crates/stet-desktop/src/review.rs` used `map_or(true, …)` instead of `is_none_or(…)`).
+- **Open, needs an owner decision** — the live config still launches
+  `.runtime/backends/llama-b12110-…/llama.exe` while `artifact_catalog.rs` pins `b12359`.
+  The saved path predates the pinned build and the app never compares the two. `b12359` was
+  smoke-tested here (`.runtime/scratch/probe-b12359.ps1`: health in 5 s, a constrained JSON
+  completion returned `{"ok": true}`, clean stop), so switching the executable in Settings is
+  safe; it was left alone because the desktop app was running and owns that file.

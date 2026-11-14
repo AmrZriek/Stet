@@ -124,9 +124,9 @@ fn sampler_json(sampled: Option<(f64, u64, f64, f64)>) -> Value {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    if !(4..=5).contains(&args.len()) {
+    if !(4..=6).contains(&args.len()) {
         return Err(
-            "usage: small-model-screen SERVER MODEL FIXTURE NEW-OUTPUT-DIR [TEMPERATURE,TOP_K,TOP_P,MIN_P]"
+            "usage: small-model-screen SERVER MODEL FIXTURE NEW-OUTPUT-DIR [TEMPERATURE,TOP_K,TOP_P,MIN_P] [cpu|cuda|auto]"
                 .into(),
         );
     }
@@ -135,6 +135,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => DEFAULT_SAMPLER,
     };
     let arms = arms(sampled);
+    let device = match args
+        .get(5)
+        .and_then(|value| value.to_str())
+        .unwrap_or("cpu")
+    {
+        "cpu" => BackendDevice::Cpu,
+        "cuda" => BackendDevice::Cuda,
+        "auto" => BackendDevice::Auto,
+        _ => return Err("device must be cpu, cuda or auto".into()),
+    };
     if !stet_v2_core::correction::EVALUATION_FEATURE_ENABLED {
         return Err(
             "the evaluation feature is required: --features stet-v2-core/evaluation".into(),
@@ -180,7 +190,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "server": file_identity_json(&args[0]),
         "model": file_identity_json(&args[1]),
         "requested_launch": {
-            "device": "cpu",
+            "device": format!("{device:?}"),
             "context_tokens": CONTEXT_TOKENS,
             "loading_budget_ms": LOADING_BUDGET.as_millis(),
             "request_budget_ms": REQUEST_BUDGET.as_millis(),
@@ -214,7 +224,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             request_budget: REQUEST_BUDGET,
         },
         LaunchRequest {
-            device: BackendDevice::Cpu,
+            device,
             hardware: LaunchHardware::default(),
         },
         CancellationToken::new(),
@@ -246,11 +256,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 task.body()
             };
-            let options = if *compact {
+            let options = if let Some(body) = case["custom_body"].as_str() {
+                Options::custom(body)?
+            } else if let Some(body) = case["override_body"].as_str() {
+                Options::override_instructions(task, body)?
+            } else if *compact {
                 Options::evaluation_candidate(task, body)?
             } else {
                 Options::builtin(task)
-            };
+            }
+            .with_additional(case["additional"].as_str().unwrap_or(""));
             let identity = Identity {
                 job: sequence,
                 model: 1,
@@ -285,7 +300,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "case": case["id"],
                 "arm": arm,
                 "task": task.id(),
-                "body_sha256": sha(body.as_bytes()),
+                "body_sha256": sha(job.instruction_body().as_bytes()),
+                "instruction_route": if case["custom_body"].is_string() { "custom" }
+                    else if case["override_body"].is_string() { "override" }
+                    else if *compact { "evaluation" } else { "builtin" },
+                "additional_instruction_sha256": job.additional_instruction().map(|text| sha(text.as_bytes())),
                 "sampling": sampler_json(*sampled),
                 "input": case["input"],
                 "output": output,

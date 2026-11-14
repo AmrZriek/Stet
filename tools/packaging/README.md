@@ -105,7 +105,7 @@ show no dialog and, without logging, no failure text.
   6,341,680-byte update archive, SHA-256
   `58016ca6e92efcbd5797f84878463b377e0c2d1a7364bdd1975383c1196a6681`. It is unsigned and
   has had no product install or clean-machine run. See
-  [the release record](../docs/evidence/release-0.1.0-2026-10-25.md).
+  [the release record](../../docs/evidence/release-0.1.0-2026-10-25.md).
 - **Uninstall startup reconciliation is not physically accepted here.** The product
   setup has not been executed, and no Stet startup registry value was written. The exact-value match, retarget,
   delete, foreign-value preservation and failure logging require a disposable install
@@ -331,3 +331,5 @@ review. When they are authorized, the safe order is:
 - No V1 removal and no cutover: publishing, cutover and startup ownership changes are
   separately authorized after review.
 - No deletion of a previous version directory, of a staging folder or of profile data.
+
+Guard fixtures derive the application version from `tauri.conf.json`, so a version bump still exercises version-collision, stage-reuse, notice-failure and actual bundle checks instead of failing at an unrelated version mismatch.
