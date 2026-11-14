@@ -326,6 +326,12 @@ impl Host {
         {
             warning = Some(format!("History recording could not start: {error}"));
         }
+        if let Some(backend_path) = settings.backend_executable()
+            && backend_path.contains("b12110")
+            && warning.is_none()
+        {
+            warning = Some("Configured backend uses llama.cpp b12110, while b12359 is pinned in the catalog. You can switch to b12359 in Settings > Models.".into());
+        }
         let update = UpdateState::open(&root);
         let mut diagnostics =
             ContentDiagnostics::with_document(root.join("logs"), "corrections.jsonl")
@@ -1908,6 +1914,24 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("History could not be read")
+        );
+    }
+
+    #[test]
+    fn stale_backend_warning_is_surfaced() {
+        let mut host = temporary_host("stale-backend");
+        let _ = host.settings.set(
+            "backend.executable",
+            json!("C:\\tools\\llama-b12110-bin-win-cuda-12.4-x64\\llama-server.exe"),
+        );
+        let reopened = Host::open(host.root.clone(), None);
+        let mut view = json!({});
+        reopened.sync(&mut view, "Unloaded", None);
+        assert!(
+            view["hostWarning"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("b12110")
         );
     }
 }

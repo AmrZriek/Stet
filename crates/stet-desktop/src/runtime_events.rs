@@ -307,6 +307,36 @@ impl RuntimeEvents {
             Duration::ZERO,
         )
     }
+
+    /// Record content-free correction streaming and chunk regression telemetry.
+    pub fn record_correction_telemetry(
+        &self,
+        ttff_ms: u64,
+        preview_frames: u64,
+        noop_chunks: u64,
+        fallback_resets: u64,
+        elapsed: Duration,
+    ) -> Result<(), String> {
+        let record = Self::record_value(
+            "correction_telemetry",
+            RoutineOutcome::Completed,
+            None,
+            elapsed,
+        )?
+        .count("ttff_ms", ttff_ms)
+        .map_err(|e| e.to_string())?
+        .count("preview_frames", preview_frames)
+        .map_err(|e| e.to_string())?
+        .count("noop_chunks", noop_chunks)
+        .map_err(|e| e.to_string())?
+        .count("fallback_resets", fallback_resets)
+        .map_err(|e| e.to_string())?;
+        let log = self
+            .0
+            .lock()
+            .map_err(|_| "Routine logging stopped after a worker failure.")?;
+        Self::append(&log, &record)
+    }
 }
 
 fn sanitize_code_fragment(input: &str) -> String {
