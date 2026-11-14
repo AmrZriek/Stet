@@ -1201,6 +1201,7 @@ async fn unset_sampling_sends_the_exact_previous_request_body() {
             "messages": [{"role": "system", "content": messages.system},
                          {"role": "user", "content": messages.user}],
             "stream": true,
+            "cache_prompt": true,
             "temperature": 0.0,
             "top_k": 1,
             "max_tokens": 256,
