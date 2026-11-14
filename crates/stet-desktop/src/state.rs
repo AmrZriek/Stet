@@ -1919,11 +1919,12 @@ mod tests {
 
     #[test]
     fn stale_backend_warning_is_surfaced() {
-        let mut host = temporary_host("stale-backend");
-        let _ = host.settings.set(
-            "backend.executable",
-            json!("C:\\tools\\llama-b12110-bin-win-cuda-12.4-x64\\llama-server.exe"),
-        );
+        let host = temporary_host("stale-backend");
+        let config_path = host.root.join("config.v2.json");
+        let mut doc: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+        doc["backend"]["executable"]["path"] =
+            json!("C:\\tools\\llama-b12110-bin-win-cuda-12.4-x64\\llama-server.exe");
+        std::fs::write(&config_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
         let reopened = Host::open(host.root.clone(), None);
         let mut view = json!({});
         reopened.sync(&mut view, "Unloaded", None);
