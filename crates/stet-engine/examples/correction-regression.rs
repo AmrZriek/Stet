@@ -100,15 +100,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ];
     let cases: Vec<Case> = if let Some(path) = args.get(3) {
         let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        value
-            .as_array()
-            .ok_or("cases must be an array")?
-            .iter()
+        let rows: Vec<&serde_json::Value> = if let Some(arr) = value.as_array() {
+            arr.iter().collect()
+        } else {
+            let mut list = Vec::new();
+            if let Some(arr) = value.get("baseline").and_then(serde_json::Value::as_array) {
+                list.extend(arr);
+            }
+            if let Some(arr) = value
+                .get("additional")
+                .and_then(serde_json::Value::as_array)
+            {
+                list.extend(arr);
+            }
+            if let Some(arr) = value.get("cases").and_then(serde_json::Value::as_array) {
+                list.extend(arr);
+            }
+            list
+        };
+        rows.into_iter()
             .map(|row| {
+                let source = row["source"]
+                    .as_str()
+                    .or_else(|| row["input"].as_str())
+                    .ok_or("missing source/input")?;
                 Ok(Case {
                     name: row["name"].as_str().ok_or("missing case name")?.into(),
                     task: row["task"].as_str().ok_or("missing task")?.into(),
-                    source: row["source"].as_str().ok_or("missing source")?.into(),
+                    source: source.into(),
                     expected: row["expected"]
                         .as_str()
                         .ok_or("missing expected text")?

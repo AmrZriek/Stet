@@ -451,7 +451,7 @@ async fn lfm3_sends_the_measured_schema_and_only_previews_decoded_text() {
     for request in completions {
         assert_eq!(
             request["body"]["response_format"]["json_schema"]["schema"]["required"],
-            json!(["errors", "text"])
+            json!(["text"])
         );
         assert_eq!(request["body"]["top_p"], 1.0);
         assert_eq!(request["body"]["min_p"], 0.0);
@@ -462,7 +462,7 @@ async fn lfm3_sends_the_measured_schema_and_only_previews_decoded_text() {
         r["endpoint"] == "/tokenize"
             && r["body"]["content"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("{\"errors\":"))
+                .is_some_and(|s| s.starts_with("{\"text\":"))
     }));
     drop(requests);
     server.stop();
