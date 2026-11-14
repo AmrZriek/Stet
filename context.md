@@ -78,9 +78,9 @@ reply's `text`/`notes` value as it arrives and emits only text no later delta ca
 (an incomplete escape, a partial wire alias or a possible alias separator is held back),
 restoring wire aliases and source breaks exactly as the final decode does. Frames
 therefore append and never revise, their concatenation is the admitted text, and the
-`errors` portion plus the model's own trailing whitespace are never shown. Units that can
-still fall back to a line-by-line retry are not previewed, so a refused whole-object
-attempt cannot leave text in front of the recovery. Spelling Only is a word map merged
+`errors` portion plus the model's own trailing whitespace are never shown. Every unit previews
+optimistically; if a whole-object attempt is refused and falls back to a line-by-line retry, a
+reset replaces the provisional preview with the admitted prefix before the retry. Spelling Only is a word map merged
 across two views and still arrives as one chunk. Invariants and tests:
 [crates/stet-core/tests/stream_preview.rs](crates/stet-core/tests/stream_preview.rs),
 `crates/stet-engine/src/lfm3.rs` unit tests and

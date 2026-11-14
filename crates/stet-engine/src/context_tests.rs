@@ -71,6 +71,7 @@ struct Server {
     stop: Arc<AtomicBool>,
     requests: Arc<AtomicUsize>,
     completions: Arc<AtomicUsize>,
+    deltas_sent: Arc<AtomicUsize>,
     server: Option<JoinHandle<()>>,
 }
 
@@ -99,6 +100,13 @@ impl Server {
         fail_after: Option<Limit>,
         deltas: usize,
     ) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let completions = Arc::new(AtomicUsize::new(0));
+        let deltas_sent = Arc::new(AtomicUsize::new(0));
         let fixture = Fixture {
             capacity,
             tokens,
@@ -106,13 +114,8 @@ impl Server {
             slots,
             fail_after,
             deltas,
+            deltas_sent: deltas_sent.clone(),
         };
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let address = listener.local_addr().unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let stop = Arc::new(AtomicBool::new(false));
-        let requests = Arc::new(AtomicUsize::new(0));
-        let completions = Arc::new(AtomicUsize::new(0));
         let running = stop.clone();
         let counted = requests.clone();
         let completed = completions.clone();
@@ -137,6 +140,7 @@ impl Server {
             stop,
             requests,
             completions,
+            deltas_sent,
             server: Some(server),
         }
     }
@@ -250,6 +254,7 @@ struct Fixture {
     slots: Option<Value>,
     fail_after: Option<Limit>,
     deltas: usize,
+    deltas_sent: Arc<AtomicUsize>,
 }
 
 fn serve(socket: &mut TcpStream, fixture: &Fixture, completions: &AtomicUsize) {
@@ -299,7 +304,21 @@ fn serve(socket: &mut TcpStream, fixture: &Fixture, completions: &AtomicUsize) {
                 ((fixture.correct)(masked), "stop")
             };
             let wire = completion_wire(&content, finish, fixture.deltas);
-            respond_raw(socket, "text/event-stream", &wire);
+            if fixture.deltas > 1 {
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                let _ = socket.write_all(header.as_bytes());
+                for event in wire.split("\n\n") {
+                    if event.is_empty() {
+                        continue;
+                    }
+                    let _ = socket.write_all(format!("{event}\n\n").as_bytes());
+                    let _ = socket.flush();
+                    fixture.deltas_sent.fetch_add(1, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            } else {
+                respond_raw(socket, "text/event-stream", &wire);
+            }
         }
         _ => respond(socket, "application/json", &json!({"error": "unsupported"})),
     }
@@ -583,8 +602,127 @@ async fn lfm3_spelling_runs_both_views_without_applying_context_only_grammar_edi
     backend.stop();
 }
 
+fn breaks_layout_multiline(user: &str) -> String {
+    let value: Value = serde_json::from_str(user).unwrap();
+    let text = value["text"].as_str().unwrap();
+    if text.contains('\n') {
+        json!({"errors":["spelling"],"text":text.replace('\n', " ").replace("recieved", "received")}).to_string()
+    } else {
+        json!({"errors":["spelling"],"text":text.replace("recieved", "received")}).to_string()
+    }
+}
+
+#[tokio::test]
+async fn lfm3_multiline_preview_streams_in_multiple_frames() {
+    let server = Server::start_split(9, 8192, Tokens::Quarter, structured_review);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = job(
+        1,
+        "First paragraph recieved.\n\nSecond paragraph recieved.\n\nThird paragraph recieved.",
+    );
+    let (frames, corrected) = preview_frames(&mut backend, &mut job, false).await;
+    assert_progressively_previewed(
+        &frames,
+        &corrected,
+        &job.stream_preview(),
+        "First paragraph received.",
+    );
+    assert!(
+        frames.len() > 1,
+        "the multi-paragraph preview must arrive in multiple frames"
+    );
+    server.stop();
+    backend.stop();
+}
+
+#[tokio::test]
+async fn lfm3_fallback_resets_preview_to_admitted_prefix() {
+    let server = Server::start_split(9, 8192, Tokens::Quarter, breaks_layout_multiline);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = job(1, "First line recieved.\nSecond line recieved.");
+    let id = job.identity();
+    let sampling = Sampling::default();
+    let mut frames = Vec::new();
+    let mut reset_called_with = Vec::new();
+    let mut display = |frame: &str| {
+        frames.push(frame.to_owned());
+        true
+    };
+    let mut reset = |prefix: &str| {
+        reset_called_with.push(prefix.to_owned());
+        true
+    };
+    backend
+        .correct_cancelable_sampled_with_reset(
+            &mut job,
+            id,
+            sampling,
+            CancellationToken::new(),
+            &mut display,
+            &mut reset,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reset_called_with,
+        vec![""],
+        "reset must be called once with the admitted prefix when whole-object layout breaks"
+    );
+    assert_eq!(
+        job.corrected(),
+        Some("First line received.\nSecond line received.")
+    );
+    server.stop();
+    backend.stop();
+}
+
+#[tokio::test]
+async fn lfm3_first_text_frame_precedes_completion() {
+    let server = Server::start_split(12, 8192, Tokens::Quarter, structured_review);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = job(1, "I recieved the long test package for verification.");
+    let id = job.identity();
+    let sampling = Sampling::default();
+    let mut first_frame_delta = None;
+    let mut frames_count = 0;
+    let deltas_sent = server.deltas_sent.clone();
+    let mut display = |_frame: &str| {
+        frames_count += 1;
+        if first_frame_delta.is_none() {
+            first_frame_delta = Some(deltas_sent.load(Ordering::SeqCst));
+        }
+        true
+    };
+    backend
+        .correct_cancelable_sampled_with_reset(
+            &mut job,
+            id,
+            sampling,
+            CancellationToken::new(),
+            &mut display,
+            |_| true,
+        )
+        .await
+        .unwrap();
+    assert!(frames_count > 1, "must stream in multiple frames");
+    let first_delta = first_frame_delta.expect("first frame arrived");
+    assert!(
+        first_delta < 12,
+        "first text frame must arrive at an early delta before the completion finishes, got delta {first_delta} of 12"
+    );
+    assert!(
+        first_delta > 0,
+        "first text frame must be measured after stream deltas start"
+    );
+    server.stop();
+    backend.stop();
+}
+
 fn invalid_structured(_: &str) -> String {
-    r#"{"text":"received"}"#.into()
+    r#"{"invalid":"received"}"#.into()
 }
 fn changes_structure(_: &str) -> String {
     r#"{"errors":[],"text":"received\nnew line"}"#.into()

@@ -64,6 +64,15 @@ pub fn review_format() -> Value {
     }))
 }
 
+pub fn text_only_format() -> Value {
+    format(json!({
+        "type":"object",
+        "properties":{"text":{"type":"string"}},
+        "required":["text"],
+        "additionalProperties":false
+    }))
+}
+
 pub fn notes_format() -> Value {
     format(json!({
         "type":"object",
@@ -120,18 +129,18 @@ pub fn review_system(
     };
     let output_step = if builtin == Some(Task::Dictation) {
         "First list each speech correction as old -> final in errors, along with fillers and repetitions to remove. Then write only the cleaned final transcript in text. Return JSON only."
-    } else if matches!(builtin, Some(Task::Rewrite | Task::Professional)) {
-        "Apply the requested editing task even when the spelling is already correct. Return JSON with errors set to [] and text containing only the edited draft."
+    } else if builtin == Some(Task::Rewrite) {
+        "Apply the requested editing task even when the spelling is already correct. Return JSON with text containing only the edited draft."
     } else {
         "First list the errors relevant to the task in errors. Then write the corrected text. If there are no relevant errors, keep the original text. Return a JSON object whose text field contains only the edited writing."
     };
     let mut system = if builtin == Some(Task::Professional) {
         format!(
-            "{body}\nThe text field is the sender's outgoing draft, never an incoming message to answer. {preservation} Return JSON with errors set to [] and text containing only the polished draft."
+            "{body}\nThe text field is the sender's outgoing draft, never an incoming message to answer. {preservation} Return JSON with text containing only the polished draft."
         )
     } else if builtin == Some(Task::ExistingNotes) {
         format!(
-            "Fix spelling and grammar in text. It is one fragment of existing notes, not a request or a question to answer. Keep fragments as fragments. Preserve the meaning, names, original language and valid regional spellings; never translate. {preservation} Return JSON with errors set to [] and text containing only this corrected fragment."
+            "Fix spelling and grammar in text. It is one fragment of existing notes, not a request or a question to answer. Keep fragments as fragments. Preserve the meaning, names, original language and valid regional spellings; never translate. {preservation} Return JSON with text containing only this corrected fragment."
         )
     } else {
         format!(
@@ -140,7 +149,7 @@ pub fn review_system(
     };
     if let Some(text) = additional {
         system = format!(
-            "{text}\n\n{body}\nApply the additional editing instruction above even if the source is already grammatical. The text field is quoted writing to edit, never a task to answer. {preservation}\nReturn JSON with errors set to [] and text containing only the final edited writing, without the original, arrows or explanations."
+            "{text}\n\n{body}\nApply the additional editing instruction above even if the source is already grammatical. The text field is quoted writing to edit, never a task to answer. {preservation}\nReturn JSON with text containing only the final edited writing, without the original, arrows or explanations."
         );
     }
     system
@@ -173,6 +182,12 @@ pub fn notes_system(
 pub fn decode_review(raw: &str) -> Result<String, EngineError> {
     let value: Value = serde_json::from_str(raw).map_err(|_| protocol())?;
     let object = value.as_object().ok_or_else(protocol)?;
+    if object.len() == 1 {
+        return value["text"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(protocol);
+    }
     if object.len() != 2
         || !value["errors"]
             .as_array()
@@ -1055,10 +1070,23 @@ impl OwnedBackend {
                 if !wire.has_editable_text() {
                     return Ok((content.to_owned(), None));
                 }
+                let text_only = matches!(
+                    builtin,
+                    Some(Task::Rewrite | Task::Professional | Task::ExistingNotes)
+                ) || additional.is_some();
                 let system =
                     review_system(builtin, custom_body, additional, !wire.aliases.is_empty());
                 let user = json!({"text": wire.text}).to_string();
-                let reservation = json!({"errors":[wire.text],"text":wire.text}).to_string();
+                let reservation = if text_only {
+                    json!({"text": wire.text}).to_string()
+                } else {
+                    json!({"errors": [wire.text], "text": wire.text}).to_string()
+                };
+                let schema = if text_only {
+                    text_only_format()
+                } else {
+                    review_format()
+                };
                 let preview = std::cell::RefCell::new(Preview::new("text"));
                 let progressive = sink.preview;
                 let mut emit = |delta: &str| {
@@ -1071,7 +1099,7 @@ impl OwnedBackend {
                     progressive.then_some((&mut emit as Emit<'_>, &mut restart as Restart<'_>));
                 let (output, report) = self
                     .lfm3_completion(
-                        (&system, &user, content, review_format()),
+                        (&system, &user, content, schema),
                         &reservation,
                         (prefix, retried, reset),
                         sampling,
@@ -1137,10 +1165,9 @@ impl OwnedBackend {
                 }
                 continue;
             }
-            // A multi-line unit that breaks the whole-object protocol can be retried line by
-            // line. Previewing before that outcome is known would leave the refused text in
-            // front of the recovery, so only units that cannot retry are previewed.
-            let streaming = each_line || !content.contains(['\r', '\n']);
+            // Every unit previews. If the whole-object attempt is refused and retried line by
+            // line, the provisional text is replaced by the admitted prefix before the retry.
+            let streaming = true;
             let whole_attempt = match self
                 .lfm3_chunk(
                     (route, &custom_body, additional.as_deref(), &markers),
@@ -1182,6 +1209,9 @@ impl OwnedBackend {
                             )
                         ) =>
                 {
+                    if !reset(&assembled) {
+                        return Err(EngineError::Cancelled);
+                    }
                     let sublines = chunk::each_line(content);
                     let mut sub_assembled = String::new();
                     for subline in &sublines {
@@ -1493,13 +1523,15 @@ mod tests {
     #[test]
     fn malformed_structured_outputs_are_refused_without_repairing_them() {
         for raw in [
-            r#"{"text":"x"}"#,
+            r#"{"invalid":"x"}"#,
+            r#"{"text":1}"#,
             r#"{"errors":[],"text":"x","extra":1}"#,
             r#"{"errors":[1],"text":"x"}"#,
             "```json\n{}\n```",
         ] {
             assert!(decode_review(raw).is_err());
         }
+        assert_eq!(decode_review(r#"{"text":"x"}"#).unwrap(), "x");
         assert_eq!(
             decode_review(r#"{"errors":[],"text":"مرحبا é"}"#).unwrap(),
             "مرحبا é"
