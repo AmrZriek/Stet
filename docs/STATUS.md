@@ -1,5 +1,14 @@
 # Stet V2 status
 
+**2026-11-14 — LFM3 streaming restoration, quality tuning & non-blocking hotkey capture.**
+- **Token-by-token streaming restored**: All units preview optimistically. If a whole-object attempt breaks layout and falls back to line-by-line recovery, `reset(&assembled)` rolls back provisional display to the admitted prefix. Tests: `lfm3_multiline_preview_streams_in_multiple_frames`, `lfm3_fallback_resets_preview_to_admitted_prefix`, `lfm3_first_text_frame_precedes_completion`.
+- **Text-only schema & prompt tuning**: Removed `errors` field from review routes schema (`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`), eliminating streaming latency and up to 8x80 wasted output tokens. Removed the "If there are no relevant errors, keep the original text" escape hatch from Full Correction prompt.
+- **Sentence-group splitting**: Added `push_sentence_chunks` in `plan_chunks` (breaking on sentence boundaries up to 600 bytes without splitting protected markers), eliminating monolithic 2000-byte blocks on single paragraphs that led to verbatim no-ops in 1.7B models.
+- **Immediate capture, never "busy"**: Hotkey pump during model load/reload captures the editor selection immediately while editor stays focused, then streams correction once ready (`QueueCapture`). F9 during a running correction performs an atomic cancel-then-capture where the newest selection wins (`CancelAndCapture`). Stet never raises the main window over the editor on busy.
+- **Telemetry & Prefix Caching**: Emitted content-free `ttff_ms`, `preview_frames`, `noop_chunks`, and `fallback_resets` per correction into `events.jsonl`. Enabled `"cache_prompt": true` for llama-server prefix caching.
+- **Test hygiene & stale backend warning**: Added Drop guards to clean up test temporary directories in `%TEMP%`. Surfaced a non-destructive startup warning when configured backend uses `b12110` while `b12359` is pinned.
+- **Verification**: 33/33 exact correction regressions pass, 46/49 prompt-matrix admissions with 0 Full Correction or Rewrite refusals, 100% workspace cargo test and clippy gates pass.
+
 **2026-11-13–14 — LFM3/backend continuation, verification and local builds.**
 The catalog pins llama.cpp b12359, with LFM3 1.7B as the first-run recommendation
 and Ling/Qwen3.8 alternatives retained. All LFM3 instruction routes use the
