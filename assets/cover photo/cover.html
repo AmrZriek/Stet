@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-variant="wide">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stet — cover</title>
+<link rel="stylesheet" href="cover.css">
+<script>
+  const requested = new URLSearchParams(location.search).get('variant');
+  if (requested) document.documentElement.dataset.variant = requested;
+</script>
+</head>
+<body>
+<main class="poster">
+  <header class="masthead">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 34 256 176" fill="currentColor" aria-hidden="true">
+        <path d="M36 140 128 36 220 140H180L128 80 76 140ZM48 180H112V208H48ZM144 180H208V208H144Z" />
+      </svg>
+      <span class="brand-name">Stet</span>
+    </div>
+    <div class="meta">
+      <span>WINDOWS / macOS</span>
+      <span>FREE &amp; OPEN SOURCE</span>
+    </div>
+  </header>
+
+  <div class="rule" aria-hidden="true"></div>
+
+  <p class="eyebrow">PROOFREADING NOTICE <span class="eyebrow-dot">·</span> SELECTED TEXT</p>
+
+  <h1 class="headline">
+    <span class="headline-line headline-line--a">A second look</span>
+    <span class="headline-line headline-line--b">before<br class="headline-break"> you send.</span>
+  </h1>
+
+  <p class="sub">Stet marks the spelling and grammar it would change.<br class="sub-break">
+    You decide what to keep.</p>
+
+  <div class="spacer" aria-hidden="true"></div>
+
+  <section class="proof-stage" aria-label="Example correction">
+    <div class="proof-zone">
+      <p class="proof-line">
+        I <span class="typo">recieved<span class="correction">received</span></span> your note.
+      </p>
+      <div class="proof-mark" aria-hidden="true">
+        <svg viewBox="0 34 256 176" fill="currentColor">
+          <path d="M36 140 128 36 220 140H180L128 80 76 140ZM48 180H112V208H48ZM144 180H208V208H144Z" />
+        </svg>
+      </div>
+    </div>
+
+    <div class="proof-scale">
+      <span class="scale-left">SELECTED TEXT · EXAMPLE</span>
+      <span class="scale-mid">ONE SPELLING FIX</span>
+      <span class="scale-right">F9 REVIEW <span class="scale-dot">·</span> F10 APPLY</span>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <ul class="pills">
+      <li>LOCAL MODEL</li>
+      <li class="pill--gold">OFFLINE AFTER SETUP</li>
+      <li>GPLv3</li>
+    </ul>
+    <p class="note">Illustrative correction. Compatibility depends on the app.</p>
+  </footer>
+</main>
+</body>
+</html>

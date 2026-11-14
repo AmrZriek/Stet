@@ -134,8 +134,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .review-document .change del{color:var(--red);background:var(--red-bg);text-decoration-color:var(--red);text-decoration-thickness:1px;padding:1px 2px}
 .review-document .change ins{color:var(--green);background:var(--green-bg);text-decoration:none;font-weight:600;padding:1px 2px;margin-left:1px}
 .review-document .change::after{content:"\00b7";color:var(--amber);font-family:Consolas,monospace;font-size:.6em;vertical-align:super}
-/* Blue is the third key: a correction the reader rewrote by hand. */
-.review-document .change.is-edited del{color:var(--blue);background:var(--blue-bg);text-decoration-color:var(--blue);padding:1px 2px}
+/* Blue marks the replacement the reader rewrote; removals stay red. */
 .review-document .change.is-edited ins{color:var(--blue);background:var(--blue-bg);text-decoration:none;font-weight:600;padding:1px 2px;margin-left:1px}
 .review-document .change.is-edited::after{color:var(--blue)}
 .review-document .pending-source{color:var(--muted)}

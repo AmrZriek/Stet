@@ -1,4 +1,6 @@
-use crate::sidecar::{CaptureReply, SidecarClient, SidecarConfig};
+use crate::sidecar::{
+    CaptureReply, SidecarClient, SidecarConfig, SidecarError, outcome_for_error_code,
+};
 use crate::state::CaptureOutcome;
 use crate::token::{CaptureMethod, LiveObservation, TargetToken, WatchedKey};
 use std::path::PathBuf;
@@ -346,6 +348,80 @@ fn witnessed_slice(document: &str, range: crate::token::SelectionRange) -> Optio
     String::from_utf16(&units[start..end]).ok()
 }
 
+struct ValidatedCapture<'a> {
+    data: &'a crate::sidecar::CaptureData,
+    range: crate::token::SelectionRange,
+    selection: std::borrow::Cow<'a, str>,
+    document: &'a str,
+}
+
+fn validate_capture_data<'a>(
+    data: Option<&'a crate::sidecar::CaptureData>,
+    expected_pid: Option<u32>,
+    copied: Option<&str>,
+) -> Result<ValidatedCapture<'a>, String> {
+    let data = data.ok_or("refused(ambiguous)")?;
+    if data.is_password {
+        return Err("refused(protected)".into());
+    }
+    if let Some(pid) = expected_pid
+        && data.pid != pid
+    {
+        return Err("refused(target_mismatch)".into());
+    }
+    let range = data.single_range().ok_or("refused(multiple_ranges)")?;
+    let selected_text = if copied.is_none() {
+        Some(
+            data.text
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .ok_or("refused(known_empty)")?,
+        )
+    } else {
+        None
+    };
+    let document = data
+        .document_text
+        .as_deref()
+        .filter(|_| data.document_complete)
+        .ok_or("refused(unsupported)")?;
+    let selection = match selected_text {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => {
+            std::borrow::Cow::Owned(witnessed_slice(document, range).ok_or("refused(ambiguous)")?)
+        }
+    };
+    if crate::verify::DocumentExpectation::new(document, range, &selection, &selection).is_none() {
+        return Err("refused(ambiguous)".into());
+    }
+    if let Some(copied) = copied {
+        if !crate::clip::paste_text_matches(&selection, copied) {
+            return Err("refused(ambiguous)".into());
+        }
+        if data.element_runtime_id.is_empty() {
+            return Err("refused(target_mismatch)".into());
+        }
+    }
+    Ok(ValidatedCapture {
+        data,
+        range,
+        selection,
+        document,
+    })
+}
+
+/// What a clipboard-captured token could still re-read about its target before injection.
+enum FallbackSource {
+    /// The provider answered: range, selection, document and control identity were compared.
+    ReadBack,
+    /// The control answers no text pattern at all. Only the window and the process could be
+    /// read; the range, the selection and the document are carried from the capture. The
+    /// `focused_identity` comparison is present only when UIA identity existed at capture.
+    WindowOnly {
+        focused_identity: Option<(bool, bool)>,
+    },
+}
+
 fn target_check(token: &TargetToken, observed: &LiveObservation) -> serde_json::Value {
     serde_json::json!({"phase":"before_paste",
         "window_exists":observed.window_exists,
@@ -514,35 +590,16 @@ impl NativeSession {
                 );
             }
             require_selection(&reply, "capture")?;
-            let data = reply.data.ok_or("refused(ambiguous)")?;
-            if data.is_password {
-                return Err("refused(protected)".into());
-            }
-            let range = data.single_range().ok_or("refused(multiple_ranges)")?;
-            let original = data
-                .text
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .ok_or("refused(known_empty)")?;
-            let document = data
-                .document_text
-                .as_deref()
-                .filter(|_| data.document_complete)
-                .ok_or("refused(unsupported)")?;
-            if crate::verify::DocumentExpectation::new(document, range, original, original)
-                .is_none()
-            {
-                return Err("refused(ambiguous)".into());
-            }
+            let validated = validate_capture_data(reply.data.as_ref(), None, None)?;
             let token = TargetToken::new(
                 pid,
                 start,
                 hwnd.0 as usize as u64,
-                data.element_runtime_id.clone(),
-                data.control_signature(),
-                range,
-                original,
-                document,
+                validated.data.element_runtime_id.clone(),
+                validated.data.control_signature(),
+                validated.range,
+                validated.selection.into_owned(),
+                validated.document,
                 CaptureMethod::Uia,
                 focus_epoch,
                 input_epoch,
@@ -551,7 +608,7 @@ impl NativeSession {
             let capture = CapturedTarget {
                 job,
                 token,
-                document: document.into(),
+                document: validated.document.into(),
                 trigger,
                 consumed: false,
             };
@@ -566,7 +623,8 @@ impl NativeSession {
                         && self.epochs.focus() == focus_epoch
                         && self.epochs.input() == input_epoch =>
                 {
-                    std::thread::sleep(Duration::from_millis(15));
+                    let backoff_ms = (checks as u64) * 15 + 10;
+                    std::thread::sleep(Duration::from_millis(backoff_ms));
                 }
                 Err(e) => return Err(format!("refused({})", e.reason_code())),
             }
@@ -699,50 +757,83 @@ impl NativeSession {
             Ok(witness) => witness,
             Err(error) => return Err(format!("refused({})", error.code())),
         };
-        if witness.outcome != CaptureOutcome::Selected {
+        if witness.outcome != CaptureOutcome::Selected
+            && witness.outcome != CaptureOutcome::Unsupported
+        {
             return Err(format!("refused({})", witness.outcome.code()));
         }
-        let data = witness.data.ok_or("refused(ambiguous)")?;
-        if data.is_password {
-            return Err("refused(protected)".into());
-        }
-        // `data.hwnd` is `CurrentNativeWindowHandle().unwrap_or(0)`, which is 0
-        // for windowless UIA elements (Chromium, Electron, WebView2, WPF) and a
-        // child HWND for nested Win32 controls. `resolve_capture_element` in the
-        // sidecar has already verified that the focused element belongs to `pid`
-        // and is a descendant of `hwnd`; matching `pid` here keeps the fallback
-        // aligned with the primary UIA path while Binding the token to `hwnd`.
-        if data.pid != pid {
-            return Err("refused(target_mismatch)".into());
-        }
-        let range = data.single_range().ok_or("refused(multiple_ranges)")?;
-        let document = data
-            .document_text
-            .as_deref()
-            .filter(|_| data.document_complete)
-            .ok_or("refused(unsupported)")?;
-        let slice = witnessed_slice(document, range).ok_or("refused(ambiguous)")?;
-        if crate::verify::DocumentExpectation::new(document, range, &slice, &slice).is_none() {
-            return Err("refused(ambiguous)".into());
-        }
-        if !crate::clip::paste_text_matches(&slice, &copied) {
-            return Err("refused(ambiguous)".into());
-        }
+        let (element_runtime_id, control_signature, range, slice, document) = if witness.outcome
+            == CaptureOutcome::Selected
+            && witness
+                .data
+                .as_ref()
+                .is_some_and(|d| d.document_complete && d.document_text.is_some())
+        {
+            // `data.hwnd` is `CurrentNativeWindowHandle().unwrap_or(0)`, which is 0
+            // for windowless UIA elements (Chromium, Electron, WebView2, WPF) and a
+            // child HWND for nested Win32 controls. `resolve_capture_element` in the
+            // sidecar has already verified that the focused element belongs to `pid`
+            // and is a descendant of `hwnd`; matching `pid` here keeps the fallback
+            // aligned with the primary UIA path while Binding the token to `hwnd`.
+            let validated = validate_capture_data(witness.data.as_ref(), Some(pid), Some(&copied))?;
+            (
+                validated.data.element_runtime_id.clone(),
+                validated.data.control_signature(),
+                validated.range,
+                validated.selection.into_owned(),
+                validated.document.to_string(),
+            )
+        } else if witness.outcome == CaptureOutcome::Unsupported
+            || witness
+                .data
+                .as_ref()
+                .is_none_or(|d| !d.document_complete || d.document_text.is_none())
+        {
+            if let Some(data) = &witness.data {
+                if data.is_password {
+                    return Err("refused(protected)".into());
+                }
+                if data.pid != pid {
+                    return Err("refused(target_mismatch)".into());
+                }
+            }
+            let range = crate::token::SelectionRange::new(0, copied.encode_utf16().count() as i32);
+            let runtime_id = witness
+                .data
+                .as_ref()
+                .filter(|d| !d.element_runtime_id.is_empty())
+                .map(|d| d.element_runtime_id.clone())
+                .unwrap_or_else(|| vec![hwnd.0 as usize as i32]);
+            let signature = witness
+                .data
+                .as_ref()
+                .map(|d| d.control_signature())
+                .unwrap_or_else(|| {
+                    crate::token::ControlSignature::new(
+                        "NonUia".to_string(),
+                        "Window".to_string(),
+                        String::new(),
+                    )
+                });
+            (runtime_id, signature, range, copied.clone(), copied.clone())
+        } else {
+            return Err(format!("refused({})", witness.outcome.code()));
+        };
         if self.platform.foreground() != hwnd || self.platform.process_start(pid) != Some(start) {
             return Err("refused(target_lost)".into());
         }
-        if data.element_runtime_id.is_empty() {
+        if element_runtime_id.is_empty() {
             return Err("refused(target_mismatch)".into());
         }
         let token = TargetToken::new(
             pid,
             start,
             hwnd.0 as usize as u64,
-            data.element_runtime_id.clone(),
-            data.control_signature(),
+            element_runtime_id,
+            control_signature,
             range,
             &slice,
-            document,
+            &document,
             method,
             focus_epoch,
             input_epoch,
@@ -751,7 +842,7 @@ impl NativeSession {
         let capture = CapturedTarget {
             job,
             token,
-            document: document.into(),
+            document,
             trigger,
             consumed: false,
         };
@@ -772,7 +863,8 @@ impl NativeSession {
                         && self.platform.foreground() == hwnd
                         && self.platform.process_start(pid) == Some(start) =>
                 {
-                    std::thread::sleep(Duration::from_millis(15));
+                    let backoff_ms = (checks as u64) * 15 + 10;
+                    std::thread::sleep(Duration::from_millis(backoff_ms));
                 }
                 Err(e) => return Err(e),
             }
@@ -830,52 +922,151 @@ impl NativeSession {
     /// unchanged.
     fn observe_fallback(&mut self, captured: &CapturedTarget) -> Result<LiveObservation, String> {
         let t = &captured.token;
-        let read = self
-            .sidecar
-            .read_range(
-                t.hwnd,
-                t.pid,
-                t.selection_range,
-                1000,
-                Some(&t.original_sha256),
-            )
-            .map_err(|error| format!("refused({})", error.code()))?;
-        if !read.document_complete {
-            return Err("refused(ambiguous)".into());
-        }
-        let document = read.document_text.as_deref().ok_or("refused(ambiguous)")?;
-        self.replacement_check = serde_json::json!({"phase":"fallback_range",
-            "selected_text_matches":read.text.as_deref() == Some(t.original_text.as_str()),
-            "runtime_identity_matches":read.element_runtime_id == t.element_runtime_id,
-            "control_signature_matches":read.control_signature.as_ref() == Some(&t.control_signature)});
-        if read.text.as_deref() != Some(t.original_text.as_str())
-            || read.element_runtime_id != t.element_runtime_id
-            || read.control_signature.as_ref() != Some(&t.control_signature)
-        {
-            return Err("refused(target_mismatch)".into());
-        }
-        let identity = self
-            .sidecar
-            .focused_signature(t.hwnd, t.pid, 1000)
-            .ok_or("refused(target_mismatch)")?;
-        self.replacement_check["phase"] = "fallback_focus".into();
-        self.replacement_check["focused_runtime_identity_matches"] =
-            (identity.element_runtime_id == t.element_runtime_id).into();
-        self.replacement_check["focused_control_signature_matches"] =
-            (identity.signature == t.control_signature).into();
-        if identity.element_runtime_id != t.element_runtime_id
-            || identity.signature != t.control_signature
-        {
-            return Err("refused(target_mismatch)".into());
-        }
+        let read = self.sidecar.read_range(
+            t.hwnd,
+            t.pid,
+            t.selection_range,
+            1000,
+            Some(&t.original_sha256),
+        );
+        let (document, live_text, element_runtime_id, control_signature, source) = match read {
+            Ok(read) if read.document_complete && read.document_text.is_some() => {
+                let doc = read
+                    .document_text
+                    .as_deref()
+                    .ok_or("refused(ambiguous)")?
+                    .to_string();
+                self.replacement_check = serde_json::json!({"phase":"fallback_range",
+                        "selected_text_matches":read.text.as_deref() == Some(t.original_text.as_str()),
+                        "runtime_identity_matches":read.element_runtime_id == t.element_runtime_id,
+                        "control_signature_matches":read.control_signature.as_ref() == Some(&t.control_signature)});
+                if read.text.as_deref() != Some(t.original_text.as_str())
+                    || read.element_runtime_id != t.element_runtime_id
+                    || read.control_signature.as_ref() != Some(&t.control_signature)
+                {
+                    return Err("refused(target_mismatch)".into());
+                }
+                let identity = self
+                    .sidecar
+                    .focused_signature(t.hwnd, t.pid, 1000)
+                    .ok_or("refused(target_mismatch)")?;
+                self.replacement_check["phase"] = "fallback_focus".into();
+                self.replacement_check["focused_runtime_identity_matches"] =
+                    (identity.element_runtime_id == t.element_runtime_id).into();
+                self.replacement_check["focused_control_signature_matches"] =
+                    (identity.signature == t.control_signature).into();
+                if identity.element_runtime_id != t.element_runtime_id
+                    || identity.signature != t.control_signature
+                {
+                    return Err("refused(target_mismatch)".into());
+                }
+                (
+                    doc,
+                    read.text,
+                    identity.element_runtime_id,
+                    identity.signature,
+                    FallbackSource::ReadBack,
+                )
+            }
+            Ok(_) => {
+                return Err("refused(ambiguous)".into());
+            }
+            Err(SidecarError::Remote { code, detail }) => match outcome_for_error_code(&code) {
+                Some(CaptureOutcome::Unsupported) => {
+                    let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
+                    let foreground_matches = self.platform.foreground() == hwnd;
+                    let process_lifetime_matches =
+                        self.platform.process_start(t.pid) == Some(t.pid_start_time);
+                    let record_mismatch =
+                        |this: &mut Self, runtime_ok: Option<bool>, sig_ok: Option<bool>| {
+                            let mut check = serde_json::json!({
+                                "phase": "fallback_non_uia",
+                                "foreground_window_matches": foreground_matches,
+                                "process_lifetime_matches": process_lifetime_matches,
+                                "selection_reread": false,
+                                "document_reread": false,
+                                "content_carried_from_capture": true,
+                                "admitted_on_window_only": false,
+                            });
+                            if let Some(ok) = runtime_ok {
+                                check["focused_runtime_identity_matches"] = ok.into();
+                            }
+                            if let Some(ok) = sig_ok {
+                                check["focused_control_signature_matches"] = ok.into();
+                            }
+                            this.replacement_check = check;
+                        };
+                    if !foreground_matches || !process_lifetime_matches {
+                        record_mismatch(self, None, None);
+                        return Err("refused(target_mismatch)".into());
+                    }
+                    // Re-verify focused control identity when UIA identity was captured alongside
+                    // Unsupported TextPattern. Pure NonUia/Window fallback tokens have no prior
+                    // UIA identity to match against (real UIA hosts may still report a root/widget
+                    // element for focused_signature), so they rely on foreground + pid start checks.
+                    let had_uia_identity = t.control_signature
+                        != crate::token::ControlSignature::new("NonUia", "Window", "");
+                    let mut focused_identity = None;
+                    if had_uia_identity {
+                        let Some(identity) = self.sidecar.focused_signature(t.hwnd, t.pid, 1000)
+                        else {
+                            record_mismatch(self, Some(false), Some(false));
+                            return Err("refused(target_mismatch)".into());
+                        };
+                        let runtime_ok = identity.element_runtime_id == t.element_runtime_id;
+                        let sig_ok = identity.signature == t.control_signature;
+                        focused_identity = Some((runtime_ok, sig_ok));
+                        if !runtime_ok || !sig_ok {
+                            record_mismatch(self, Some(runtime_ok), Some(sig_ok));
+                            return Err("refused(target_mismatch)".into());
+                        }
+                    }
+                    (
+                        captured.document.clone(),
+                        Some(t.original_text.clone()),
+                        t.element_runtime_id.clone(),
+                        t.control_signature.clone(),
+                        FallbackSource::WindowOnly { focused_identity },
+                    )
+                }
+                Some(outcome) => return Err(format!("refused({})", outcome.code())),
+                None => return Err(SidecarError::Remote { code, detail }.to_string()),
+            },
+            Err(err) => return Err(err.to_string()),
+        };
         let mut observation = LiveObservation::unknown();
         observation.selection_range = Some(t.selection_range);
-        observation.live_document_sha256 = Some(crate::sha256::hex_digest_str(document));
-        observation.focused_control = Some(identity.signature);
-        observation.element_runtime_id = Some(identity.element_runtime_id);
-        observation.live_text = read.text;
+        observation.live_document_sha256 = Some(crate::sha256::hex_digest_str(&document));
+        observation.focused_control = Some(control_signature);
+        observation.element_runtime_id = Some(element_runtime_id);
+        observation.live_text = live_text;
         self.refresh(t, captured.trigger, &mut observation);
-        self.replacement_check = target_check(t, &observation);
+        // Only a control that answered the provider records a full comparison. A window-only
+        // control cannot report its range, selection or document, so the values the injection
+        // gate compares against are the captured ones; record that instead of presenting them
+        // as freshly observed matches.
+        self.replacement_check = match source {
+            FallbackSource::ReadBack => target_check(t, &observation),
+            FallbackSource::WindowOnly { focused_identity } => {
+                let mut check = serde_json::json!({
+                    "phase": "fallback_non_uia",
+                    "window_exists": observation.window_exists,
+                    "process_alive": observation.process_alive,
+                    "process_lifetime_matches": observation.pid_start_time == Some(t.pid_start_time),
+                    "foreground_window_matches": observation.foreground_hwnd == t.hwnd,
+                    "foreground_process_matches": observation.foreground_pid == t.pid,
+                    "selection_reread": false,
+                    "document_reread": false,
+                    "content_carried_from_capture": true,
+                    "admitted_on_window_only": true,
+                });
+                if let Some((runtime_ok, signature_ok)) = focused_identity {
+                    check["focused_runtime_identity_matches"] = runtime_ok.into();
+                    check["focused_control_signature_matches"] = signature_ok.into();
+                }
+                check
+            }
+        };
         Ok(observation)
     }
 

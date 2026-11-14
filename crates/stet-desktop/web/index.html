@@ -328,7 +328,7 @@
           <h1>Make the next sentence yours.</h1>
           <p>Select text in any app, press a shortcut, then review each proposed change or copy the corrected text silently.</p>
           <ol class="welcome-steps">
-            <li><strong>1. Choose a local model</strong><p>Choose a local server and a GGUF model, then press Load model. You can download verified files or choose your own in Model settings.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
+            <li><strong>1. Choose a local model</strong><p>Choose a local server and a GGUF model, then press Load model. LFM3 1.7B is recommended for first-time setup. Ling and Qwen models are also available in Model settings, or choose your own compatible GGUF.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
             <li><strong>2. Check your shortcuts</strong><p id="welcome-shortcuts"></p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="shortcuts">Customize shortcuts</button></li>
             <li><strong>3. Open Review</strong><p>Review is reachable from the tray and from this window; this welcome never blocks it.</p><button class="btn compact" type="button" data-view-target="review">Go to Review</button></li>
           </ol>
@@ -339,7 +339,7 @@
           <div class="diff-key"><span><i class="swatch swatch-red"></i>Removed</span><span><i class="swatch swatch-green"></i>Correction</span></div>
           <h2 class="welcome-consent-title">Keep your corrections?</h2>
           <label class="toggle-line"><input type="checkbox" id="welcome-history"> Store corrections locally (history)</label>
-          <p class="helper" id="welcome-history-note">Off by default. History can contain your selected and corrected text; change it any time in History.</p>
+          <p class="helper" id="welcome-history-note">History can contain your selected and corrected text; check this choice and change it any time in History.</p>
           <label class="toggle-line"><input type="checkbox" id="welcome-show-every-time" data-setting="general.show_welcome"> Show this startup screen every time Stet opens</label>
           <label class="toggle-line"><input type="checkbox" id="welcome-autoload-model" data-setting="models.correction.autoload"> Load model automatically on startup</label>
           <div class="btn-row welcome-actions"><button class="btn compact" type="button" data-action="welcome-dismiss">Dismiss</button><button class="btn primary" type="button" data-view-target="review" id="welcome-review">Start reviewing</button></div>

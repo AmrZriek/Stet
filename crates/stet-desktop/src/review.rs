@@ -99,10 +99,34 @@ impl Review {
             .collect()
     }
 
-    pub fn edited(original: &str, corrected: &str) -> Self {
+    pub fn edited(&self, original: &str, corrected: &str) -> Self {
         let mut review = Self::new(original, corrected);
+        let mut previous_offset = 0;
+        let previous: Vec<_> = self
+            .segments
+            .iter()
+            .map(|segment| {
+                let start = previous_offset;
+                previous_offset += segment.original.len();
+                (start, previous_offset, segment)
+            })
+            .collect();
+        let mut offset = 0;
         for segment in &mut review.segments {
-            segment.edited = segment.changed;
+            let start = offset;
+            offset += segment.original.len();
+            if segment.changed {
+                segment.edited = previous
+                    .iter()
+                    .find(|(a, b, old)| {
+                        *a == start
+                            && *b == offset
+                            && old.changed
+                            && !old.restored
+                            && old.corrected == segment.corrected
+                    })
+                    .is_none_or(|(_, _, old)| old.edited);
+            }
         }
         review
     }
@@ -136,6 +160,18 @@ impl Review {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn whole_document_edit_retains_unchanged_model_change_colors() {
+        let original = "I recieved teh package. The report are ready.";
+        let model = Review::new(original, "I received the package. The report are ready.");
+        let edited = model.edited(original, "I received the package. The report is ready.");
+        let changes: Vec<_> = edited.segments.iter().filter(|s| s.changed).collect();
+        assert_eq!(changes.len(), 3);
+        assert!(!changes[0].edited && !changes[1].edited);
+        assert!(changes[2].edited);
+        let saved_again = edited.edited(original, &edited.text());
+        assert_eq!(saved_again.segments.iter().filter(|s| s.edited).count(), 1);
+    }
     #[test]
     fn provisional_text_does_not_guess_source_alignment_after_a_changed_prefix() {
         let snapshot = streaming_snapshot("teh package arrived. More follows.", "the package ");

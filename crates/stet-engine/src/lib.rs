@@ -1370,9 +1370,9 @@ impl OwnedBackend {
         {
             return Err(EngineError::Exited(code));
         }
-        if let Some(task) = lfm3::task(job, &self.template_sha256) {
+        if lfm3::supports(&self.template_sha256) {
             return self
-                .correct_lfm3(job, identity, task, sampling, &mut display, reset)
+                .correct_lfm3(job, identity, sampling, each_line, &mut display, reset)
                 .await;
         }
         let whole = self

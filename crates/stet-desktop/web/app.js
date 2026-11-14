@@ -1190,7 +1190,7 @@ function renderDownloads(state) {
       const previous = select.value;
       select.replaceChildren();
       if (!entries.length) select.append(new Option("Catalog unavailable", ""));
-      for (const entry of entries) select.append(new Option(String(entry.name || entry.id) + " · " + downloadSize(entry.bytes), entry.id));
+      for (const entry of entries) select.append(new Option(String(entry.name || entry.id) + (entry.recommended ? " · Recommended" : "") + " · " + downloadSize(entry.bytes), entry.id));
       select.value = entries.some(function (entry) { return entry.id === previous; }) ? previous
         : (entries[0] || {}).id || "";
     }
@@ -1220,7 +1220,7 @@ function renderDownloads(state) {
   const selected = model.models.find(function (entry) { return entry.id === byId("download-model")?.value; });
   licenses("download-model-license", selected ? [{ name: selected.license, url: selected.licenseUrl }] : []);
   const preset = selected?.samplingPreset;
-  setText("download-model-note", "Suggested model. Download size is not a speed or quality ranking."
+  setText("download-model-note", (selected?.recommended ? "Recommended for first-time setup. " : "Alternative local model. ") + "Download size is not a speed or quality ranking."
     + (preset ? " Sampling starting point: temperature " + preset.temperature + ", top-k " + preset.top_k + ", top-p " + preset.top_p + ". Correction quality still requires evaluation." : ""));
   const presetButton = byId("download-model-preset");
   if (presetButton) presetButton.disabled = !preset || state.busy === true || state.chat?.busy === true || Boolean(state.downloadBlockedReason);

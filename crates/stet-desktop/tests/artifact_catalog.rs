@@ -131,10 +131,10 @@ fn reviewed_provenance_anchors_match_the_retained_receipts() {
         "866773b0d68f09a1db9733555e92daff85b617f9a2e601773dff494c5ca2bbf2"
     );
     let cpu = backend(BACKEND_CPU_ID).expect("CPU");
-    assert_eq!(cpu.expected_bytes, 24_708_445);
+    assert_eq!(cpu.expected_bytes, 25_097_509);
     assert_eq!(
         cpu.expected_sha256,
-        "98901e327c252875accaf2d1bf364e10e868843b0b63468baad1aa945cdc5da2"
+        "837c1655e87df3b66989f4be33a792a1399c785bf259038dc75c900096683e69"
     );
     let runtime = backend(BACKEND_CUDART12_ID).expect("CUDA runtime");
     assert_eq!(runtime.expected_bytes, 391_443_627);
@@ -173,7 +173,7 @@ fn unknown_ids_are_typed_and_never_fall_back_to_another_artifact() {
         Err(CatalogError::UnknownArtifact)
     );
     assert_eq!(
-        backend("llama-b12110-cuda-x64"),
+        backend("llama-b12359-cuda-x64"),
         Err(CatalogError::UnknownArtifact)
     );
     assert_eq!(
@@ -187,7 +187,7 @@ fn unknown_ids_are_typed_and_never_fall_back_to_another_artifact() {
 }
 
 #[test]
-fn ids_are_unique_and_active_models_are_only_owner_selected_candidates() {
+fn ids_are_unique_and_lfm3_is_the_only_first_run_recommendation() {
     let ids: BTreeSet<&str> = MODELS
         .iter()
         .map(|artifact| artifact.id)
@@ -205,7 +205,14 @@ fn ids_are_unique_and_active_models_are_only_owner_selected_candidates() {
     );
     for artifact in MODELS {
         assert_eq!(artifact.kind(), ArtifactKind::Model);
-        assert_eq!(artifact.role, ModelRole::Challenger);
+        assert_eq!(
+            artifact.role,
+            if artifact.id == LFM3_MODEL_ID {
+                ModelRole::Recommended
+            } else {
+                ModelRole::Challenger
+            }
+        );
     }
     for retired in ["gemma-provisional", "swift-control"] {
         assert_eq!(model(retired), Err(CatalogError::UnknownArtifact));

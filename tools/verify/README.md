@@ -331,3 +331,14 @@ tools/verify/test-evidence-guards.ps1` for offline regressions. They inspect onl
 synthetic metadata and do not count as screenshots or product acceptance.
 `check-hook.ps1` also overrides `LOCALAPPDATA` for its negative child, proving
 fallback inside a fresh synthetic profile without opening the owner's profile.
+
+The small-model development screen accepts an optional sampler and device:
+
+```powershell
+cargo +1.98.1-x86_64-pc-windows-msvc run --release --locked -p stet-v2-engine --example small-model-screen --features stet-v2-core/evaluation -- <server> <model> fixtures/small-model-probe-2026-10-20 <new-evidence-dir> 0.1,50,0.95,0.05 cuda
+```
+
+Without a device argument it retains CPU behavior. A development fixture may add
+`custom_body`, `override_body` or `additional` to a case to exercise the corresponding
+public instruction route. Existing evidence is never reused. These screens are
+synthetic observations and do not complete the owner's semantic or native acceptance.

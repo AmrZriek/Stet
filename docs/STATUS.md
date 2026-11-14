@@ -1,5 +1,82 @@
 # Stet V2 status
 
+**2026-11-13–14 — LFM3/backend continuation, verification and local builds.**
+The catalog pins llama.cpp b12359, with LFM3 1.7B as the first-run recommendation
+and Ling/Qwen3.8 alternatives retained. All LFM3 instruction routes use the
+structured adapter; hidden formatting line breaks are visible on the wire and
+restored exactly. The public README now covers setup, models, storage/privacy,
+compatibility and experimental template limits, with current native screenshots
+and a GIF tour.
+
+Deterministic verification passed: 1,079 workspace tests, 253 web tests, strict
+Clippy/formatting, 55 backend checks, 9 packaging guards and 6 evidence guards.
+LFM3 matched 33/33 exact correction regressions, but broader quality is **not
+qualified**: 47/49 matrix admissions and 46/48 corpus admissions include semantic
+failures that structural gates cannot detect. Greedy sampling is retained after
+three-arm development comparison. Alternative models also showed quality failures.
+
+The release build physically passed cold-shortcut UIA capture, manual edit/save,
+Enter replacement with independent document readback, same-profile activation,
+and verified undo. Close-during-load was not re-qualified because the CDP endpoint
+did not open. Local build `build-844e6d9-20261113T215028`, its unsigned installer
+and update archive are ready for review; source remains dirty and nothing was
+published. Exact scopes, hashes, failed checks and remaining acceptance are in
+[the verification record](evidence/verification-2026-11-13.md).
+
+**2026-11-13 — Full App Review & Remediation (Core, Native, Desktop, Hotkeys & Telemetry).**
+Exhaustive operational log review (659 events in `events.jsonl` and 77 corrections in `corrections.jsonl`)
+reconciled all 74 capture failures (30 native refusals, 11 correction pipeline rejections, 33 model unready
+early aborts) and verified zero post-`844e6d9` correction refusals. The isolated Nov 13 05:18:27 loopback
+disconnect was confirmed as an overnight GPU D3 sleep/wake transition that self-healed in 7.1s.
+Verified fixes implemented under `ponytail-core`:
+1. **Core Admission Relaxations (`stet-core`)**: `break_runs` clamps runs of consecutive blank lines > 2 down
+   to 2 (`count.min(2)`), eliminating `admission_layout_mismatch` from LLM paragraph blank line normalization
+   while preserving single line breaks and structural paragraph boundaries (including leading-paragraph drops).
+   `signature_token` trims leading/trailing prose punctuation from non-HTML/entity Markdown delimiter tokens while
+   preserving `![` image prefixes so links (`[alt](url)`, `[alt][ref]`) and images (`![alt](url)`, `![alt][ref]`)
+   stay distinct, preventing punctuation refinements from causing `SyntaxMismatch` while still refusing unauthorized
+   `~bold~` delimiter injection.
+2. **Native Selection & Fallback (`stet-native`)**: Double-read verification increased to 4 checks (`MAX_VERIFY_CHECKS = 4`)
+   with progressive backoff (25ms, 40ms, 55ms = ~120ms total budget), resolving Electron/VS Code focus synchronization
+   delays without false `target_mismatch` refusals. `SidecarClient::read_range` and `outcome_for_error_code` preserve
+   explicit sidecar refusal outcomes (`E_ELEVATED_TARGET`/`E_ELEVATED`, `Protected`, `Unsupported`, etc.) even when
+   `frame.ok == true`, mapping un-errored non-`Selected` outcomes to canonical `E_*` codes recognized by
+   `outcome_for_error_code` rather than unmapped `OUTCOME_*` codes; for `0..0` post-paste full-document readback
+   (`range.start == range.end`), `read_range` permits `CaptureOutcome::Empty` (`E_EMPTY_SELECTION`) when
+   `frame.data.is_some()` while keeping non-empty range refusals strict. Non-UIA clipboard fallback decouples token
+   generation from UIA `document_complete` when UIA reports `Unsupported`; `observe_fallback` admits that control on
+   the window and process identity alone (matching foreground HWND and process start time, re-verifying
+   `focused_signature` when a UIA identity was captured alongside `Unsupported`) and only on explicit
+   `CaptureOutcome::Unsupported`, propagating provider refusals (`Timeout`, `Protected`, `Denied`, `Elevated`,
+   `TargetLost`) and transport `SidecarError`s (`HungBroker`, `Io`). That path read no range, selection or document,
+   so `replacement_check` now records `admitted_on_window_only`, `content_carried_from_capture`,
+   `document_reread: false` and `selection_reread: false` instead of `window_stable: true` plus comparison keys it
+   never measured.
+3. **Desktop Lifecycle & Telemetry (`stet-desktop`)**: Launching a second instance on `LeaseError::Busy` signals the
+   active instance's profile-scoped Win32 auto-reset activation event (`Local\StetV2.Activate.<volume-serial>.<file-id>`
+   via `AllowSetForegroundWindow(ASFW_ANY)` + `SetEvent`) and exits with code 0; the active instance's
+   `ActivationListener` clears `view["windowDismissed"]`, records `single_instance_activated`, and shows the window
+   (calling `unminimize()` only when `is_minimized()` is true). `WindowEvent::CloseRequested` checks
+   `GetSystemMetrics(SM_SHUTTINGDOWN) != 0` to bypass `prevent_close()`, preventing Tao line 371 `Destroyed` panics on
+   Windows shutdown. `RuntimeEvents` records sanitized, content-free `process_panic` locations (stripping
+   `Users\<account>` and user profile prefixes before `src` matching via `sanitize_panic_location`), hotkey lifecycle
+   (`hotkey_startup`, `hotkey_reconfigure`, `hotkey_status_changed`), capture lifecycle (`capture_completed`,
+   `capture_refused`, `capture_protection_refused`, `capture_retry_mismatch`), and `startup_warning` in
+   `logs/events.jsonl`; `parse_refusal` bounds refusal codes to `<= 64` chars, and panics write only the sanitized
+   panic location and a static redacted-payload notice (`panic recorded (payload redacted)`) to stderr and
+   `logs/panic.log`. Autostart command capacity increased to 1024 UTF-16 code units.
+4. **Hotkey Collision Backoff (`stet-desktop`)**: Bounded 5-attempt retry timer with exponential backoff
+   (`[2000, 4000, 8000, 16000, 30000]` ms) on Win32 1409 hotkey collisions; opening or closing the Shortcut Recorder
+   preserves `retry_attempts` and active timer backoff.
+5. **Adversarial Regression Suites**: 3 permanent challenger suites added:
+   `crates/stet-core/tests/challenger_stress.rs`, `crates/stet-desktop/tests/adversarial_challenge.rs`, and
+   `crates/stet-native-tests/tests/challenger_stress_fallback.rs`, plus unit tests covering profile-scoped
+   activation and content-free deep routine events.
+Post-remediation verification (`cargo test --workspace --locked`): all 57 Cargo suites (50 bin/unit/int + 7 doc-test)
+passed — 1,076 passed, 0 failed, and 20 intentional `#[ignore]` hardware/live-clipboard/child-fixture tests
+skipped (1,096 total tests); 252 web contract tests and 6 offline provenance/containment guards passed at
+baseline (pending re-check), with zero technical debt markers.
+
 **2026-11-08 — LFM3 correction and default refusal diagnostics repaired.** LFM3 stays selected.
 Its three basic built-in modes now use a template-specific structured editing protocol:
 Full Correction/Rewrite review errors before writing, and Spelling Only uses independent

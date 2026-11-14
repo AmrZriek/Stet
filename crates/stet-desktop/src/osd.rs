@@ -58,6 +58,11 @@ const WIDE_ADVANCE: f64 = 12.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OsdKind {
     /// Amber dot, pulsing; remains until replaced.
+    ///
+    /// Only a progress card owned by the worker may use this kind: the settle that ends its
+    /// operation replaces it, and that settle's tidy-up clears it. A state report such as
+    /// "busy" must own its dismissal instead, because the state can end before the card is
+    /// shown and nothing would then replace a sticky one.
     Loading,
     /// Green dot; auto-dismisses.
     Success,

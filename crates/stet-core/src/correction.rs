@@ -431,6 +431,10 @@ impl CorrectionJob {
             _ => None,
         }
     }
+    /// Instruction text configured for this job (built-in, override, custom, or evaluation).
+    pub fn instruction_body(&self) -> &str {
+        self.options.body()
+    }
     pub fn additional_instruction(&self) -> Option<&str> {
         self.options.additional.as_deref()
     }

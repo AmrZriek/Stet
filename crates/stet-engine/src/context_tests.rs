@@ -82,6 +82,31 @@ impl Server {
         slots: Option<Value>,
         fail_after: Option<Limit>,
     ) -> Self {
+        Self::launch(capacity, tokens, correct, slots, fail_after, 1)
+    }
+
+    /// Serve the same completion as `deltas` separate SSE events, so a test can observe what
+    /// the engine does while a reply is still arriving.
+    fn start_split(deltas: usize, capacity: usize, tokens: Tokens, correct: Correct) -> Self {
+        Self::launch(capacity, tokens, correct, None, None, deltas)
+    }
+
+    fn launch(
+        capacity: usize,
+        tokens: Tokens,
+        correct: Correct,
+        slots: Option<Value>,
+        fail_after: Option<Limit>,
+        deltas: usize,
+    ) -> Self {
+        let fixture = Fixture {
+            capacity,
+            tokens,
+            correct,
+            slots,
+            fail_after,
+            deltas,
+        };
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -98,15 +123,7 @@ impl Server {
                         socket.set_nonblocking(false).unwrap();
                         socket.set_read_timeout(Some(WAIT)).unwrap();
                         counted.fetch_add(1, Ordering::SeqCst);
-                        serve(
-                            &mut socket,
-                            capacity,
-                            &tokens,
-                            correct,
-                            slots.as_ref(),
-                            fail_after,
-                            &completed,
-                        );
+                        serve(&mut socket, &fixture, &completed);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(1));
@@ -192,15 +209,50 @@ fn messages(body: &Value) -> (String, String) {
     )
 }
 
-fn serve(
-    socket: &mut TcpStream,
+/// The SSE body for one completion. `deltas > 1` sends the same reply as that many events,
+/// cutting at arbitrary character boundaries the way a real tokenizer does.
+fn completion_wire(content: &str, finish: &str, deltas: usize) -> String {
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    for part in 1..deltas {
+        let mut at = content.len() * part / deltas;
+        while at < content.len() && !content.is_char_boundary(at) {
+            at += 1;
+        }
+        if at <= start {
+            continue;
+        }
+        pieces.push(content[start..at].to_owned());
+        start = at;
+    }
+    pieces.push(content[start..].to_owned());
+    let mut wire = String::new();
+    for (index, piece) in pieces.iter().enumerate() {
+        let reason = if index + 1 == pieces.len() {
+            Value::String(finish.to_owned())
+        } else {
+            Value::Null
+        };
+        wire.push_str(&format!(
+            "data: {}\n\n",
+            json!({"choices":[{"index":0,"delta":{"content":piece},"finish_reason":reason}]})
+        ));
+    }
+    wire.push_str("data: [DONE]\n\n");
+    wire
+}
+
+/// Everything one fixture server answers with, and how it cuts the reply up.
+struct Fixture {
     capacity: usize,
-    tokens: &Tokens,
+    tokens: Tokens,
     correct: Correct,
-    slots: Option<&Value>,
+    slots: Option<Value>,
     fail_after: Option<Limit>,
-    completions: &AtomicUsize,
-) {
+    deltas: usize,
+}
+
+fn serve(socket: &mut TcpStream, fixture: &Fixture, completions: &AtomicUsize) {
     let (path, body) = read_request(socket);
     match path.as_str() {
         "/apply-template" => {
@@ -213,7 +265,7 @@ fn serve(
         }
         "/tokenize" => {
             let content = body["content"].as_str().unwrap_or_default();
-            let count = token_count(tokens, content);
+            let count = token_count(&fixture.tokens, content);
             respond(
                 socket,
                 "application/json",
@@ -221,9 +273,10 @@ fn serve(
             );
         }
         "/slots" => {
-            let reply = slots
-                .cloned()
-                .unwrap_or_else(|| json!([{"n_ctx": capacity}]));
+            let reply = fixture
+                .slots
+                .clone()
+                .unwrap_or_else(|| json!([{"n_ctx": fixture.capacity}]));
             respond(socket, "application/json", &reply);
         }
         "/v1/chat/completions" => {
@@ -237,20 +290,15 @@ fn serve(
                     .map(|(masked, _)| masked)
                     .unwrap()
             };
-            let (content, finish) = if fail_after.is_some_and(|limit| match limit {
+            let (content, finish) = if fixture.fail_after.is_some_and(|limit| match limit {
                 Limit::After(limit) => served >= limit,
                 Limit::Once(limit) => served == limit,
             }) {
                 (String::new(), "length")
             } else {
-                (correct(masked), "stop")
+                ((fixture.correct)(masked), "stop")
             };
-            let wire = format!(
-                "data: {}\n\ndata: [DONE]\n\n",
-                json!({"choices":[{"index":0,
-                    "delta":{"content":content},
-                    "finish_reason":finish}]})
-            );
+            let wire = completion_wire(&content, finish, fixture.deltas);
             respond_raw(socket, "text/event-stream", &wire);
         }
         _ => respond(socket, "application/json", &json!({"error": "unsupported"})),
@@ -315,17 +363,31 @@ fn structured_review(user: &str) -> String {
 fn structured_words(user: &str) -> String {
     let value: Value = serde_json::from_str(user).unwrap();
     let context = value.get("quotation").is_some();
-    let words = value.get("words").unwrap_or(&value).as_object().unwrap();
-    Value::Object(
-        words
+    let keys: Vec<String> = if let Some(arr) = value.get("words").and_then(Value::as_array) {
+        arr.iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    } else {
+        value
+            .get("words")
+            .unwrap_or(&value)
+            .as_object()
+            .unwrap()
             .keys()
+            .cloned()
+            .collect()
+    };
+    Value::Object(
+        keys.into_iter()
             .map(|word| {
                 let replacement = match word.as_str() {
                     "comming" => "coming",
                     "was" if context => "were",
-                    _ => word,
-                };
-                (word.clone(), json!(replacement))
+                    _ => word.as_str(),
+                }
+                .to_owned();
+                (word, json!(replacement))
             })
             .collect(),
     )
@@ -365,7 +427,8 @@ async fn lfm3_sends_the_measured_schema_and_only_previews_decoded_text() {
         .iter()
         .filter(|r| r["endpoint"] == "/v1/chat/completions")
         .collect();
-    assert_eq!(completions.len(), 2);
+    assert_eq!(completions.len(), 1);
+    assert_eq!(report["correction_route"], "whole");
     for request in completions {
         assert_eq!(
             request["body"]["response_format"]["json_schema"]["schema"]["required"],
@@ -383,6 +446,115 @@ async fn lfm3_sends_the_measured_schema_and_only_previews_decoded_text() {
                 .is_some_and(|s| s.starts_with("{\"errors\":"))
     }));
     drop(requests);
+    server.stop();
+    backend.stop();
+}
+
+/// Run one correction and collect every preview frame it hands the host.
+async fn preview_frames(
+    backend: &mut OwnedBackend,
+    job: &mut CorrectionJob,
+    each_line: bool,
+) -> (Vec<String>, String) {
+    let id = job.identity();
+    let sampling = Sampling {
+        top_p: Some(1.0),
+        min_p: Some(0.0),
+        ..Sampling::default()
+    };
+    let mut frames: Vec<String> = Vec::new();
+    if each_line {
+        backend
+            .correct_each_line_cancelable_sampled_with_reset(
+                job,
+                id,
+                sampling,
+                CancellationToken::new(),
+                |text| {
+                    frames.push(text.to_owned());
+                    true
+                },
+                |_| true,
+            )
+            .await
+            .unwrap();
+    } else {
+        backend
+            .correct_cancelable_sampled(&mut *job, id, sampling, CancellationToken::new(), |text| {
+                frames.push(text.to_owned());
+                true
+            })
+            .await
+            .unwrap();
+    }
+    let corrected = job.corrected().expect("admitted output").to_owned();
+    (frames, corrected)
+}
+
+/// The host appends every frame to one preview and renders the protected markers back to
+/// their atoms, so what the reader sees must always be a prefix of the admitted text. The
+/// first frame has to be a partial `first_unit`, not a finished unit that arrived whole.
+fn assert_progressively_previewed(
+    frames: &[String],
+    corrected: &str,
+    preview: &stet_v2_core::protection::StreamPreview,
+    first_unit: &str,
+) {
+    assert!(
+        frames.len() > 1,
+        "the preview arrived as {} frame(s): the reader sees one lump",
+        frames.len()
+    );
+    let mut shown = String::new();
+    for frame in frames {
+        shown.push_str(frame);
+        assert!(
+            corrected.starts_with(&preview.render(&shown)),
+            "frame overshot the admitted text: {frame:?}"
+        );
+    }
+    assert_eq!(preview.render(&shown), corrected);
+    let head = preview.render(&frames[0]);
+    assert!(
+        first_unit.starts_with(&head) && head.len() < first_unit.len(),
+        "the first preview frame was not a partial reply: {head:?}"
+    );
+}
+
+/// The preview has to reach the host while the object is still arriving. One lump at the end
+/// is exactly what a reader experiences as a stall, then the whole reply at once.
+#[tokio::test]
+async fn lfm3_preview_arrives_in_frames_that_only_ever_append() {
+    let server = Server::start_split(9, 8192, Tokens::Quarter, structured_review);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = job(1, "I recieved `my_variable` and it stayed.");
+    let (frames, corrected) = preview_frames(&mut backend, &mut job, false).await;
+    assert_progressively_previewed(
+        &frames,
+        &corrected,
+        &job.stream_preview(),
+        "I received `my_variable` and it stayed.",
+    );
+    server.stop();
+    backend.stop();
+}
+
+/// The line route is what the desktop uses for any multi-line selection, so its first line has
+/// to arrive in pieces too rather than whole.
+#[tokio::test]
+async fn lfm3_line_route_previews_before_the_reply_completes() {
+    let server = Server::start_split(9, 8192, Tokens::Quarter, structured_review);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = job(1, "I recieved `my_variable`.\r\n\r\nI recieved it.  \r\n");
+    let (frames, corrected) = preview_frames(&mut backend, &mut job, true).await;
+    assert_progressively_previewed(
+        &frames,
+        &corrected,
+        &job.stream_preview(),
+        "I received `my_variable`.",
+    );
     server.stop();
     backend.stop();
 }

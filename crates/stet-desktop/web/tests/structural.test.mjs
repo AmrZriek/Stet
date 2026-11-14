@@ -135,7 +135,8 @@ test("draft-only controls never ship", () => {
 });
 
 test("the diff legend is true: blue marks manual edits and streaming fakes no diff", () => {
-  assert.ok(css.includes(".change.is-edited del{color:var(--blue)"), "a manual edit's removed text is blue");
+  assert.ok(css.includes(".change del{color:var(--red)"), "removed text is red");
+  assert.ok(!css.includes(".change.is-edited del{color:var(--blue)"), "manual edits do not turn removed text blue");
   assert.ok(css.includes(".change.is-edited ins{color:var(--blue)"), "a manual edit's replacement is blue");
   assert.ok(app.includes('segment.edited ? "change is-edited" : "change"'), "the edited flag must reach the DOM");
   assert.ok(!css.includes(".stream-change"), "provisional streaming text must not wear diff colours");

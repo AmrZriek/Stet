@@ -1,0 +1,5 @@
+file '../stet-v2-native-review.png'
+duration 3
+file '../stet-v2-native-models.png'
+duration 3
+file '../stet-v2-native-models.png'

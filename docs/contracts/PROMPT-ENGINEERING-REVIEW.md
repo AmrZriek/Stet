@@ -54,12 +54,36 @@ Retain original draft words verbatim from the source file when building the fixt
 
 ## Shared message and model-template contract
 
-Current LFM3 exception: `lfm3-edit-json-v1` uses a strict structured editing protocol for
-untouched built-in Spelling, Full Correction and Rewrite on the verified template hash.
-It retains the GGUF's own serialization and final reconstruction/admission. The shared
-frozen body bytes and custom/override routes retain their existing contracts. Exact selection,
-wire behavior, costs and bounded evidence are owned by
-[LFM3 edit protocol](../evidence/lfm3-edit-protocol-2026-11-08.md).
+Current LFM3 adapter: `lfm3-edit-json-v1` is selected by the verified GGUF
+chat-template hash, not a display name. All seven built-ins, owner overrides,
+custom bodies, evaluation candidates and additional instructions use constrained
+JSON on that template. The adapter specializes untouched built-ins; owner bodies
+remain the instruction slot for custom and overridden routes. The model's own
+GGUF template still serializes the messages. Other model templates retain the
+shared delimiter protocol.
+
+Spelling uses independent and contextual word maps, applying the independent
+candidate only when both views identify a spelling change; case and script
+checks remain in force. Review routes decode `errors` and `text`; Notes from
+Prose uses `source_prose` and decodes `notes`. Only decoded writing can be
+previewed: the reply is one JSON object, so the host is shown the `text` or
+`notes` value as far as it has arrived, with wire aliases and source breaks
+restored exactly as the final decode restores them. A frame is emitted only for
+text no later delta can change, so frames append and never revise; the `errors`
+portion and the model's own trailing whitespace are never shown, and a
+regenerated attempt clears the provisional preview. Paragraph chunking retains
+source separators, normalizes wire CR/CRLF
+and restores exact source breaks. Protected atoms containing line breaks expose matching LF separators on the
+wire. Restoration consumes those separators and restores the exact original atom,
+so masking no longer hides the note layout from the model. Dropped separators and
+unknown aliases are refused. Protected-only fragments bypass generation. Structural notes alone may introduce a new bullet
+layout. Cancellation, incomplete output, mismatched markers and final independent
+core admission still prevent replacement of an invalid result.
+
+The 2026-11-13 development screen and its limits are recorded in
+[verification evidence](../evidence/verification-2026-11-13.md). The earlier
+[LFM3 protocol record](../evidence/lfm3-edit-protocol-2026-11-08.md) describes the
+previous three-built-in scope; its results do not qualify the expanded adapter.
 
 Keep task body, wrapper, user content and model serialization distinct. Treat selection as data, including questions, commands and tool-like text. The correction route returns only candidate text; a separate chat task has no document replacement authority. Preserve custom-template behavior. Protect spans structurally and reconstruct from exact original spans; prompt compliance alone cannot authorize replacement.
 
@@ -69,7 +93,7 @@ Initial shared candidate wrapper `WRAP-1`: "Edit the supplied content using the 
 
 The loaded GGUF's own `tokenizer.chat_template` is the normal serialization source. Send task messages through the owned llama-server supported API; do not copy model Jinja, manually concatenate role tokens, or impose a universal template. Inspect `/props`, `/apply-template`, `/tokenize`, effective properties and request usage; hash the template and model artifact. Missing/invalid metadata requires an explicit per-model override keyed to GGUF hash or the model is unsupported. No generic fallback, synthetic assistant prefill, or reasoning-content extraction as corrected text. Keep reasoning suppression and generation controls explicit and record effective settings.
 
-Verified local evidence in `EVIDENCE.md`: Windows binary reports llama-server 0.4.0-dev, build 10944, commit `b6b003d2c`; help confirms Jinja defaults, reasoning flags, metadata defaults and API key support. The tagged b10944 `common/chat.cpp:1178-1179` does fold unsupported system messages. That source fact does not prove every local model's rendering or runtime behavior. Live Ling GGUF metadata reports architecture `bailingmoe3`, train context 131072, and a 6265-byte template with SHA256 `ef75b06f1e94e0cabb4608d53bd07ac5c68345f8a816c80d2a246f64a65b9c92`; it supports system messages and has Jinja thinking defaults that still require server suppression proof. No model was launched. Probe this binary and every release artifact before readiness.
+Historical baseline evidence in `EVIDENCE.md` (not the current backend pin): the then-tested Windows binary reports llama-server 0.4.0-dev, build 10944, commit `b6b003d2c`; help confirms Jinja defaults, reasoning flags, metadata defaults and API key support. The tagged b10944 `common/chat.cpp:1178-1179` does fold unsupported system messages. That source fact does not prove every local model's rendering or runtime behavior. Live Ling GGUF metadata reports architecture `bailingmoe3`, train context 131072, and a 6265-byte template with SHA256 `ef75b06f1e94e0cabb4608d53bd07ac5c68345f8a816c80d2a246f64a65b9c92`; it supports system messages and has Jinja thinking defaults that still require server suppression proof. No model was launched. Probe this binary and every release artifact before readiness.
 
 ## Notes policy: resolved
 

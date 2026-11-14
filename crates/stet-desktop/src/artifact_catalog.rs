@@ -11,8 +11,8 @@
 //! acquisition, extraction, compatibility and launch readiness stay outside this catalog:
 //! a downloaded artifact is not Ready.
 //!
-//! The active owner-selected candidates are LFM3 1.7B, Ling and Qwen3.8 2B/4B. No quality
-//! winner or fresh-install default has been selected. Imported paths stay untouched.
+//! LFM3 1.7B is the first-run recommendation; Ling and Qwen3.8 2B/4B remain selectable.
+//! This is a product default, not a general quality ranking. Imported paths stay untouched.
 //! Backend CPU, CUDA 12 backend and the separate CUDA 12 runtime archive are distinct
 //! IDs with an explicit dependency; CUDA never silently falls back to CPU.
 //!
@@ -31,9 +31,10 @@ pub enum ArtifactKind {
     Backend,
 }
 
-/// Active models are candidates until correction-specific qualification completes.
+/// Product recommendation, independent of model ownership and saved selections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelRole {
+    Recommended,
     Challenger,
 }
 
@@ -147,30 +148,29 @@ pub fn sampling_preset(id: &str) -> Result<(f64, u64, f64, f64), CatalogError> {
     match active.id {
         QWEN2B_MODEL_ID | "qwen4b-family" => Ok((0.6, 20, 0.95, 0.0)),
         "ling-challenger" => Ok((1.0, 20, 0.95, 0.0)),
-        // Greedy decoding for a 1.7B model: sampling noise on a small model is a correction
-        // it cannot recover from, and the vendor card ships no correction-specific preset.
+        // Correction-specific development setting; vendor sampling is measured separately.
         LFM3_MODEL_ID => Ok((0.0, 1, 1.0, 0.0)),
         _ => Err(CatalogError::UnknownArtifact),
     }
 }
-pub const BACKEND_CPU_ID: &str = "llama-b12110-cpu-x64";
-pub const BACKEND_CUDA12_ID: &str = "llama-b12110-cuda-12.4-x64";
-pub const BACKEND_CUDART12_ID: &str = "cudart-b12110-cuda-12.4-x64";
+pub const BACKEND_CPU_ID: &str = "llama-b12359-cpu-x64";
+pub const BACKEND_CUDA12_ID: &str = "llama-b12359-cuda-12.4-x64";
+pub const BACKEND_CUDART12_ID: &str = "cudart-b12359-cuda-12.4-x64";
 
 const HF_HOSTS: &[&str] = &["huggingface.co", "us.aws.cdn.hf.co"];
 const GITHUB_HOSTS: &[&str] = &["github.com", "release-assets.githubusercontent.com"];
 
-const LLAMA_LICENSE: &str = "https://raw.githubusercontent.com/ggml-org/llama.cpp/b12110/LICENSE";
+const LLAMA_LICENSE: &str = "https://raw.githubusercontent.com/ggml-org/llama.cpp/b12359/LICENSE";
 const LLAMA_RELEASE_ASSETS: &str =
-    "https://github.com/ggml-org/llama.cpp/releases/expanded_assets/b12110";
-const LLAMA_RELEASE_TAG: &str = "https://github.com/ggml-org/llama.cpp/releases/tag/b12110";
+    "https://github.com/ggml-org/llama.cpp/releases/expanded_assets/b12359";
+const LLAMA_RELEASE_TAG: &str = "https://github.com/ggml-org/llama.cpp/releases/tag/b12359";
 const CUDA_12_4_EULA: &str = "https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html";
 
-/// Reviewed active candidates; listing order is not a quality ranking.
+/// The first-run recommendation is first; other entries are selectable alternatives.
 pub const MODELS: &[ModelArtifact] = &[
     ModelArtifact {
         id: LFM3_MODEL_ID,
-        role: ModelRole::Challenger,
+        role: ModelRole::Recommended,
         repository: "LiquidAI/LFM3-1.7B-GGUF",
         base_model: "LiquidAI/LFM3-1.7B",
         revision: "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
@@ -248,13 +248,13 @@ pub const BACKENDS: &[BackendArtifact] = &[
         id: BACKEND_CPU_ID,
         backend: BackendKind::Cpu,
         repository: "ggml-org/llama.cpp",
-        source_revision: "b12110",
-        source_commit_prefix: "cd959bae9",
-        build_label: "0.9.0-dev12110",
-        file_name: "llama-b12110-bin-win-cpu-x64.zip",
-        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-cpu-x64.zip",
-        expected_bytes: 24_708_445,
-        expected_sha256: "98901e327c252875accaf2d1bf364e10e868843b0b63468baad1aa945cdc5da2",
+        source_revision: "b12359",
+        source_commit_prefix: "b1b770d90",
+        build_label: "1.0.0-dev12359",
+        file_name: "llama-b12359-bin-win-cpu-x64.zip",
+        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-cpu-x64.zip",
+        expected_bytes: 25_097_509,
+        expected_sha256: "837c1655e87df3b66989f4be33a792a1399c785bf259038dc75c900096683e69",
         redirect_hosts: GITHUB_HOSTS,
         license_label: "MIT (llama.cpp project)",
         license_reference: LLAMA_LICENSE,
@@ -265,13 +265,13 @@ pub const BACKENDS: &[BackendArtifact] = &[
         id: BACKEND_CUDA12_ID,
         backend: BackendKind::Cuda12Backend,
         repository: "ggml-org/llama.cpp",
-        source_revision: "b12110",
-        source_commit_prefix: "cd959bae9",
-        build_label: "0.9.0-dev12110",
-        file_name: "llama-b12110-bin-win-cuda-12.4-x64.zip",
-        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-win-cuda-12.4-x64.zip",
-        expected_bytes: 287_014_657,
-        expected_sha256: "1ce755bc3a061889234048f88e33328e17971eaad73c4666cfeb26026b317fee",
+        source_revision: "b12359",
+        source_commit_prefix: "b1b770d90",
+        build_label: "1.0.0-dev12359",
+        file_name: "llama-b12359-bin-win-cuda-12.4-x64.zip",
+        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12359/llama-b12359-bin-win-cuda-12.4-x64.zip",
+        expected_bytes: 318_976_332,
+        expected_sha256: "e9c0abf442e8339c06728366c1ad2c711332f9939c0c00603fb75d85fd44c914",
         redirect_hosts: GITHUB_HOSTS,
         license_label: "MIT (llama.cpp project)",
         license_reference: LLAMA_LICENSE,
@@ -282,11 +282,11 @@ pub const BACKENDS: &[BackendArtifact] = &[
         id: BACKEND_CUDART12_ID,
         backend: BackendKind::Cuda12Runtime,
         repository: "ggml-org/llama.cpp",
-        source_revision: "b12110",
-        source_commit_prefix: "cd959bae9",
-        build_label: "0.9.0-dev12110",
+        source_revision: "b12359",
+        source_commit_prefix: "b1b770d90",
+        build_label: "1.0.0-dev12359",
         file_name: "cudart-llama-bin-win-cuda-12.4-x64.zip",
-        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12110/cudart-llama-bin-win-cuda-12.4-x64.zip",
+        source_url: "https://github.com/ggml-org/llama.cpp/releases/download/b12359/cudart-llama-bin-win-cuda-12.4-x64.zip",
         expected_bytes: 391_443_627,
         expected_sha256: "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
         redirect_hosts: GITHUB_HOSTS,

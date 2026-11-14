@@ -85,6 +85,7 @@ pub fn catalog_view() -> Value {
         "models":artifact_catalog::MODELS.iter().map(|entry| json!({"id":entry.id,"name":entry.file_name,
             "bytes":entry.expected_bytes,"license":entry.license_label,"licenseUrl":entry.license_reference,
             "candidate":entry.role==artifact_catalog::ModelRole::Challenger,
+            "recommended":entry.role==artifact_catalog::ModelRole::Recommended,
             "samplingPreset":artifact_catalog::sampling_preset(entry.id).ok().map(|(temperature,top_k,top_p,min_p)|
                 json!({"temperature":temperature,"top_k":top_k,"top_p":top_p,"min_p":min_p}))})).collect::<Vec<_>>(),
         "backends":artifact_catalog::BACKENDS.iter().filter(|entry| entry.backend!=BackendKind::Cuda12Runtime)
@@ -97,11 +98,11 @@ pub fn catalog_view() -> Value {
 }
 
 /// Separate, exact limits for the reviewed backend archives. App-update defaults
-/// stay unchanged. Sizes/counts come from the hash-verified b12110 ZIP inventory.
+/// stay unchanged. Sizes/counts come from the hash-verified b12359 ZIP inventory.
 fn extraction_policy(kind: BackendKind) -> ExtractionPolicy {
     let (max_entries, max_entry_bytes, max_total_bytes) = match kind {
-        BackendKind::Cpu => (52, 11_473_920, 63_965_981),
-        BackendKind::Cuda12Backend => (53, 607_684_096, 671_650_077),
+        BackendKind::Cpu => (52, 11_473_920, 64_618_781),
+        BackendKind::Cuda12Backend => (53, 681_820_672, 746_439_453),
         BackendKind::Cuda12Runtime => (3, 473_551_360, 574_138_880),
     };
     ExtractionPolicy {
@@ -319,7 +320,7 @@ mod tests {
             ExtractionPolicy {
                 max_entries: 52,
                 max_entry_bytes: 11_473_920,
-                max_total_bytes: 63_965_981,
+                max_total_bytes: 64_618_781,
                 ..defaults
             }
         );
@@ -327,8 +328,8 @@ mod tests {
             extraction_policy(BackendKind::Cuda12Backend),
             ExtractionPolicy {
                 max_entries: 53,
-                max_entry_bytes: 607_684_096,
-                max_total_bytes: 671_650_077,
+                max_entry_bytes: 681_820_672,
+                max_total_bytes: 746_439_453,
                 ..defaults
             }
         );

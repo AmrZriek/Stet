@@ -785,30 +785,48 @@ mod imp {
     }
 
     const WM_RECONFIGURE: u32 = 0x8000 + 31;
-    /// A thread timer (SetTimer with a null window) posts WM_TIMER to this thread while its
-    /// queue is otherwise idle, so a failed binding is retried without polling.
-    const RETRY_INTERVAL_MS: u32 = 2_000;
+    /// Bounded retry configuration: 5 attempts with exponential backoff (2s, 4s, 8s, 16s, 30s).
+    const MAX_HOTKEY_RETRIES: u32 = 5;
+    const RETRY_BACKOFF_MS: [u32; 5] = [2_000, 4_000, 8_000, 16_000, 30_000];
 
     /// A missing binding is not permanent: another application can hold the key at launch and
-    /// release it later, so keep a bounded-cost timer armed while any configured binding is
-    /// unregistered.
-    fn arm_retry_timer(registered: &Registrations, timer: &mut usize, report: &SharedReport) {
+    /// release it later, so keep a bounded timer armed while any configured binding is
+    /// unregistered, stopping after 5 attempts.
+    fn arm_retry_timer(
+        registered: &Registrations,
+        timer: &mut usize,
+        attempts: &mut u32,
+        report: &SharedReport,
+    ) {
         if registered.retry_needed() {
-            if *timer == 0 {
-                // A null-window timer receives a Windows-generated ID. Retain that
-                // ID for both WM_TIMER dispatch and cancellation.
-                *timer = unsafe { SetTimer(core::ptr::null_mut(), 0, RETRY_INTERVAL_MS, None) };
-                if *timer == 0
-                    && let Ok(mut status) = report.lock()
-                {
-                    status.0.push_str(
-                        "; automatic retry timer unavailable; save shortcuts to retry registration",
-                    );
+            if *attempts >= MAX_HOTKEY_RETRIES {
+                if *timer != 0 {
+                    unsafe { KillTimer(core::ptr::null_mut(), *timer) };
+                    *timer = 0;
                 }
+                return;
             }
-        } else if *timer != 0 {
-            unsafe { KillTimer(core::ptr::null_mut(), *timer) };
-            *timer = 0;
+            let interval = RETRY_BACKOFF_MS[(*attempts as usize).min(RETRY_BACKOFF_MS.len() - 1)];
+            if *timer != 0 {
+                unsafe { KillTimer(core::ptr::null_mut(), *timer) };
+                *timer = 0;
+            }
+            // A null-window timer receives a Windows-generated ID. Retain that
+            // ID for both WM_TIMER dispatch and cancellation.
+            *timer = unsafe { SetTimer(core::ptr::null_mut(), 0, interval, None) };
+            if *timer == 0
+                && let Ok(mut status) = report.lock()
+            {
+                status.0.push_str(
+                    "; automatic retry timer unavailable; save shortcuts to retry registration",
+                );
+            }
+        } else {
+            *attempts = 0;
+            if *timer != 0 {
+                unsafe { KillTimer(core::ptr::null_mut(), *timer) };
+                *timer = 0;
+            }
         }
     }
 
@@ -1065,9 +1083,10 @@ mod imp {
             return;
         }
         let mut retry_timer = 0;
+        let mut retry_attempts: u32 = 0;
         let recording = Rc::new(RefCell::new(Recording::default()));
         let mut key_hook = KeyHook::default();
-        arm_retry_timer(&registered, &mut retry_timer, &report);
+        arm_retry_timer(&registered, &mut retry_timer, &mut retry_attempts, &report);
         let mut msg = MSG::default();
         loop {
             let got = unsafe { GetMessageW(&mut msg, hwnd, 0, 0) };
@@ -1098,15 +1117,22 @@ mod imp {
                     } else {
                         apply_command(command, &mut registered, &mut registrar, &report);
                         key_hook.sync_keys(&registered);
+                        retry_attempts = 0;
+                        arm_retry_timer(
+                            &registered,
+                            &mut retry_timer,
+                            &mut retry_attempts,
+                            &report,
+                        );
                     }
-                    arm_retry_timer(&registered, &mut retry_timer, &report);
                 }
             } else if msg.message == WM_TIMER && retry_timer != 0 && msg.wParam == retry_timer {
+                retry_attempts += 1;
                 if let Some(update) = registered.retry_missing(&mut registrar) {
                     publish(&report, &update);
                     key_hook.sync_keys(&registered);
                 }
-                arm_retry_timer(&registered, &mut retry_timer, &report);
+                arm_retry_timer(&registered, &mut retry_timer, &mut retry_attempts, &report);
             }
             let mut queued = MSG::default();
             if unsafe { PeekMessageW(&mut queued, hwnd, WM_HOTKEY, WM_HOTKEY, PM_NOREMOVE) } == 0 {
