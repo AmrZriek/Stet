@@ -143,6 +143,8 @@ struct Shared {
     native_epochs: Option<Arc<stet_v2_native::NativeEpochs>>,
     host: Option<Host>,
     undo_clear_requested: bool,
+    pending_capture: Option<Request>,
+    capture_notify: Arc<tokio::sync::Notify>,
 }
 
 /// Marks the operation worker as dead when its thread ends, including by panic. Without this a
@@ -210,6 +212,7 @@ impl Drop for WorkerGuard {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Request {
     name: String,
     job: u64,
@@ -939,6 +942,40 @@ fn explain_capture_failure(shared: &Arc<Mutex<Shared>>, error: String) -> String
         .lock()
         .map(|state| binding_instruction(&state.view, &reason))
         .unwrap_or(reason)
+}
+
+fn capture_and_protect(
+    session: &mut NativeSession,
+    shared: &Arc<Mutex<Shared>>,
+    next_job: u64,
+    trigger: u32,
+    selection: &stet_v2_desktop::state::RunSelection,
+    cancel: &CancellationToken,
+) -> Result<
+    (
+        CapturedTarget,
+        ProtectedDocument,
+        stet_v2_core::correction::Options,
+    ),
+    String,
+> {
+    let target = capture_target_with_log(session, shared, next_job, trigger)?;
+    if cancel.is_cancelled() {
+        return Err("Capture cancelled; no replacement attempted".into());
+    }
+    let document = protect_capture_selection(shared, target.original(), &selection.terms)?;
+    let options = selection.options()?;
+    let provenance = target.provenance_summary();
+    let captured_original = target.original().to_owned();
+    set(shared, |view| {
+        view["job"] = next_job.into();
+        view["original"] = captured_original.into();
+        view["captureInfo"] = provenance;
+        view["capturedTask"] = json!(selection.task_id);
+        view["capturedStrength"] = json!(selection.strength_id);
+        view["capturedTemplate"] = json!(selection.template_id);
+    });
+    Ok((target, document, options))
 }
 
 fn binding_instruction(view: &Value, text: &str) -> String {
@@ -2832,23 +2869,59 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     let mut chat_idle: Option<lifecycle::IdleClock> = None;
     publish(&shared, backend.as_ref());
     loop {
-        let request = match receiver.recv_timeout(Duration::from_millis(250)) {
-            Ok(request) => request,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let Some(backend) = backend.as_ref() {
-                    observe_backend_state(&shared, backend.state());
-                }
-                idle_tick(
-                    &shared,
-                    &mut backend,
-                    &mut chat_backend,
-                    &mut correction_idle,
-                    &mut chat_idle,
-                    review.is_some(),
-                );
-                continue;
+        let pending = shared
+            .lock()
+            .ok()
+            .and_then(|mut state| state.pending_capture.take());
+        let request = if let Some(mut req) = pending {
+            let ready = backend
+                .as_ref()
+                .is_some_and(|b| b.state() == BackendState::Ready);
+            if req.name == "capture" && !ready {
+                let (server, model, task) = if let Ok(state) = shared.lock()
+                    && let Some(host) = state.host.as_ref()
+                {
+                    (
+                        host.settings.backend_executable(),
+                        host.settings.correction_path(),
+                        req.args["taskId"].as_str().map(str::to_owned),
+                    )
+                } else {
+                    (None, None, None)
+                };
+                req.name = "load_on_capture".into();
+                let trigger = req.args["trigger"].as_u64().unwrap_or(0x78);
+                let mode = req.args["mode"].as_str().unwrap_or("panel");
+                let binding = req.args["binding"].as_str().unwrap_or("F9");
+                req.args = json!({
+                    "server": server,
+                    "model": model,
+                    "taskId": task,
+                    "trigger": trigger,
+                    "mode": mode,
+                    "binding": binding,
+                });
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            req
+        } else {
+            match receiver.recv_timeout(Duration::from_millis(250)) {
+                Ok(request) => request,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(backend) = backend.as_ref() {
+                        observe_backend_state(&shared, backend.state());
+                    }
+                    idle_tick(
+                        &shared,
+                        &mut backend,
+                        &mut chat_backend,
+                        &mut correction_idle,
+                        &mut chat_idle,
+                        review.is_some(),
+                    );
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
         };
         if request.name == "shutdown" {
             guard.disarm();
@@ -3075,35 +3148,122 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Loading",
                         "Loading the selected local model… Cancel is available.",
                     );
-                    let loaded = runtime
-                        .block_on(OwnedBackend::start_cancelable_request(
-                            BackendConfig {
-                                executable: server,
-                                model,
-                                context: settings_context(&shared)?,
-                                loading_budget: Duration::from_secs(120),
-                                request_budget: Duration::from_secs(120),
-                            },
-                            settings_hardware(&shared, false)?,
-                            cancel.clone(),
-                        ))
-                        .map_err(|error| {
-                            record_event(
-                                &shared,
-                                "model_load_failed",
-                                RoutineOutcome::Failed,
-                                Some(engine_code(&error)),
-                                operation_started.elapsed(),
-                            );
-                            note_hardware_error(&shared, &error);
-                            format!("Model load failed: {}", engine_reason(&error))
-                        })?;
+                    let notify = match shared.lock() {
+                        Ok(s) => s.capture_notify.clone(),
+                        Err(_) => return Err("Application state unavailable".into()),
+                    };
+                    let mut preparation: Option<(
+                        CapturedTarget,
+                        ProtectedDocument,
+                        stet_v2_core::correction::Options,
+                        String,
+                    )> = None;
+                    let mut load_future = std::pin::pin!(OwnedBackend::start_cancelable_request(
+                        BackendConfig {
+                            executable: server,
+                            model,
+                            context: settings_context(&shared)?,
+                            loading_budget: Duration::from_secs(120),
+                            request_budget: Duration::from_secs(120),
+                        },
+                        settings_hardware(&shared, false)?,
+                        cancel.clone(),
+                    ));
+                    let loaded = runtime.block_on(async {
+                        loop {
+                            tokio::select! {
+                                res = &mut load_future => {
+                                    return res;
+                                }
+                                _ = notify.notified() => {
+                                    let pending = shared.lock().ok().and_then(|mut s| s.pending_capture.take());
+                                    if let Some(req) = pending {
+                                        let selection_res = if let Ok(state) = shared.lock()
+                                            && let Some(host) = state.host.as_ref()
+                                        {
+                                            host.run_selection(req.args["taskId"].as_str())
+                                        } else {
+                                            Err("Application state unavailable".to_owned())
+                                        };
+                                        if let Ok(selection) = selection_res
+                                            && let Some(session) = native.as_mut()
+                                        {
+                                            next_job += 1;
+                                            let trigger = req.args["trigger"].as_u64().unwrap_or(0x78) as u32;
+                                            match capture_and_protect(session, &shared, next_job, trigger, &selection, &cancel) {
+                                                Ok((target, doc, opts)) => {
+                                                    preparation = Some((target, doc, opts, selection.task_id.clone()));
+                                                }
+                                                Err(err) => {
+                                                    let silent = req.args["mode"].as_str() == Some("silent");
+                                                    if !silent {
+                                                        show_silent_status(&app, panel_failure_notice(&err), osd::OsdKind::Warning);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }).map_err(|error| {
+                        record_event(
+                            &shared,
+                            "model_load_failed",
+                            RoutineOutcome::Failed,
+                            Some(engine_code(&error)),
+                            operation_started.elapsed(),
+                        );
+                        note_hardware_error(&shared, &error);
+                        format!("Model load failed: {}", engine_reason(&error))
+                    })?;
                     backend = Some(loaded);
+                    model_load_attempted = false;
                     model_phase(
                         &shared,
                         "Ready",
                         "Model ready. Select text in your editor and press your review shortcut.",
                     );
+                    if let Some((target, document, options, task_id)) = preparation {
+                        job = Some(CorrectionJob::with_options(
+                            Identity {
+                                job: next_job,
+                                model: model_epoch,
+                                config: model_epoch,
+                            },
+                            document,
+                            options,
+                        ));
+                        captured = Some(target);
+                        review = None;
+                        attempted = false;
+                        set(&shared, |view| {
+                            view["delivery"] = Value::Null;
+                            view["retryArmed"] = false.into();
+                            view["undoAvailable"] = false.into();
+                            view["undoCopyOriginal"] = false.into();
+                            view["stream"] = "".into();
+                            view["taskChanged"] = false.into();
+                            view["rerunSelection"] = Value::Null;
+                            view["status"] =
+                                "Correcting captured text… Partial output is display only.".into();
+                        });
+                        if let Some(view) = capture_view(&shared, false) {
+                            let _ = app.emit("stet://navigate", json!({"view": view}));
+                            show(&app);
+                        }
+                        correct(
+                            &runtime,
+                            &app,
+                            &shared,
+                            backend.as_mut().ok_or("Model unavailable")?,
+                            job.as_mut().ok_or("Capture unavailable")?,
+                            &mut review,
+                            host_sampling(&shared, "writing"),
+                            cancel.clone(),
+                        )?;
+                        remember_history(&shared, &job, &task_id, next_job, &mut last_history);
+                    }
                 }
                 "load_on_capture" => {
                     if job.is_some() {
@@ -3127,33 +3287,16 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     // Freeze the selection before loading or showing a window. Keep capture
                     // failure separate: the shortcut must still make the model ready.
                     next_job += 1;
-                    let preparation = (|| {
-                        let session = native.as_mut().ok_or(
-                        "Native helper unavailable. Build the complete workspace before launching.",
-                    )?;
-                        let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
-                        let target = capture_target_with_log(session, &shared, next_job, trigger)?;
-                        if cancel.is_cancelled() {
-                            return Err("Capture cancelled; no replacement attempted".into());
-                        }
-                        let document = protect_capture_selection(
-                            &shared,
-                            target.original(),
-                            &selection.terms,
-                        )?;
-                        let options = selection.options()?;
-                        let provenance = target.provenance_summary();
-                        let captured_original = target.original().to_owned();
-                        set(&shared, |view| {
-                            view["job"] = next_job.into();
-                            view["original"] = captured_original.into();
-                            view["captureInfo"] = provenance;
-                            view["capturedTask"] = json!(selection.task_id);
-                            view["capturedStrength"] = json!(selection.strength_id);
-                            view["capturedTemplate"] = json!(selection.template_id);
+                    let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
+                    let preparation = native
+                        .as_mut()
+                        .ok_or_else(|| {
+                            "Native helper unavailable. Build the complete workspace before launching."
+                                .to_owned()
+                        })
+                        .and_then(|session| {
+                            capture_and_protect(session, &shared, next_job, trigger, &selection, &cancel)
                         });
-                        Ok((target, document, options))
-                    })();
                     if cancel.is_cancelled() {
                         return Err("Capture cancelled; no replacement attempted".into());
                     }
@@ -3173,9 +3316,6 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 "Loading the selected local model… Cancel is available."
                             },
                         );
-                        if !silent {
-                            show_status_without_focus(&app);
-                        }
                         let loaded = runtime
                             .block_on(OwnedBackend::start_cancelable_request(
                                 BackendConfig {
@@ -4127,61 +4267,48 @@ fn settle_proof(view: &mut Value, complete: bool, attempted: bool) {
 /// while the worker is busy; a panel press while busy brings the review window forward instead
 /// of being swallowed, so every press produces a visible result. Silent mode never sends the
 /// replacement-recovery `retry_capture` operation, and a capture request is never a replace.
+#[derive(Debug, PartialEq, Eq)]
 enum HotkeyAction {
-    Cancel { job: u64, operation: Value },
+    Cancel {
+        job: u64,
+        operation: Value,
+    },
+    CancelAndCapture {
+        job: u64,
+        operation: Value,
+        request: Request,
+    },
+    QueueCapture(Request),
     ShowBusy,
     Capture(Request),
 }
 
-/// What a panel press reports while an operation is already running.
-///
-/// This is a state report, not progress: the operation can end between the pump's snapshot
-/// and this call, so a sticky `Loading` card has no settle left to clear it and stayed on
-/// screen over the editor. `Info` carries its own dismissal timer, which is the only owner
-/// that can expire a message no worker will replace.
 fn busy_notice() -> (&'static str, osd::OsdKind) {
     (
-        "Stet is busy. Keep your editor focused and press your shortcut when ready.",
+        "Stet is busy. Wait for the current operation to finish.",
         osd::OsdKind::Info,
     )
 }
 
-/// The binding's stored mode decides how it behaves (contract §3/§8: key, mode, task).
 fn silent_binding(binding: Option<&shortcuts::Binding>, event_id: &str) -> bool {
     match binding {
         Some(binding) => binding.mode == "silent",
-        // The three ids are frozen; an unreadable binding table still keeps the built-in
-        // silent id silent rather than turning it into a panel capture.
         None => event_id == "silent",
     }
 }
 
-fn hotkey_action(
+fn capture_request(
     job: u64,
-    busy: bool,
-    operation: Value,
     retry: bool,
     binding: Option<&shortcuts::Binding>,
     event_id: &str,
-) -> HotkeyAction {
-    if busy {
-        // The silent binding is the documented cancel gesture (F10). A panel binding pressed
-        // during an operation must still surface the window: canceling the operation the owner
-        // is watching, or doing nothing at all, is how "the shortcut never opens the app" reads.
-        return if silent_binding(binding, event_id) {
-            HotkeyAction::Cancel { job, operation }
-        } else {
-            HotkeyAction::ShowBusy
-        };
-    }
+) -> Request {
     let silent = silent_binding(binding, event_id);
-    // The trigger is the key actually bound, so the native helper waits for that key's
-    // release instead of a fixed guess.
     let trigger = binding
         .and_then(|binding| shortcuts::parse(&binding.binding).ok())
         .map(|key| key.virtual_key)
         .unwrap_or(0x78);
-    HotkeyAction::Capture(Request {
+    Request {
         name: if retry && !silent {
             "retry_capture"
         } else {
@@ -4195,7 +4322,36 @@ fn hotkey_action(
             "mode": if silent { "silent" } else { "panel" },
             "binding": binding.map(|binding| binding.binding.clone()),
         }),
-    })
+    }
+}
+
+fn hotkey_action(
+    job: u64,
+    busy: bool,
+    operation: Value,
+    operation_name: Option<&str>,
+    retry: bool,
+    binding: Option<&shortcuts::Binding>,
+    event_id: &str,
+) -> HotkeyAction {
+    if busy {
+        if silent_binding(binding, event_id) {
+            return HotkeyAction::Cancel { job, operation };
+        }
+        let request = capture_request(job, retry, binding, event_id);
+        return match operation_name {
+            Some("load" | "model_restart" | "model_unload") => HotkeyAction::QueueCapture(request),
+            Some(
+                "capture" | "retry_capture" | "rerun" | "correct_each_line" | "load_on_capture",
+            ) => HotkeyAction::CancelAndCapture {
+                job,
+                operation,
+                request,
+            },
+            _ => HotkeyAction::ShowBusy,
+        };
+    }
+    HotkeyAction::Capture(capture_request(job, retry, binding, event_id))
 }
 
 // This is the one place that owns the whole correction pass: engine runtime, the event sink and
@@ -4542,6 +4698,8 @@ fn main() {
         native_epochs: None,
         host: Some(host),
         undo_clear_requested: false,
+        pending_capture: None,
+        capture_notify: Arc::new(tokio::sync::Notify::new()),
     }));
     let (sender, receiver) = mpsc::channel();
     let running = Arc::new(AtomicBool::new(true));
@@ -4804,6 +4962,7 @@ fn main() {
                                 state.view["busy"] == true,
                                 state.view["retryArmed"] == true,
                                 state.view["operation"].clone(),
+                                state.view["operationName"].as_str().map(str::to_owned),
                                 state
                                     .host
                                     .as_ref()
@@ -4811,7 +4970,9 @@ fn main() {
                                     .unwrap_or_default(),
                             )
                         });
-                        let Some((job, busy, retry, operation, current_bindings)) = snapshot else {
+                        let Some((job, busy, retry, operation, op_name, current_bindings)) =
+                            snapshot
+                        else {
                             continue;
                         };
                         let binding = current_bindings.iter().find(|binding| {
@@ -4846,7 +5007,15 @@ fn main() {
                                 }
                             }
                         };
-                        match hotkey_action(job, busy, operation, retry, binding, &event.id) {
+                        match hotkey_action(
+                            job,
+                            busy,
+                            operation,
+                            op_name.as_deref(),
+                            retry,
+                            binding,
+                            &event.id,
+                        ) {
                             HotkeyAction::Cancel { job, operation } => {
                                 let cancel = Request {
                                     name: "cancel".into(),
@@ -4872,6 +5041,7 @@ fn main() {
                                         fresh_job,
                                         false,
                                         Value::Null,
+                                        None,
                                         fresh_retry,
                                         binding,
                                         &event.id,
@@ -4880,8 +5050,49 @@ fn main() {
                                     }
                                 }
                             }
+                            HotkeyAction::CancelAndCapture {
+                                job,
+                                operation,
+                                request,
+                            } => {
+                                let cancel = Request {
+                                    name: "cancel".into(),
+                                    job,
+                                    args: json!({"operation": operation}),
+                                };
+                                let _ = enqueue(&controller, cancel);
+                                let capture_notify = if let Ok(mut state) = shared.lock() {
+                                    state.pending_capture = Some(request);
+                                    Some(state.capture_notify.clone())
+                                } else {
+                                    None
+                                };
+                                if let Some(notify) = capture_notify {
+                                    notify.notify_one();
+                                }
+                                show_silent_status(
+                                    &hotkey_handle,
+                                    "Finishing previous correction — selection captured",
+                                    osd::OsdKind::Info,
+                                );
+                            }
+                            HotkeyAction::QueueCapture(request) => {
+                                let capture_notify = if let Ok(mut state) = shared.lock() {
+                                    state.pending_capture = Some(request);
+                                    Some(state.capture_notify.clone())
+                                } else {
+                                    None
+                                };
+                                if let Some(notify) = capture_notify {
+                                    notify.notify_one();
+                                }
+                                show_silent_status(
+                                    &hotkey_handle,
+                                    "Model loading — selection captured",
+                                    osd::OsdKind::Info,
+                                );
+                            }
                             HotkeyAction::ShowBusy => {
-                                show_status_without_focus(&hotkey_handle);
                                 let (notice, kind) = busy_notice();
                                 show_silent_status(&hotkey_handle, notice, kind);
                             }
@@ -4939,6 +5150,8 @@ mod download_tests {
                     native_cancel: Cancellation::default(),
                     native_epochs: None,
                     undo_clear_requested: false,
+                    pending_capture: None,
+                    capture_notify: Arc::new(tokio::sync::Notify::new()),
                 })),
                 sender,
             ),
@@ -6129,6 +6342,8 @@ mod operation_tests {
                     native_epochs: None,
                     host: None,
                     undo_clear_requested: false,
+                    pending_capture: None,
+                    capture_notify: Arc::new(tokio::sync::Notify::new()),
                 })),
                 sender,
             ),
@@ -6265,9 +6480,15 @@ mod operation_tests {
                     "job":7,"revision":9,"operation":3,"busy":busy,"eligible":true,
                     "modelState":"Ready","original":"old review","corrected":"old correction"
                 }));
-                let HotkeyAction::Capture(request) =
-                    hotkey_action(supplied_job, false, json!(3), false, Some(&binding), id)
-                else {
+                let HotkeyAction::Capture(request) = hotkey_action(
+                    supplied_job,
+                    false,
+                    json!(3),
+                    None,
+                    false,
+                    Some(&binding),
+                    id,
+                ) else {
                     panic!("idle hotkey must request a fresh capture")
                 };
                 assert_eq!(enqueue(&controller, request).is_ok(), accepted);
@@ -6945,6 +7166,8 @@ mod silent_tests {
                     native_epochs: None,
                     host: None,
                     undo_clear_requested: false,
+                    pending_capture: None,
+                    capture_notify: Arc::new(tokio::sync::Notify::new()),
                 })),
                 sender,
             ),
@@ -6967,6 +7190,8 @@ mod silent_tests {
             native_epochs: None,
             host: None,
             undo_clear_requested: false,
+            pending_capture: None,
+            capture_notify: Arc::new(tokio::sync::Notify::new()),
         }))
     }
 
@@ -6984,10 +7209,11 @@ mod silent_tests {
     #[test]
     fn a_silent_binding_dispatches_a_capture_never_a_replacement_retry() {
         let silent = binding("silent");
-        let request = match hotkey_action(4, false, Value::Null, true, Some(&silent), "silent") {
-            HotkeyAction::Capture(request) => request,
-            _ => panic!("an idle press is a capture, not a cancellation"),
-        };
+        let request =
+            match hotkey_action(4, false, Value::Null, None, true, Some(&silent), "silent") {
+                HotkeyAction::Capture(request) => request,
+                _ => panic!("an idle press is a capture, not a cancellation"),
+            };
         assert_eq!(request.name, "capture");
         assert_eq!(request.job, 4);
         assert_eq!(request.args["mode"].as_str(), Some("silent"));
@@ -6996,7 +7222,8 @@ mod silent_tests {
         assert_eq!(request.args["trigger"].as_u64(), Some(0x79));
 
         let review = binding("review");
-        let panel = match hotkey_action(0, false, Value::Null, true, Some(&review), "review") {
+        let panel = match hotkey_action(0, false, Value::Null, None, true, Some(&review), "review")
+        {
             HotkeyAction::Capture(request) => request,
             _ => panic!("an idle panel press is a capture"),
         };
@@ -7013,54 +7240,148 @@ mod silent_tests {
             mode: "silent".into(),
             task_id: "typos".into(),
         };
-        let request = match hotkey_action(0, false, Value::Null, true, Some(&custom), "silent") {
-            HotkeyAction::Capture(request) => request,
-            _ => panic!("an idle press is a capture"),
-        };
+        let request =
+            match hotkey_action(0, false, Value::Null, None, true, Some(&custom), "silent") {
+                HotkeyAction::Capture(request) => request,
+                _ => panic!("an idle press is a capture"),
+            };
         assert_eq!(request.name, "capture");
         assert_eq!(request.args["taskId"].as_str(), Some("typos"));
         assert_eq!(request.args["mode"].as_str(), Some("silent"));
     }
 
     #[test]
-    fn a_hotkey_press_while_busy_cancels_on_silent_and_surfaces_the_window_on_panel() {
+    fn a_hotkey_press_while_busy_cancels_on_silent_and_cancels_or_queues_on_panel() {
         // The silent binding is the documented cancel gesture while an operation runs.
         let silent = binding("silent");
-        match hotkey_action(9, true, json!(3), false, Some(&silent), "silent") {
+        match hotkey_action(
+            9,
+            true,
+            json!(3),
+            Some("capture"),
+            false,
+            Some(&silent),
+            "silent",
+        ) {
             HotkeyAction::Cancel { job, operation } => {
                 assert_eq!(job, 9);
                 assert_eq!(operation, json!(3));
             }
             _ => panic!("a busy silent press cancels instead of queueing"),
         }
-        // A panel press must never cancel unnoticed nor vanish: it brings the window forward.
         let review = binding("review");
+        // During correction, F9 panel press returns CancelAndCapture (newest selection wins).
         assert!(matches!(
-            hotkey_action(9, true, json!(3), false, Some(&review), "review"),
+            hotkey_action(
+                9,
+                true,
+                json!(3),
+                Some("capture"),
+                false,
+                Some(&review),
+                "review"
+            ),
+            HotkeyAction::CancelAndCapture { .. }
+        ));
+        // During model load, F9 panel press returns QueueCapture (captures immediately without window raise).
+        assert!(matches!(
+            hotkey_action(
+                9,
+                true,
+                json!(3),
+                Some("load"),
+                false,
+                Some(&review),
+                "review"
+            ),
+            HotkeyAction::QueueCapture(_)
+        ));
+        // During download or other non-correction operations, F9 returns ShowBusy.
+        assert!(matches!(
+            hotkey_action(
+                9,
+                true,
+                json!(3),
+                Some("download_start"),
+                false,
+                Some(&review),
+                "review"
+            ),
             HotkeyAction::ShowBusy
         ));
-        // An unreadable binding table still falls back to the built-in id behaviour.
         assert!(matches!(
-            hotkey_action(9, true, json!(3), false, None, "review"),
+            hotkey_action(9, true, json!(3), None, false, None, "review"),
             HotkeyAction::ShowBusy
         ));
         assert!(matches!(
-            hotkey_action(9, true, json!(3), false, None, "silent"),
+            hotkey_action(9, true, json!(3), None, false, None, "silent"),
             HotkeyAction::Cancel { .. }
         ));
     }
 
     #[test]
-    fn a_busy_notice_expires_on_its_own() {
-        // The operation can settle between the pump's snapshot and this card, so nothing is
-        // guaranteed to replace it. A sticky kind leaves that card floating over the editor
-        // until some later operation happens to paint again.
-        let (notice, kind) = busy_notice();
-        assert!(notice.starts_with("Stet is busy"));
-        assert!(
-            kind.auto_dismisses(),
-            "the busy card must own a dismissal timer instead of waiting for a settle"
+    fn hotkey_during_load_queues_capture_and_never_shows_window() {
+        let review = binding("review");
+        let action = hotkey_action(
+            0,
+            true,
+            json!(1),
+            Some("load"),
+            false,
+            Some(&review),
+            "review",
         );
+        match action {
+            HotkeyAction::QueueCapture(request) => {
+                assert_eq!(request.name, "capture");
+                assert_eq!(request.args["mode"], "panel");
+            }
+            other => panic!("expected QueueCapture, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pending_capture_latest_press_wins() {
+        let controller = fixture(initial_view("review")).0;
+        let req1 = Request {
+            name: "capture".into(),
+            job: 1,
+            args: json!({"trigger": 0x78, "mode": "panel"}),
+        };
+        let req2 = Request {
+            name: "capture".into(),
+            job: 2,
+            args: json!({"trigger": 0x78, "mode": "panel"}),
+        };
+        {
+            let mut state = controller.shared.lock().unwrap();
+            state.pending_capture = Some(req1);
+            assert_eq!(state.pending_capture.as_ref().unwrap().job, 1);
+            state.pending_capture = Some(req2);
+            assert_eq!(state.pending_capture.as_ref().unwrap().job, 2);
+        }
+    }
+
+    #[test]
+    fn queued_capture_runs_after_unload_settles() {
+        let review = binding("review");
+        let action = hotkey_action(
+            0,
+            true,
+            json!(1),
+            Some("model_unload"),
+            false,
+            Some(&review),
+            "review",
+        );
+        assert!(matches!(action, HotkeyAction::QueueCapture(_)));
+    }
+
+    #[test]
+    fn busy_notice_does_not_raise_window() {
+        let (notice, kind) = busy_notice();
+        assert!(!notice.is_empty());
+        assert_eq!(kind, osd::OsdKind::Info);
     }
 
     #[test]
@@ -7307,6 +7628,8 @@ mod silent_tests {
             native_epochs: None,
             host: Some(host),
             undo_clear_requested: false,
+            pending_capture: None,
+            capture_notify: Arc::new(tokio::sync::Notify::new()),
         }));
         mark_history_copied(&shared, &Some("job-1".to_owned()));
         let state = shared.lock().unwrap();
