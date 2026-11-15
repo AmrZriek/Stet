@@ -494,16 +494,16 @@ mod imp {
 
     use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
         VK_SHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK, KBDLLHOOKSTRUCT, KillTimer, MSG,
-        PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW,
-        UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
-        WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+        AllowSetForegroundWindow, CallNextHookEx, GetForegroundWindow, GetMessageW, HHOOK,
+        KBDLLHOOKSTRUCT, KillTimer, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer,
+        SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP,
+        WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
     };
 
     /// The last published registration outcome: one status line plus per-binding results.
@@ -1103,6 +1103,12 @@ mod imp {
                     .iter()
                     .find(|known| known.slot == slot && matches_message(&known.key, msg.lParam))
                 {
+                    if recorded.is_none() {
+                        // Retain foreground-activation permission across slow UIA/clipboard capture before `show()`.
+                        unsafe {
+                            AllowSetForegroundWindow(GetCurrentProcessId());
+                        }
+                    }
                     let _ = event_tx.send(HotkeyEvent {
                         id: binding.request.id.clone(),
                         binding: binding.request.binding.clone(),
