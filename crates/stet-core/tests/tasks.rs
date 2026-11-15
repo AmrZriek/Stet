@@ -110,7 +110,7 @@ const FROZEN: [(&str, &str, &str); 7] = [
     (
         "full",
         "BASE-V1-FULL",
-        "345dff30fdf1f22f31b1045e1eb7111e8a9f03bf44ffd2a7e6d9de46468d90a9",
+        "c8b2bb047ceca3c1e679127743d17571386d720af2200236320741e1dce3cf3c",
     ),
     (
         "rewrite",
@@ -223,10 +223,10 @@ fn every_body_is_non_empty_and_byte_frozen() {
 
 #[test]
 fn the_four_existing_bodies_are_unchanged() {
-    // Measured before any edit in this pass (git HEAD body files).
+    // FullCorrection removes the trailing unchanged-text escape hatch; the other three match git HEAD.
     assert_eq!(
         sha256_hex(Task::FullCorrection.body().as_bytes()),
-        "345dff30fdf1f22f31b1045e1eb7111e8a9f03bf44ffd2a7e6d9de46468d90a9"
+        "c8b2bb047ceca3c1e679127743d17571386d720af2200236320741e1dce3cf3c"
     );
     assert_eq!(
         sha256_hex(Task::Rewrite.body().as_bytes()),
@@ -406,4 +406,14 @@ fn notes_generation_preserves_exact_atoms_and_all_complete_single_attempt_gates(
             .is_err()
     );
     assert_eq!(changed_atom.corrected(), None);
+}
+
+#[test]
+fn full_correction_body_has_no_unchanged_escape_hatch() {
+    assert!(
+        !Task::FullCorrection
+            .body()
+            .to_ascii_lowercase()
+            .contains("return it unchanged")
+    );
 }

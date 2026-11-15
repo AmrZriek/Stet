@@ -35,9 +35,12 @@ function harness(invoke = async () => {}) {
         addEventListener(name, handler) { handlers.set(name, handler); },
         async fire(name, event = {}) { return handlers.get(name)?.(event); },
         attributes: {},
-        focus() { context.document.activeElement = this; }, select() {},
+        focus() { context.document.activeElement = this; },
+        blur() { if (context.document.activeElement === this) context.document.activeElement = null; },
+        select() {},
         setAttribute(name, value) { this.attributes[name] = String(value); },
         getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null; },
+        hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name); },
         removeAttribute(name) { delete this.attributes[name]; },
         showModal() { this.open = true; },
         close(value) { this.open = false; if (value !== undefined) this.returnValue = value; return this.fire("close"); },
@@ -60,10 +63,11 @@ function harness(invoke = async () => {}) {
   const nativeHandlers = new Map();
   const windowHandlers = new Map();
   const documentHandlers = new Map();
+  let windowFocusCount = 0;
   const context = vm.createContext({
     ...actions, ...settings, ...chat, ...review, ...history, ...navigation, ...welcome, ...shortcutRecorder,
     console, URL, setInterval() {}, setTimeout() {}, clearTimeout() {},
-    window: {innerWidth: 760, innerHeight: 560},
+    window: { innerWidth: 760, innerHeight: 560, focus() { windowFocusCount += 1; } },
     addEventListener(name, handler) { windowHandlers.set(name, handler); },
     Option: function (name, value, defaultSelected, selected) {
       return { text: name, value, selected: selected === true || defaultSelected === true };
@@ -95,11 +99,15 @@ function harness(invoke = async () => {}) {
     sendChat, askConfirm, openEditor, openMenu, pollDelay, buildAboutMount, renderAboutMount, renderReview, render,
     renderChat, renderSettings, renderWelcome, renderHistory, descriptionRow, copy,
     renderBanners, bootFailure, retryBoot, renderRequests,
+    showView, windowCommand, focusReviewNeutral, enterOwnedByControl,
     click: CLICK_ACTIONS, setMenu(value) { menuContext = value; },
     selectHistory(id) { historySelection.id = id; }
   };`, context);
   context.testApi.setState(inspect());
-  return { api: context.testApi, node, calls, documentHandlers, recordingCalls, nativeHandlers, windowHandlers };
+  return {
+    api: context.testApi, node, calls, documentHandlers, recordingCalls, nativeHandlers, windowHandlers,
+    document: context.document, getWindowFocusCount() { return windowFocusCount; },
+  };
 }
 
 test("the app-bar lamp follows backend availability on every review render", () => {
@@ -1036,4 +1044,238 @@ test("model sampling is an explicit writing-only catalog request", async () => {
   await api.click["model-sampling-preset"]();
   assert.equal(calls[0].payload.name,"sampling_preset");
   assert.deepEqual(calls[0].payload.args,{scope:"writing",id:"ling-challenger"});
+});
+
+test("closing via app-close blurs stale focus and review-focus/navigate restore Enter-to-replace", async () => {
+  const { api, node, calls, nativeHandlers, documentHandlers, document, getWindowFocusCount } = harness();
+  api.setState(inspect({ job: 7, revision: 3, eligible: true, corrected: "Clean text.", busy: false }));
+  const closeBtn = node("app-close");
+  closeBtn.closest = (sel) => (sel.includes("button") ? closeBtn : null);
+  closeBtn.focus();
+  assert.equal(document.activeElement, closeBtn);
+
+  await api.windowCommand("close");
+  assert.equal(document.activeElement, null, "closing blurs titlebar button so reopen does not re-activate Close");
+
+  nativeHandlers.get("stet://navigate")({ payload: { view: "review" } });
+  nativeHandlers.get("stet://review-focus")({ payload: {} });
+  assert.ok(getWindowFocusCount() >= 1);
+  assert.equal(document.activeElement, node("review"));
+
+  let prevented = false;
+  documentHandlers.get("keydown")({
+    key: "Enter",
+    target: document.activeElement,
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  const actionCalls = calls.filter((c) => c.name === "action");
+  assert.equal(actionCalls.at(-1).payload.name, "replace");
+  assert.deepEqual(actionCalls.at(-1).payload.args, { revision: 3 });
+});
+
+test("navigating into Review neutralizes stale nav button focus without stealing focus off other views", () => {
+  const { api, node, nativeHandlers, documentHandlers, calls, document } = harness();
+  api.setState(inspect({ job: 4, revision: 1, eligible: true, corrected: "Done.", busy: false }));
+
+  const welcomeBtn = node("welcome-review");
+  welcomeBtn.closest = (sel) => (sel.includes("button") ? welcomeBtn : null);
+  api.showView("welcome", null, { dispatch: false });
+  welcomeBtn.focus();
+
+  api.showView("review", null, { dispatch: false });
+  assert.equal(document.activeElement, node("review"));
+
+  let prevented = false;
+  documentHandlers.get("keydown")({
+    key: "Enter",
+    target: document.activeElement,
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(calls.at(-1).payload.name, "replace");
+
+  api.showView("settings", "general", { dispatch: false });
+  const settingBtn = node("setting-nav-btn");
+  settingBtn.focus();
+  nativeHandlers.get("stet://review-focus")({ payload: {} });
+  assert.equal(document.activeElement, settingBtn, "review-focus does not pull focus away from Settings");
+});
+
+test("strength change, template chip, rerun, and correct-each-line neutralize focus to #review", async () => {
+  const { api, node, calls, documentHandlers, document } = harness();
+
+  // Active job: strength change triggers rerun and moves focus off <select>.
+  api.setState(inspect({ job: 9, revision: 2, eligible: true, corrected: "Ready.", busy: false }));
+  const select = node("strength-select");
+  select.closest = (sel) => (sel.includes("select") ? select : null);
+  select.focus();
+  await documentHandlers.get("change")({
+    target: {
+      value: "gentle",
+      matches(selector) { return selector === "#strength-select"; },
+    },
+  });
+  assert.equal(calls.at(-1).payload.name, "rerun");
+  assert.equal(document.activeElement, node("review"));
+
+  // Job 0: strength change saves default and still moves focus off <select>.
+  api.setState(inspect({ job: 0, busy: false }));
+  select.focus();
+  await documentHandlers.get("change")({
+    target: {
+      value: "medium",
+      matches(selector) { return selector === "#strength-select"; },
+    },
+  });
+  assert.equal(calls.at(-1).payload.name, "strength_select");
+  assert.equal(document.activeElement, node("review"));
+
+  // Template chip click moves focus off the chip to #review, then Enter arms accept while busy and replaces on ready.
+  api.render(readyReview({ job: 10, revision: 1, eligible: true, corrected: "Draft", busy: false }));
+  const chip = node("template-chip-1");
+  chip.closest = (sel) => (sel.includes("button") ? chip : null);
+  chip.focus();
+  await api.click["apply-template"]({ dataset: { id: "polite" } });
+  assert.equal(calls.at(-1).payload.name, "rerun");
+  assert.equal(document.activeElement, node("review"));
+
+  api.render(readyReview({ job: 10, revision: 1, busy: true, corrected: null, stream: "Polishing", eligible: false, delivery: null }));
+  let busyPrevented = false;
+  documentHandlers.get("keydown")({
+    key: "Enter",
+    target: document.activeElement,
+    preventDefault() { busyPrevented = true; },
+  });
+  assert.equal(busyPrevented, true, "Enter during busy calls preventDefault alongside armAccept");
+  assert.equal(calls.filter((c) => c.payload?.name === "replace").length, 0);
+
+  api.render(readyReview({ job: 10, revision: 2, busy: false, corrected: "Polished.", eligible: true, delivery: null }));
+  assert.equal(calls.at(-1).payload.name, "replace");
+  assert.deepEqual(calls.at(-1).payload.args, { revision: 2 });
+
+  // Rerun & correct-each-line neutralize focus.
+  const rerunBtn = node("rerun");
+  rerunBtn.focus();
+  await api.click["rerun"]();
+  assert.equal(document.activeElement, node("review"));
+
+  const linesBtn = node("correct-each-line");
+  linesBtn.focus();
+  await api.click["correct-each-line"]();
+  assert.equal(document.activeElement, node("review"));
+});
+
+test("new captured job neutralizes stale control focus while same-job polls preserve Tab focus", () => {
+  const { api, node, document } = harness();
+  api.render(readyReview({ job: 1, revision: 1, busy: false, corrected: "First", eligible: true }));
+
+  const copyBtn = node("copy-original");
+  copyBtn.focus();
+  assert.equal(document.activeElement, copyBtn);
+
+  // Streaming/polling update for the SAME job must NOT steal Tab focus.
+  api.render(readyReview({ job: 1, revision: 1, busy: false, corrected: "First updated", eligible: true }));
+  assert.equal(document.activeElement, copyBtn);
+
+  // Arrival of a NEW job resets focus back to neutral #review.
+  api.render(readyReview({ job: 2, revision: 1, busy: true, corrected: null, stream: "Second", eligible: false }));
+  assert.equal(document.activeElement, node("review"));
+});
+
+test("enterOwnedByControl skips disabled/hidden/inactive controls while preserving enabled Tab targets and .change", () => {
+  const { api, node, documentHandlers, calls } = harness();
+  api.showView("review", null, { dispatch: false });
+  api.setState(inspect({ job: 12, revision: 4, busy: false, corrected: "Clean.", eligible: true }));
+
+  const enabledBtn = {
+    disabled: false,
+    hasAttribute() { return false; },
+    getAttribute() { return null; },
+    closest(sel) {
+      if (sel.includes("button")) return this;
+      return null;
+    },
+  };
+  assert.equal(api.enterOwnedByControl(enabledBtn), true, "enabled visible button owns Enter");
+
+  const disabledBtn = {
+    disabled: true,
+    hasAttribute(n) { return n === "disabled"; },
+    getAttribute() { return null; },
+    closest(sel) { return sel.includes("button") ? this : null; },
+  };
+  assert.equal(api.enterOwnedByControl(disabledBtn), false, "disabled button does not swallow Enter");
+
+  const ariaDisabledBtn = {
+    disabled: false,
+    hasAttribute() { return false; },
+    getAttribute(n) { return n === "aria-disabled" ? "true" : null; },
+    closest(sel) { return sel.includes("button") ? this : null; },
+  };
+  assert.equal(api.enterOwnedByControl(ariaDisabledBtn), false, "aria-disabled button does not swallow Enter");
+
+  const inactiveViewBtn = {
+    disabled: false,
+    hasAttribute() { return false; },
+    getAttribute() { return null; },
+    closest(sel) {
+      if (sel.includes("button")) return this;
+      if (sel.includes(".view:not(.active)")) return { id: "view-welcome" };
+      return null;
+    },
+  };
+  assert.equal(api.enterOwnedByControl(inactiveViewBtn), false, "button inside inactive view does not swallow Enter");
+
+  const changeWord = {
+    disabled: false,
+    hasAttribute() { return false; },
+    getAttribute() { return null; },
+    closest(sel) { return sel.includes(".change") ? this : null; },
+  };
+  assert.equal(api.enterOwnedByControl(changeWord), true, "visible .change span keeps its own Enter");
+
+  let prevented = false;
+  documentHandlers.get("keydown")({
+    key: "Enter",
+    target: inactiveViewBtn,
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(calls.at(-1).payload.name, "replace");
+});
+
+test("focusReviewNeutral does not steal focus from open modals, open actions menu, or chat composer", () => {
+  const { api, node, document } = harness();
+  api.showView("review", null, { dispatch: false });
+
+  const editInput = node("editor-input");
+  editInput.focus();
+  node("editor").open = true;
+  assert.equal(api.focusReviewNeutral(), false);
+  assert.equal(document.activeElement, editInput);
+  node("editor").open = false;
+
+  node("confirm-dialog").open = true;
+  assert.equal(api.focusReviewNeutral(), false);
+  assert.equal(document.activeElement, editInput);
+  node("confirm-dialog").open = false;
+
+  node("actions").hidden = false;
+  assert.equal(api.focusReviewNeutral(), false);
+  assert.equal(document.activeElement, editInput);
+  node("actions").hidden = true;
+
+  node("chat-input").focus();
+  assert.equal(api.focusReviewNeutral(), false);
+  assert.equal(document.activeElement, node("chat-input"));
+});
+
+test("host stet://navigate before initial poll boot completes stays on Review and keeps #review focused", () => {
+  const { api, node, nativeHandlers, document } = harness();
+  nativeHandlers.get("stet://navigate")({ payload: { view: "review" } });
+  api.render(inspect({ job: 3, revision: 1, busy: false, corrected: "Clean.", eligible: true }));
+  assert.equal(node("app-view-label").textContent, "Review");
+  assert.equal(node("app-back").hidden, true);
+  assert.equal(document.activeElement, node("review"));
 });

@@ -1409,26 +1409,49 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
         )
         && shared.view["availability"] != "Missing"
     {
-        let (server, model) = shared
-            .host
-            .as_ref()
-            .map(|host| {
-                (
-                    host.settings.backend_executable(),
-                    host.settings.correction_path(),
-                )
-            })
-            .unwrap_or((None, None));
-        let task = request.args.get("taskId").cloned().unwrap_or(Value::Null);
-        let trigger = request.args.get("trigger").cloned().unwrap_or(Value::Null);
-        let mode = request.args.get("mode").cloned().unwrap_or(Value::Null);
-        let binding = request.args.get("binding").cloned().unwrap_or(Value::Null);
-        request.name = "load_on_capture".into();
-        // Loading on capture keeps the invocation's identity: a silent press must not become
-        // a panel capture just because the model had to load first.
-        request.args = json!({"server": server, "model": model, "taskId": task,
-            "trigger": trigger, "mode": mode, "binding": binding});
+        rewrite_capture_for_load(&shared, &mut request);
     }
+    let silent = request.args["mode"].as_str() == Some("silent");
+    begin_operation_state(&mut shared, &request);
+    if let Err(error) = controller.send_locked(&mut shared, request) {
+        shared.view["busy"] = false.into();
+        return Err(error);
+    }
+    if !silent {
+        shared.view["windowDismissed"] = false.into();
+    }
+    Ok(())
+}
+
+fn rewrite_capture_for_load(shared: &Shared, request: &mut Request) {
+    let (server, model) = shared
+        .host
+        .as_ref()
+        .map(|host| {
+            (
+                host.settings.backend_executable(),
+                host.settings.correction_path(),
+            )
+        })
+        .unwrap_or((None, None));
+    let task = request.args.get("taskId").cloned().unwrap_or(Value::Null);
+    let trigger = request.args.get("trigger").cloned().unwrap_or(Value::Null);
+    let mode = request.args.get("mode").cloned().unwrap_or(Value::Null);
+    let binding = request.args.get("binding").cloned().unwrap_or(Value::Null);
+    request.name = "load_on_capture".into();
+    // Loading on capture keeps the invocation's identity: a silent press must not become
+    // a panel capture just because the model had to load first.
+    request.args = json!({
+        "server": server,
+        "model": model,
+        "taskId": task,
+        "trigger": trigger,
+        "mode": mode,
+        "binding": binding,
+    });
+}
+
+fn begin_operation_state(shared: &mut Shared, request: &Request) {
     shared.cancel = CancellationToken::new();
     shared.native_cancel = Cancellation::default();
     if matches!(
@@ -1461,12 +1484,16 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
     shared.view["lastFailure"] = Value::Null;
     shared.view["operation"] = (shared.view["operation"].as_u64().unwrap_or(0) + 1).into();
     shared.view["eligible"] = false.into();
-    if let Err(error) = controller.send_locked(&mut shared, request) {
-        shared.view["busy"] = false.into();
-        return Err(error);
+}
+
+fn prepare_pending_capture(shared: &mut Shared, request: &mut Request, backend_ready: bool) {
+    if request.name == "capture" && !backend_ready {
+        rewrite_capture_for_load(shared, request);
     }
-    shared.view["windowDismissed"] = false.into();
-    Ok(())
+    begin_operation_state(shared, request);
+    if request.args["mode"].as_str() != Some("silent") {
+        shared.view["windowDismissed"] = false.into();
+    }
 }
 
 fn model_phase(shared: &Arc<Mutex<Shared>>, phase: &str, message: &str) {
@@ -2318,6 +2345,103 @@ fn copy_debug_info(app: &tauri::AppHandle, controller: &Controller) {
     }
 }
 
+#[cfg(windows)]
+fn activate_window(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, HWND_TOP, IsIconic,
+        SW_RESTORE, SW_SHOW, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow,
+        SetWindowPos, ShowWindow,
+    };
+
+    struct ThreadInputGuard {
+        current: u32,
+        foreground: u32,
+        attached: bool,
+    }
+
+    impl ThreadInputGuard {
+        fn attach_to(hwnd: HWND) -> Self {
+            let current = unsafe { GetCurrentThreadId() };
+            let fg_hwnd = unsafe { GetForegroundWindow() };
+            if fg_hwnd.is_null() || fg_hwnd == hwnd {
+                return Self {
+                    current,
+                    foreground: 0,
+                    attached: false,
+                };
+            }
+            let foreground = unsafe { GetWindowThreadProcessId(fg_hwnd, std::ptr::null_mut()) };
+            if foreground == 0 || foreground == current {
+                return Self {
+                    current,
+                    foreground,
+                    attached: false,
+                };
+            }
+            let attached = unsafe { AttachThreadInput(current, foreground, 1) } != 0;
+            Self {
+                current,
+                foreground,
+                attached,
+            }
+        }
+    }
+
+    impl Drop for ThreadInputGuard {
+        fn drop(&mut self) {
+            if self.attached {
+                unsafe {
+                    AttachThreadInput(self.current, self.foreground, 0);
+                }
+            }
+        }
+    }
+
+    if let Ok(raw_hwnd) = window.hwnd() {
+        let hwnd: HWND = raw_hwnd.0 as _;
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            ShowWindow(hwnd, SW_SHOW);
+            SetWindowPos(
+                hwnd,
+                HWND_TOP as _,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+            let _guard = ThreadInputGuard::attach_to(hwnd);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
+        }
+    }
+    // show() is a no-op on a minimized window; tray navigation must bring it back
+    // without unmaximizing a window that is simply hidden/behind.
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+#[cfg(not(windows))]
+fn activate_window(window: &tauri::WebviewWindow) {
+    // show() is a no-op on a minimized window; tray navigation must bring it back
+    // without unmaximizing a window that is simply hidden/behind.
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 fn show(app: &tauri::AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -2325,15 +2449,56 @@ fn show(app: &tauri::AppHandle) {
             return;
         }
         if let Some(window) = handle.get_webview_window("main") {
-            // show() is a no-op on a minimized window; tray navigation must bring it back
-            // without unmaximizing a window that is simply hidden/behind.
-            if window.is_minimized().unwrap_or(false) {
-                let _ = window.unminimize();
-            }
-            let _ = window.show();
-            let _ = window.set_focus();
+            activate_window(&window);
+            let _ = handle.emit("stet://review-focus", json!({}));
         }
     });
+}
+
+struct PreparedLoadCapture {
+    target: CapturedTarget,
+    document: ProtectedDocument,
+    options: stet_v2_core::correction::Options,
+    task_id: String,
+    strength_id: String,
+    template_id: Option<String>,
+    capture_info: Value,
+    silent: bool,
+    binding: String,
+}
+
+fn reset_capture_delivery_view(view: &mut Value) {
+    view["delivery"] = Value::Null;
+    view["retryArmed"] = false.into();
+    view["undoAvailable"] = false.into();
+    view["undoCopyOriginal"] = false.into();
+    view["stream"] = "".into();
+    view["taskChanged"] = false.into();
+    view["rerunSelection"] = Value::Null;
+    view["status"] = "Correcting captured text… Partial output is display only.".into();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_prepared_load_capture_view(
+    view: &mut Value,
+    job_id: u64,
+    original: &str,
+    capture_info: Value,
+    task_id: &str,
+    strength_id: &str,
+    template_id: Option<&str>,
+    silent: bool,
+) {
+    view["job"] = job_id.into();
+    view["original"] = original.into();
+    view["captureInfo"] = capture_info;
+    view["capturedTask"] = json!(task_id);
+    view["capturedStrength"] = json!(strength_id);
+    view["capturedTemplate"] = json!(template_id);
+    reset_capture_delivery_view(view);
+    if !silent {
+        view["windowDismissed"] = false.into();
+    }
 }
 
 fn window_dismissed(app: &tauri::AppHandle) -> bool {
@@ -2869,39 +3034,15 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     let mut chat_idle: Option<lifecycle::IdleClock> = None;
     publish(&shared, backend.as_ref());
     loop {
-        let pending = shared
-            .lock()
-            .ok()
-            .and_then(|mut state| state.pending_capture.take());
-        let request = if let Some(mut req) = pending {
-            let ready = backend
-                .as_ref()
-                .is_some_and(|b| b.state() == BackendState::Ready);
-            if req.name == "capture" && !ready {
-                let (server, model, task) = if let Ok(state) = shared.lock()
-                    && let Some(host) = state.host.as_ref()
-                {
-                    (
-                        host.settings.backend_executable(),
-                        host.settings.correction_path(),
-                        req.args["taskId"].as_str().map(str::to_owned),
-                    )
-                } else {
-                    (None, None, None)
-                };
-                req.name = "load_on_capture".into();
-                let trigger = req.args["trigger"].as_u64().unwrap_or(0x78);
-                let mode = req.args["mode"].as_str().unwrap_or("panel");
-                let binding = req.args["binding"].as_str().unwrap_or("F9");
-                req.args = json!({
-                    "server": server,
-                    "model": model,
-                    "taskId": task,
-                    "trigger": trigger,
-                    "mode": mode,
-                    "binding": binding,
-                });
-            }
+        let ready = backend
+            .as_ref()
+            .is_some_and(|b| b.state() == BackendState::Ready);
+        let pending = shared.lock().ok().and_then(|mut state| {
+            let mut req = state.pending_capture.take()?;
+            prepare_pending_capture(&mut state, &mut req, ready);
+            Some(req)
+        });
+        let request = if let Some(req) = pending {
             req
         } else {
             match receiver.recv_timeout(Duration::from_millis(250)) {
@@ -3018,7 +3159,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             publish(&shared, backend.as_ref());
             continue;
         }
-        let silent = request.args["mode"].as_str() == Some("silent");
+        let mut silent = request.args["mode"].as_str() == Some("silent");
         // A fresh capture supersedes the old review even if loading or selection validation
         // fails. Retry is a separate operation and keeps its saved-original comparison.
         if matches!(request.name.as_str(), "capture" | "load_on_capture") {
@@ -3032,9 +3173,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 &mut last_history,
             );
         }
-        let silent_label = request.args["binding"]
+        let mut silent_label = request.args["binding"]
             .as_str()
-            .unwrap_or("the silent shortcut");
+            .unwrap_or("the silent shortcut")
+            .to_owned();
         if silent {
             let message = if request.name == "load_on_capture" {
                 "Loading model…"
@@ -3044,6 +3186,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             show_silent_status(&app, message, osd::OsdKind::Loading);
         }
         let mut model_load_attempted = false;
+        let mut loaded_capture_prepared = false;
         let mut pass = |operation: &str| -> Result<(), String> {
             match operation {
                 "clipboard_restore" => {
@@ -3152,12 +3295,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         Ok(s) => s.capture_notify.clone(),
                         Err(_) => return Err("Application state unavailable".into()),
                     };
-                    let mut preparation: Option<(
-                        CapturedTarget,
-                        ProtectedDocument,
-                        stet_v2_core::correction::Options,
-                        String,
-                    )> = None;
+                    let mut preparation: Option<PreparedLoadCapture> = None;
                     let mut load_future = std::pin::pin!(OwnedBackend::start_cancelable_request(
                         BackendConfig {
                             executable: server,
@@ -3169,7 +3307,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         settings_hardware(&shared, false)?,
                         cancel.clone(),
                     ));
-                    let loaded = runtime.block_on(async {
+                    let load_res = runtime.block_on(async {
                         loop {
                             tokio::select! {
                                 res = &mut load_future => {
@@ -3178,6 +3316,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 _ = notify.notified() => {
                                     let pending = shared.lock().ok().and_then(|mut s| s.pending_capture.take());
                                     if let Some(req) = pending {
+                                        let prep_silent = req.args["mode"].as_str() == Some("silent");
+                                        let binding = req.args["binding"]
+                                            .as_str()
+                                            .unwrap_or("the silent shortcut")
+                                            .to_owned();
                                         let selection_res = if let Ok(state) = shared.lock()
                                             && let Some(host) = state.host.as_ref()
                                         {
@@ -3185,38 +3328,91 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                         } else {
                                             Err("Application state unavailable".to_owned())
                                         };
-                                        if let Ok(selection) = selection_res
-                                            && let Some(session) = native.as_mut()
-                                        {
-                                            next_job += 1;
-                                            let trigger = req.args["trigger"].as_u64().unwrap_or(0x78) as u32;
-                                            match capture_and_protect(session, &shared, next_job, trigger, &selection, &cancel) {
-                                                Ok((target, doc, opts)) => {
-                                                    preparation = Some((target, doc, opts, selection.task_id.clone()));
-                                                }
-                                                Err(err) => {
-                                                    let silent = req.args["mode"].as_str() == Some("silent");
-                                                    if !silent {
-                                                        show_silent_status(&app, panel_failure_notice(&err), osd::OsdKind::Warning);
+                                        match selection_res {
+                                            Ok(selection) => {
+                                                if let Some(session) = native.as_mut() {
+                                                    next_job += 1;
+                                                    let trigger = req.args["trigger"].as_u64().unwrap_or(0x78) as u32;
+                                                    match capture_and_protect(session, &shared, next_job, trigger, &selection, &cancel) {
+                                                        Ok((target, doc, opts)) => {
+                                                            let capture_info = target.provenance_summary();
+                                                            if !prep_silent {
+                                                                set(&shared, |view| view["windowDismissed"] = false.into());
+                                                            } else {
+                                                                show_silent_status(&app, "Loading model…", osd::OsdKind::Loading);
+                                                            }
+                                                            preparation = Some(PreparedLoadCapture {
+                                                                target,
+                                                                document: doc,
+                                                                options: opts,
+                                                                task_id: selection.task_id.clone(),
+                                                                strength_id: selection.strength_id.clone(),
+                                                                template_id: selection.template_id.clone(),
+                                                                capture_info,
+                                                                silent: prep_silent,
+                                                                binding,
+                                                            });
+                                                        }
+                                                        Err(err) => {
+                                                            if !cancel.is_cancelled() {
+                                                                let notice = if prep_silent {
+                                                                    silent_reason(err, &binding)
+                                                                } else {
+                                                                    panel_failure_notice(&err).to_owned()
+                                                                };
+                                                                show_silent_status(&app, &notice, osd::OsdKind::Warning);
+                                                            }
+                                                        }
                                                     }
                                                 }
+                                            }
+                                            Err(err) => {
+                                                let notice = if prep_silent {
+                                                    silent_reason(err, &binding)
+                                                } else {
+                                                    panel_failure_notice(&err).to_owned()
+                                                };
+                                                show_silent_status(&app, &notice, osd::OsdKind::Warning);
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }).map_err(|error| {
-                        record_event(
-                            &shared,
-                            "model_load_failed",
-                            RoutineOutcome::Failed,
-                            Some(engine_code(&error)),
-                            operation_started.elapsed(),
-                        );
-                        note_hardware_error(&shared, &error);
-                        format!("Model load failed: {}", engine_reason(&error))
-                    })?;
+                    });
+                    if let Some(ref prep) = preparation {
+                        loaded_capture_prepared = true;
+                        silent = prep.silent;
+                        silent_label = prep.binding.clone();
+                        if !prep.silent {
+                            set(&shared, |view| view["windowDismissed"] = false.into());
+                        }
+                    }
+                    let loaded = match load_res {
+                        Ok(loaded) => loaded,
+                        Err(error) => {
+                            if preparation.is_some() {
+                                discard_review(
+                                    &shared,
+                                    &mut native,
+                                    &mut job,
+                                    &mut captured,
+                                    &mut review,
+                                    &mut attempted,
+                                    &mut last_history,
+                                );
+                            }
+                            record_event(
+                                &shared,
+                                "model_load_failed",
+                                RoutineOutcome::Failed,
+                                Some(engine_code(&error)),
+                                operation_started.elapsed(),
+                            );
+                            note_hardware_error(&shared, &error);
+                            return Err(format!("Model load failed: {}", engine_reason(&error)));
+                        }
+                    };
                     backend = Some(loaded);
                     model_load_attempted = false;
                     model_phase(
@@ -3224,31 +3420,38 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Ready",
                         "Model ready. Select text in your editor and press your review shortcut.",
                     );
-                    if let Some((target, document, options, task_id)) = preparation {
+                    if let Some(prep) = preparation {
+                        let original = prep.target.original().to_owned();
+                        let capture_info = prep.capture_info;
+                        let task_id = prep.task_id;
+                        let strength_id = prep.strength_id;
+                        let template_id = prep.template_id;
+                        let prep_silent = prep.silent;
                         job = Some(CorrectionJob::with_options(
                             Identity {
                                 job: next_job,
                                 model: model_epoch,
                                 config: model_epoch,
                             },
-                            document,
-                            options,
+                            prep.document,
+                            prep.options,
                         ));
-                        captured = Some(target);
+                        captured = Some(prep.target);
                         review = None;
                         attempted = false;
                         set(&shared, |view| {
-                            view["delivery"] = Value::Null;
-                            view["retryArmed"] = false.into();
-                            view["undoAvailable"] = false.into();
-                            view["undoCopyOriginal"] = false.into();
-                            view["stream"] = "".into();
-                            view["taskChanged"] = false.into();
-                            view["rerunSelection"] = Value::Null;
-                            view["status"] =
-                                "Correcting captured text… Partial output is display only.".into();
+                            apply_prepared_load_capture_view(
+                                view,
+                                next_job,
+                                &original,
+                                capture_info,
+                                &task_id,
+                                &strength_id,
+                                template_id.as_deref(),
+                                prep_silent,
+                            );
                         });
-                        if let Some(view) = capture_view(&shared, false) {
+                        if let Some(view) = capture_view(&shared, prep_silent) {
                             let _ = app.emit("stet://navigate", json!({"view": view}));
                             show(&app);
                         }
@@ -3356,17 +3559,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     captured = Some(target);
                     review = None;
                     attempted = false;
-                    set(&shared, |view| {
-                        view["delivery"] = Value::Null;
-                        view["retryArmed"] = false.into();
-                        view["undoAvailable"] = false.into();
-                        view["undoCopyOriginal"] = false.into();
-                        view["stream"] = "".into();
-                        view["taskChanged"] = false.into();
-                        view["rerunSelection"] = Value::Null;
-                        view["status"] =
-                            "Correcting captured text… Partial output is display only.".into();
-                    });
+                    set(&shared, reset_capture_delivery_view);
                     if let Some(view) = capture_view(&shared, silent) {
                         let _ = app.emit("stet://navigate", json!({"view": view}));
                         show(&app);
@@ -3506,18 +3699,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     set(&shared, |view| {
                         view["job"] = next_job.into();
                         view["captureInfo"] = provenance;
-                        view["delivery"] = Value::Null;
-                        view["retryArmed"] = false.into();
-                        view["undoAvailable"] = false.into();
-                        view["undoCopyOriginal"] = false.into();
-                        view["stream"] = "".into();
                         view["capturedTask"] = json!(selection.task_id);
                         view["capturedStrength"] = json!(selection.strength_id);
                         view["capturedTemplate"] = json!(selection.template_id);
-                        view["taskChanged"] = false.into();
-                        view["rerunSelection"] = Value::Null;
-                        view["status"] =
-                            "Correcting captured text… Partial output is display only.".into();
+                        reset_capture_delivery_view(view);
                     });
                     // The panel flow brings Review forward before correcting. Silent mode
                     // must leave the editor focused; its notice appears after the copy.
@@ -3792,6 +3977,8 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         let result = pass(&operation);
         if operation == "load_on_capture" && !model_load_attempted {
             operation = "capture".to_owned();
+        } else if operation == "load" && loaded_capture_prepared {
+            operation = "load_on_capture".to_owned();
         }
         let success = result.is_ok();
         record_event(
@@ -3825,7 +4012,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 }
             }
             let error = if silent {
-                silent_reason(error, silent_label)
+                silent_reason(error, &silent_label)
             } else {
                 error
             };
@@ -7716,5 +7903,156 @@ mod silent_tests {
         );
         let over_limit = "a".repeat(65);
         assert!(parse_refusal(&format!("refused({over_limit}) during capture")).is_none());
+    }
+
+    #[test]
+    fn pending_capture_prepare_resets_cancellation_and_reopens_panel_window() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let native_cancel = Cancellation::default();
+        native_cancel.cancel();
+        let mut shared = Shared {
+            view: json!({
+                "windowDismissed": true,
+                "cancelled": true,
+                "busy": false,
+                "eligible": true,
+                "operation": 5,
+                "lastFailure": {"operation": "capture", "reason": "older error"},
+                "previousFailure": null
+            }),
+            cancel,
+            native_cancel,
+            native_epochs: None,
+            host: None,
+            undo_clear_requested: false,
+            pending_capture: None,
+            capture_notify: Arc::new(tokio::sync::Notify::new()),
+        };
+        let mut req = Request {
+            name: "capture".into(),
+            job: 0,
+            args: json!({"trigger": 0x78, "mode": "panel", "binding": "F9", "taskId": "spelling"}),
+        };
+        prepare_pending_capture(&mut shared, &mut req, false);
+        assert_eq!(req.name, "load_on_capture");
+        assert_eq!(req.args["mode"], "panel");
+        assert_eq!(req.args["binding"], "F9");
+        assert_eq!(req.args["taskId"], "spelling");
+        assert!(!shared.cancel.is_cancelled());
+        assert!(!shared.native_cancel.is_cancelled());
+        assert_eq!(shared.view["cancelled"], false);
+        assert_eq!(shared.view["busy"], true);
+        assert_eq!(shared.view["operationName"], "load_on_capture");
+        assert_eq!(shared.view["operationPhase"], "Loading model");
+        assert_eq!(shared.view["operation"], 6);
+        assert_eq!(shared.view["eligible"], false);
+        assert_eq!(shared.view["previousFailure"]["reason"], "older error");
+        assert_eq!(shared.view["lastFailure"], Value::Null);
+        assert_eq!(shared.view["windowDismissed"], false);
+    }
+
+    #[test]
+    fn pending_capture_silent_preserves_dismissed_window_and_ready_capture_name() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let native_cancel = Cancellation::default();
+        native_cancel.cancel();
+        let mut shared = Shared {
+            view: json!({
+                "windowDismissed": true,
+                "cancelled": true,
+                "busy": false,
+                "eligible": true,
+                "operation": 2,
+                "lastFailure": null,
+                "previousFailure": null
+            }),
+            cancel,
+            native_cancel,
+            native_epochs: None,
+            host: None,
+            undo_clear_requested: false,
+            pending_capture: None,
+            capture_notify: Arc::new(tokio::sync::Notify::new()),
+        };
+        let mut req = Request {
+            name: "capture".into(),
+            job: 0,
+            args: json!({"trigger": 0x79, "mode": "silent", "binding": "F10", "taskId": "full"}),
+        };
+        prepare_pending_capture(&mut shared, &mut req, true);
+        assert_eq!(req.name, "capture");
+        assert!(!shared.cancel.is_cancelled());
+        assert!(!shared.native_cancel.is_cancelled());
+        assert_eq!(shared.view["busy"], true);
+        assert_eq!(shared.view["operationName"], "capture");
+        assert_eq!(shared.view["operationPhase"], "Capturing selection");
+        assert_eq!(shared.view["operation"], 3);
+        assert_eq!(shared.view["eligible"], false);
+        assert_eq!(shared.view["windowDismissed"], true);
+    }
+
+    #[test]
+    fn prepared_load_capture_preserves_selection_and_silent_view_isolation() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("stet-load-capture-{stamp}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut host = Host::open(root, None);
+        host.view = "settings".into();
+        let shared = Arc::new(Mutex::new(Shared {
+            view: json!({"view": "settings", "windowDismissed": true}),
+            cancel: CancellationToken::new(),
+            native_cancel: Cancellation::default(),
+            native_epochs: None,
+            host: Some(host),
+            undo_clear_requested: false,
+            pending_capture: None,
+            capture_notify: Arc::new(tokio::sync::Notify::new()),
+        }));
+        {
+            let mut state = shared.lock().unwrap();
+            apply_prepared_load_capture_view(
+                &mut state.view,
+                14,
+                "raw input",
+                json!({"method": "uia"}),
+                "full",
+                "gentle",
+                Some("formal"),
+                true,
+            );
+            assert_eq!(state.view["job"], 14);
+            assert_eq!(state.view["original"], "raw input");
+            assert_eq!(state.view["captureInfo"]["method"], "uia");
+            assert_eq!(state.view["capturedTask"], "full");
+            assert_eq!(state.view["capturedStrength"], "gentle");
+            assert_eq!(state.view["capturedTemplate"], "formal");
+            assert_eq!(state.view["windowDismissed"], true);
+        }
+        assert_eq!(capture_view(&shared, true), None);
+        assert_eq!(
+            shared.lock().unwrap().host.as_ref().unwrap().view,
+            "settings"
+        );
+        {
+            let mut state = shared.lock().unwrap();
+            apply_prepared_load_capture_view(
+                &mut state.view,
+                15,
+                "panel input",
+                json!(null),
+                "spelling",
+                "medium",
+                None,
+                false,
+            );
+            assert_eq!(state.view["windowDismissed"], false);
+        }
+        assert_eq!(capture_view(&shared, false), Some("review"));
+        assert_eq!(shared.lock().unwrap().host.as_ref().unwrap().view, "review");
     }
 }

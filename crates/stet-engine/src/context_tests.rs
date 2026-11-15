@@ -379,6 +379,15 @@ fn structured_review(user: &str) -> String {
     json!({"errors":["spelling"],"text":value["text"].as_str().unwrap().replace("recieved", "received")}).to_string()
 }
 
+fn structured_text_only(user: &str) -> String {
+    let value: Value = serde_json::from_str(user).unwrap();
+    json!({"text":value["text"].as_str().unwrap().replace("recieved", "received")}).to_string()
+}
+
+fn structured_notes(_user: &str) -> String {
+    json!({"notes":"- Budget due Friday\n- Amr calls vendor"}).to_string()
+}
+
 fn structured_words(user: &str) -> String {
     let value: Value = serde_json::from_str(user).unwrap();
     let context = value.get("quotation").is_some();
@@ -573,6 +582,48 @@ async fn lfm3_line_route_previews_before_the_reply_completes() {
         &corrected,
         &job.stream_preview(),
         "I received `my_variable`.",
+    );
+    server.stop();
+    backend.stop();
+}
+
+#[tokio::test]
+async fn lfm3_multiline_text_only_and_notes_routes_preview_progressively() {
+    {
+        let server = Server::start_split(9, 8192, Tokens::Quarter, structured_text_only);
+        let mut backend = backend(server.address());
+        backend.template_sha256 = lfm3::TEMPLATE.into();
+        let mut job = job(1, "I recieved `my_variable`.\r\n\r\nShe recieved it too.");
+        let (frames, corrected) = preview_frames(&mut backend, &mut job, false).await;
+        assert_progressively_previewed(
+            &frames,
+            &corrected,
+            &job.stream_preview(),
+            "I received `my_variable`.\r\n\r\nShe received it too.",
+        );
+        server.stop();
+        backend.stop();
+    }
+
+    let server = Server::start_split(9, 8192, Tokens::Quarter, structured_notes);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = CorrectionJob::with_task(
+        Identity {
+            job: 1,
+            model: 1,
+            config: 1,
+        },
+        stet_v2_core::protection::full_correction("budget due friday and amr calls vendor", &[])
+            .unwrap(),
+        stet_v2_core::correction::Task::NotesProse,
+    );
+    let (frames, corrected) = preview_frames(&mut backend, &mut job, false).await;
+    assert_progressively_previewed(
+        &frames,
+        &corrected,
+        &job.stream_preview(),
+        "- Budget due Friday\n- Amr calls vendor",
     );
     server.stop();
     backend.stop();

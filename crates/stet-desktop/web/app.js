@@ -204,6 +204,25 @@ const VIEW_TITLES = {
   welcome: "Welcome",
 };
 
+function focusReviewNeutral() {
+  if (currentView !== "review") return false;
+  const editor = byId("editor");
+  const confirmDialog = byId("confirm-dialog");
+  const actions = byId("actions");
+  if ((editor && editor.open) || (confirmDialog && confirmDialog.open)) return false;
+  if (actions && actions.hidden === false) return false;
+  const chatInput = byId("chat-input");
+  if (chatInput && document.activeElement === chatInput) return false;
+  const review = byId("review");
+  if (!review || typeof review.focus !== "function") return false;
+  try {
+    review.focus({ preventScroll: true });
+  } catch {
+    review.focus();
+  }
+  return true;
+}
+
 function showView(view, page, options) {
   const dispatch = !options || options.dispatch !== false;
   const target = view === "settings"
@@ -219,6 +238,7 @@ function showView(view, page, options) {
   if (target.view === "settings") selectSettingsPage(settingsPage);
   setText("app-view-label", VIEW_TITLES[target.view] || "Stet");
   setHidden("app-back", target.view === "review" || target.view === "welcome");
+  if (target.view === "review") focusReviewNeutral();
   if (dispatch && data) send("open_view", { view: activeViewId(target) }, { quiet: true });
 }
 
@@ -1508,6 +1528,7 @@ function renderBanners(state) {
 
 function render(state) {
   if (!state || typeof state !== "object") return;
+  const previousJob = data ? Number(data.job || 0) : 0;
   state = mergeReviewSnapshot(data, state);
   if (!state) return;
   data = state;
@@ -1526,6 +1547,10 @@ function render(state) {
   if (localStatus && localStatus.serverStatus !== state.status) localStatus = null;
   renderReview(state);
   releaseArmedAccept(state);
+  const currentJob = Number(state.job || 0);
+  if (currentView === "review" && currentJob !== 0 && currentJob !== previousJob) {
+    focusReviewNeutral();
+  }
   renderHistory(state);
   renderSettings(state);
   renderChat(state);
@@ -1671,18 +1696,22 @@ async function applyToCurrentProof(args) {
   if (data && (data.busy || data.chat?.busy)) {
     notice("The current operation is still running.", "error");
     renderReviewControls(data);
+    focusReviewNeutral();
     return false;
   }
+  focusReviewNeutral();
   if (!data || Number(data.job) === 0) {
     const template = args && args.templateId;
     const accepted = await send(template ? "template_select" : "strength_select", { id: template || args.strengthId });
     if (accepted) notice("Default saved for the next capture.");
     else if (data) renderReviewControls(data);
+    focusReviewNeutral();
     return accepted;
   }
   const accepted = await send("rerun", args);
   if (accepted) notice("Reran the current correction with the selected " + (args && args.templateId ? "template" : "strength") + ".");
   else renderReviewControls(data);
+  focusReviewNeutral();
   return accepted;
 }
 
@@ -1697,8 +1726,8 @@ const CLICK_ACTIONS = {
   "edit-correction": function () { if (reviewModel(data).actions.edit.available) openEditor({ id: null, text: data.corrected }); },
   "clipboard-restore": function () { send("clipboard_restore", {}); },
   "clipboard-keep": function () { send("clipboard_keep", {}); },
-  "rerun": function () { send("rerun", { revision: data.revision }); },
-  "correct-each-line": function () { return send("correct_each_line", {}); },
+  "rerun": function () { focusReviewNeutral(); send("rerun", { revision: data.revision }); },
+  "correct-each-line": function () { focusReviewNeutral(); return send("correct_each_line", {}); },
   "retry": function () { send("retry", { revision: data.revision }); },
   "undo": function () { send("undo", { revision: data.revision }); },
   "discard": function () { send("discard", { revision: data.revision }); },
@@ -2147,8 +2176,12 @@ document.addEventListener("change", async function (event) {
     if (!target.value) return;
     if (data && Number(data.job) !== 0) {
       await applyToCurrentProof({ strengthId: target.value });
-    } else if (await send("strength_select", { id: target.value })) {
-      notice("Strength saved. The next capture uses it.");
+    } else {
+      focusReviewNeutral();
+      if (await send("strength_select", { id: target.value })) {
+        notice("Strength saved. The next capture uses it.");
+      }
+      focusReviewNeutral();
     }
     return;
   }
@@ -2281,8 +2314,17 @@ document.addEventListener("pointerdown", function (event) {
 // control, so the two can never disagree about the envelope or the revision.
 const ENTER_OWNERS = "input, textarea, select, button, a[href], summary, [contenteditable=''], [contenteditable='true'], [role='menuitem'], .change";
 
+const INACTIVE_ENTER_ANCESTOR = "[hidden], .view:not(.active), .setting-page:not(.active), dialog:not([open]), [inert]";
+
 function enterOwnedByControl(target) {
-  return Boolean(target && typeof target.closest === "function" && target.closest(ENTER_OWNERS));
+  if (!target || typeof target.closest !== "function") return false;
+  const owner = target.closest(ENTER_OWNERS);
+  if (!owner) return false;
+  if (owner.disabled === true) return false;
+  if (typeof owner.hasAttribute === "function" && owner.hasAttribute("disabled")) return false;
+  if (typeof owner.getAttribute === "function" && owner.getAttribute("aria-disabled") === "true") return false;
+  if (typeof owner.closest === "function" && owner.closest(INACTIVE_ENTER_ANCESTOR)) return false;
+  return true;
 }
 
 function acceptReplacement() {
@@ -2331,8 +2373,12 @@ document.addEventListener("keydown", function (event) {
   if (enterOwnedByControl(event.target)) return;
   const actions = reviewModel(data).actions;
   if (!actions.replace.available) {
-    if (data.busy === true && Number(data.job) !== 0) armAccept();
-    else tell(actions.replace.reason || "There is nothing to replace yet.");
+    if (data.busy === true && Number(data.job) !== 0) {
+      event.preventDefault();
+      armAccept();
+    } else {
+      tell(actions.replace.reason || "There is nothing to replace yet.");
+    }
     return;
   }
   event.preventDefault();
@@ -2371,6 +2417,10 @@ function appWindow() {
 // The host command is authoritative and works without the optional window API; the JS
 // window call is only the fallback for a webview that predates the command.
 function windowCommand(name) {
+  if (name === "close" || name === "minimize") {
+    const active = document.activeElement;
+    if (active && typeof active.blur === "function") active.blur();
+  }
   if (typeof invokeNative === "function") {
     return invokeNative("window_command", { command: name }).catch(function (error) {
       notice("Could not " + name + " Stet: " + messageOf(error), "error");
@@ -2408,10 +2458,17 @@ const shortcutListenerReady = typeof listenNative === "function"
 
 if (typeof listenNative === "function") {
   listenNative("stet://navigate", function (event) {
+    navigationTouched = true;
     const payload = event && event.payload ? event.payload : {};
     const target = resolveHostView(payload.view);
     showView(target.view, target.settingsPage, { dispatch: false });
   }).catch(function () { /* older host: polling state still carries view on boot */ });
+  listenNative("stet://review-focus", function () {
+    if (typeof window !== "undefined" && typeof window.focus === "function") {
+      window.focus();
+    }
+    focusReviewNeutral();
+  }).catch(function () {});
   listenNative("stet://notice", function (event) {
     const payload = event && event.payload ? event.payload : {};
     if (payload.text) notice(String(payload.text));
