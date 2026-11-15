@@ -36,13 +36,7 @@ The preceding audit reconciled 74 capture failures across 659 logged events. Cur
 
 ## Verification and current local artifact
 
-Local release candidate: `dist/build-844e6d9-20261113T215028/`, with a dirty-source
-manifest, unsigned installer and update archive. The [dated verification record](docs/evidence/verification-2026-11-13.md)
-owns hashes and acceptance. Automated workspace/web/backend/packaging checks pass,
-and the release physically passed one synthetic UIA editor flow including Enter
-replacement, same-profile activation and undo. Broader LFM3/template quality,
-private-desktop close-during-load and clean-machine installation remain unqualified.
-There was no public release, owner-profile change or shortcut retargeting.
+Local build: `dist/build-cc5a762-20261115T152631/` (dirty-source manifest published prior to doc/git commit; shortcuts and `StetV2` startup retargeted locally via `point-shortcuts.ps1`). The [dated verification record](docs/evidence/verification-2026-11-13.md) remains the baseline release verification reference. Automated gates after the 2026-11-15 edits pass: `1,102` workspace Rust tests (`20` gated/fixture ignored), `260` web tests, `52` Python evaluation tests, strict Clippy (`-D warnings`), and `cargo fmt --all --check`; real LFM3-1.7B-Q8_0 suites pass `9/9` default and `24/24` LFM3 edit regressions. Multi-day live desktop testing (`F9 -> Enter`, rare verbatim greedy outputs, and clean-machine/signing release steps) remains open prior to public release.
 
 ## Model and prompt state
 
@@ -108,3 +102,25 @@ across two views and still arrives as one chunk. Invariants and tests:
   smoke-tested here (`.runtime/scratch/probe-b12359.ps1`: health in 5 s, a constrained JSON
   completion returned `{"ok": true}`, clean stop), so switching the executable in Settings is
   safe; it was left alone because the desktop app was running and owns that file.
+
+## Session repairs (2026-11-15)
+
+- **Prompt & LFM3 refinement** (`crates/stet-core/prompts/base-v1-full.txt`, `crates/stet-engine/src/lfm3.rs`):
+  Removed `"If the text is already correct, return it unchanged."` from `base-v1-full.txt`
+  (updated `BASE-V1-FULL` SHA-256 in `crates/stet-core/tests/tasks.rs`), removed the stale
+  `errors` JSON key wording from `Task::Dictation`, kept fragment preservation consistent in
+  `Task::ExistingNotes`, tightened `REVIEW_CHUNK_BYTES` from `600` to `400`, removed dead
+  preview/schema helpers, extracted `OwnedBackend::lfm3_previewed_completion`, and added
+  unit/context tests (`lfm3.rs`, `context_tests.rs`).
+- **Desktop `Enter` & focus restoration** (`crates/stet-desktop/src/hotkeys.rs`, `main.rs`,
+  `web/app.js`, `web/tests/interactions.test.mjs`): Allowed foreground activation on
+  `WM_HOTKEY`, added Win32 `activate_window` + `"stet://review-focus"` on `show(&app)`,
+  unified `pending_capture` load/cancel helpers, added `focusReviewNeutral()` and
+  close/minimize blur in `web/app.js`, filtered disabled/hidden/inactive controls in
+  `enterOwnedByControl`, and added 7 JS + 3 Rust `silent_tests` regression cases.
+- **Live telemetry observation**: With `build-cc5a762-20261115T152631`, live logs confirm
+  progressive token streaming and working edits (`job 3`, `job 6`), though `LFM3-1.7B-Q8_0`
+  at `temperature: 0.0, top_k: 1` can still occasionally emit valid verbatim JSON with zero
+  edits on short informal/imperative inputs (`job 4` in `corrections.jsonl`, `242` input
+  tokens, `67` completion tokens, `finish_reason: "stop"`). Live `config.v2.json` still
+  points to `llama-b12110`.

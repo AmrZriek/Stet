@@ -52,8 +52,8 @@ The 2000-byte `REVIEW_CHUNK_BYTES` threshold previously did not split multi-sent
 | **600** | 4 chunks | ~500 chars | 196 ms | 5.1 s | Fixed terminal punctuation; balanced cross-sentence context |
 | **400** | 6 chunks | ~350 chars | 182 ms | 5.3 s | Clean 1–2 sentence units; fixes fine typos |
 
-**Selected Target**: `REVIEW_CHUNK_BYTES: 600` with sentence-group splitting.
-Units exceeding 600 bytes are gracefully split into coherent sentence groups. In single-sentence tests, typo `verif` is reliably corrected to `verify`.
+**Selected Target**: `REVIEW_CHUNK_BYTES: 600` (subsequently tightened to `400` on 2026-11-15 in `crates/stet-engine/src/lfm3.rs` after single-paragraph testing showed `400` missed fewer typos while keeping short/matrix regressions passing) with sentence-group splitting.
+Units exceeding the target byte limit are gracefully split into coherent sentence groups. In single-sentence tests, typo `verif` is reliably corrected to `verify`.
 
 ---
 
