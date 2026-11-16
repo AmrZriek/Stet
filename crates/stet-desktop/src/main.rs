@@ -2453,7 +2453,6 @@ fn show(app: &tauri::AppHandle) {
         }
         if let Some(window) = handle.get_webview_window("main") {
             activate_window(&window);
-            let _ = handle.emit("stet://review-focus", json!({}));
         }
     });
 }

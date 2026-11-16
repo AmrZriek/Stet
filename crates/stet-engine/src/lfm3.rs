@@ -904,15 +904,37 @@ fn push_sentence_chunks(
     let mut prev_end = cursor;
     for s_rel in sentence_ends {
         let s_end = start + s_rel;
+        if s_end > end {
+            break;
+        }
         if prev_end > cursor && s_end - cursor > target_bytes {
             chunks.push(make_chunk(source, cursor, prev_end));
             cursor = prev_end;
         }
         prev_end = s_end;
     }
-    if cursor < end {
-        chunks.push(make_chunk(source, cursor, end));
+    // Bound the tail as well. The old final push glued every remaining sentence into one
+    // chunk, so a two-sentence line was never split and the last chunk could exceed the
+    // adapter target the model was benchmarked at.
+    if cursor < prev_end {
+        chunks.push(make_chunk(source, cursor, prev_end));
     }
+    if prev_end < end {
+        chunks.push(make_chunk(source, prev_end, end));
+    }
+}
+
+/// Explicit line recovery keeps every source separator, but it must still respect the
+/// adapter's measured chunk target inside a line: the same 400-byte guard that makes ordinary
+/// planning reliable, so a long multi-sentence line is corrected as sentences instead of one
+/// unit the small model tends to echo back nearly unchanged.
+fn plan_each_line(source: &str, target_bytes: usize) -> Vec<chunk::Chunk> {
+    let mut chunks = Vec::new();
+    for line in chunk::each_line(source) {
+        let end = line.content.end + line.trailing.len();
+        push_sentence_chunks(source, line.content.start, end, target_bytes, &mut chunks);
+    }
+    chunks
 }
 
 fn plan_chunks(
@@ -922,7 +944,7 @@ fn plan_chunks(
     each_line: bool,
 ) -> Vec<chunk::Chunk> {
     if each_line {
-        return chunk::each_line(source);
+        return plan_each_line(source, target_bytes);
     }
     let (content, _) = chunk::split_trailing(source);
     if content.is_empty() {
@@ -1526,6 +1548,47 @@ mod tests {
             field_value("{\"errors\":[\"text\"],\"text\":\"body\"}", "text"),
             Some(("body".into(), true))
         );
+    }
+
+    #[test]
+    fn each_line_recovery_still_respects_the_adapter_chunk_target() {
+        // The piece of the owner's document that the model echoed back was 557 bytes on one
+        // source line: above REVIEW_CHUNK_BYTES, where LFM3-1.7B loses fine typo recall.
+        let lead = "The quick brown fox jumps over the lazy dog again. ".repeat(10);
+        let tail = "The final sentence stays on the same source line and must still be corrected.";
+        let source = format!("{lead}{tail}\nShort line stays whole.");
+        let chunks = plan_chunks(&source, REVIEW_CHUNK_BYTES, None, true);
+        assert!(chunks.len() >= 3, "chunks: {}", chunks.len());
+        for chunk in &chunks {
+            assert!(
+                chunk.content.len() <= REVIEW_CHUNK_BYTES,
+                "chunk content is {} bytes",
+                chunk.content.len()
+            );
+        }
+        let mut rebuilt = String::new();
+        for chunk in &chunks {
+            rebuilt.push_str(&source[chunk.content.clone()]);
+            rebuilt.push_str(&chunk.trailing);
+        }
+        assert_eq!(rebuilt, source, "sentence splitting must stay byte exact");
+    }
+
+    #[test]
+    fn the_sentence_planner_bounds_the_last_segment_too() {
+        let source = format!(
+            "{}. {}. {}.",
+            "a".repeat(250),
+            "b".repeat(250),
+            "c".repeat(250)
+        );
+        let mut chunks = Vec::new();
+        push_sentence_chunks(&source, 0, source.len(), 400, &mut chunks);
+        assert!(chunks.len() >= 3, "chunks: {}", chunks.len());
+        for chunk in &chunks {
+            let bytes = chunk.content.len() + chunk.trailing.len();
+            assert!(bytes <= 402, "segment is {bytes} bytes");
+        }
     }
 
     #[test]
