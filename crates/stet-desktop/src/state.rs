@@ -883,7 +883,18 @@ impl Host {
             if matches!(view["availability"].as_str(), Some("Loading" | "Stopping")) {
                 return Err("Wait for the model to finish loading or stopping.".into());
             }
-        } else if matches!(name, "paths_set" | "recents_use" | "hardware_set")
+        } else if matches!(name, "paths_set" | "recents_use")
+            && (view["busy"] == true
+                || self.chat.busy
+                || matches!(
+                    view["availability"].as_str(),
+                    Some("Ready" | "Loading" | "Stopping")
+                ))
+        {
+            // A retained proof does not own the selected file: the new path applies to the
+            // next load, and loading stays refused until that proof is discarded.
+            return Err("Unload the model before changing the backend configuration.".into());
+        } else if name == "hardware_set"
             && (view["busy"] == true
                 || self.chat.busy
                 || view["job"].as_u64().unwrap_or(0) != 0

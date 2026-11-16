@@ -79,8 +79,18 @@ function harness(invoke = async () => {}) {
       createDocumentFragment() { return node("fragment-" + nodes.size); },
       createTextNode(text) { return { nodeType: 3, textContent: text }; },
       addEventListener(name, handler) { documentHandlers.set(name, handler); },
-      querySelectorAll() { return []; },
-      querySelector() { return null; },
+      querySelectorAll(selector) {
+        // Only a bare data-* attribute selector is resolved; class/tag queries stay empty, as
+        // they were for the surfaces that do not need them here.
+        const attribute = /^\[(data-[a-zA-Z-]+)\]$/.exec(selector);
+        if (!attribute) return [];
+        const key = attribute[1].slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+        return [...nodes.values()].filter((entry) => entry.dataset && key in entry.dataset);
+      },
+      querySelector(selector) {
+        const action = /^\[data-action="([^"]+)"\]$/.exec(selector);
+        return action ? node("action:" + action[1]) : null;
+      },
     },
     __TAURI__: { event: { async listen(name, handler) { nativeHandlers.set(name, handler); } }, core: { async invoke(name, payload) {
       if (name === "inspect") return new Promise(() => {});
@@ -908,6 +918,53 @@ test("stored model paths expose their full value as a tooltip", () => {
   assert.equal(node("model-server").title, "C:/llama/llama-server.exe");
   assert.equal(node("model-path").title, "C:/models/correction-model.gguf");
   assert.equal(node("chat-settings-model").title, "C:/models/chat-model.gguf");
+});
+
+test("unloading releases the model-file controls even while a refused review is open", () => {
+  const { api, node } = harness();
+  const base = {
+    job: 3, revision: 7, busy: false,
+    settings: {
+      backend: { executable: { path: "C:/llama/llama-server.exe", unavailable: false } },
+      models: {
+        correction: { path: "C:/models/current.gguf", unavailable: false },
+        recents: [
+          { path: "C:/models/current.gguf", unavailable: false },
+          { path: "C:/models/other.gguf", unavailable: false },
+        ],
+      },
+    },
+  };
+  // A loaded model owns the process, so every file control waits for Unload.
+  const loaded = inspect({ ...base, availability: "Ready", modelState: "Ready" });
+  api.renderSettings(loaded);
+  for (const id of ["model-path", "model-server", "model-active-select"]) {
+    assert.equal(node(id).disabled, true, id + " waits for Unload");
+  }
+  for (const action of ["choose-model", "choose-server", "paths-save"]) {
+    assert.equal(node("action:" + action).disabled, true, action + " waits for Unload");
+  }
+  assert.equal(node("action:model-unload").disabled, false, "Unload must release those controls");
+
+  // The reported defect: a refused correction stays open (job 3), so the old shared lock kept
+  // every file control grey even after Unload. Choosing a file only stores the next path.
+  const unloaded = inspect({ ...base, availability: "Unloaded", modelState: "Unloaded" });
+  api.renderSettings(unloaded);
+  for (const id of ["model-path", "model-server", "model-active-select"]) {
+    assert.equal(node(id).disabled, false, id + " must work after Unload");
+  }
+  for (const action of ["choose-model", "choose-server", "paths-save"]) {
+    assert.equal(node("action:" + action).disabled, false, action + " must work after Unload");
+    assert.equal(node("action:" + action).title, "", action + " has no refusal to explain");
+  }
+  // Loading is the model operation: it still needs the retained proof settled.
+  assert.equal(node("action:load").disabled, true, "Load still needs the review discarded");
+
+  // Launch preferences are not a file choice; they stay tied to a settled proof.
+  const gpu = node("hardware-fields").children
+    .map((label) => label.children[1])
+    .find((input) => input.dataset.hardwareKey === "gpu_layers");
+  assert.equal(gpu.disabled, true, "hardware stays locked while the proof is open");
 });
 
 test("GPU layers shows Auto when empty; refusal reasons lead with their concise text", () => {

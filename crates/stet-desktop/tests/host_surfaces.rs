@@ -613,6 +613,71 @@ fn changing_loaded_model_paths_is_refused_before_settings_change() {
     assert_eq!(host.settings.body(), &before);
 }
 
+#[test]
+fn a_retained_proof_does_not_freeze_the_model_file_selection() {
+    let (mut host, mut view) = host("retained-proof-paths");
+    let server = host.root.join("llama-server.exe");
+    let model = host.root.join("another.gguf");
+    std::fs::write(&server, b"").unwrap();
+    std::fs::write(&model, b"").unwrap();
+    let server_text = server.to_string_lossy().into_owned();
+    let model_text = model.to_string_lossy().into_owned();
+
+    // The refused correction is still open (job 3): choosing another file is exactly what the
+    // owner needs, and it neither starts nor loads the model.
+    view["job"] = json!(3);
+    host.action(
+        &mut view,
+        "paths_set",
+        &json!({"server": server_text, "model": model_text}),
+    )
+    .expect("an unloaded model accepts a new file with the proof retained");
+    assert_eq!(
+        host.settings.correction_path().as_deref(),
+        Some(model_text.as_str())
+    );
+    host.action(
+        &mut view,
+        "recents_use",
+        &json!({"path": model_text, "kind": "correction"}),
+    )
+    .expect("a recent pick is a path write, not a load");
+    assert_eq!(
+        host.settings.correction_path().as_deref(),
+        Some(model_text.as_str())
+    );
+    // Launch preferences still belong to a settled proof.
+    assert!(
+        host.action(
+            &mut view,
+            "hardware_set",
+            &json!({"key": "gpu_layers", "value": 5})
+        )
+        .is_err()
+    );
+
+    // The process owns the files while it is coming up, running or stopping.
+    for availability in ["Ready", "Loading", "Stopping"] {
+        let before = host.settings.body().clone();
+        let mut view = view.clone();
+        view["availability"] = json!(availability);
+        assert!(
+            host.action(
+                &mut view,
+                "paths_set",
+                &json!({"server": server_text, "model": model_text})
+            )
+            .is_err(),
+            "{availability} must wait for Unload"
+        );
+        assert_eq!(
+            host.settings.body(),
+            &before,
+            "{availability} changed settings"
+        );
+    }
+}
+
 fn registered(
     requests: Vec<stet_v2_desktop::hotkeys::BindingRequest>,
     applied: bool,
