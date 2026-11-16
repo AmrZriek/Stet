@@ -1103,8 +1103,8 @@ test("model sampling is an explicit writing-only catalog request", async () => {
   assert.deepEqual(calls[0].payload.args,{scope:"writing",id:"ling-challenger"});
 });
 
-test("closing via app-close blurs stale focus and review-focus/navigate restore Enter-to-replace", async () => {
-  const { api, node, calls, nativeHandlers, documentHandlers, document, getWindowFocusCount } = harness();
+test("closing via app-close blurs stale focus and review navigation restores Enter-to-replace", async () => {
+  const { api, node, calls, nativeHandlers, documentHandlers, document } = harness();
   api.setState(inspect({ job: 7, revision: 3, eligible: true, corrected: "Clean text.", busy: false }));
   const closeBtn = node("app-close");
   closeBtn.closest = (sel) => (sel.includes("button") ? closeBtn : null);
@@ -1115,8 +1115,6 @@ test("closing via app-close blurs stale focus and review-focus/navigate restore 
   assert.equal(document.activeElement, null, "closing blurs titlebar button so reopen does not re-activate Close");
 
   nativeHandlers.get("stet://navigate")({ payload: { view: "review" } });
-  nativeHandlers.get("stet://review-focus")({ payload: {} });
-  assert.ok(getWindowFocusCount() >= 1);
   assert.equal(document.activeElement, node("review"));
 
   let prevented = false;
@@ -1155,8 +1153,14 @@ test("navigating into Review neutralizes stale nav button focus without stealing
   api.showView("settings", "general", { dispatch: false });
   const settingBtn = node("setting-nav-btn");
   settingBtn.focus();
-  nativeHandlers.get("stet://review-focus")({ payload: {} });
-  assert.equal(document.activeElement, settingBtn, "review-focus does not pull focus away from Settings");
+  assert.equal(document.activeElement, settingBtn, "opening Settings does not pull focus back to Review");
+});
+
+test("first paint never focuses the review, so opening the app does not outline the document", () => {
+  const { api, document, node } = harness();
+  api.setState(inspect({ job: 7, revision: 3, eligible: true, corrected: "Done.", busy: false }));
+  assert.equal(document.activeElement, null);
+  assert.notEqual(document.activeElement, node("review"));
 });
 
 test("strength change, template chip, rerun, and correct-each-line neutralize focus to #review", async () => {

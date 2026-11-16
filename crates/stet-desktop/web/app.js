@@ -238,7 +238,7 @@ function showView(view, page, options) {
   if (target.view === "settings") selectSettingsPage(settingsPage);
   setText("app-view-label", VIEW_TITLES[target.view] || "Stet");
   setHidden("app-back", target.view === "review" || target.view === "welcome");
-  if (target.view === "review") focusReviewNeutral();
+  if (target.view === "review" && (!options || options.focus !== false)) focusReviewNeutral();
   if (dispatch && data) send("open_view", { view: activeViewId(target) }, { quiet: true });
 }
 
@@ -1548,7 +1548,9 @@ function render(state) {
     document.body.dataset.boot = "ready";
     if (!navigationTouched) {
       const target = initialView(state, welcomeDismissedLocally);
-      showView(target.view, target.settingsPage, { dispatch: false });
+      // The first paint must not focus the review pane: opening the window is not a request
+      // to edit, and a focused pane draws its outline around the whole document.
+      showView(target.view, target.settingsPage, { dispatch: false, focus: false });
     }
     if (historySelection.id !== null) send("history_open", { id: historySelection.id }, { quiet: true });
   }
@@ -2471,12 +2473,6 @@ if (typeof listenNative === "function") {
     const target = resolveHostView(payload.view);
     showView(target.view, target.settingsPage, { dispatch: false });
   }).catch(function () { /* older host: polling state still carries view on boot */ });
-  listenNative("stet://review-focus", function () {
-    if (typeof window !== "undefined" && typeof window.focus === "function") {
-      window.focus();
-    }
-    focusReviewNeutral();
-  }).catch(function () {});
   listenNative("stet://notice", function (event) {
     const payload = event && event.payload ? event.payload : {};
     if (payload.text) notice(String(payload.text));
