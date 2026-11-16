@@ -1371,9 +1371,12 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
     if request.name == "undo" && shared.view["undoAvailable"] != true {
         return Err("No live undo. Copy original remains available for recovery.".into());
     }
+    // Choosing a file only stores a path for the next load; it never starts, replaces or
+    // invalidates the correction process or the retained proof. A refused correction is exactly
+    // when the owner needs another model, so the picker must not require a discarded review.
     if matches!(
         request.name.as_str(),
-        "load" | "choose_server" | "choose_model" | "model_restart" | "download_start"
+        "load" | "model_restart" | "download_start"
     ) && shared.view["job"].as_u64().unwrap_or(0) != 0
     {
         return Err("Discard the current review before changing the model.".into());
@@ -6659,8 +6662,10 @@ mod operation_tests {
     }
 
     #[test]
-    fn retained_review_still_blocks_model_changes() {
-        for name in ["load", "choose_server", "choose_model"] {
+    fn a_retained_review_blocks_loading_but_not_choosing_a_file() {
+        // Loading, restarting or downloading starts or replaces the correction process; that
+        // still needs the proof settled.
+        for name in ["load", "model_restart", "download_start"] {
             let (controller, receiver) = fixture(json!({
                 "job":7,"revision":9,"operation":3,"busy":false,"eligible":true
             }));
@@ -6673,7 +6678,55 @@ mod operation_tests {
                         args: Value::Null
                     }
                 )
-                .is_err()
+                .is_err(),
+                "{name} must keep the retained-review refusal"
+            );
+            assert!(matches!(
+                receiver.try_recv(),
+                Err(mpsc::TryRecvError::Empty)
+            ));
+        }
+        // A refused correction is exactly when the owner needs another model. Choosing a file
+        // only stores the next path, so the retained proof must not freeze the picker.
+        for name in ["choose_server", "choose_model"] {
+            let (controller, receiver) = fixture(json!({
+                "job":7,"revision":9,"operation":3,"busy":false,"eligible":true,
+                "availability":"Unloaded","modelState":"Unloaded"
+            }));
+            assert!(
+                enqueue(
+                    &controller,
+                    Request {
+                        name: name.into(),
+                        job: 7,
+                        args: Value::Null
+                    }
+                )
+                .is_ok(),
+                "{name} must work after unload with a retained review"
+            );
+            assert_eq!(receiver.try_recv().unwrap().name, name);
+        }
+    }
+
+    #[test]
+    fn choosing_a_file_is_refused_while_the_model_is_loaded() {
+        for name in ["choose_server", "choose_model"] {
+            let (controller, receiver) = fixture(json!({
+                "job":7,"revision":9,"operation":3,"busy":false,"eligible":true,
+                "availability":"Ready","modelState":"Ready"
+            }));
+            assert!(
+                enqueue(
+                    &controller,
+                    Request {
+                        name: name.into(),
+                        job: 7,
+                        args: Value::Null
+                    }
+                )
+                .is_err(),
+                "{name} must wait for Unload"
             );
             assert!(matches!(
                 receiver.try_recv(),

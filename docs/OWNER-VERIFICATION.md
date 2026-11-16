@@ -1154,7 +1154,9 @@ appears in Settings · Models without a settings error; the Active model selecto
 plus recent file names, keeps a missing file disabled, adopts a chosen one, and its helper says whether any
 other model is known. The download controls stay collapsed under "Download models and local server" at the
 bottom of the page.
-Automated evidence: Load requires both paths and Unload requires Ready, both unit-tested; the active-model
+Automated evidence: Load requires both paths, an idle proof and a stopped backend; Unload requires Ready; Browse
+GGUF… and the Recent rows are enabled only while the host would accept the pick (unloaded, not busy), all
+unit-tested; the active-model
 list (placeholder, the model in use, a missing recent disabled, duplicate suppressed), the
 `recents_use {kind: "correction"}` dispatch and the collapsed `<details>` downloads section are
 unit-tested in the web suite; the picker is yours.

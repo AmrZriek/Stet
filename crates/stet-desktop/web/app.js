@@ -1069,14 +1069,22 @@ function renderSettings(state) {
   setText("backend-preference", paths.preference.text);
   buildHardware();
   buildHardware("chat-hardware-fields");
-  const hardwareLocked = state.busy === true || state.chat?.busy === true || Number(state.job) !== 0 || ["Ready", "Loading", "Stopping"].includes(state.availability);
+  // Choosing a file only stores the next load's path, so it needs the model stopped and the
+  // worker idle. An open review does not own that path: the load does, and that stays refused
+  // until the proof is discarded. Keeping one lock for both made a refused correction freeze
+  // every model choice even after Unload.
+  const pathsLocked = state.busy === true || state.chat?.busy === true || ["Ready", "Loading", "Stopping"].includes(state.availability);
+  const pathsLockReason = state.busy === true || state.chat?.busy === true
+    ? "Wait for the current operation to finish."
+    : pathsLocked ? "Unload the model before changing files." : "";
+  const hardwareLocked = pathsLocked || Number(state.job) !== 0;
   for (const id of ["model-server", "model-path", "model-active-select"]) {
     const field = byId(id);
-    if (field) field.disabled = hardwareLocked || (id === "model-active-select" && activeSelect && activeSelect.children.length <= 1);
+    if (field) field.disabled = pathsLocked || (id === "model-active-select" && activeSelect && activeSelect.children.length <= 1);
   }
   for (const action of ["choose-server", "choose-model", "paths-save"]) {
     const button = document.querySelector('[data-action="' + action + '"]');
-    if (button) {button.disabled = hardwareLocked; button.title = hardwareLocked ? "Close the open review and unload the model before changing files." : "";}
+    if (button) {button.disabled = pathsLocked; button.title = pathsLockReason;}
   }
   const device = backendDeviceModel(state);
   // The device is automatic; the three distinct states (saved request, launch flags,

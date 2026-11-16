@@ -68,6 +68,25 @@ fn busy(view: &Value) -> bool {
     view["busy"] == true
 }
 
+fn chat_busy(view: &Value) -> bool {
+    view["chat"]["busy"] == true
+}
+
+/// The availability word: canonical first, the compatibility alias only for a partial state.
+fn availability(view: &Value) -> Option<&str> {
+    non_empty(view["availability"].as_str()).or(non_empty(view["modelState"].as_str()))
+}
+
+/// Selecting a file only stores the path the next load will use, so it needs the model stopped
+/// and the worker idle. A retained proof does not own that path: only the load does, and that
+/// stays refused until the proof is discarded. The tray must publish this same gate or a click
+/// turns into a refusal the owner never sees.
+fn file_select_enabled(view: &Value) -> bool {
+    !busy(view)
+        && !chat_busy(view)
+        && !matches!(availability(view), Some("Ready" | "Loading" | "Stopping"))
+}
+
 /// Copy mirrors the in-app Copy corrected control: a complete correction must exist, and no
 /// operation may be running. A captured original is not a correction.
 fn copy_last_enabled(view: &Value) -> bool {
@@ -79,14 +98,19 @@ fn undo_enabled(view: &Value) -> bool {
 }
 
 fn load_enabled(view: &Value) -> bool {
-    non_empty(view["server"].as_str()).is_some() && non_empty(view["model"].as_str()).is_some()
+    non_empty(view["server"].as_str()).is_some()
+        && non_empty(view["model"].as_str()).is_some()
+        && !busy(view)
+        && !chat_busy(view)
+        && view["job"].as_u64().unwrap_or(0) == 0
+        && !matches!(availability(view), Some("Loading" | "Stopping"))
 }
 
 /// Unload is meaningful only when the owned backend is actually loaded (Ready); a missing,
-/// loading, stopping or errored backend has nothing this action can stop.
+/// loading, stopping or errored backend has nothing this action can stop, and a running
+/// operation would refuse the request anyway.
 fn unload_enabled(view: &Value) -> bool {
-    non_empty(view["availability"].as_str()).or(non_empty(view["modelState"].as_str()))
-        == Some("Ready")
+    !busy(view) && !chat_busy(view) && availability(view) == Some("Ready")
 }
 
 fn startup_checked(view: &Value) -> bool {
@@ -137,6 +161,7 @@ struct TrayModel {
     undo_enabled: bool,
     load_enabled: bool,
     unload_enabled: bool,
+    browse_enabled: bool,
     startup_checked: bool,
     startup_enabled: bool,
 }
@@ -187,6 +212,7 @@ fn surface_entries(view: &Value, surface: &str) -> Vec<Entry> {
 }
 
 fn recent_entries(view: &Value) -> Vec<Recent> {
+    let selectable = file_select_enabled(view);
     view["settings"]["models"]["recents"]
         .as_array()
         .map(|entries| {
@@ -198,8 +224,9 @@ fn recent_entries(view: &Value) -> Vec<Recent> {
                     Some(Recent {
                         index,
                         path: path.to_owned(),
-                        // A recent whose file is gone stays visible but disabled (contract §7).
-                        enabled: !entry["unavailable"].as_bool().unwrap_or(true),
+                        // A recent whose file is gone stays visible but disabled (contract §7);
+                        // so does one the host would refuse right now (loaded or busy).
+                        enabled: selectable && !entry["unavailable"].as_bool().unwrap_or(true),
                     })
                 })
                 .collect()
@@ -220,6 +247,7 @@ fn model_from_view(view: &Value) -> TrayModel {
         undo_enabled: undo_enabled(view),
         load_enabled: load_enabled(view),
         unload_enabled: unload_enabled(view),
+        browse_enabled: file_select_enabled(view),
         startup_checked: startup_checked(view),
         startup_enabled: matches!(
             view["startup"]["status"].as_str(),
@@ -229,11 +257,20 @@ fn model_from_view(view: &Value) -> TrayModel {
 }
 
 /// The native menu only has to be rebuilt when a projected list changes; the dynamic labels and
-/// enabled states are refreshed in place on every sync.
+/// enabled states are refreshed in place on every sync. A recent row's enabled flag is applied in
+/// place, so a load/unload transition never rebuilds the whole menu.
 fn needs_rebuild(previous: &TrayModel, next: &TrayModel) -> bool {
     previous.strengths != next.strengths
         || previous.templates != next.templates
-        || previous.recents != next.recents
+        || !same_recent_rows(&previous.recents, &next.recents)
+}
+
+fn same_recent_rows(previous: &[Recent], next: &[Recent]) -> bool {
+    previous.len() == next.len()
+        && previous
+            .iter()
+            .zip(next)
+            .all(|(before, after)| before.index == after.index && before.path == after.path)
 }
 
 /// The contract view a navigation item requests. Every navigation item also brings the main
@@ -281,6 +318,8 @@ struct Handles {
     undo: MenuItem<Wry>,
     load: MenuItem<Wry>,
     unload: MenuItem<Wry>,
+    browse: MenuItem<Wry>,
+    recents: Vec<MenuItem<Wry>>,
     startup: CheckMenuItem<Wry>,
 }
 
@@ -291,6 +330,10 @@ impl Handles {
         let _ = self.undo.set_enabled(model.undo_enabled);
         let _ = self.load.set_enabled(model.load_enabled);
         let _ = self.unload.set_enabled(model.unload_enabled);
+        let _ = self.browse.set_enabled(model.browse_enabled);
+        for (item, recent) in self.recents.iter().zip(&model.recents) {
+            let _ = item.set_enabled(recent.enabled);
+        }
         let _ = self.startup.set_checked(model.startup_checked);
         let _ = self.startup.set_enabled(model.startup_enabled);
     }
@@ -446,16 +489,19 @@ fn menu_for(app: &AppHandle, model: &TrayModel) -> tauri::Result<(Menu<Wry>, Han
         model.unload_enabled,
         None::<&str>,
     )?;
-    let browse = MenuItem::with_id(app, id::BROWSE, "Browse GGUF\u{2026}", true, None::<&str>)?;
+    let browse = MenuItem::with_id(
+        app,
+        id::BROWSE,
+        "Browse GGUF\u{2026}",
+        model.browse_enabled,
+        None::<&str>,
+    )?;
     let mut recent = SubmenuBuilder::with_id(app, id::RECENTS, "Recent models");
+    let mut recent_items = Vec::new();
     for (row_id, label, enabled) in model.recent_rows() {
-        recent = recent.item(&MenuItem::with_id(
-            app,
-            row_id,
-            menu_text(&label),
-            enabled,
-            None::<&str>,
-        )?);
+        let item = MenuItem::with_id(app, row_id, menu_text(&label), enabled, None::<&str>)?;
+        recent = recent.item(&item);
+        recent_items.push(item);
     }
     let recent = recent.build()?;
     let model_menu = SubmenuBuilder::with_id(app, id::MODEL, "Model")
@@ -520,6 +566,8 @@ fn menu_for(app: &AppHandle, model: &TrayModel) -> tauri::Result<(Menu<Wry>, Han
             undo,
             load,
             unload,
+            browse,
+            recents: recent_items,
             startup,
         },
     ))
@@ -564,6 +612,14 @@ mod tests {
                 ]
             }
         })
+    }
+
+    fn patched(patch: Value) -> Value {
+        let mut view = full_view();
+        for (key, value) in patch.as_object().expect("patch is an object") {
+            view[key] = value.clone();
+        }
+        view
     }
 
     #[test]
@@ -658,6 +714,22 @@ mod tests {
         }
         assert!(!model_from_view(&json!({})).load_enabled);
 
+        // Loading is a model operation: an open proof, a running operation or a model already
+        // coming up must not start a second one.
+        for patch in [
+            json!({"job": 3}),
+            json!({"busy": true}),
+            json!({"chat": {"busy": true}}),
+            json!({"availability": "Loading", "modelState": "Loading"}),
+            json!({"availability": "Stopping", "modelState": "Stopping"}),
+        ] {
+            let view = patched(patch.clone());
+            assert!(
+                !model_from_view(&view).load_enabled,
+                "Load must be disabled for {patch}"
+            );
+        }
+
         for (availability, expected) in [
             ("Ready", true),
             ("Loading", false),
@@ -682,7 +754,60 @@ mod tests {
         view["availability"] = Value::Null;
         view["modelState"] = json!("Loading");
         assert!(!model_from_view(&view).unload_enabled);
+        for patch in [json!({"busy": true}), json!({"chat": {"busy": true}})] {
+            let view = patched(patch.clone());
+            assert!(
+                !model_from_view(&view).unload_enabled,
+                "Unload must be disabled for {patch}"
+            );
+        }
         assert!(!model_from_view(&json!({})).unload_enabled);
+    }
+
+    #[test]
+    fn choosing_a_model_file_follows_the_same_gate_as_the_surface() {
+        // Unloaded and idle: the picker and every available recent work, even while a proof is
+        // still open. That retained proof is exactly what the owner is trying to replace.
+        let mut idle = full_view();
+        idle["availability"] = json!("Unloaded");
+        idle["modelState"] = json!("Unloaded");
+        idle["job"] = json!(3);
+        let model = model_from_view(&idle);
+        assert!(model.browse_enabled);
+        assert_eq!(
+            model.recent_rows(),
+            [
+                ("models.recent.0".to_owned(), "small.gguf".to_owned(), true),
+                (
+                    "models.recent.1".to_owned(),
+                    "removed.gguf".to_owned(),
+                    false
+                ),
+            ]
+        );
+
+        // Anything that owns the process, or a running operation, refuses the same request the
+        // surface refuses; the tray must not offer it.
+        for patch in [
+            json!({"availability": "Ready", "modelState": "Ready"}),
+            json!({"availability": "Loading", "modelState": "Loading"}),
+            json!({"availability": "Stopping", "modelState": "Stopping"}),
+            json!({"busy": true}),
+            json!({"chat": {"busy": true}}),
+        ] {
+            let mut view = full_view();
+            view["availability"] = json!("Unloaded");
+            view["modelState"] = json!("Unloaded");
+            for (key, value) in patch.as_object().expect("patch is an object") {
+                view[key] = value.clone();
+            }
+            let model = model_from_view(&view);
+            assert!(!model.browse_enabled, "Browse must be disabled for {patch}");
+            assert!(
+                model.recent_rows().iter().all(|row| !row.2),
+                "every recent must be disabled for {patch}"
+            );
+        }
     }
 
     #[test]
@@ -814,8 +939,23 @@ mod tests {
 
     #[test]
     fn recent_models_use_file_names_and_keep_their_persisted_index() {
+        // A loaded model owns the process, so its rows are present but disabled until Unload.
         assert_eq!(
             model_from_view(&full_view()).recent_rows(),
+            [
+                ("models.recent.0".to_owned(), "small.gguf".to_owned(), false),
+                (
+                    "models.recent.1".to_owned(),
+                    "removed.gguf".to_owned(),
+                    false
+                ),
+            ]
+        );
+        let mut unloaded = full_view();
+        unloaded["availability"] = json!("Unloaded");
+        unloaded["modelState"] = json!("Unloaded");
+        assert_eq!(
+            model_from_view(&unloaded).recent_rows(),
             [
                 ("models.recent.0".to_owned(), "small.gguf".to_owned(), true),
                 (
@@ -827,7 +967,7 @@ mod tests {
         );
 
         // An unrenderable entry does not shift the ids: a click must adopt the path it shows.
-        let mut view = full_view();
+        let mut view = unloaded;
         view["settings"]["models"]["recents"] = json!([
             {"path": "C:/first.gguf", "unavailable": false},
             {},
@@ -939,6 +1079,18 @@ mod tests {
         dynamic["busy"] = json!(true);
         assert!(!needs_rebuild(&base, &model_from_view(&dynamic)));
 
+        // A load/unload transition changes the recent rows' enabled state only; that is
+        // applied to the existing items in place, never by rebuilding the native menu.
+        let mut unloaded = full_view();
+        unloaded["availability"] = json!("Unloaded");
+        unloaded["modelState"] = json!("Unloaded");
+        let unloaded_model = model_from_view(&unloaded);
+        assert!(!needs_rebuild(&base, &unloaded_model));
+        assert_ne!(
+            base.recents, unloaded_model.recents,
+            "the enabled flag must actually change for the in-place apply to matter"
+        );
+
         let mut renamed = full_view();
         renamed["surfaces"]["strengths"][3]["name"] = json!("My Other Voice");
         assert!(needs_rebuild(&base, &model_from_view(&renamed)));
@@ -954,9 +1106,23 @@ mod tests {
             .push(json!({"id": "new", "name": "New Strength", "available": true}));
         assert!(needs_rebuild(&base, &model_from_view(&added)));
 
-        let mut unavailable = full_view();
+        // A missing file only disables its row; the row itself stays and is updated in place.
+        let mut unavailable = unloaded.clone();
         unavailable["settings"]["models"]["recents"][0]["unavailable"] = json!(true);
-        assert!(needs_rebuild(&base, &model_from_view(&unavailable)));
+        assert!(!needs_rebuild(
+            &unloaded_model,
+            &model_from_view(&unavailable)
+        ));
+
+        let mut removed = unloaded.clone();
+        removed["settings"]["models"]["recents"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        assert!(
+            needs_rebuild(&unloaded_model, &model_from_view(&removed)),
+            "a removed row cannot survive a merge; the menu is rebuilt"
+        );
 
         let mut moved = full_view();
         moved["settings"]["models"]["recents"][0]["path"] = json!("C:/other-models/small.gguf");
