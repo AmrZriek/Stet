@@ -566,7 +566,7 @@ impl NativeSession {
             .platform
             .process_start(pid)
             .ok_or("refused(target_lost)")?;
-        wait_release(trigger)?;
+        self.await_key_release(trigger)?;
         if self.platform.foreground() != hwnd || self.platform.process_start(pid) != Some(start) {
             return Err("refused(target_lost)".into());
         }
@@ -705,7 +705,7 @@ impl NativeSession {
         if self.platform.foreground() != hwnd || self.platform.process_start(pid) != Some(start) {
             return Err("refused(target_lost)".into());
         }
-        wait_release(trigger)?;
+        self.await_key_release(trigger)?;
         let inserted = self.capture_clipboard.send_copy();
         if let Some(resolution) = crate::inject::resolution_for_insertion(
             crate::inject::expected_copy_event_count(),
@@ -1129,7 +1129,7 @@ impl NativeSession {
         if expected.expected_units > crate::sidecar::MAX_DOCUMENT_UNITS {
             return stopped("refused(truncated)");
         }
-        if let Err(e) = wait_release(captured.trigger) {
+        if let Err(e) = self.await_key_release(captured.trigger) {
             return stopped(&e);
         }
         let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
@@ -1341,7 +1341,7 @@ impl NativeSession {
             return stopped("cancelled");
         }
         let t = &grant.target.token;
-        if let Err(e) = wait_release(grant.target.trigger) {
+        if let Err(e) = self.await_key_release(grant.target.trigger) {
             return stopped(&e);
         }
         let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
@@ -1517,8 +1517,25 @@ fn wait_release(trigger: u32) -> Result<(), String> {
     Ok(())
 }
 impl NativeSession {
+    /// A simulated session is a scripted window/clipboard transaction; reading the
+    /// developer's physical keyboard there would turn any held modifier into a spurious
+    /// `keys_held` refusal. The live path keeps the observation and its bounded wait.
+    fn observed_keys(&self, trigger: u32) -> Vec<WatchedKey> {
+        if self.platform.simulated() {
+            Vec::new()
+        } else {
+            keys(trigger)
+        }
+    }
+    fn await_key_release(&self, trigger: u32) -> Result<(), String> {
+        if self.platform.simulated() {
+            Ok(())
+        } else {
+            wait_release(trigger)
+        }
+    }
     fn refresh(&self, t: &TargetToken, trigger: u32, o: &mut LiveObservation) {
-        o.keys_down = keys(trigger);
+        o.keys_down = self.observed_keys(trigger);
         let foreground = self.platform.foreground();
         o.window_exists = self.platform.exists(t.hwnd);
         o.pid_start_time = self.platform.process_start(t.pid);
