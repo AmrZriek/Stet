@@ -1,6 +1,6 @@
-# Stet 2 — adapted cover and promo
+# Stet adapted cover and promo
 
-The v1 cover and 37-second promo, rebuilt in the Stet 2 visual language. The
+The v1 cover and 37-second promo, rebuilt in the current visual language. The
 old composition, wording and cut points are preserved; only v1-only product
 claims were updated to match the V2 app.
 

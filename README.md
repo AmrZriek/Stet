@@ -53,7 +53,7 @@ You can also ask questions about selected text in Chat. Chat is separate from co
 
 ## Models and hardware
 
-Stet 2 is a **Windows 10/11 x64** desktop application built with Rust, Tauri and Microsoft Edge WebView2. A working WebView2 runtime, compatible local server, GGUF model, free disk space and enough memory are required. macOS, Linux and Windows on ARM are not qualified by the current Windows build.
+Stet is a **Windows 10/11 x64** desktop application built with Rust, Tauri and Microsoft Edge WebView2. A working WebView2 runtime, compatible local server, GGUF model, free disk space and enough memory are required. macOS, Linux and Windows on ARM are not qualified by the current Windows build.
 
 The model catalog offers LFM3 1.7B Q8 (about **1.85 GB**), Qwen3.8 2B Q8 (**2.08 GB**), Qwen3.8 4B Q4 (**2.78 GB**) and Ling 3.0 tiny Q4 (**5.34 GB**). Those are model download sizes, not RAM or VRAM requirements. Runtime memory also includes the context, working buffers and the rest of Windows. CPU inference is supported; a compatible NVIDIA GPU can speed up inference. Latency depends on your hardware, model, selection length and task.
 
@@ -95,7 +95,7 @@ Keep `stet-v2-uia.exe`, `stet-v2-clipboard.exe` and `stet-v2-update.exe` beside 
 
 ## Earlier Stet
 
-The [original film](assets/legacy/v1/assets/img/stet_promo.mp4), [animated demo](assets/legacy/v1/assets/img/stet_showcase.gif) and [original README](assets/legacy/v1/README.md) show Stet 1. Their interface and implementation differ from Stet 2; they are retained as an archive.
+The [original film](assets/legacy/v1/assets/img/stet_promo.mp4), [animated demo](assets/legacy/v1/assets/img/stet_showcase.gif) and [original README](assets/legacy/v1/README.md) show the original Stet. Their interface and implementation differ from the current build; they are retained as an archive.
 
 ## License
 
