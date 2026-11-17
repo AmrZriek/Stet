@@ -1,4 +1,4 @@
-# Stet 2 screenshots and artwork
+# Stet screenshots and artwork
 
 `stet-v2-review-preview.png`, `stet-v2-models-preview.png` and
 `stet-v2-preview-tour.gif` show the current web interface in its browser-only

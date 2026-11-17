@@ -1,0 +1,599 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Stet — paper promo v2</title>
+    <script src="assets/vendor/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Cormorant Garamond";
+        src: url("assets/fonts/cormorant-300.woff2") format("woff2");
+        font-weight: 300;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Cormorant Garamond";
+        src: url("assets/fonts/cormorant-300-italic.woff2") format("woff2");
+        font-weight: 300;
+        font-style: italic;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Cormorant Garamond";
+        src: url("assets/fonts/cormorant-400.woff2") format("woff2");
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Cormorant Garamond";
+        src: url("assets/fonts/cormorant-400-italic.woff2") format("woff2");
+        font-weight: 400;
+        font-style: italic;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Cormorant Garamond";
+        src: url("assets/fonts/cormorant-500.woff2") format("woff2");
+        font-weight: 500;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Montserrat";
+        src: url("assets/fonts/montserrat-400.woff2") format("woff2");
+        font-weight: 400;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Montserrat";
+        src: url("assets/fonts/montserrat-500.woff2") format("woff2");
+        font-weight: 500;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Montserrat";
+        src: url("assets/fonts/montserrat-600.woff2") format("woff2");
+        font-weight: 600;
+        font-style: normal;
+        font-display: block;
+      }
+
+      :root {
+        /* Editorial Warmth — the site's own tokens, verbatim */
+        --paper: #fdfbf7;
+        --card: #ffffff;
+        --ink: #1a1a1a;
+        --ink-2: #4a4a4a;
+        --muted: #70695f;
+        --gold: #a68d71;
+        --gold-light: #dfc196;
+        --gold-dark: #796244;
+        --plate: #382423;
+        --line: #e6e0d4;
+        --sedge: #b44332;
+
+        --serif: "Cormorant Garamond", Georgia, serif;
+        --sans: "Montserrat", "Segoe UI", sans-serif;
+
+        --frame: 30px;
+        --bracket: 34px;
+        --bracket-arm: 4px;
+        --bracket-inset: 56px;
+        --pad-x: 118px;
+      }
+
+      *,
+      *::before,
+      *::after {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--paper);
+      }
+
+      body {
+        font-family: var(--sans);
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: geometricPrecision;
+      }
+
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--paper);
+      }
+
+      /* ---------- type primitives (shared by every scene) ---------- */
+
+      h1,
+      h2,
+      h3,
+      p {
+        font-weight: 400;
+      }
+
+      .serif {
+        font-family: var(--serif);
+        font-weight: 300;
+      }
+
+      .it {
+        font-style: italic;
+      }
+
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        font-family: var(--sans);
+        font-size: 28px;
+        font-weight: 600;
+        line-height: 1;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--gold-dark);
+      }
+
+      .eyebrow .dot {
+        width: 8px;
+        height: 8px;
+        background: var(--gold);
+        flex: 0 0 auto;
+      }
+
+      .micro {
+        font-family: var(--sans);
+        font-size: 30px;
+        font-weight: 500;
+        line-height: 1.55;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .rule {
+        height: 2px;
+        background: var(--line);
+        transform-origin: left center;
+      }
+
+      .gold-rule {
+        width: 108px;
+        height: 3px;
+        background: var(--gold);
+        transform-origin: left center;
+      }
+
+      .folio {
+        position: absolute;
+        right: 118px;
+        bottom: 46px;
+        font-family: var(--sans);
+        font-size: 28px;
+        font-weight: 500;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .card {
+        background: var(--card);
+        border: 1.5px solid var(--line);
+        border-radius: 20px;
+        box-shadow: 0 20px 50px -15px rgba(26, 26, 26, 0.1);
+      }
+
+      .plate-cap {
+        font-family: var(--sans);
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--gold-dark);
+      }
+
+      .mat {
+        background: var(--card);
+        border: 1.5px solid var(--line);
+        border-radius: 20px;
+        box-shadow: 0 20px 50px -15px rgba(26, 26, 26, 0.1);
+        padding: 26px;
+      }
+
+      .mat img {
+        display: block;
+        width: 760px;
+        height: auto;
+        border-radius: 4px;
+      }
+
+      /* ---------- running head (body beats only) ---------- */
+
+      #runhead {
+        position: absolute;
+        left: 118px;
+        right: 118px;
+        top: 84px;
+        height: 46px;
+        z-index: 40;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        opacity: 0;
+      }
+
+      .lockup {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+
+      .lockup-mark {
+        width: 34px;
+        height: 34px;
+        color: var(--gold-dark);
+      }
+
+      .lockup-mark svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .lockup-word {
+        font-family: var(--serif);
+        font-weight: 500;
+        font-size: 40px;
+        line-height: 1;
+        letter-spacing: 0.01em;
+        color: var(--ink);
+      }
+
+      .lockup-div {
+        width: 1.5px;
+        height: 26px;
+        background: var(--line);
+      }
+
+      .lockup-ver,
+      .runhead-meta {
+        font-family: var(--sans);
+        font-size: 28px;
+        font-weight: 500;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--muted);
+        line-height: 1;
+      }
+
+      #runhead-rule {
+        position: absolute;
+        left: 118px;
+        right: 118px;
+        top: 152px;
+        height: 2px;
+        background: var(--line);
+        z-index: 40;
+        opacity: 0;
+        transform-origin: left center;
+      }
+
+      /* ---------- scene hosts ---------- */
+
+      .scene-host {
+        position: absolute;
+        inset: 0;
+      }
+
+      .h1 {
+        z-index: 1;
+      }
+      .h2 {
+        z-index: 2;
+      }
+      .h3 {
+        z-index: 3;
+      }
+      .h4 {
+        z-index: 4;
+      }
+      .h5 {
+        z-index: 5;
+      }
+      .h6 {
+        z-index: 6;
+      }
+      .h7 {
+        z-index: 7;
+      }
+
+      /* ---------- print frame: 2px hairline + four gold L-brackets inside ---------- */
+
+      #frame {
+        position: absolute;
+        inset: var(--frame);
+        z-index: 60;
+        border: 2px solid var(--line);
+        pointer-events: none;
+      }
+
+      .br {
+        position: absolute;
+        width: var(--bracket);
+        height: var(--bracket);
+        border: 0 solid var(--gold);
+      }
+
+      .br.tl {
+        left: calc(var(--bracket-inset) - var(--frame));
+        top: calc(var(--bracket-inset) - var(--frame));
+        border-top-width: var(--bracket-arm);
+        border-left-width: var(--bracket-arm);
+      }
+
+      .br.tr {
+        right: calc(var(--bracket-inset) - var(--frame));
+        top: calc(var(--bracket-inset) - var(--frame));
+        border-top-width: var(--bracket-arm);
+        border-right-width: var(--bracket-arm);
+      }
+
+      .br.bl {
+        left: calc(var(--bracket-inset) - var(--frame));
+        bottom: calc(var(--bracket-inset) - var(--frame));
+        border-bottom-width: var(--bracket-arm);
+        border-left-width: var(--bracket-arm);
+      }
+
+      .br.br2 {
+        right: calc(var(--bracket-inset) - var(--frame));
+        bottom: calc(var(--bracket-inset) - var(--frame));
+        border-bottom-width: var(--bracket-arm);
+        border-right-width: var(--bracket-arm);
+      }
+    </style>
+  </head>
+
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-width="1920"
+      data-height="1080"
+      data-duration="36.923"
+    >
+      <!-- 00 · ambient paper: ground, tooth, warm wash breathing on an even period -->
+      <div
+        id="bg"
+        class="clip"
+        data-composition-id="background"
+        data-composition-src="compositions/background.html"
+        data-start="0"
+        data-duration="36.923"
+        data-track-index="0"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 01 · logo open -->
+      <div
+        id="scene-logo-open"
+        class="clip scene-host h1"
+        data-composition-id="scene-logo-open"
+        data-composition-src="compositions/scene-logo-open.html"
+        data-start="0"
+        data-duration="4.2"
+        data-track-index="1"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 02 · works everywhere -->
+      <div
+        id="scene-everywhere"
+        class="clip scene-host h2"
+        data-composition-id="scene-everywhere"
+        data-composition-src="compositions/scene-everywhere.html"
+        data-start="3.6"
+        data-duration="4.8"
+        data-track-index="2"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 03 · proof then real capture -->
+      <div
+        id="scene-demo"
+        class="clip scene-host h3"
+        data-composition-id="scene-demo"
+        data-composition-src="compositions/scene-demo.html"
+        data-start="8.0"
+        data-duration="7.8"
+        data-track-index="3"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 04 · full control -->
+      <div
+        id="scene-main-ui"
+        class="clip scene-host h4"
+        data-composition-id="scene-main-ui"
+        data-composition-src="compositions/scene-main-ui.html"
+        data-start="15.4"
+        data-duration="8.2"
+        data-track-index="4"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 05 · correctness levels -->
+      <div
+        id="scene-correct"
+        class="clip scene-host h5"
+        data-composition-id="scene-correct"
+        data-composition-src="compositions/scene-correct.html"
+        data-start="23.2"
+        data-duration="4.8"
+        data-track-index="5"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 06 · privacy -->
+      <div
+        id="scene-privacy"
+        class="clip scene-host h6"
+        data-composition-id="scene-privacy"
+        data-composition-src="compositions/scene-privacy.html"
+        data-start="27.6"
+        data-duration="4.8"
+        data-track-index="6"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <!-- 07 · close, mirror of 01 -->
+      <div
+        id="scene-logo-close"
+        class="clip scene-host h7"
+        data-composition-id="scene-logo-close"
+        data-composition-src="compositions/scene-logo-close.html"
+        data-start="32.0"
+        data-duration="4.923"
+        data-track-index="7"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+
+      <div id="runhead">
+        <div class="lockup">
+          <div class="lockup-mark">
+            <svg viewBox="0 0 26 26" aria-hidden="true">
+              <rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6" stroke-linejoin="bevel" />
+            </svg>
+          </div>
+          <div class="lockup-word">Stet</div>
+        </div>
+        <div class="runhead-meta">Local writing for Windows</div>
+      </div>
+      <div id="runhead-rule"></div>
+
+      <div id="frame" aria-hidden="true">
+        <i class="br tl"></i><i class="br tr"></i><i class="br bl"></i><i class="br br2"></i>
+      </div>
+
+      <!-- the cut's own bed: 104 BPM, 16 bars, 36.923 s, six transition whooshes at 3.55 / 7.95 / 15.35 / 23.15 / 27.55 / 31.95 -->
+      <audio
+        id="bgm"
+        src="assets/audio/bgm.wav"
+        data-start="0"
+        data-duration="36.923"
+        data-track-index="10"
+        data-volume="0.9"
+      ></audio>
+    </div>
+
+    <script>
+      document.fonts.ready.then(( /* fonts settled before the timeline is built */ ) => {
+        const tl = gsap.timeline({ paused: true });
+
+        // ---- running head: only over the body beats, absent on the two cards ----
+        tl.to("#runhead", { opacity: 1, duration: 0.45, ease: "power2.out" }, 3.46);
+        tl.fromTo("#runhead-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.7, ease: "power3.out" }, 3.46);
+        tl.to("#runhead", { opacity: 0, duration: 0.3, ease: "power2.in" }, 31.86);
+        tl.to("#runhead-rule", { opacity: 0, duration: 0.3 }, 31.86);
+
+        // ---- scene 1: logo open. Materialises at 0.1, dissolves by 3.75 ----
+        tl.fromTo(
+          "#scene-logo-open",
+          { opacity: 0, scale: 0.98 },
+          { opacity: 1, scale: 1, duration: 0.45, ease: "power2.out", immediateRender: true },
+          0.1,
+        );
+        tl.to("#scene-logo-open", { opacity: 0, scale: 1.02, duration: 0.4, ease: "power2.inOut" }, 3.35);
+
+        // ---- scene 2: works everywhere ----
+        tl.fromTo(
+          "#scene-everywhere",
+          { opacity: 0, x: 25, scale: 0.99 },
+          { opacity: 1, x: 0, scale: 1, duration: 0.45, ease: "power2.out" },
+          3.75,
+        );
+        tl.to("#scene-everywhere", { opacity: 0, x: -25, duration: 0.4, ease: "power2.inOut" }, 7.75);
+
+        // ---- scene 3: proof, then the real capture ----
+        tl.fromTo(
+          "#scene-demo",
+          { opacity: 0, y: 20, scale: 0.98 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.45, ease: "power2.out" },
+          8.15,
+        );
+        tl.to("#scene-demo", { opacity: 0, y: -20, duration: 0.4, ease: "power2.inOut" }, 15.15);
+
+        // ---- scene 4: full control ----
+        tl.fromTo(
+          "#scene-main-ui",
+          { opacity: 0, y: 20, scale: 0.98 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.45, ease: "power2.out" },
+          15.55,
+        );
+        tl.to("#scene-main-ui", { opacity: 0, y: -20, duration: 0.4, ease: "power2.inOut" }, 22.95);
+
+        // ---- scene 5: levels ----
+        tl.fromTo(
+          "#scene-correct",
+          { opacity: 0, x: 25, scale: 0.99 },
+          { opacity: 1, x: 0, scale: 1, duration: 0.45, ease: "power2.out" },
+          23.35,
+        );
+        tl.to("#scene-correct", { opacity: 0, x: -25, duration: 0.4, ease: "power2.inOut" }, 27.35);
+
+        // ---- scene 6: privacy ----
+        tl.fromTo(
+          "#scene-privacy",
+          { opacity: 0, x: 25, scale: 0.99 },
+          { opacity: 1, x: 0, scale: 1, duration: 0.45, ease: "power2.out" },
+          27.75,
+        );
+        tl.to("#scene-privacy", { opacity: 0, x: -25, duration: 0.4, ease: "power2.inOut" }, 31.75);
+
+        // ---- scene 7: close, then out to bare paper by 36.65 (loop point) ----
+        tl.fromTo(
+          "#scene-logo-close",
+          { opacity: 0, scale: 0.98 },
+          { opacity: 1, scale: 1, duration: 0.45, ease: "power2.out" },
+          32.15,
+        );
+        tl.to("#scene-logo-close", { opacity: 0, scale: 1.02, duration: 0.85, ease: "power2.in" }, 35.8);
+
+        // ---- audio: the cut's own ducking at the six transition beats ----
+        const dips = [3.55, 7.95, 15.35, 23.15, 27.55, 31.95];
+        dips.forEach(function (t) {
+          tl.to("#bgm", { volume: 0.72, duration: 0.3, ease: "sine.inOut" }, t - 0.3);
+          tl.to("#bgm", { volume: 0.9, duration: 0.6, ease: "sine.inOut" }, t);
+        });
+
+        window.__timelines["main"] = tl;
+      });
+    </script>
+  </body>
+</html>
