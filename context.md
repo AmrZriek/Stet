@@ -124,3 +124,9 @@ across two views and still arrives as one chunk. Invariants and tests:
   edits on short informal/imperative inputs (`job 4` in `corrections.jsonl`, `242` input
   tokens, `67` completion tokens, `finish_reason: "stop"`). Live `config.v2.json` still
   points to `llama-b12110`.
+
+## 2026-11-17: product naming drops the version suffix
+
+- **Name is "Stet"** in all buyer-facing copy (Amr's direction). Removed "Stet 2" from `README.md`, `assets/fresh/README.md`, `assets/adapted/README.md`, the adapted promo source, and the Gumroad page and description.
+- **Promo lockup** carried a separate `<div class="lockup-ver">2</div>` with a divider beside it, so a text search for "Stet 2" missed it in all three promo projects. The divider and version element are removed in `promo-2026-11`, `promo-paper-v2` and `promo-paper-v3`.
+- **Re-rendered `promo-paper-v2`** (the cut the site serves) to MP4 and WebM, and rebuilt its poster from frame 19.5 s. A frame diff against the previous render confined the change to a 14x19 px region at the lockup. The new MP4 is 9.7 MB against 6.6 MB before, and the WebM 7.8 MB against 3.5 MB, from current encoder defaults; size was accepted over re-encoding, which would soften the text edges.
