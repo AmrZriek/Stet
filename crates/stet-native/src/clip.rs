@@ -801,20 +801,33 @@ pub fn now_ms() -> u64 {
 /// Run `op` on a dedicated OLE STA thread owning a hidden message-only HWND.
 /// The HWND is the clipboard owner for the duration of the call; pending
 /// messages are drained before the thread exits.
-fn run_on_sta_thread<T, E>(op: impl FnOnce(HWND) -> Result<T, E> + Send + 'static) -> Result<T, E>
+fn run_on_sta_thread<T>(
+    op: impl FnOnce(HWND) -> Result<T, ClipError> + Send + 'static,
+) -> Result<T, ClipError>
 where
     T: Send + 'static,
-    E: Send + 'static,
 {
-    let (tx, rx) = mpsc::channel::<Result<T, E>>();
-    let _ = std::thread::Builder::new()
+    let (tx, rx) = mpsc::channel::<Result<T, ClipError>>();
+    let spawned = std::thread::Builder::new()
         .name("ole-sta-clipboard".into())
         .spawn(move || {
             let result = sta_entry(op);
             let _ = tx.send(result);
         });
-    rx.recv()
-        .expect("STA clipboard thread exited without answering")
+    // A spawn failure is resource exhaustion, and an unanswered exit means the
+    // owner is gone: both are refused to the caller instead of panicking in the
+    // clipboard delivery path (the focus poller reports spawn failures too).
+    match spawned {
+        Ok(_) => match rx.recv() {
+            Ok(result) => result,
+            Err(_) => Err(ClipError::Win32(
+                "STA clipboard thread exited without answering".to_string(),
+            )),
+        },
+        Err(error) => Err(ClipError::Win32(format!(
+            "STA clipboard thread spawn failed: {error}"
+        ))),
+    }
 }
 
 fn sta_entry<T, E>(op: impl FnOnce(HWND) -> Result<T, E>) -> Result<T, E> {

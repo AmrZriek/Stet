@@ -1,5 +1,8 @@
 # Stet V2 status
 
+**2026-11-19 — November 18 sweep disposition.**
+The native clipboard helper reports clipboard STA launch and channel failures as errors. The workspace reduces debug information in development and test builds, removes unused UIA dependencies and native Win32 features, and updates the Windows dialog dependency. The explicit Copy command still uses the existing synchronous path. The proposed async implementation remains deferred until overlapping Copy requests preserve the order of user actions.
+
 **2026-11-16 — Each-line recovery respects the adapter chunk target; opening the window no longer focuses the review.**
 - **Evidence**: `corrections.jsonl` ts `1794811601` (this build) ran `correction_route:"each_line"` with four chunks. Chunk 0 was **557 bytes** and came back with only its first letter changed; chunks 1–3 (217/23/128 bytes) were corrected. The run carried `temperature 0.0, top_k 1, top_p 1.0, min_p 0.0` (matching `writing.sampling`), `finish_reason:"stop"` and 136 of 264 allowed completion tokens — sampling was applied and nothing was truncated; the 1.7B model echoed the oversized unit.
 - **Cause**: `plan_chunks(..., each_line)` returned `chunk::each_line(source)`, bypassing `REVIEW_CHUNK_BYTES` (400, benchmarked: longer multi-sentence units lose fine typo recall). `push_sentence_chunks` also never bounded its last segment, so a two-sentence line was never split at all.

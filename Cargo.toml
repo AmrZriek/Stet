@@ -19,3 +19,9 @@ pulldown-cmark = { version = "=0.13.4", default-features = false }
 
 gguf-rs-lib = { version = "=0.3.0", default-features = false, features = ["std"] }
 sha2 = "=0.10.9"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
