@@ -1,4 +1,7 @@
-use stet_v2_core::correction::{CorrectionError, CorrectionJob, Identity, messages};
+use stet_v2_core::correction::{
+    CorrectionError, CorrectionJob, Identity, Options, Task, check_output_length_integrity,
+    messages,
+};
 use stet_v2_core::protection::{ProtectedDocument, ProtectionError, full_correction};
 
 fn id() -> Identity {
@@ -542,5 +545,90 @@ fn logical_breaks_and_paragraph_separator_order_are_preserved() {
     assert_eq!(
         doc.reconstruct("one.\ntwo.\n\nthree."),
         Err(ProtectionError::LayoutMismatch)
+    );
+}
+
+#[test]
+fn output_length_integrity_rejects_catastrophic_truncation_and_hallucination_bloat() {
+    // Entry #99 style: 658 chars truncated down to 117 chars on Full Correction.
+    let long_orig = "Either I didn't truly re-run the build and I'm working on an old version or something is wrong because it still does not output token by token. It occasionally just ignores fixing and just outputs the same text back. I think we might need to remove that line in the prompt that says give the text back exactly as is because it seems to be clashing instructions and forcing it to ignore some mistakes. Also, the Enter key no longer works but the Replace Selection does work, which is very weird. What's going on there? Could you check that and fix it? That's a regression that wasn't there before, so clearly the test coverage is not expansive full enough.";
+    let truncated_reply = "Enter key no longer works but the Replace Selection does work, which is very weird. Could you check that and fix it?";
+    let mut trunc_job = job(long_orig);
+    assert_eq!(
+        trunc_job.complete(id(), truncated_reply, "stop", false),
+        Err(CorrectionError::OutputLengthAnomaly)
+    );
+    assert!(trunc_job.corrected().is_none());
+
+    // Entry #108 style: 6-char label expanded into a 170-char prompt leak.
+    let mut bloat_job = job("Elias:");
+    let bloat_reply = "Elias: This is an example of proper formatting. Ensure each line starts with a capital letter and ends with punctuation unless a protected token already ends the sentence.";
+    assert_eq!(
+        bloat_job.complete(id(), bloat_reply, "stop", false),
+        Err(CorrectionError::OutputLengthAnomaly)
+    );
+    assert!(bloat_job.corrected().is_none());
+
+    // Legitimate short fixes, flexible tightening/expansion, and NotesProse summaries stay admitted.
+    let mut short_job = job("ok");
+    short_job.complete(id(), "Okay.", "stop", false).unwrap();
+    assert_eq!(short_job.corrected(), Some("Okay."));
+
+    let mut rewrite_job = CorrectionJob::with_task(
+        id(),
+        full_correction(&"word ".repeat(50), &[]).unwrap(),
+        Task::Rewrite,
+    );
+    let tightened = "word ".repeat(24);
+    rewrite_job
+        .complete(id(), tightened.trim_end(), "stop", false)
+        .unwrap();
+
+    let mut pro_job = CorrectionJob::with_task(
+        id(),
+        full_correction("need this today", &[]).unwrap(),
+        Task::Professional,
+    );
+    pro_job
+        .complete(
+            id(),
+            "Could you please share this today? I would appreciate it.",
+            "stop",
+            false,
+        )
+        .unwrap();
+
+    let mut notes_job = CorrectionJob::with_task(
+        id(),
+        full_correction(&"Sentence one is long and detailed. ".repeat(12), &[]).unwrap(),
+        Task::NotesProse,
+    );
+    notes_job
+        .complete(id(), "- Short summary bullet", "stop", false)
+        .unwrap();
+
+    // Custom tasks (and jobs with free-text additional instructions) may intentionally
+    // summarize well below 25%, while empty output for non-empty input is still rejected.
+    let mut custom_summarize = CorrectionJob::with_options(
+        id(),
+        full_correction(&"Sentence one is long and detailed. ".repeat(12), &[]).unwrap(),
+        Options::custom("Summarize in one sentence.").unwrap(),
+    );
+    custom_summarize
+        .complete(id(), "Short one-sentence summary.", "stop", false)
+        .unwrap();
+
+    assert_eq!(
+        check_output_length_integrity("Non-empty source prose.", "   ", None, true, false),
+        Err(CorrectionError::OutputLengthAnomaly)
+    );
+    let mut custom_empty = CorrectionJob::with_options(
+        id(),
+        full_correction("Non-empty source prose.", &[]).unwrap(),
+        Options::custom("Summarize in one sentence.").unwrap(),
+    );
+    assert_eq!(
+        custom_empty.complete(id(), "   ", "stop", false),
+        Err(CorrectionError::Protection(ProtectionError::EmptyOutput))
     );
 }

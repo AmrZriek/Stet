@@ -39,6 +39,8 @@ use std::path::{Component, Path, PathBuf};
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// V2-only value name. V1 uses `Stet`; this module never uses that name.
 pub const VALUE_NAME: &str = "StetV2";
+/// The desktop host executable file name for standalone/development commands.
+pub const HOST_FILE_NAME: &str = "stet-v2-desktop.exe";
 /// The updater executable is the stable launch entry point for installed builds.
 pub const UPDATER_FILE_NAME: &str = "stet-v2-update.exe";
 /// Development launches ask the host to start minimized in the tray.
@@ -585,6 +587,39 @@ pub fn resolve_command(executable: &Path) -> Result<LaunchCommand, String> {
     }
 }
 
+fn is_previous_stet_command(value: &str) -> bool {
+    if ensure_command_fits(value).is_err() {
+        return false;
+    }
+    if let Some((raw_exe, rest)) = quoted_prefix(value)
+        && rest == format!(" {START_IN_TRAY_ARG}")
+        && let Some(exe) = unquote(raw_exe)
+    {
+        let exe_path = Path::new(&exe);
+        if validate_path(exe_path, true).is_ok()
+            && exe_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case(HOST_FILE_NAME))
+        {
+            return true;
+        }
+    }
+    if let Some((raw_updater, rest)) = quoted_prefix(value)
+        && let Some(rest) = rest.strip_prefix(" launch ")
+        && let Some((raw_root, tail)) = quoted_prefix(rest)
+        && tail == format!(" {START_IN_TRAY_ARG}")
+        && let (Some(updater), Some(root)) = (unquote(raw_updater), unquote(raw_root))
+    {
+        let updater_path = Path::new(&updater);
+        let root_path = Path::new(&root);
+        return validate_path(updater_path, true).is_ok()
+            && validate_path(root_path, false).is_ok()
+            && installed_layout(updater_path, root_path);
+    }
+    false
+}
+
 /// Read-only projection; a registry error is unknown, never a measured false.
 pub fn status(
     requested: Option<bool>,
@@ -598,34 +633,51 @@ pub fn status(
             return json!({"requested":requested,"effective":null,"status":"unavailable","reason":reason});
         }
     };
-    let (effective, status, reason) = match entry {
+    let (effective, status, reason, can_replace, registered) = match entry {
         Ok(RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent) => (
             Some(false),
             "disabled",
             "Windows startup is off.".to_owned(),
+            false,
+            None,
         ),
         Ok(RegistryEntry::String(value)) if command.accepts(&value) && command.install_root().is_some() && quoted_prefix(&value).and_then(|(path, _)| unquote(path)).is_none_or(|path| !Path::new(&path).is_file()) => (
-            Some(false), "disabled", "The registered startup launcher is missing. Use this switch to register the current launcher.".into()
+            Some(false), "disabled", "The registered startup launcher is missing. Use this switch to register the current launcher.".into(), false, None
         ),
         Ok(RegistryEntry::String(value)) if command.accepts(&value) => (
             Some(true),
             "enabled",
             "Registered to start in the tray with Windows.".to_owned(),
+            false,
+            None,
+        ),
+        Ok(RegistryEntry::String(value)) if is_previous_stet_command(&value) => (
+            Some(false),
+            "stale",
+            format!("Windows startup points to a different Stet build ({value}). Use this switch to update startup to this build."),
+            true,
+            Some(value),
         ),
         Ok(RegistryEntry::String(value)) => (
             Some(false),
             "conflict",
             format!("The StetV2 startup entry points to a different command and was preserved. Registered: {value}. Current: {}. An older Stet folder or build can leave this entry behind.", command.render()),
+            true,
+            Some(value),
         ),
         Ok(RegistryEntry::TypeMismatch { .. } | RegistryEntry::InvalidString { .. }) => (
             None,
             "conflict",
             "The Stet V2 startup entry cannot be safely changed; it was preserved.".into(),
+            false,
+            None,
         ),
         Err(error) => (
             None,
             "unreadable",
             format!("Windows startup could not be checked: {error}."),
+            false,
+            None,
         ),
     };
     let reason = if requested == Some(true) && effective == Some(false) && status == "disabled" {
@@ -635,15 +687,25 @@ pub fn status(
     } else {
         reason
     };
-    json!({"requested":requested,"effective":effective,"status":status,"reason":reason})
+    let mut view = json!({
+        "requested": requested,
+        "effective": effective,
+        "status": status,
+        "reason": reason,
+        "canReplace": can_replace,
+    });
+    if let Some(registered) = registered {
+        view["registered"] = json!(registered);
+    }
+    view
 }
 
-/// Only explicit toggles reach this transaction. Registry checks narrow races but
-/// are not atomic Windows compare-and-swap operations.
-pub fn apply_and_save(
+fn run_startup_transaction(
     registry: &dyn Registry,
     command: &LaunchCommand,
-    enabled: bool,
+    action: StartupAction,
+    before: &RegistryEntry,
+    expected: ExpectedCurrent,
     save: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     use std::cell::Cell;
@@ -666,25 +728,9 @@ pub fn apply_and_save(
             Ok(())
         }
     }
-    let before = snapshot(registry).map_err(|e| e.to_string())?;
-    let expected = match &before {
-        RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent => ExpectedCurrent::Absent,
-        RegistryEntry::String(value) if command.accepts(value) => {
-            ExpectedCurrent::Exact(value.clone())
-        }
-        _ => return Err(
-            "The existing Stet V2 startup entry conflicts with this build; nothing was changed."
-                .into(),
-        ),
-    };
     let tracked = Tracked {
         registry,
         wrote: Cell::new(false),
-    };
-    let action = if enabled {
-        StartupAction::Enable
-    } else {
-        StartupAction::Disable
     };
     let result = apply(&tracked, command, action, expected)
         .map_err(|e| e.to_string())
@@ -698,20 +744,77 @@ pub fn apply_and_save(
         let after = registry
             .read()
             .map_err(|e| format!("{error} Rollback could not inspect the entry: {e}."))?;
-        let ours = if enabled {
-            matches!(&after, RegistryEntry::String(value) if value == command.render())
-        } else {
-            matches!(after, RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent)
+        let ours = match action {
+            StartupAction::Enable => {
+                matches!(&after, RegistryEntry::String(value) if value == command.render())
+            }
+            StartupAction::Disable => {
+                matches!(after, RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent)
+            }
         };
         if !ours {
             return Err(format!(
                 "{error} The startup entry changed concurrently; rollback preserved it."
             ));
         }
-        restore(registry, &before).map_err(|e| format!("{error} Startup rollback failed: {e}."))?;
+        restore(registry, before).map_err(|e| format!("{error} Startup rollback failed: {e}."))?;
         return Err(format!("{error} The previous startup entry was restored."));
     }
     Ok(())
+}
+
+/// Only explicit toggles reach this transaction. Registry checks narrow races but
+/// are not atomic Windows compare-and-swap operations.
+pub fn apply_and_save(
+    registry: &dyn Registry,
+    command: &LaunchCommand,
+    enabled: bool,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let before = snapshot(registry).map_err(|e| e.to_string())?;
+    let expected = match &before {
+        RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent => ExpectedCurrent::Absent,
+        RegistryEntry::String(value) if command.accepts(value) => {
+            ExpectedCurrent::Exact(value.clone())
+        }
+        RegistryEntry::String(value) if enabled && is_previous_stet_command(value) => {
+            ExpectedCurrent::Exact(value.clone())
+        }
+        _ => return Err(
+            "The existing Stet V2 startup entry conflicts with this build; nothing was changed."
+                .into(),
+        ),
+    };
+    let action = if enabled {
+        StartupAction::Enable
+    } else {
+        StartupAction::Disable
+    };
+    run_startup_transaction(registry, command, action, &before, expected, save)
+}
+
+/// Replace an explicitly confirmed conflicting string entry with `command`, verifying
+/// readback and saving `general.startup_requested = true`.
+pub fn replace_and_save(
+    registry: &dyn Registry,
+    command: &LaunchCommand,
+    expected_existing: &str,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let before = snapshot(registry).map_err(|e| e.to_string())?;
+    if !matches!(&before, RegistryEntry::String(value) if value == expected_existing) {
+        return Err(
+            "The Stet V2 startup entry changed before replacement; nothing was changed.".into(),
+        );
+    }
+    run_startup_transaction(
+        registry,
+        command,
+        StartupAction::Enable,
+        &before,
+        ExpectedCurrent::Exact(expected_existing.to_owned()),
+        save,
+    )
 }
 
 /// Restore a snapshot and read it back.

@@ -39,6 +39,7 @@ const SAMPLES = {
   history_open: { id: "a" },
   update_stage: { archive: "C:/u.zip" },
   open_view: { view: "review" },
+  startup_replace: { expected: '"C:/Old/stet-v2-desktop.exe" --start-in-tray' },
 };
 
 test("actionRequest wraps every contract action in the frozen envelope", () => {

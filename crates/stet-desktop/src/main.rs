@@ -57,18 +57,30 @@ fn apply_startup(host: &mut Host, enabled: bool) -> Result<(), String> {
     host.set_startup(&startup::SystemRegistry, &startup_command()?, enabled)
 }
 
+fn apply_startup_replace(host: &mut Host, expected: &str) -> Result<(), String> {
+    host.replace_startup(&startup::SystemRegistry, &startup_command()?, expected)
+}
+
 fn dispatch_surface_action(
     host: &mut Host,
     view: &mut Value,
     name: &str,
     args: &Value,
     startup: impl FnOnce(&mut Host, bool) -> Result<(), String>,
+    startup_replace: impl FnOnce(&mut Host, &str) -> Result<(), String>,
 ) -> Result<Option<Deferred>, String> {
     if name == "settings_set" && args["path"] == "general.startup_requested" {
         let enabled = args["value"]
             .as_bool()
             .ok_or("Startup must be true or false.")?;
         startup(host, enabled)?;
+        Ok(None)
+    } else if name == "startup_replace" {
+        let expected = args["expected"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or("Missing registered startup command.")?;
+        startup_replace(host, expected)?;
         Ok(None)
     } else {
         host.action(view, name, args)
@@ -701,6 +713,9 @@ fn admission_phrase(error: &CorrectionError) -> &'static str {
             "this correction already had its one replacement attempt"
         }
         CorrectionError::NotComplete => "no complete correction was available",
+        CorrectionError::OutputLengthAnomaly => {
+            "it dropped too much text or added unrelated text instead of editing"
+        }
     }
 }
 
@@ -2036,7 +2051,14 @@ fn action(
                 }
                 updated.map(|_| None)
             } else {
-                dispatch_surface_action(host, view, &name, &args, apply_startup)
+                dispatch_surface_action(
+                    host,
+                    view,
+                    &name,
+                    &args,
+                    apply_startup,
+                    apply_startup_replace,
+                )
             };
             let availability = view["availability"]
                 .as_str()
@@ -2044,8 +2066,10 @@ fn action(
                 .to_owned();
             let reason = view["availabilityReason"].as_str().map(str::to_owned);
             host.sync(view, &availability, reason.as_deref());
-            result
+            (result, view.clone())
         };
+        let (deferred, synced_view) = deferred;
+        tray::sync(&app, &synced_view);
         let deferred = deferred?;
         let (navigate, notice) = take_pending(&state.shared);
         if let Some(view) = navigate {
@@ -2834,22 +2858,32 @@ fn surface_result(
     name: &str,
     args: Value,
 ) -> Result<(), String> {
-    let result = (|| -> Result<(), String> {
+    let result = (|| -> Result<Value, String> {
         let mut shared = controller
             .shared
             .lock()
             .map_err(|_| "Application state unavailable")?;
         let Shared { view, host, .. } = &mut *shared;
         let host = host.as_mut().ok_or("Host surfaces are unavailable")?;
-        let result = dispatch_surface_action(host, view, name, &args, apply_startup);
+        let result = dispatch_surface_action(
+            host,
+            view,
+            name,
+            &args,
+            apply_startup,
+            apply_startup_replace,
+        );
         let availability = view["availability"]
             .as_str()
             .unwrap_or("Unloaded")
             .to_owned();
         let reason = view["availabilityReason"].as_str().map(str::to_owned);
         host.sync(view, &availability, reason.as_deref());
-        result.map(|_| ())
+        result.map(|_| view.clone())
     })();
+    if let Ok(view) = &result {
+        tray::sync(app, view);
+    }
     let (navigate, notice) = take_pending(&controller.shared);
     if let Some(view) = navigate {
         let _ = app.emit("stet://navigate", json!({"view": view}));
@@ -2857,7 +2891,7 @@ fn surface_result(
     if let Some(text) = notice {
         let _ = app.emit("stet://notice", json!({"text": text}));
     }
-    result
+    result.map(|_| ())
 }
 
 fn surface(app: &tauri::AppHandle, controller: &Controller, name: &str, args: Value) {
@@ -4543,6 +4577,52 @@ fn hotkey_action(
     HotkeyAction::Capture(capture_request(job, retry, binding, event_id))
 }
 
+fn generic_chunk_body(user: &str) -> &str {
+    if let Some((first, rest)) = user.split_once('\n')
+        && first.trim_end_matches('\r').starts_with("STET_CONTENT_")
+        && first.trim_end_matches('\r').ends_with("_BEGIN")
+        && let Some((body, last)) = rest.rsplit_once('\n')
+        && last.trim_end_matches('\r').starts_with("STET_CONTENT_")
+        && last.trim_end_matches('\r').ends_with("_END")
+    {
+        return body;
+    }
+    user
+}
+
+fn is_chunk_noop(chunk: &Value) -> bool {
+    let user = chunk["messages"]
+        .as_array()
+        .and_then(|m| m.get(1))
+        .and_then(|m| m["content"].as_str())
+        .unwrap_or_default();
+    let raw = chunk["raw_output"].as_str().unwrap_or_default();
+    if user.is_empty() || raw.is_empty() {
+        return false;
+    }
+    if let (Ok(u), Ok(r)) = (
+        serde_json::from_str::<Value>(user),
+        serde_json::from_str::<Value>(raw),
+    ) && u.is_object()
+        && r.is_object()
+    {
+        let input = u
+            .get("draft")
+            .or_else(|| u.get("text"))
+            .and_then(Value::as_str);
+        let output = r
+            .get("corrected")
+            .or_else(|| r.get("text"))
+            .and_then(Value::as_str);
+        return match (input, output) {
+            (Some(i), Some(o)) => !i.trim().is_empty() && i.trim() == o.trim(),
+            _ => false,
+        };
+    }
+    let body = generic_chunk_body(user).trim();
+    !body.is_empty() && raw.trim() == body
+}
+
 // This is the one place that owns the whole correction pass: engine runtime, the event sink and
 // the shared state are all genuinely needed together, and bundling them into a synthetic struct
 // would only hide which of them the streaming emit touches.
@@ -4560,12 +4640,10 @@ fn correct(
     let explicit_each_line = shared
         .lock()
         .is_ok_and(|state| state.view["operationName"] == "correct_each_line");
-    // Multi-line text is corrected line by line by default. The whole-document route lets the
-    // model join lines together, which is refused as a layout mismatch, so every multi-line
-    // correction used to end in a failure and a manual recovery press. Line boundaries are now
-    // guaranteed; the surfaces say that grammar across lines is not checked.
-    let multiline = job.original().contains(['\r', '\n']);
-    let each_line = explicit_each_line || multiline;
+    // Only explicit line-by-line recovery forces `each_line` (never for structured notes).
+    // Whole/paragraph routing lets the LFM3 adapter keep multiline coherence and automatically
+    // fall back to `each_line` only when a layout mismatch actually occurs.
+    let each_line = explicit_each_line && !job.structured_notes();
     let identity = job.identity();
     let preview = job.stream_preview();
     let start_instant = std::time::Instant::now();
@@ -4681,20 +4759,7 @@ fn correct(
         .as_ref()
         .and_then(|run| run.get("chunk_reports"))
         .and_then(Value::as_array)
-        .map(|chunks| {
-            chunks
-                .iter()
-                .filter(|c| {
-                    let user = c["messages"]
-                        .as_array()
-                        .and_then(|m| m.get(1))
-                        .and_then(|m| m["content"].as_str())
-                        .unwrap_or_default();
-                    let raw = c["raw_output"].as_str().unwrap_or_default();
-                    !user.is_empty() && raw.contains(user)
-                })
-                .count() as u64
-        })
+        .map(|chunks| chunks.iter().filter(|c| is_chunk_noop(c)).count() as u64)
         .unwrap_or(0);
     record_routine_event(shared, |events| {
         events.record_correction_telemetry(
@@ -5583,17 +5648,45 @@ mod startup_dispatch_tests {
                     calls.set(calls.get() + 1);
                     Ok(())
                 },
+                |_, _| panic!("replace handler should not run for toggle"),
             )
             .unwrap();
             assert_eq!(calls.get(), 1);
         }
+        let replace_calls = std::cell::Cell::new(0);
+        dispatch_surface_action(
+            &mut host,
+            &mut view,
+            "startup_replace",
+            &json!({"expected":"foreign command"}),
+            |_, _| panic!("toggle handler should not run for replace"),
+            |_, expected| {
+                assert_eq!(expected, "foreign command");
+                replace_calls.set(replace_calls.get() + 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(replace_calls.get(), 1);
+        assert!(
+            dispatch_surface_action(
+                &mut host,
+                &mut view,
+                "startup_replace",
+                &json!({"expected":""}),
+                |_, _| panic!("toggle handler should not run"),
+                |_, _| panic!("empty expected must be rejected"),
+            )
+            .is_err()
+        );
         assert!(
             dispatch_surface_action(
                 &mut host,
                 &mut view,
                 "settings_set",
                 &json!({"path":"general.startup_requested","value":"true"}),
-                |_, _| panic!("invalid value reached registry")
+                |_, _| panic!("invalid value reached registry"),
+                |_, _| panic!("replace handler should not run"),
             )
             .is_err()
         );
@@ -5603,6 +5696,7 @@ mod startup_dispatch_tests {
             "settings_set",
             &json!({"path":"general.show_welcome","value":false}),
             |_, _| panic!("ordinary setting reached registry"),
+            |_, _| panic!("replace handler should not run"),
         )
         .unwrap();
         assert_eq!(host.settings.boolean("general.show_welcome"), Some(false));
@@ -6223,6 +6317,7 @@ mod operation_tests {
             CorrectionError::Cancelled,
             CorrectionError::AlreadyAttempted,
             CorrectionError::NotComplete,
+            CorrectionError::OutputLengthAnomaly,
         ];
         for subtype in subtypes {
             let reason = engine_reason(&EngineError::Admission(subtype.clone()));
@@ -8106,5 +8201,71 @@ mod silent_tests {
         }
         assert_eq!(capture_view(&shared, false), Some("review"));
         assert_eq!(shared.lock().unwrap().host.as_ref().unwrap().view, "review");
+    }
+
+    #[test]
+    fn is_chunk_noop_detects_lfm3_legacy_and_generic_noop_chunks() {
+        let lfm3_noop = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": r#"{"draft":"hello"}"#}
+            ],
+            "raw_output": r#"{"corrected": "hello"}"#
+        });
+        assert!(is_chunk_noop(&lfm3_noop));
+
+        let lfm3_changed = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": r#"{"draft":"hello"}"#}
+            ],
+            "raw_output": r#"{"corrected":"Hello."}"#
+        });
+        assert!(!is_chunk_noop(&lfm3_changed));
+
+        let legacy_noop = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": r#"{"text":"hello"}"#}
+            ],
+            "raw_output": r#"{"errors":[],"text":"hello"}"#
+        });
+        assert!(is_chunk_noop(&legacy_noop));
+
+        let generic_noop = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "STET_CONTENT_0_BEGIN\nhello\nSTET_CONTENT_0_END"}
+            ],
+            "raw_output": "hello"
+        });
+        assert!(is_chunk_noop(&generic_noop));
+
+        let generic_changed = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "STET_CONTENT_0_BEGIN\nhello\nSTET_CONTENT_0_END"}
+            ],
+            "raw_output": "Hello."
+        });
+        assert!(!is_chunk_noop(&generic_changed));
+
+        let whitespace_only = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": r#"{"draft":"   "}"#}
+            ],
+            "raw_output": r#"{"corrected":"   "}"#
+        });
+        assert!(!is_chunk_noop(&whitespace_only));
+
+        let spelling_map = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": r#"{"hello":null}"#}
+            ],
+            "raw_output": r#"{"hello":"hello"}"#
+        });
+        assert!(!is_chunk_noop(&spelling_map));
     }
 }

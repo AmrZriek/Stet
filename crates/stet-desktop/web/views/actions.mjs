@@ -15,7 +15,7 @@ export const CONTRACT_ACTIONS = Object.freeze([
   "update_check", "update_stage", "update_install", "update_restart", "update_rollback", "update_recover",
   "welcome_dismiss", "open_view",
   "clipboard_restore", "clipboard_keep",
-  "keep_all",
+  "keep_all", "startup_replace",
 ]);
 
 export const COMMANDS = Object.freeze([
@@ -143,6 +143,7 @@ function payload(name, args) {
     }
     case "update_stage": return { archive: requiredText(input, "archive", "archive") };
     case "open_view": return { view: requiredText(input, "view", "view") };
+    case "startup_replace": return { expected: requiredText(input, "expected", "registered startup command") };
     default:
       // Existing review actions carry caller-supplied args unchanged.
       var copy = {};

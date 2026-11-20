@@ -383,7 +383,53 @@ pub enum CorrectionError {
     Cancelled,
     AlreadyAttempted,
     NotComplete,
+    OutputLengthAnomaly,
     Protection(ProtectionError),
+}
+
+pub fn check_output_length_integrity(
+    original: &str,
+    restored: &str,
+    builtin: Option<Task>,
+    has_additional: bool,
+    structured_notes: bool,
+) -> Result<(), CorrectionError> {
+    if structured_notes {
+        return Ok(());
+    }
+    let orig_chars = original.trim().chars().count();
+    let out_chars = restored.trim().chars().count();
+    if orig_chars > 0 && out_chars == 0 {
+        return Err(CorrectionError::OutputLengthAnomaly);
+    }
+    if has_additional || builtin.is_none() {
+        return Ok(());
+    }
+    let strict_inplace = matches!(
+        builtin,
+        Some(Task::FullCorrection | Task::Spelling | Task::ExistingNotes)
+    );
+    if strict_inplace {
+        if orig_chars >= 120 && out_chars.saturating_mul(100) < orig_chars.saturating_mul(50) {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+        let max_chars = if orig_chars <= 40 {
+            orig_chars.saturating_mul(3).saturating_add(40)
+        } else {
+            orig_chars.saturating_mul(3)
+        };
+        if out_chars > max_chars {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+    } else {
+        if orig_chars >= 200 && out_chars.saturating_mul(100) < orig_chars.saturating_mul(25) {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+        if out_chars > orig_chars.saturating_mul(4).saturating_add(160) {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+    }
+    Ok(())
 }
 
 /// One captured original, one complete proof, one attempted replacement.
@@ -565,7 +611,15 @@ impl CorrectionJob {
         } else {
             self.document.reconstruct(raw)
         };
-        self.corrected = Some(restored.map_err(CorrectionError::Protection)?);
+        let restored = restored.map_err(CorrectionError::Protection)?;
+        check_output_length_integrity(
+            self.document.original(),
+            &restored,
+            self.builtin_task(),
+            self.options.additional.is_some(),
+            self.options.structured_notes(),
+        )?;
+        self.corrected = Some(restored);
         Ok(())
     }
 

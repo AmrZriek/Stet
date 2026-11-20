@@ -223,6 +223,27 @@ impl Host {
         result
     }
 
+    pub fn replace_startup(
+        &mut self,
+        registry: &dyn crate::startup::Registry,
+        command: &crate::startup::LaunchCommand,
+        expected_existing: &str,
+    ) -> Result<(), String> {
+        let result = crate::startup::replace_and_save(registry, command, expected_existing, || {
+            self.settings.set("general.startup_requested", json!(true))
+        });
+        self.startup = crate::startup::status(
+            self.settings.boolean("general.startup_requested"),
+            Ok(command),
+            registry.read(),
+        );
+        if result.is_ok() {
+            self.pending_notice =
+                Some("Stet is registered to start in the tray with Windows.".into());
+        }
+        result
+    }
+
     /// Apply OS registrations before persisting a shortcut edit. A save failure
     /// restores the previous registrations and publishes any rollback failure.
     pub fn shortcut_update(
@@ -837,6 +858,7 @@ impl Host {
                 | "welcome_dismiss"
                 | "open_view"
                 | "open_help"
+                | "startup_replace"
         )
     }
 
@@ -903,6 +925,10 @@ impl Host {
             return Err("Discard the current proof and unload the model before changing the backend configuration.".into());
         }
         match name {
+            "startup_replace" => Err(
+                "Use the explicit Windows startup replace control so registration can be verified."
+                    .into(),
+            ),
             "settings_set" => {
                 let path = args["path"].as_str().ok_or("Missing settings path")?;
                 if path == "general.startup_requested" {

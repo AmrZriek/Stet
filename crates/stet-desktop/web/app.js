@@ -848,6 +848,11 @@ function renderSettings(state) {
     startup.title = general.startupReason;
   }
   setText("general-startup-status", general.startupReason);
+  const startupReplace = byId("general-startup-replace");
+  if (startupReplace) {
+    startupReplace.hidden = !general.startupCanReplace;
+    startupReplace.disabled = !general.startupCanReplace;
+  }
   setText("general-history-summary", general.historySummary);
 
   const rows = shortcutRows(state);
@@ -1742,6 +1747,12 @@ const CLICK_ACTIONS = {
   "undo": function () { send("undo", { revision: data.revision }); },
   "discard": function () { send("discard", { revision: data.revision }); },
   "cancel": function () { send("cancel", { operation: data.operation }); },
+  "startup-replace": function () {
+    const general = generalModel(data);
+    if (general.startupCanReplace && general.startupRegistered) {
+      send("startup_replace", { expected: general.startupRegistered });
+    }
+  },
   "keep-original": function () { if (menuContext) send("edit", { id: menuContext.id, whole: menuContext.id === null, restore: true, revision: menuContext.revision }, { snapshot: menuContext }); closeMenu(false); },
   "edit-replacement": function () {
     const context = menuContext;

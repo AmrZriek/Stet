@@ -313,6 +313,7 @@ struct Measured {
     selected_content_tokens: usize,
     output_tokens: usize,
     response_format: Option<Value>,
+    repeat_penalty: Option<f64>,
 }
 
 impl Measured {
@@ -756,6 +757,7 @@ impl OwnedBackend {
             selected_content_tokens,
             output_tokens: output_reservation(selected_content_tokens)?,
             response_format: format,
+            repeat_penalty: None,
         })
     }
     async fn token_count(&self, content: &str, special: bool) -> Result<usize, EngineError> {
@@ -805,6 +807,9 @@ impl OwnedBackend {
         let mut body = body;
         if let Some(format) = &measured.response_format {
             body["response_format"] = format.clone();
+        }
+        if let Some(repeat_penalty) = measured.repeat_penalty {
+            body["repeat_penalty"] = json!(repeat_penalty);
         }
         self.trace_request("/v1/chat/completions", &body);
         let response = self

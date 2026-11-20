@@ -63,22 +63,31 @@ GGUF template still serializes the messages. Other model templates retain the
 shared delimiter protocol.
 
 Spelling uses independent and contextual word maps, applying the independent
-candidate only when both views identify a spelling change; case and script
-checks remain in force. Review routes decode `errors` and `text`; Notes from
-Prose uses `source_prose` and decodes `notes`. Only decoded writing can be
-previewed: the reply is one JSON object, so the host is shown the `text` or
-`notes` value as far as it has arrived, with wire aliases and source breaks
-restored exactly as the final decode restores them. A frame is emitted only for
-text no later delta can change, so frames append and never revise; the `errors`
-portion and the model's own trailing whitespace are never shown, and a
-regenerated attempt clears the provisional preview. Paragraph chunking retains
-source separators, normalizes wire CR/CRLF
-and restores exact source breaks. Protected atoms containing line breaks expose matching LF separators on the
-wire. Restoration consumes those separators and restores the exact original atom,
-so masking no longer hides the note layout from the model. Dropped separators and
-unknown aliases are refused. Protected-only fragments bypass generation. Structural notes alone may introduce a new bullet
-layout. Cancellation, incomplete output, mismatched markers and final independent
-core admission still prevent replacement of an invalid result.
+candidate only when both views identify a spelling change; case, script, and
+per-chunk word-limit (`SPELLING_MAX_WORDS = 48`) splits remain in force. Review
+routes send single-key `draft` JSON and decode `corrected` (without an `errors`
+preamble); Notes from Prose sends `source_prose` and decodes `notes`. Only
+decoded writing can be previewed: the reply is one JSON object, so the host is
+shown the `corrected` or `notes` value as far as it has arrived, with wire
+aliases and source breaks restored exactly as the final decode restores them. A
+frame is emitted only for text no later delta can change, so frames append and
+never revise; the model's own trailing whitespace is never shown, and a
+regenerated attempt clears the provisional preview. Review and Notes requests
+set `repeat_penalty = 1.0`, while Spelling word-map requests omit
+`repeat_penalty` so the GGUF default remains active. Paragraph chunking retains
+source separators, strips stray mid-document BOMs (`\u{feff}`), preserves
+abbreviations and ordinals during sentence boundary checks, normalizes wire
+CR/CRLF, and restores exact source breaks. Protected atoms containing line breaks
+expose matching LF separators on the wire. Restoration consumes those separators
+and restores the exact original atom, so masking no longer hides the note layout
+from the model. Dropped separators and unknown aliases are refused.
+Protected-only fragments bypass generation. Structural notes alone may introduce
+a new bullet layout and stay un-split across lines. Cancellation, incomplete
+output, mismatched markers, leaked prompt/identity strings, extreme
+truncation/bloat (`OutputLengthAnomaly`, with whole-to-chunk fallback on LFM3
+before failing and exemptions for custom prompts, additional instructions, and
+structural notes), and final independent core admission still prevent
+replacement of an invalid result.
 
 The 2026-11-13 development screen and its limits are recorded in
 [verification evidence](../evidence/verification-2026-11-13.md). The earlier

@@ -376,12 +376,14 @@ fn job(number: u64, original: &str) -> CorrectionJob {
 
 fn structured_review(user: &str) -> String {
     let value: Value = serde_json::from_str(user).unwrap();
-    json!({"errors":["spelling"],"text":value["text"].as_str().unwrap().replace("recieved", "received")}).to_string()
+    json!({"corrected":value["draft"].as_str().unwrap().replace("recieved", "received")})
+        .to_string()
 }
 
 fn structured_text_only(user: &str) -> String {
     let value: Value = serde_json::from_str(user).unwrap();
-    json!({"text":value["text"].as_str().unwrap().replace("recieved", "received")}).to_string()
+    json!({"corrected":value["draft"].as_str().unwrap().replace("recieved", "received")})
+        .to_string()
 }
 
 fn structured_notes(_user: &str) -> String {
@@ -446,6 +448,7 @@ async fn lfm3_sends_the_measured_schema_and_only_previews_decoded_text() {
         job.corrected(),
         Some("I received `my_variable`.\r\n\r\nI received it.  \r\n")
     );
+    assert!(!preview.contains("corrected"));
     assert!(!preview.contains("errors"));
     assert!(!preview.contains("{\""));
     assert_eq!(report["adapter"], lfm3::ID);
@@ -460,10 +463,11 @@ async fn lfm3_sends_the_measured_schema_and_only_previews_decoded_text() {
     for request in completions {
         assert_eq!(
             request["body"]["response_format"]["json_schema"]["schema"]["required"],
-            json!(["text"])
+            json!(["corrected"])
         );
         assert_eq!(request["body"]["top_p"], 1.0);
         assert_eq!(request["body"]["min_p"], 0.0);
+        assert_eq!(request["body"]["repeat_penalty"], 1.0);
         assert!(requests.iter().any(|r| r["endpoint"] == "/apply-template"
             && r["body"]["response_format"] == request["body"]["response_format"]));
     }
@@ -471,7 +475,7 @@ async fn lfm3_sends_the_measured_schema_and_only_previews_decoded_text() {
         r["endpoint"] == "/tokenize"
             && r["body"]["content"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("{\"text\":"))
+                .is_some_and(|s| s.starts_with("{\"corrected\":"))
     }));
     drop(requests);
     server.stop();
@@ -649,17 +653,27 @@ async fn lfm3_spelling_runs_both_views_without_applying_context_only_grammar_edi
         .await
         .unwrap();
     assert_eq!(job.corrected(), Some("They was coming."));
+    let requests = backend.requests.lock().unwrap();
+    let completions: Vec<_> = requests
+        .iter()
+        .filter(|r| r["endpoint"] == "/v1/chat/completions")
+        .collect();
+    assert_eq!(completions.len(), 2);
+    for request in completions {
+        assert!(request["body"].get("repeat_penalty").is_none());
+    }
+    drop(requests);
     assert_eq!(server.stop().1, 2);
     backend.stop();
 }
 
 fn breaks_layout_multiline(user: &str) -> String {
     let value: Value = serde_json::from_str(user).unwrap();
-    let text = value["text"].as_str().unwrap();
+    let text = value["draft"].as_str().unwrap();
     if text.contains('\n') {
-        json!({"errors":["spelling"],"text":text.replace('\n', " ").replace("recieved", "received")}).to_string()
+        json!({"corrected":text.replace('\n', " ").replace("recieved", "received")}).to_string()
     } else {
-        json!({"errors":["spelling"],"text":text.replace("recieved", "received")}).to_string()
+        json!({"corrected":text.replace("recieved", "received")}).to_string()
     }
 }
 
@@ -776,7 +790,7 @@ fn invalid_structured(_: &str) -> String {
     r#"{"invalid":"received"}"#.into()
 }
 fn changes_structure(_: &str) -> String {
-    r#"{"errors":[],"text":"received\nnew line"}"#.into()
+    r#"{"corrected":"received\nnew line"}"#.into()
 }
 
 #[tokio::test]

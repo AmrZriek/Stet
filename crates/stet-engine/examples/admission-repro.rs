@@ -123,6 +123,7 @@ fn admission_code(error: &CorrectionError) -> &'static str {
         CorrectionError::Cancelled => "admission_cancelled",
         CorrectionError::AlreadyAttempted => "admission_already_attempted",
         CorrectionError::NotComplete => "admission_not_complete",
+        CorrectionError::OutputLengthAnomaly => "admission_output_length_anomaly",
         CorrectionError::Protection(error) => match error {
             ProtectionError::EmptySelection => "admission_empty_selection",
             ProtectionError::TooLarge => "admission_too_large",

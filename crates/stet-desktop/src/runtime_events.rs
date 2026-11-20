@@ -451,6 +451,7 @@ pub fn admission_code(error: &CorrectionError) -> &'static str {
         CorrectionError::Cancelled => "admission_cancelled",
         CorrectionError::AlreadyAttempted => "admission_already_attempted",
         CorrectionError::NotComplete => "admission_not_complete",
+        CorrectionError::OutputLengthAnomaly => "admission_output_length_anomaly",
         CorrectionError::Protection(error) => protection_code(error),
     }
 }
@@ -498,6 +499,7 @@ mod admission_code_tests {
             CorrectionError::Cancelled,
             CorrectionError::AlreadyAttempted,
             CorrectionError::NotComplete,
+            CorrectionError::OutputLengthAnomaly,
             CorrectionError::Protection(ProtectionError::EmptySelection),
             CorrectionError::Protection(ProtectionError::TooLarge),
             CorrectionError::Protection(ProtectionError::InvalidSpan),

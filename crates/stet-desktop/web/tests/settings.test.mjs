@@ -13,6 +13,14 @@ test("startup distinguishes an imported request from verified registration", () 
   assert.equal(unknown.startupReason, "Access denied.");
   const registered = generalModel(inspect({ startup: { effective: true, status: "enabled" } }));
   assert.equal(registered.startupChecked, true);
+  assert.equal(registered.startupCanReplace, false);
+  const stale = generalModel(inspect({ startup: { effective: false, status: "stale", canReplace: true, registered: "old.exe", reason: "Older build." } }));
+  assert.equal(stale.startupSettable, true);
+  assert.equal(stale.startupCanReplace, false);
+  const conflict = generalModel(inspect({ startup: { effective: false, status: "conflict", canReplace: true, registered: "other.exe", reason: "Conflict." } }));
+  assert.equal(conflict.startupSettable, false);
+  assert.equal(conflict.startupCanReplace, true);
+  assert.equal(conflict.startupRegistered, "other.exe");
 });
 import {
   availabilityModel, hardwareRows, modelPaths, samplingRows, samplingNote, conciseReason, shortcutRows, shortcutChoices, shortcutFooter, strengthRows,

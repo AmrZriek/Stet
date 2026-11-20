@@ -102,7 +102,73 @@ fn status_distinguishes_imported_requests_from_registration_and_unknown() {
         Ok(RegistryEntry::String("foreign command".into())),
     );
     assert_eq!(view["status"], "conflict");
+    assert_eq!(view["canReplace"], true);
+    assert_eq!(view["registered"], "foreign command");
     assert!(!view["reason"].as_str().unwrap().contains("Use this switch"));
+    let previous_stet =
+        r#""D:\Stet\dist\build-1234567-20261115T000000\stet-v2-desktop.exe" --start-in-tray"#;
+    let stale_view = startup::status(
+        Some(true),
+        Ok(&command),
+        Ok(RegistryEntry::String(previous_stet.into())),
+    );
+    assert_eq!(stale_view["status"], "stale");
+    assert_eq!(stale_view["effective"], false);
+    assert_eq!(stale_view["canReplace"], true);
+    assert_eq!(stale_view["registered"], previous_stet);
+    assert!(
+        stale_view["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Use this switch")
+    );
+}
+
+#[test]
+fn stale_stet_entry_retargets_on_enable_but_foreign_or_disable_refuses_and_replace_requires_match()
+{
+    let command = installed("1.2.3");
+    let previous_stet =
+        r#""D:\Stet\dist\build-1234567-20261115T000000\stet-v2-desktop.exe" --start-in-tray"#;
+    // Disabling over a stale build's entry refuses rather than removing another build's entry.
+    let registry = FakeRegistry::new(RegistryEntry::String(previous_stet.into()));
+    assert!(
+        startup::apply_and_save(&registry, &command, false, || panic!("must not save")).is_err()
+    );
+    assert_eq!(
+        registry.entry(),
+        RegistryEntry::String(previous_stet.into())
+    );
+    // Enabling over a stale build's entry atomically retargets it to the current build.
+    startup::apply_and_save(&registry, &command, true, || Ok(())).unwrap();
+    assert_eq!(
+        registry.entry(),
+        RegistryEntry::String(command.render().into())
+    );
+
+    // Explicitly replacing a foreign command requires exact compare-and-swap match.
+    let foreign = "foreign command";
+    let registry = FakeRegistry::new(RegistryEntry::String(foreign.into()));
+    assert!(
+        startup::replace_and_save(&registry, &command, "different command", || {
+            panic!("must not save on stale expected token")
+        })
+        .is_err()
+    );
+    assert_eq!(registry.entry(), RegistryEntry::String(foreign.into()));
+    startup::replace_and_save(&registry, &command, foreign, || Ok(())).unwrap();
+    assert_eq!(
+        registry.entry(),
+        RegistryEntry::String(command.render().into())
+    );
+
+    // Concurrent save failure restores the replaced foreign entry.
+    let registry = FakeRegistry::new(RegistryEntry::String(foreign.into()));
+    assert!(
+        startup::replace_and_save(&registry, &command, foreign, || Err("save failed".into()))
+            .is_err()
+    );
+    assert_eq!(registry.entry(), RegistryEntry::String(foreign.into()));
 }
 
 fn profile(name: &str) -> PathBuf {
@@ -172,10 +238,32 @@ fn host_explicit_toggle_reopens_exact_preference_and_generic_action_cannot_bypas
     host.set_startup(&Adapter(&registry), &command, false)
         .unwrap();
     assert_eq!(
-        Host::open(root, None)
+        Host::open(root.clone(), None)
             .settings
             .boolean("general.startup_requested"),
         Some(false)
+    );
+    *registry.entry.borrow_mut() = RegistryEntry::String("foreign command".into());
+    assert!(
+        host.action(
+            &mut view,
+            "startup_replace",
+            &serde_json::json!({"expected":"foreign command"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        registry.entry(),
+        RegistryEntry::String("foreign command".into())
+    );
+    host.replace_startup(&Adapter(&registry), &command, "foreign command")
+        .unwrap();
+    assert_eq!(host.startup["effective"], true);
+    assert_eq!(
+        Host::open(root, None)
+            .settings
+            .boolean("general.startup_requested"),
+        Some(true)
     );
 }
 
