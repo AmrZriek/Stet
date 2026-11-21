@@ -11,6 +11,7 @@ use stet_v2_core::{
 };
 
 pub const TEMPLATE: &str = "f45005c50cd2a97329722bf3a2dee9f16c04cdf825a589b280fb7e99e6827818";
+pub const LING_TEMPLATE: &str = "ef75b06f1e94e0cabb4608d53bd07ac5c68345f8a816c80d2a246f64a65b9c92";
 pub const ID: &str = "lfm3-edit-json-v1";
 
 // 400 bytes keeps single-paragraph multi-sentence chunks small enough that LFM3-1.7B retains fine typo recall (benchmarked 400 vs 600: identical on short suites and prompt-matrix, while 600 missed more fine typos inside multi-sentence chunks).
@@ -29,7 +30,7 @@ pub(crate) enum Route {
 }
 
 pub fn supports(template: &str) -> bool {
-    template == TEMPLATE
+    template == TEMPLATE || template == LING_TEMPLATE
 }
 
 pub(crate) fn route(job: &CorrectionJob, template: &str) -> Option<Route> {
@@ -2188,5 +2189,12 @@ mod tests {
         assert_eq!(encoded, r#"{"draft": "hello \"world\""}"#);
         let parsed: Value = serde_json::from_str(&encoded).unwrap();
         assert_eq!(parsed["draft"], "hello \"world\"");
+    }
+
+    #[test]
+    fn supports_matches_lfm3_and_ling_templates_only() {
+        assert!(supports(TEMPLATE));
+        assert!(supports(LING_TEMPLATE));
+        assert!(!supports("other-template"));
     }
 }

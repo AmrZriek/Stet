@@ -67,7 +67,12 @@ function harness(invoke = async () => {}) {
   const context = vm.createContext({
     ...actions, ...settings, ...chat, ...review, ...history, ...navigation, ...welcome, ...shortcutRecorder,
     console, URL, setInterval() {}, setTimeout() {}, clearTimeout() {},
-    window: { innerWidth: 760, innerHeight: 560, focus() { windowFocusCount += 1; } },
+    window: {
+      innerWidth: 760,
+      innerHeight: 560,
+      focus() { windowFocusCount += 1; },
+      getSelection() { return { isCollapsed: true }; },
+    },
     addEventListener(name, handler) { windowHandlers.set(name, handler); },
     Option: function (name, value, defaultSelected, selected) {
       return { text: name, value, selected: selected === true || defaultSelected === true };
@@ -184,6 +189,37 @@ test("a stale change target with absent segments cannot crash the context menu",
   const { api } = harness();
   api.setState(inspect({ segments: null, eligible: true }));
   assert.doesNotThrow(() => api.openMenu({ dataset: { id: "1" } }, 0, 0));
+});
+
+test("left-clicking a changed word opens the replacement editor and right-clicking opens the dropdown menu", () => {
+  const { api, node, documentHandlers } = harness();
+  api.setState(inspect({
+    job: 4,
+    revision: 2,
+    corrected: "the text",
+    eligible: true,
+    segments: [{ id: 1, original: "teh", text: "the" }],
+  }));
+  node("actions").style = {};
+  const changeTarget = {
+    dataset: { id: "1" },
+    closest: (selector) => (selector === ".change" ? changeTarget : null),
+  };
+  documentHandlers.get("click")({ detail: 1, target: changeTarget });
+  assert.equal(node("editor").open, true);
+  assert.equal(node("replacement").value, "the");
+  assert.equal(node("actions").hidden, true);
+  node("editor").open = false;
+
+  let prevented = false;
+  node("review").fire("contextmenu", {
+    target: changeTarget,
+    clientX: 30,
+    clientY: 40,
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(node("actions").hidden, false);
 });
 
 test("a refused delivery keeps word editing available without enabling replacement", () => {

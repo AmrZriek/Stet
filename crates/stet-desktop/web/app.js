@@ -2129,8 +2129,8 @@ document.addEventListener("click", function (event) {
   const change = event.target.closest(".change");
   if (change) {
     if (event.detail > 1 || !window.getSelection() || !window.getSelection().isCollapsed) { closeMenu(false); return; }
-    const rect = change.getBoundingClientRect();
-    openMenu(change, rect.left, rect.bottom, false);
+    closeMenu(false);
+    if (data && reviewModel(data).actions.edit.available) editSegment(change.dataset.id);
     return;
   }
   if (!event.target.closest("#actions")) closeMenu(false);
