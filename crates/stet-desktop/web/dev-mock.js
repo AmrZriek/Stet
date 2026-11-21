@@ -220,9 +220,9 @@
       {id:"llama-b12359-cuda-12.4-x64",name:"NVIDIA CUDA 12",bytes:710419959,licenses:[{name:"NVIDIA CUDA Toolkit 12.4 EULA",url:"https://docs.nvidia.com/cuda/archive/12.4.0/eula/index.html"}]}
     ],
     models:[
-      {id:"lfm3-1.7b",name:"LFM3-1.7B-Q8_0.gguf",bytes:1846238496,candidate:false,recommended:true,license:"LFM Open License v1.0",licenseUrl:"https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LICENSE",samplingPreset:{temperature:0,top_k:1,top_p:1,min_p:0}},
+      {id:"ling-challenger",name:"Ling-3.0-tiny-UD-Q4_K_XL.gguf",bytes:5340611552,candidate:false,recommended:true,license:"MIT",licenseUrl:"https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/blob/9abc60203407b59a4f22eaeeb09b789717643fb0/README.md",samplingPreset:{temperature:1,top_k:20,top_p:0.95,min_p:0}},
+      {id:"lfm3-1.7b",name:"LFM3-1.7B-Q8_0.gguf",bytes:1846238496,candidate:true,recommended:false,license:"LFM Open License v1.0",licenseUrl:"https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LICENSE",samplingPreset:{temperature:0,top_k:1,top_p:1,min_p:0}},
       {id:"qwen2b-family",name:"Qwen3.8-2B-Q8_0.gguf",bytes:2076674432,candidate:true,license:"Apache 2.0",licenseUrl:"https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/blob/f4f73582d0b149595450c719b9a7521a03894f9c/README.md",samplingPreset:{temperature:0.6,top_k:20,top_p:0.95,min_p:0}},
-      {id:"ling-challenger",name:"Ling-3.0-tiny-UD-Q4_K_XL.gguf",bytes:5340611552,candidate:true,license:"MIT",licenseUrl:"https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/blob/9abc60203407b59a4f22eaeeb09b789717643fb0/README.md",samplingPreset:{temperature:1,top_k:20,top_p:0.95,min_p:0}},
       {id:"qwen4b-family",name:"Qwen3.8-4B-Q4_K_M.gguf",bytes:2783446304,candidate:true,license:"Apache 2.0",licenseUrl:"https://huggingface.co/empero-ai/Qwen3.8-4B-Distill-GGUF/blob/391fc7d103e3942a408def3e4f51c2f85d464417/README.md",samplingPreset:{temperature:0.6,top_k:20,top_p:0.95,min_p:0}}
     ]
   };

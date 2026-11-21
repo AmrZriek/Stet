@@ -238,6 +238,7 @@ function showView(view, page, options) {
   if (target.view === "settings") selectSettingsPage(settingsPage);
   setText("app-view-label", VIEW_TITLES[target.view] || "Stet");
   setHidden("app-back", target.view === "review" || target.view === "welcome");
+  setHidden("app-settings", target.view === "settings");
   if (target.view === "review" && (!options || options.focus !== false)) focusReviewNeutral();
   if (dispatch && data) send("open_view", { view: activeViewId(target) }, { quiet: true });
 }
@@ -1123,12 +1124,26 @@ function renderSettings(state) {
     keepCorrection.disabled = correctionLocked || !correctionLifecycle.keepSettable;
     keepCorrection.title = keepCorrection.disabled ? lifecycleTitle(correctionLocked) : "";
   }
+  const keepBtn = byId("model-keep-loaded-btn");
+  if (keepBtn) {
+    keepBtn.textContent = correctionLifecycle.keepLoaded ? "Keep loaded: On" : "Keep loaded: Off";
+    keepBtn.setAttribute("aria-pressed", correctionLifecycle.keepLoaded ? "true" : "false");
+    keepBtn.disabled = correctionLocked || !correctionLifecycle.keepSettable;
+    keepBtn.title = keepBtn.disabled
+      ? lifecycleTitle(correctionLocked)
+      : (correctionLifecycle.keepLoaded ? "Auto-release is off; click to enable idle unload." : "Auto-release is on; click to keep the model loaded.");
+  }
   const idleCorrection = byId("correction-idle");
   if (idleCorrection) {
     ensureValue(idleCorrection, String(correctionLifecycle.idleSeconds));
-    idleCorrection.disabled = correctionLocked || !correctionLifecycle.idleSettable;
-    idleCorrection.title = idleCorrection.disabled ? lifecycleTitle(correctionLocked) : "";
+    idleCorrection.disabled = correctionLocked || !correctionLifecycle.idleSettable || correctionLifecycle.keepLoaded;
+    idleCorrection.title = correctionLocked || !correctionLifecycle.idleSettable
+      ? lifecycleTitle(correctionLocked)
+      : (correctionLifecycle.keepLoaded ? "Auto-release is disabled while Keep loaded is on." : "");
   }
+  setText("correction-idle-note", correctionLifecycle.keepLoaded
+    ? "Auto-release is off — the model stays loaded until you click Unload or quit Stet."
+    : "Releases the model after this idle period when no review is open. Manual Unload always stops it.");
 
   const chatSettings = chatSettingsModel(state);
   const modeSelect = byId("chat-settings-mode");
@@ -1154,10 +1169,10 @@ function renderSettings(state) {
   const idleChat = byId("chat-idle");
   if (idleChat) {
     ensureValue(idleChat, String(chatLifecycle.idleSeconds));
-    idleChat.disabled = chatLocked || !chatLifecycle.idleSettable;
-    idleChat.title = idleChat.disabled
+    idleChat.disabled = chatLocked || !chatLifecycle.idleSettable || chatLifecycle.keepLoaded;
+    idleChat.title = chatLocked || !chatLifecycle.idleSettable
       ? (chatLocked ? "Wait for the current chat turn to finish." : "The host has not published this setting as settable.")
-      : "";
+      : (chatLifecycle.keepLoaded ? "Auto-release is disabled while Keep the chat model loaded is checked." : "");
   }
 
   renderReadonly("readonly-writing", ["writing.", "inference."]);
@@ -1253,7 +1268,7 @@ function renderDownloads(state) {
   const selected = model.models.find(function (entry) { return entry.id === byId("download-model")?.value; });
   licenses("download-model-license", selected ? [{ name: selected.license, url: selected.licenseUrl }] : []);
   const preset = selected?.samplingPreset;
-  setText("download-model-note", (selected?.recommended ? "Recommended for first-time setup. " : "Alternative local model. ") + "Download size is not a speed or quality ranking."
+  setText("download-model-note", (selected?.recommended ? "Recommended for first-time setup. " : selected?.id === "lfm3-1.7b" ? "Smaller low-VRAM option. " : "Alternative local model. ") + "Download size is not a speed or quality ranking."
     + (preset ? " Sampling starting point: temperature " + preset.temperature + ", top-k " + preset.top_k + ", top-p " + preset.top_p + ". Correction quality still requires evaluation." : ""));
   const presetButton = byId("download-model-preset");
   if (presetButton) presetButton.disabled = !preset || state.busy === true || state.chat?.busy === true || Boolean(state.downloadBlockedReason);
@@ -1948,6 +1963,11 @@ const CLICK_ACTIONS = {
   },
   "model-unload": function () { send("model_unload", {}); },
   "model-restart": function () { send("model_restart", {}); },
+  "toggle-keep-loaded": function () {
+    const lifecycle = lifecycleModel(data, "correction");
+    if (data?.busy === true || !lifecycle.keepSettable) return;
+    send("settings_set", { path: "models.correction.keep_loaded", value: !lifecycle.keepLoaded });
+  },
   "chat-model-save": function () {
     const path = fieldValue("chat-settings-model").trim();
     send("chat_model_set", { path: path || null });

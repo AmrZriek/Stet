@@ -1058,6 +1058,42 @@ test("clearing GPU layers requests Auto rather than silently selecting CPU-only"
   assert.equal(calls[0].payload.args.value, null);
 });
 
+test("header settings button navigates directly to general settings and hides inside settings", () => {
+  const { api, node } = harness();
+  api.showView("review");
+  assert.equal(node("app-settings").hidden, false);
+  api.showView("settings", "general");
+  assert.equal(node("app-settings").hidden, true);
+  assert.equal(node("app-back").hidden, false);
+});
+
+test("keep-loaded button syncs models.correction.keep_loaded and disables idle timeout while active", () => {
+  const { api, node, calls } = harness();
+  const state = inspect({
+    availability: "Ready",
+    settings: { models: { correction: { autoload: true, keep_loaded: true, idle_seconds: 300 } } },
+  });
+  api.setState(state);
+  api.renderSettings(state);
+  assert.equal(node("model-keep-loaded-btn").textContent, "Keep loaded: On");
+  assert.equal(node("model-keep-loaded-btn").getAttribute("aria-pressed"), "true");
+  assert.equal(node("correction-idle").disabled, true);
+
+  api.click["toggle-keep-loaded"]();
+  assert.equal(calls[0].payload.name, "settings_set");
+  assert.deepEqual(calls[0].payload.args, { path: "models.correction.keep_loaded", value: false });
+
+  const offState = inspect({
+    availability: "Ready",
+    settings: { models: { correction: { autoload: true, keep_loaded: false, idle_seconds: 120 } } },
+  });
+  api.setState(offState);
+  api.renderSettings(offState);
+  assert.equal(node("model-keep-loaded-btn").textContent, "Keep loaded: Off");
+  assert.equal(node("model-keep-loaded-btn").getAttribute("aria-pressed"), "false");
+  assert.equal(node("correction-idle").disabled, false);
+});
+
 test("download controls dispatch only the chosen catalog ID", async () => {
   const { api, node, calls } = harness();
   api.setState(inspect({job:0,availability:"Unloaded"}));

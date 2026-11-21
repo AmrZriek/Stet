@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use acquisition::{AcquisitionPolicy, DEFAULT_MAX_REDIRECTS};
 use artifact_catalog::{
     ArtifactKind, BACKEND_CPU_ID, BACKEND_CUDA12_ID, BACKEND_CUDART12_ID, BACKENDS, BackendKind,
-    CatalogError, LFM3_MODEL_ID, MODELS, ModelRole, QWEN2B_MODEL_ID, backend, model,
+    CatalogError, LFM3_MODEL_ID, LING_MODEL_ID, MODELS, ModelRole, QWEN2B_MODEL_ID, backend, model,
     sampling_preset,
 };
 
@@ -187,7 +187,7 @@ fn unknown_ids_are_typed_and_never_fall_back_to_another_artifact() {
 }
 
 #[test]
-fn ids_are_unique_and_lfm3_is_the_only_first_run_recommendation() {
+fn ids_are_unique_and_ling_is_the_only_first_run_recommendation() {
     let ids: BTreeSet<&str> = MODELS
         .iter()
         .map(|artifact| artifact.id)
@@ -197,9 +197,9 @@ fn ids_are_unique_and_lfm3_is_the_only_first_run_recommendation() {
     assert_eq!(
         MODELS.iter().map(|entry| entry.id).collect::<BTreeSet<_>>(),
         BTreeSet::from([
+            LING_MODEL_ID,
             LFM3_MODEL_ID,
             QWEN2B_MODEL_ID,
-            "ling-challenger",
             "qwen4b-family"
         ])
     );
@@ -207,7 +207,7 @@ fn ids_are_unique_and_lfm3_is_the_only_first_run_recommendation() {
         assert_eq!(artifact.kind(), ArtifactKind::Model);
         assert_eq!(
             artifact.role,
-            if artifact.id == LFM3_MODEL_ID {
+            if artifact.id == LING_MODEL_ID {
                 ModelRole::Recommended
             } else {
                 ModelRole::Challenger

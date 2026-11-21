@@ -318,8 +318,8 @@ continues, so the directory never exceeds 3 x 2 MiB. Nothing stops for size.
 Download additions to `inspect`: `downloadCatalog` contains host-owned model/backend
 IDs, display sizes and licence references; it never accepts frontend transport metadata.
 The model entries include `recommended` and `candidate` booleans and an explicit
-`samplingPreset`. LFM3 1.7B is the sole first-run recommendation and first catalog
-entry; Ling and Qwen3.8 2B/4B remain selectable. The recommendation never replaces
+`samplingPreset`. Ling 3.0 tiny is the sole first-run recommendation and first catalog
+entry; LFM3 1.7B (for lower VRAM) and Qwen3.8 2B/4B remain selectable. The recommendation never replaces
 a saved model path or silently applies a sampler. A preset is a separate writing-only action.
 `downloadBlockedReason` explains a settings write block before acquisition.
 `download` reports `status`, `name`, `part`, `parts`, `totalBytes`, `receivedBytes`

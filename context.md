@@ -131,3 +131,50 @@ across two views and still arrives as one chunk. Invariants and tests:
 - **Promo lockup** carried a separate `<div class="lockup-ver">2</div>` with a divider beside it, so a text search for "Stet 2" missed it in all three promo projects. The divider and version element are removed in `promo-2026-11`, `promo-paper-v2` and `promo-paper-v3`.
 - **Re-rendered `promo-paper-v2`** (the cut the site serves) to MP4 and WebM, and rebuilt its poster from frame 19.5 s. A frame diff against the previous render confined the change to a 14x19 px region at the lockup. The new MP4 is 9.7 MB against 6.6 MB before, and the WebM 7.8 MB against 3.5 MB, from current encoder defaults; size was accepted over re-encoding, which would soften the text edges.
 - **Live cover carried the old label.** The Gumroad image cover (slot 1) read "STET 2" in its eyebrow and its "STET 2 · WINDOWS 10 & 11 · GPLV3" footer, while the square thumbnail was already clean. Fixed in `App Marketing/Gumroad/covers/stet-cover.html` and re-rendered with the new `tools/render-stet-cover.mjs` (Playwright channel chrome, 2x PNG archive, 1280x720 JPEG at quality 92); new cover id `05d93cd9af51e64551f8f3bea3d0a46b`. The thumbnail still says "WINDOWS & MACOS" while the product is Windows only, which is a separate claim to settle.
+
+## 2026-11-17: integrated V2 promo attempt
+
+- Built `assets/promo-v2-integrated/` as an alternative to the paper cut: the archived V1 project's seven beats, cut points and interactive motion (hook wave, live typing, F9 press, scan-line correction, walking rails) are preserved, but every mockup is rebuilt as a live V2 app surface in the dark app palette (`#0a0b0d` / `#e0ad78`) with real Review/settings details and no version suffix.
+- Delivered `stet-promo-v2-integrated.mp4` / `.webm` / poster plus the editable HyperFrames source and a README. `hyperframes check` passed with 0 errors, measured −20.1 LUFS / −2.8 dBTP, and both genuine captures are byte-identical to `assets/screenshots/`.
+- This is an unreleased attempt. The site and Gumroad still serve the paper cut; wiring this file in stays Amr's decision.
+
+### 2026-11-17: promo revision 2 after Amr's review
+
+- Replaced the older DESIGN.md palette in `assets/promo-v2-integrated/` with the app's exact `web/style.css` tokens: bone `#d9d2c4` is the warm headline accent, amber `#e0ad78` is confined to affordances, and the Review diff uses the app's real red/green backgrounds.
+- Removed both floating screenshot reveals. The demo beat now stays entirely in the animated Review window; the settings beat keeps its walking marker and adds a return sweep so it never holds still.
+- Fixed the detached F9 focus ring, the three-line wrap of "Main UI Workspace", the settings rail overflowing the canvas, and the row dimming. `hyperframes check` reports 0 errors and 0 layout findings; re-rendered MP4 (4.1 MB), WebM (2.2 MB) and poster, −20.1 LUFS / −2.8 dBTP.
+
+## 2026-11-20: startup recovery and LFM3 pipeline fixes
+
+- Committed `889bc49` (`fix: resolve startup conflict and pipeline bugs`) with the core pipeline, startup recovery, and `docs/contracts/PROMPT-ENGINEERING-REVIEW.md` updates. Pre-existing `2026-11-17` promo notes in `context.md` (plus untracked `assets/promo-*` and `.runtime/`) were left uncommitted in the working tree.
+- **Startup recovery (`startup.rs`, `state.rs`, `tray.rs`, `main.rs`, `web/`)**: distinguished known older Stet Run entries (`"stale"`) from foreign `"conflict"` entries, allowed the tray startup toggle to enable `"stale"` entries by auto-retargeting to the running executable, and added compare-and-swap `"startup_replace"` in Settings with `registered` target context.
+- **LFM3 correction & integrity (`stet-core/src/correction.rs`, `stet-engine/src/lfm3.rs`, `stet-engine/src/lib.rs`, `stet-desktop/src/main.rs`)**:
+  - Replaced LFM3 review `errors`+`text` schema with single-key `draft` -> `corrected` JSON and updated progressive preview.
+  - Applied `repeat_penalty = 1.0` on LFM3 Review/Notes (`lfm3_previewed_completion`) while leaving `repeat_penalty` unset (`None`, GGUF default) on Spelling word-map requests.
+  - Stripped stray mid-document `\u{feff}` BOMs, preserved ordinals/abbreviations in `sentence_boundaries`, enforced `SPELLING_MAX_WORDS = 48` chunking splits, prevented `each_line` splitting on `structured_notes`, replaced substring no-op checks with `is_chunk_noop`, added `has_prompt_or_identity_leak`, and added `OutputLengthAnomaly` (`check_output_length_integrity`) with custom/additional/structured-notes exemptions and LFM3 whole-to-chunk fallback.
+- **Verification**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, 262 web tests (`node --test crates/stet-desktop/web/tests/*.test.mjs`), `tools/release/test-startup-target.ps1`, and live `llama-b12359` (`LFM3-1.7B-Q8_0.gguf`) regressions (9/9 default, 24/24 `lfm3-edit-cases.json`, and 6 real-log replay cases with `error: None`, zero prompt/BOM leaks, and zero truncation/refusal) all passed.
+- Release build, shortcut/startup retargeting, and live backend cutover to `llama-b12359` follow from `889bc49`.
+
+## 2026-11-21: LFM3 FullCorrection recall and Spelling null-echo fixes
+
+- **Diagnosis from live `corrections.jsonl` (lines 113–119 on `build-889bc49`) + 3-round live `llama-b12359` ablations**:
+  - `LFM3-1.7B-Q8_0.gguf` runs with thinking explicitly disabled (`--reasoning off --reasoning-budget 0`, and `stream.rs` refuses reasoning deltas); enabling `--reasoning on --reasoning-budget 256` was ~3.5x slower (3.1–3.9 s/chunk) and still missed typos.
+  - Default `FullCorrection` missed typos/capitalization/terminal punctuation (28/64 = 44% across 6 real-log checks) because `889bc49` removed explicit sentence capitalization/punctuation rules, added a fragment clause (`Keep short headings...`) as the sole example, and sent compact `{"draft":"..."}` JSON without a colon space (fusing `":"` onto opening lowercase/non-ASCII tokens).
+  - Keeping `repeat_penalty = 1.0` and `REVIEW_CHUNK_BYTES = 400` outperformed `repeat_penalty` `1.03`/`1.05`/`1.1` (which caused synonym/entity drift like `stores -> shops`, `Hy4 -> Hy5`) and `250B`/single-sentence chunking.
+  - Also caught a latent `Route::Spelling` bug: at `SPELLING_MAX_WORDS = 48`, LFM3 echoed literal `"null"` strings from the `{"word":null}` input map, and `spelling()` substituted `"null"` into output (`applied isd unclear` -> `applied null unclear`).
+- **Fixes (`crates/stet-engine/src/lfm3.rs`, `docs/contracts/PROMPT-ENGINEERING-REVIEW.md`)**:
+  - Updated `review_system(Task::FullCorrection)` to a tighter proofreading prompt that explicitly requires fixing typos/swapped/extra/fused/split letters, sentence capitalization, and terminal punctuation while scoping fragment preservation to standalone colon labels and scores (`"Name:"`, `"10/10"`).
+  - Serialized Review user JSON with a space after the colon (`review_user_json`: `{"draft": "..."}`), lifting real-log recall from 44% (28/64) to 86.5% (64/74) with 0 extra latency, 5/5 label safety, and L108 multiline safety.
+  - Lowered `SPELLING_MAX_WORDS` from `48` to `24` and guarded `spelling()` against literal `"null"` placeholder echoes unless the source word starts with `"nul"`.
+  - Added unit tests `spelling_ignores_literal_null_placeholder_echoes` and `review_draft_json_uses_spaced_key_value_separator`.
+- **Verification**: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, 262/262 web tests, `tools/release/test-startup-target.ps1`, live `correction-regression` (9/9 default, 24/24 `lfm3-edit-cases.json`), and live `prompt-matrix` (47/49 admitted; 0 refusals on Spelling/Full/Rewrite/Dictation/ExistingNotes).
+
+## 2026-11-21: Ling default model, constrained JSON adapter, and UI/UX polish
+
+- **Ling constrained-JSON adapter (`crates/stet-engine/src/lfm3.rs`)**: added `LING_TEMPLATE` (`ef75b06f1e94e0cabb4608d53bd07ac5c68345f8a816c80d2a246f64a65b9c92`) to `lfm3::supports()`. Previously, Ling fell through to the legacy bare-prose prompt without `WireText` protection aliasing, `Route::Spelling` word-map, or `chunk::plan` CRLF restoration (causing `15/24` regression failures, `39/49` matrix admissions, and live `\n` → `\n\n` `LayoutMismatch` refusals). With the constrained-JSON pipeline enabled, Ling passes **33/33** (`9/9` default + `24/24` `lfm3-edit-cases.json`) and **47/49** on `prompt-matrix` (`0` refusals on `spelling`, `full`, `rewrite`, `dictation`, `notes_existing`, and `professional/multiline`). Remaining observed Ling caveats (Arabic+French unicode translation on `"مرحبا بالعالم."`, occasional dropped phrase `"for code tasks"`, `2/49` bullet-notes refusals) are noted alongside its higher English typo/brand-preservation fidelity.
+- **Default catalog recommendation (`artifact_catalog.rs`, `tests/`, `README.md`, `UI-CONTRACT.md`, `web/`)**: promoted `LING_MODEL_ID` (`"ling-challenger"`, `Ling-3.0-tiny-UD-Q4_K_XL.gguf`, 5.34 GB) to `ModelRole::Recommended` and index `0` in `MODELS`; moved `LFM3_MODEL_ID` (`LFM3-1.7B-Q8_0.gguf`, 1.85 GB) to `ModelRole::Challenger` as the lower-VRAM option.
+- **UI/UX fixes (`index.html`, `dev.html`, `style.css`, `app.js`, `interactions.test.mjs`)**:
+  - Left-clicking a `.change` word opens `#editor` directly (`editSegment`); right-clicking (`contextmenu`) opens `#actions` (`openMenu`); `.change` cursor updated to `pointer`.
+  - Added header Settings button (`#app-settings` SVG cogwheel) in `.app-controls` beside `?` (hidden while inside Settings).
+  - Added an above-the-fold `Keep loaded: On/Off` toggle button (`#model-keep-loaded-btn`, `toggle-keep-loaded`) in `Settings -> Models`, synced with `models.correction.keep_loaded`; disabled `#correction-idle` and `#chat-idle` inputs with explicit auto-release-off notes while `keep_loaded` is active.
+  - Shortened the clipped `#chat-settings-model` placeholder (`"Inherits correction"`).

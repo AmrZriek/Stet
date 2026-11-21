@@ -11,7 +11,7 @@
 //! acquisition, extraction, compatibility and launch readiness stay outside this catalog:
 //! a downloaded artifact is not Ready.
 //!
-//! LFM3 1.7B is the first-run recommendation; Ling and Qwen3.8 2B/4B remain selectable.
+//! Ling 3.0 Tiny is the first-run recommendation; LFM3 1.7B (for lower VRAM) and Qwen3.8 2B/4B remain selectable.
 //! This is a product default, not a general quality ranking. Imported paths stay untouched.
 //! Backend CPU, CUDA 12 backend and the separate CUDA 12 runtime archive are distinct
 //! IDs with an explicit dependency; CUDA never silently falls back to CPU.
@@ -136,6 +136,7 @@ impl BackendArtifact {
     }
 }
 
+pub const LING_MODEL_ID: &str = "ling-challenger";
 pub const QWEN2B_MODEL_ID: &str = "qwen2b-family";
 pub const LFM3_MODEL_ID: &str = "lfm3-1.7b";
 
@@ -147,7 +148,7 @@ pub fn sampling_preset(id: &str) -> Result<(f64, u64, f64, f64), CatalogError> {
     let active = model(id)?;
     match active.id {
         QWEN2B_MODEL_ID | "qwen4b-family" => Ok((0.6, 20, 0.95, 0.0)),
-        "ling-challenger" => Ok((1.0, 20, 0.95, 0.0)),
+        LING_MODEL_ID => Ok((1.0, 20, 0.95, 0.0)),
         // Correction-specific development setting; vendor sampling is measured separately.
         LFM3_MODEL_ID => Ok((0.0, 1, 1.0, 0.0)),
         _ => Err(CatalogError::UnknownArtifact),
@@ -169,8 +170,26 @@ const CUDA_12_4_EULA: &str = "https://docs.nvidia.com/cuda/archive/12.4.0/eula/i
 /// The first-run recommendation is first; other entries are selectable alternatives.
 pub const MODELS: &[ModelArtifact] = &[
     ModelArtifact {
-        id: LFM3_MODEL_ID,
+        id: LING_MODEL_ID,
         role: ModelRole::Recommended,
+        repository: "bloomer010/Ling-3.0-tiny-GGUF",
+        base_model: "inclusionAI/Ling-3.0-tiny",
+        revision: "9abc60203407b59a4f22eaeeb09b789717643fb0",
+        file_name: "Ling-3.0-tiny-UD-Q4_K_XL.gguf",
+        source_url: "https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/resolve/9abc60203407b59a4f22eaeeb09b789717643fb0/Ling-3.0-tiny-UD-Q4_K_XL.gguf",
+        expected_bytes: 5_340_611_552,
+        expected_sha256: "7faee4091379ce1c644e09dd88848a8f0bc3348a216d2ee1c90a5388de6a5b13",
+        redirect_hosts: HF_HOSTS,
+        license_label: "MIT (model-card label)",
+        license_reference: "https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/blob/9abc60203407b59a4f22eaeeb09b789717643fb0/README.md",
+        provenance_references: &[
+            "https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/tree/9abc60203407b59a4f22eaeeb09b789717643fb0",
+            "https://huggingface.co/inclusionAI/Ling-3.0-tiny",
+        ],
+    },
+    ModelArtifact {
+        id: LFM3_MODEL_ID,
+        role: ModelRole::Challenger,
         repository: "LiquidAI/LFM3-1.7B-GGUF",
         base_model: "LiquidAI/LFM3-1.7B",
         revision: "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
@@ -202,24 +221,6 @@ pub const MODELS: &[ModelArtifact] = &[
         provenance_references: &[
             "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/tree/f4f73582d0b149595450c719b9a7521a03894f9c",
             "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill",
-        ],
-    },
-    ModelArtifact {
-        id: "ling-challenger",
-        role: ModelRole::Challenger,
-        repository: "bloomer010/Ling-3.0-tiny-GGUF",
-        base_model: "inclusionAI/Ling-3.0-tiny",
-        revision: "9abc60203407b59a4f22eaeeb09b789717643fb0",
-        file_name: "Ling-3.0-tiny-UD-Q4_K_XL.gguf",
-        source_url: "https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/resolve/9abc60203407b59a4f22eaeeb09b789717643fb0/Ling-3.0-tiny-UD-Q4_K_XL.gguf",
-        expected_bytes: 5_340_611_552,
-        expected_sha256: "7faee4091379ce1c644e09dd88848a8f0bc3348a216d2ee1c90a5388de6a5b13",
-        redirect_hosts: HF_HOSTS,
-        license_label: "MIT (model-card label)",
-        license_reference: "https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/blob/9abc60203407b59a4f22eaeeb09b789717643fb0/README.md",
-        provenance_references: &[
-            "https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF/tree/9abc60203407b59a4f22eaeeb09b789717643fb0",
-            "https://huggingface.co/inclusionAI/Ling-3.0-tiny",
         ],
     },
     ModelArtifact {

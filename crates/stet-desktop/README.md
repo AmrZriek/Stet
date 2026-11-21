@@ -29,9 +29,10 @@ Verification is in [the current journey record](../../docs/evidence/p3-journey-2
 
 ## Current model setup and verification
 
-LFM3 1.7B is the first-run catalog recommendation. Other catalog models remain
-selectable; imported paths and saved sampling values are preserved. Recommendation
-and preset application are separate actions. The catalog's backend pin is b12359.
+Ling 3.0 tiny is the first-run catalog recommendation. Other catalog models
+(including LFM3 1.7B for lower VRAM) remain selectable; imported paths and saved
+sampling values are preserved. Recommendation and preset application are separate
+actions. The catalog's backend pin is b12359.
 See the [prompt contract](../../docs/contracts/PROMPT-ENGINEERING-REVIEW.md) and
 [2026-11-13 verification](../../docs/evidence/verification-2026-11-13.md) for the
 expanded LFM3 route, current checks and acceptance limits.

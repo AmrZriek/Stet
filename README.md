@@ -1,4 +1,4 @@
-# Stet — local spelling, grammar and writing help for Windows
+# Stet | local spelling, grammar and writing help for Windows
 
 **Revise selected text in the app you are already using.** Stet runs a language model on your computer, highlights its edits, and lets you choose what goes back.
 
@@ -37,7 +37,7 @@ Stet is useful for messages, emails, drafts, dictated text and Markdown notes. I
 ## Get started
 
 1. Install the Windows x64 build from [Releases](https://github.com/AmrZriek/Stet/releases). Read the notes for that particular build: public downloads can predate the source shown here. Unsigned development installers may prompt Windows SmartScreen.
-2. Open **Settings → Models**. Download a local server and the recommended **LFM3 1.7B** model, or choose compatible files already on disk. Downloads are checked against pinned sizes and SHA-256 hashes; you still need to load the model successfully.
+2. Open **Settings → Models**. Download a local server and the recommended **Ling 3.0 tiny** model (or **LFM3 1.7B** if you have lower VRAM), or choose compatible files already on disk. Downloads are checked against pinned sizes and SHA-256 hashes; you still need to load the model successfully.
 3. Choose **CPU** or a compatible **NVIDIA CUDA** server, then select **Load model**. The CUDA download includes the separate runtime it requires. No paid inference account or API key is needed for local correction.
 4. Select text in a compatible application and press **F9**. Inspect the result in Review, then copy it or choose **Replace selection**.
 
@@ -55,11 +55,11 @@ You can also ask questions about selected text in Chat. Chat is separate from co
 
 Stet is a **Windows 10/11 x64** desktop application built with Rust, Tauri and Microsoft Edge WebView2. A working WebView2 runtime, compatible local server, GGUF model, free disk space and enough memory are required. macOS, Linux and Windows on ARM are not qualified by the current Windows build.
 
-The model catalog offers LFM3 1.7B Q8 (about **1.85 GB**), Qwen3.8 2B Q8 (**2.08 GB**), Qwen3.8 4B Q4 (**2.78 GB**) and Ling 3.0 tiny Q4 (**5.34 GB**). Those are model download sizes, not RAM or VRAM requirements. Runtime memory also includes the context, working buffers and the rest of Windows. CPU inference is supported; a compatible NVIDIA GPU can speed up inference. Latency depends on your hardware, model, selection length and task.
+The model catalog offers Ling 3.0 tiny Q4 (**5.34 GB**, first-run recommendation), LFM3 1.7B Q8 (**1.85 GB**, for lower VRAM), Qwen3.8 2B Q8 (**2.08 GB**) and Qwen3.8 4B Q4 (**2.78 GB**). Those are model download sizes, not RAM or VRAM requirements. Runtime memory also includes the context, working buffers and the rest of Windows. CPU inference is supported; a compatible NVIDIA GPU can speed up inference. Latency depends on your hardware, model, selection length and task.
 
-LFM3 is the first-run recommendation for getting started with correction, not a claim that it is best at every task or language. Professional tone, dictation and note conversion need especially careful review; structural validation cannot check whether the model preserved every fact or speaker role. Choosing a model does not silently replace saved sampling settings. Existing model paths and custom instructions remain yours. Other GGUF files must pass the engine's metadata and chat-template compatibility checks; a GGUF extension alone does not establish compatibility.
+Ling 3.0 tiny is the first-run recommendation for accuracy, while LFM3 1.7B is offered as a smaller option for low-VRAM hardware—neither is a claim that any local model is best at every task or language. Professional tone, dictation and note conversion need especially careful review; structural validation cannot check whether the model preserved every fact or speaker role. Choosing a model does not silently replace saved sampling settings. Existing model paths and custom instructions remain yours. Other GGUF files must pass the engine's metadata and chat-template compatibility checks; a GGUF extension alone does not establish compatibility.
 
-The catalog in this source tree pins llama.cpp **b12359**. Backend and model licenses are separate from Stet's GPL license; Settings links to the relevant notices before download. See the [LFM3 model card](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) and [pinned llama.cpp release](https://github.com/ggml-org/llama.cpp/releases/tag/b12359) for their upstream details.
+The catalog in this source tree pins llama.cpp **b12359**. Backend and model licenses are separate from Stet's GPL license; Settings links to the relevant notices before download. See the [Ling 3.0 tiny model card](https://huggingface.co/bloomer010/Ling-3.0-tiny-GGUF), [LFM3 model card](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) and [pinned llama.cpp release](https://github.com/ggml-org/llama.cpp/releases/tag/b12359) for their upstream details.
 
 ## Privacy and local storage
 

@@ -64,3 +64,15 @@ __pycache__/
 !/spikes/p0-ui-hotkey/evidence/*.md
 !/spikes/p0-ui-hotkey/evidence/*.sha256
 
+# HyperFrames promo build caches, render logs, intermediate work dirs, and local font/BGM outputs
+assets/promo-*/work/
+assets/promo-*/source/promo/.hyperframes/
+assets/promo-*/source/promo/.media/
+assets/promo-*/source/promo/*.log
+assets/promo-*/source/promo/check*.json
+assets/promo-*/source/promo/AGENTS.md
+assets/promo-*/source/promo/CLAUDE.md
+assets/promo-*/source/promo/assets/audio/bgm/
+assets/promo-*/source/promo/assets/fonts/
+
+

@@ -82,6 +82,7 @@ body[data-boot="ready"] .boot-state{display:none}
 .btn.quiet:hover:not(:disabled){background:var(--raised);border-color:var(--rule);color:var(--ink)}
 .btn.danger{color:var(--red)}
 .btn.compact{min-height:30px;padding:0 11px;font-size:12px}
+#model-keep-loaded-btn[aria-pressed="true"]{border-color:var(--amber);color:var(--amber);background:var(--raised)}
 .btn-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:7px 0}
 .icon-button{width:26px;height:26px;border:1px solid var(--rule);background:var(--panel);color:var(--sub);display:grid;place-items:center;flex:none;font-weight:700}
 .icon-button:hover{background:var(--raised);color:var(--ink)}
@@ -129,7 +130,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .diff-key span{display:inline-flex;align-items:center;gap:5px}
 .swatch{display:inline-block;width:8px;height:8px;flex:none}
 .swatch-red{background:var(--red)}.swatch-green{background:var(--green)}.swatch-blue{background:var(--blue)}
-.review-document .change{border-radius:1px;cursor:context-menu;unicode-bidi:isolate;outline-offset:3px}
+.review-document .change{border-radius:1px;cursor:pointer;unicode-bidi:isolate;outline-offset:3px}
 .review-document .change:hover,.review-document .change:focus-visible{outline:1px solid var(--amber)}
 .review-document .change del{color:var(--red);background:var(--red-bg);text-decoration-color:var(--red);text-decoration-thickness:1px;padding:1px 2px}
 .review-document .change ins{color:var(--green);background:var(--green-bg);text-decoration:none;font-weight:600;padding:1px 2px;margin-left:1px}

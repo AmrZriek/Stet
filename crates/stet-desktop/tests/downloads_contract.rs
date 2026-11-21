@@ -50,10 +50,10 @@ fn selection_refuses_unknown_mismatched_and_runtime_only_ids() {
 }
 
 #[test]
-fn first_run_catalog_recommends_lfm3_and_keeps_every_alternative_selectable() {
+fn first_run_catalog_recommends_ling_and_keeps_every_alternative_selectable() {
     let catalog = stet_v2_desktop::downloads::catalog_view();
     let models = catalog["models"].as_array().unwrap();
-    assert_eq!(models[0]["id"], artifact_catalog::LFM3_MODEL_ID);
+    assert_eq!(models[0]["id"], artifact_catalog::LING_MODEL_ID);
     assert_eq!(
         models.iter().filter(|m| m["recommended"] == true).count(),
         1

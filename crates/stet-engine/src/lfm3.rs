@@ -1,5 +1,6 @@
-//! Constrained JSON editing protocol for LFM3 models. Keeps Stet's protection,
-//! reconstruction and admission gates independent across all tasks and custom bodies.
+//! Constrained JSON editing protocol for LFM3 and Ling-3.0-tiny models. Keeps Stet's
+//! protection, reconstruction and admission gates independent across all tasks and custom
+//! bodies.
 use crate::EngineError;
 use crate::{OwnedBackend, Sampling, chunk, output_reservation};
 use serde_json::{Value, json};

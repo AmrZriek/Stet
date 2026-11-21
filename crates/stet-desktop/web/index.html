@@ -18,6 +18,7 @@
   </span>
   <div class="app-controls">
     <button class="app-control" type="button" id="app-back" data-view-target="review" aria-label="Back to review" title="Back to review" hidden>←</button>
+    <button class="app-control" type="button" id="app-settings" data-view-target="settings" data-settings-page="general" aria-label="Settings" title="Settings"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3.9"/><circle cx="8" cy="8" r="1.4"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg></button>
     <button class="app-control" type="button" data-action="open-help" aria-label="Help: About and Diagnostics" title="Help">?</button>
     <button class="app-control" type="button" id="app-minimize" aria-label="Minimize Stet" title="Minimize">–</button>
     <button class="app-control app-close" type="button" id="app-close" aria-label="Close Stet to the tray" title="Close to tray">×</button>
@@ -219,7 +220,7 @@
           <div class="setting-row"><label class="label" for="model-active-select">Active model</label><div><select class="field" id="model-active-select"></select><p class="helper" id="model-active-note"></p></div></div>
           <div class="setting-row"><label class="label" for="model-path">GGUF model</label><div><div class="field-row"><input class="field" id="model-path" spellcheck="false" placeholder="Select a local GGUF"><button class="btn compact" type="button" data-action="choose-model">Browse…</button></div><p class="helper" id="model-path-state"></p></div></div>
           <div class="setting-row"><label class="label" for="model-server">Local server</label><div><div class="field-row"><input class="field" id="model-server" spellcheck="false" placeholder="Select llama-server.exe"><button class="btn compact" type="button" data-action="choose-server">Browse…</button></div><p class="helper" id="model-server-state"></p></div></div>
-          <div class="btn-row"><button class="btn compact" type="button" data-action="paths-save">Save paths</button><button class="btn compact" type="button" data-action="load">Load model</button><button class="btn compact" type="button" data-action="model-unload">Unload</button><button class="btn compact" type="button" data-action="model-restart">Restart local server</button></div>
+          <div class="btn-row"><button class="btn compact" type="button" data-action="paths-save">Save paths</button><button class="btn compact" type="button" data-action="load">Load model</button><button class="btn compact" type="button" data-action="model-unload">Unload</button><button class="btn compact" type="button" data-action="model-restart">Restart local server</button><button class="btn compact" type="button" id="model-keep-loaded-btn" data-action="toggle-keep-loaded" aria-pressed="false">Keep loaded: Off</button></div>
           <h3>Loading and idle</h3>
           <div class="setting-row"><span class="label">At startup</span><div>
             <label class="toggle-line"><input type="radio" name="correction-autoload" value="startup" data-setting-radio="models.correction.autoload"> Load the model</label>
@@ -227,7 +228,7 @@
             <p class="helper">Waiting keeps memory free until your first capture, which loads the model then.</p>
           </div></div>
           <div class="setting-row"><span class="label">While idle</span><div>
-            <label class="toggle-line"><input type="checkbox" id="correction-keep-loaded" data-setting="models.correction.keep_loaded"> Keep the correction model loaded</label>
+            <label class="toggle-line"><input type="checkbox" id="correction-keep-loaded" data-setting="models.correction.keep_loaded"> Keep the correction model loaded (do not auto-release)</label>
             <div class="field-row"><label class="helper" for="correction-idle">Release after</label><input class="field" id="correction-idle" type="number" inputmode="numeric" min="30" max="86400" step="1" data-setting-number="models.correction.idle_seconds"><span class="helper">seconds (30 to 86400)</span></div>
             <p class="helper" id="correction-idle-note">Used only while Keep the correction model loaded is off. An open review keeps the model available; Manual Unload always stops it.</p>
           </div></div>
@@ -254,7 +255,7 @@
           <h2>Chat</h2><p class="page-lead">Chat reads the text you are reviewing. It never pastes or replaces text in another app.</p>
           <p class="helper" id="chat-settings-state"></p>
           <div class="setting-row"><label class="label" for="chat-settings-mode">Session mode</label><div><select class="field" id="chat-settings-mode"><option value="conversation">Conversation · remembers earlier messages</option><option value="single">Single response · starts fresh each message</option></select></div></div>
-          <div class="setting-row"><label class="label" for="chat-settings-model">Chat model</label><div><div class="field-row"><input class="field" id="chat-settings-model" spellcheck="false" placeholder="Empty inherits correction"><button class="btn compact" type="button" data-action="chat-model-save">Save</button><button class="btn compact" type="button" data-action="chat-model-inherit">Inherit correction model</button></div><p class="helper" id="chat-settings-model-state"></p></div></div>
+          <div class="setting-row"><label class="label" for="chat-settings-model">Chat model</label><div><div class="field-row"><input class="field" id="chat-settings-model" spellcheck="false" placeholder="Inherits correction"><button class="btn compact" type="button" data-action="chat-model-save">Save</button><button class="btn compact" type="button" data-action="chat-model-inherit">Inherit correction model</button></div><p class="helper" id="chat-settings-model-state"></p></div></div>
           <div id="chat-lifecycle" hidden>
             <h3>Loading and idle</h3>
             <p class="helper">A separate Chat model always loads on your first message and keeps its own idle clock.</p>
@@ -328,7 +329,7 @@
           <h1>Make the next sentence yours.</h1>
           <p>Select text in any app, press a shortcut, then review each proposed change or copy the corrected text silently.</p>
           <ol class="welcome-steps">
-            <li><strong>1. Choose a local model</strong><p>Choose a local server and a GGUF model, then press Load model. LFM3 1.7B is recommended for first-time setup. Ling and Qwen models are also available in Model settings, or choose your own compatible GGUF.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
+            <li><strong>1. Choose a local model</strong><p>Choose a local server and a GGUF model, then press Load model. Ling 3.0 Tiny is recommended for first-time setup. LFM3 1.7B (for lower VRAM) and Qwen models are also available in Model settings, or choose your own compatible GGUF.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
             <li><strong>2. Check your shortcuts</strong><p id="welcome-shortcuts"></p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="shortcuts">Customize shortcuts</button></li>
             <li><strong>3. Open Review</strong><p>Review is reachable from the tray and from this window; this welcome never blocks it.</p><button class="btn compact" type="button" data-view-target="review">Go to Review</button></li>
           </ol>
