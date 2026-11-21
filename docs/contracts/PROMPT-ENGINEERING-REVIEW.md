@@ -63,10 +63,11 @@ GGUF template still serializes the messages. Other model templates retain the
 shared delimiter protocol.
 
 Spelling uses independent and contextual word maps, applying the independent
-candidate only when both views identify a spelling change; case, script, and
-per-chunk word-limit (`SPELLING_MAX_WORDS = 48`) splits remain in force. Review
-routes send single-key `draft` JSON and decode `corrected` (without an `errors`
-preamble); Notes from Prose sends `source_prose` and decodes `notes`. Only
+candidate only when both views identify a spelling change; case, script,
+literal `"null"` placeholder-echo rejection, and per-chunk word-limit
+(`SPELLING_MAX_WORDS = 24`) splits remain in force. Review routes send
+single-key spaced `{"draft": "..."}` JSON and decode `corrected` (without an
+`errors` preamble); Notes from Prose sends `source_prose` and decodes `notes`. Only
 decoded writing can be previewed: the reply is one JSON object, so the host is
 shown the `corrected` or `notes` value as far as it has arrived, with wire
 aliases and source breaks restored exactly as the final decode restores them. A
