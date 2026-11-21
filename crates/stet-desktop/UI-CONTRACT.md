@@ -341,7 +341,7 @@ pickers. Additive commands, only if an action cannot carry the data:
 | `export_diagnostics` | opens its own native save dialog (rfd); exported text follows persisted `diagnostics.redact_text` (default true); no path is accepted from the webview |
 | `open_logs` | opens the logs directory in Explorer (no deletion) |
 | `open_project_link` | accepts only `support` or `releases`; opens the fixed project URL in the default browser on an explicit click; arbitrary URLs are refused |
-| `window_command` | `{command:"minimize"\|"close"}`. The title-bar controls never depend on the optional webview window API. `close` hides to the tray and retains session dismissal through background completion; it **quits** when no tray exists. Errors are displayed. |
+| `window_command` | `{command:"minimize"\|"close"}`. The title-bar controls never depend on the optional webview window API. `close` hides to the tray and retains session dismissal through background completion, including after a status panel was shown without taking focus; it **quits** when no tray exists. Errors are displayed. |
 
 `clipboard_copy` accepts `source:"chat"` for the last complete answer. It needs no job or
 revision match and is not blocked by a running operation, because a finished answer is not

@@ -302,6 +302,8 @@ pub fn parse_response(line: &str, expected_id: u64) -> Result<SidecarFrame, Side
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaptureData {
     pub pid: u32,
+    /// Owner of the verified top-level window, which can host another UIA process.
+    pub window_pid: u32,
     pub hwnd: u64,
     pub element_runtime_id: Vec<i32>,
     pub control_type: String,
@@ -397,8 +399,15 @@ impl CaptureData {
             Some(_) => return Err(SidecarError::Protocol("text is not a string".to_string())),
         };
         let (document_text, document_complete, _) = parse_document_proof(value)?;
+        let pid = value.require_u32("pid").map_err(protocol)?;
+        let window_pid = if value.get("window_pid").is_some() {
+            value.require_u32("window_pid").map_err(protocol)?
+        } else {
+            pid // Older sidecars accepted only same-process controls.
+        };
         Ok(CaptureData {
-            pid: value.require_u32("pid").map_err(protocol)?,
+            pid,
+            window_pid,
             hwnd: value.require_u64("hwnd").map_err(protocol)?,
             element_runtime_id,
             control_type: value
@@ -1606,6 +1615,7 @@ mod tests {
         assert!(reply.diagnostic.is_none());
         let data = reply.data.unwrap();
         assert_eq!(data.pid, 42);
+        assert_eq!(data.window_pid, 42);
         assert_eq!(data.single_range(), Some(SelectionRange::new(0, 5)));
         assert_eq!(data.control_signature().automation_id, "edit-main");
         assert_eq!(data.capture_method, CaptureMethod::Uia);

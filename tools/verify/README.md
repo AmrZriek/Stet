@@ -50,7 +50,7 @@ interaction behaviour - those stay in the owner checklist
 
 `private-desktop-smoke.ps1` tests the shipped close handler and real WebView2/native bridge
 while an actual local model loads. It creates an inactive Windows desktop and a fresh profile
-under `%LOCALAPPDATA%/Temp`, with no hotkeys. It never switches desktops, captures the user's
+under `%LOCALAPPDATA%/Temp` with dedicated shortcuts. It never switches desktops, captures the user's
 selection, sends physical input, or accesses the clipboard. Isolation failure stops the test;
 there is no fallback to the user's desktop. Only the test-owned Stet process is stopped.
 
@@ -66,7 +66,9 @@ After building the complete workspace, run:
 The test uses Node 22+ and an existing Playwright installation, starts CDP on fixed port 9403,
 checks the native load reaches Ready, then reads the real window visibility from its private
 desktop. An occupied port is an error. The fresh synthetic profile is retained as evidence.
-This tests window lifecycle, not physical capture, replacement, or clipboard delivery.
+The smoke also tests the X after a native, nonactivating reveal, as used for a capture
+failure. Use `-StatusOnly -Executable <path>` to run that regression through Windows UI
+Automation without a model or CDP. These checks cover window lifecycle.
 
 Real model correction checks are separate:
 

@@ -12,6 +12,22 @@ The application is decomposed into focused Rust crates:
 - **`crates/stet-desktop`**: Desktop GUI host (Tauri 2 / WebView2), single-instance lease manager (`ProfileLease`), Win32 hotkey pump, and panic hooks.
 - **`crates/stet-engine`**: Local inference supervisor managing compatible local inference backend processes, memory budgets, and CPU fallback.
 
+## Texodus capture and close after a status reveal (2026-11-22)
+
+The promo recording showed a capture refusal before Ling received any text.
+Texodus hosts CodeMirror in WebView2, whose UI Automation element reports the
+browser process as its owner. Stet checks the UI Automation ancestry, a native
+child window owned by that process, and its integrity level. Replacement remains
+bound to the original top-level window, control, selection, and document. The old
+helper refused the recorded selection with `target_lost`. The repaired helper
+read the full selection and document in Texodus.
+
+A capture refusal may show Review without taking the editor's focus. That
+Win32 reveal could leave the window framework's visibility flag stale. Both X
+and native Close now hide the actual window, including in that state. The
+[private Windows smoke](tools/verify/README.md) reproduces the reveal and checks
+the actual window visibility after using X.
+
 ## Operational Invariants & Remediation Status (2026-11-13)
 
 The preceding audit reconciled 74 capture failures across 659 logged events. Current source behavior is summarized below; synthetic tests do not establish compatibility with every Windows editor. Fresh verification and build identities belong to [the dated evidence](docs/evidence/verification-2026-11-13.md).

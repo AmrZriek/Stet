@@ -357,16 +357,14 @@ struct ValidatedCapture<'a> {
 
 fn validate_capture_data<'a>(
     data: Option<&'a crate::sidecar::CaptureData>,
-    expected_pid: Option<u32>,
+    window_pid: u32,
     copied: Option<&str>,
 ) -> Result<ValidatedCapture<'a>, String> {
     let data = data.ok_or("refused(ambiguous)")?;
     if data.is_password {
         return Err("refused(protected)".into());
     }
-    if let Some(pid) = expected_pid
-        && data.pid != pid
-    {
+    if data.window_pid != window_pid {
         return Err("refused(target_mismatch)".into());
     }
     let range = data.single_range().ok_or("refused(multiple_ranges)")?;
@@ -590,7 +588,7 @@ impl NativeSession {
                 );
             }
             require_selection(&reply, "capture")?;
-            let validated = validate_capture_data(reply.data.as_ref(), None, None)?;
+            let validated = validate_capture_data(reply.data.as_ref(), pid, None)?;
             let token = TargetToken::new(
                 pid,
                 start,
@@ -772,10 +770,9 @@ impl NativeSession {
             // `data.hwnd` is `CurrentNativeWindowHandle().unwrap_or(0)`, which is 0
             // for windowless UIA elements (Chromium, Electron, WebView2, WPF) and a
             // child HWND for nested Win32 controls. `resolve_capture_element` in the
-            // sidecar has already verified that the focused element belongs to `pid`
-            // and is a descendant of `hwnd`; matching `pid` here keeps the fallback
-            // aligned with the primary UIA path while Binding the token to `hwnd`.
-            let validated = validate_capture_data(witness.data.as_ref(), Some(pid), Some(&copied))?;
+            // sidecar proves the focused element is hosted under `hwnd`. Bind both
+            // capture methods to its owner, even with a separate renderer process.
+            let validated = validate_capture_data(witness.data.as_ref(), pid, Some(&copied))?;
             (
                 validated.data.element_runtime_id.clone(),
                 validated.data.control_signature(),
@@ -793,7 +790,7 @@ impl NativeSession {
                 if data.is_password {
                     return Err("refused(protected)".into());
                 }
-                if data.pid != pid {
+                if data.window_pid != pid {
                     return Err("refused(target_mismatch)".into());
                 }
             }
@@ -899,7 +896,9 @@ impl NativeSession {
         require_selection(&reply, "target revalidation")?;
         let mut o = LiveObservation::unknown();
         if reply.outcome == CaptureOutcome::Selected
-            && let Some(data) = reply.data.filter(|d| !d.is_password)
+            && let Some(data) = reply
+                .data
+                .filter(|d| !d.is_password && d.window_pid == t.pid)
         {
             o.selection_range = data.single_range();
             o.live_document_sha256 = data

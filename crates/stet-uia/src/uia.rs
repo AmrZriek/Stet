@@ -31,7 +31,7 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SendMessageW,
+    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsChild, IsWindow, SendMessageW,
 };
 
 use crate::outcomes::{self, ErrorCode, Outcome};
@@ -504,9 +504,11 @@ fn answer_from_pattern_error(error: &windows::core::Error, hwnd: HWND, pid: u32)
 fn identity_pairs(
     identity: &Identity,
     window_class_name: &str,
+    window_pid: u32,
     deadline: &Deadline,
 ) -> Vec<(&'static str, Json)> {
     let mut pairs = identity.to_pairs();
+    pairs.push(("window_pid", juint(window_pid as u64)));
     pairs.push(("window_class", jstr(window_class_name)));
     pairs.push(("deadline_remaining_ms", juint(deadline.remaining_ms())));
     pairs
@@ -786,20 +788,10 @@ fn resolve_capture_element(
         .map_err(|error| answer_from_error(&error, hwnd, pid, "GetFocusedElement failed"))?;
     let focused_pid = unsafe { focused.CurrentProcessId() }
         .map_err(|error| answer_from_error(&error, hwnd, pid, "focused CurrentProcessId failed"))?;
-    if focused_pid as u32 != pid {
-        return Err(Answer::captured(
-            Outcome::TargetLost,
-            jobj(vec![
-                ("hwnd", juint(hwnd_to_u64(hwnd))),
-                ("pid", juint(pid as u64)),
-                ("element_pid", juint(focused_pid as u32 as u64)),
-                (
-                    "detail",
-                    jstr("the focused element belongs to a different process"),
-                ),
-            ]),
-        ));
-    }
+    // WebView2 exposes windowless editor elements from its browser process. Require
+    // an OS-owned child HWND on that element's UIA ancestry before trusting it.
+    let embedded = focused_pid as u32 != pid;
+    let mut provider_window_proven = !embedded;
     let walker = unsafe { automation.RawViewWalker() }
         .map_err(|error| answer_from_error(&error, hwnd, pid, "RawViewWalker failed"))?;
     let mut ancestor = focused.clone();
@@ -807,7 +799,26 @@ fn resolve_capture_element(
         let same = unsafe { automation.CompareElements(&ancestor, &window) }
             .map_err(|error| answer_from_error(&error, hwnd, pid, "CompareElements failed"))?;
         if same.as_bool() {
+            if !provider_window_proven {
+                return Err(Answer::captured(Outcome::TargetLost, jobj(vec![])));
+            }
+            if embedded {
+                match (process_integrity(focused_pid as u32), self_integrity()) {
+                    (Integrity::Rid(provider), Integrity::Rid(own)) if provider <= own => {}
+                    (Integrity::Rid(_), Integrity::Rid(_)) => {
+                        return Err(Answer::captured(Outcome::Elevated, jobj(vec![])));
+                    }
+                    _ => return Err(Answer::captured(Outcome::Denied, jobj(vec![]))),
+                }
+            }
             return Ok(focused);
+        }
+        if !provider_window_proven
+            && let Some(child) = native_window(&ancestor)
+            && window_pid(child) == Some(focused_pid as u32)
+            && unsafe { IsChild(hwnd, child) }.as_bool()
+        {
+            provider_window_proven = true;
         }
         ancestor = unsafe { walker.GetParentElement(&ancestor) }
             .map_err(|error| answer_from_error(&error, hwnd, pid, "focused ancestry unreadable"))?;
@@ -1089,7 +1100,7 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
             );
         }
     };
-    let data = identity_pairs(&identity, &class_name, &args.deadline);
+    let data = identity_pairs(&identity, &class_name, args.pid, &args.deadline);
     if identity.is_password {
         return Answer::captured(
             Outcome::Protected,
@@ -1311,7 +1322,12 @@ pub fn focused_signature(automation: &IUIAutomation, args: &CaptureArgs) -> Answ
             );
         }
     };
-    Answer::info(jobj(identity_pairs(&identity, &class_name, &args.deadline)))
+    Answer::info(jobj(identity_pairs(
+        &identity,
+        &class_name,
+        args.pid,
+        &args.deadline,
+    )))
 }
 
 /// How many ranges UIA reports as selected for this element.
@@ -1517,7 +1533,7 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
             );
         }
     };
-    let mut data = identity_pairs(&identity, &class_name, &args.deadline);
+    let mut data = identity_pairs(&identity, &class_name, args.pid, &args.deadline);
     if identity.is_password {
         return Answer::captured(
             Outcome::Protected,
@@ -2007,8 +2023,9 @@ mod tests {
             is_password: false,
         };
         let deadline = Deadline::from_ms(250);
-        let value = jobj(identity_pairs(&identity, "Notepad", &deadline));
+        let value = jobj(identity_pairs(&identity, "EditorHost", 42, &deadline));
         assert_eq!(value.get("pid").and_then(Json::as_u64), Some(7));
+        assert_eq!(value.get("window_pid").and_then(Json::as_u64), Some(42));
         assert_eq!(value.get("hwnd").and_then(Json::as_u64), Some(0x99));
         assert_eq!(
             value.get("control_type").and_then(Json::as_str),
@@ -2026,7 +2043,7 @@ mod tests {
         assert_eq!(value.get("is_password"), Some(&Json::Bool(false)));
         assert_eq!(
             value.get("window_class").and_then(Json::as_str),
-            Some("Notepad")
+            Some("EditorHost")
         );
         let Some(Json::Arr(runtime)) = value.get("element_runtime_id") else {
             panic!("runtime id must be a JSON array");

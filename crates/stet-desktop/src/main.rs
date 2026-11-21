@@ -789,7 +789,7 @@ fn capture_reason(refusal: &Refusal<'_>) -> String {
             "Click into your editor, select the text, and press F9 there.",
         ),
         "target_lost" => (
-            "The focused window changed while Stet was reading it",
+            "Stet could not verify the focused editor window",
             "Click into your editor, reselect the text, and press F9 there.",
         ),
         "timeout" => (
@@ -2319,6 +2319,20 @@ fn window_action(command: &str, tray_available: bool) -> Result<WindowAction, St
     }
 }
 
+// Run on the window thread. A nonactivating status reveal uses Win32 directly,
+// so Tao can still have its cached visibility flag set to hidden.
+fn hide_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, SW_HIDE, ShowWindow};
+    window.hide().map_err(|error| error.to_string())?;
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as _;
+    unsafe {
+        if IsWindowVisible(hwnd) != 0 {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn window_command(
     app: tauri::AppHandle,
@@ -2332,7 +2346,7 @@ fn window_command(
         WindowAction::Minimize => window.minimize().map_err(|error| error.to_string()),
         WindowAction::Hide => {
             set(&state.shared, |view| view["windowDismissed"] = true.into());
-            window.hide().map_err(|error| error.to_string())
+            hide_main_window(&window)
         }
         WindowAction::Exit => {
             app.exit(0);
@@ -4148,7 +4162,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 .is_ok_and(|state| state.view["delivery"]["outcome"] == "verified");
         if replacement_verified {
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.hide();
+                let _ = app.run_on_main_thread(move || {
+                    let _ = hide_main_window(&window);
+                });
             }
         } else if let Some(notice) = &silent_notice {
             let kind = if cancel.is_cancelled() {
@@ -5068,7 +5084,7 @@ fn main() {
                             {
                                 set(&state.shared, |view| view["windowDismissed"] = true.into());
                             }
-                            let _ = window_for_event.hide();
+                            let _ = hide_main_window(&window_for_event);
                         }
                     }
                 });
