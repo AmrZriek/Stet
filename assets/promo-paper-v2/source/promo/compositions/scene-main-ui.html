@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          overflow: hidden;
+          perspective: 1400px;
+        }
+
+        .ui-left {
+          position: absolute;
+          left: 118px;
+          top: 236px;
+          width: 730px;
+        }
+
+        #ui-title {
+          margin-top: 18px;
+          font-family: var(--serif);
+          font-weight: 300;
+          font-size: 76px;
+          line-height: 1.04;
+          letter-spacing: -0.02em;
+          color: var(--ink);
+        }
+
+        #ui-title span {
+          display: block;
+        }
+
+        #ui-meta {
+          margin-top: 24px;
+        }
+
+        #ui-features {
+          margin-top: 28px;
+        }
+
+        .ui-feature {
+          display: flex;
+          gap: 28px;
+          padding: 12px 0 10px;
+          border-top: 1.5px solid var(--line);
+        }
+
+        .ui-feature .n {
+          width: 46px;
+          flex: 0 0 auto;
+          font-family: var(--serif);
+          font-weight: 500;
+          font-size: 28px;
+          line-height: 1.35;
+          color: var(--gold-dark);
+          font-variant-numeric: tabular-nums;
+        }
+
+        .ui-feature h3 {
+          font-family: var(--serif);
+          font-weight: 400;
+          font-size: 34px;
+          line-height: 1.15;
+          letter-spacing: -0.01em;
+          color: var(--ink);
+        }
+
+        .ui-feature p {
+          margin-top: 6px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 400;
+          line-height: 1.4;
+          color: var(--muted);
+        }
+
+        #ui-note {
+          margin-top: 20px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--gold-dark);
+        }
+
+        #ui-rail {
+          position: absolute;
+          left: 942px;
+          top: 360px;
+          width: 3px;
+          height: 150px;
+          background: var(--gold);
+          transform-origin: top center;
+        }
+
+        #ui-shot {
+          position: absolute;
+          left: 982px;
+          top: 282px;
+          width: 816px;
+          transform-style: preserve-3d;
+        }
+
+        #ui-shot .plate-cap {
+          margin-bottom: 14px;
+        }
+      </style>
+
+      <div
+        id="root"
+        data-composition-id="scene-main-ui"
+        data-width="1920"
+        data-height="1080"
+        data-duration="8.2"
+      >
+        <div class="ui-left">
+          <div class="eyebrow" id="ui-eyebrow"><span class="dot"></span>Full control</div>
+          <h1 id="ui-title">
+            <span id="ui-line-1">Full Control</span>
+            <span id="ui-line-2" class="it">Main UI Workspace</span>
+          </h1>
+          <div class="micro" id="ui-meta">Inline diff · Templates<br />Custom instructions</div>
+          <div id="ui-features">
+            <div class="ui-feature"><div class="n">01</div><div><h3>Correction strengths</h3><p>Spelling, full correction, or a rewrite.</p></div></div>
+            <div class="ui-feature"><div class="n">02</div><div><h3>Reusable templates</h3><p>Dictation, notes, professional tone.</p></div></div>
+            <div class="ui-feature"><div class="n">03</div><div><h3>Protected terms</h3><p>Names and links stay exactly as typed.</p></div></div>
+          </div>
+          <div id="ui-note">Settings → Writing</div>
+        </div>
+
+        <div id="ui-rail"></div>
+
+        <div id="ui-shot">
+          <div class="plate-cap">Fig. 02 · Real capture — settings</div>
+          <div class="mat">
+            <img id="ui-img" src="assets/img/writing-settings-clean.jpg" alt="Stet Settings, Writing page, with correction strengths and templates" />
+          </div>
+        </div>
+
+        <div class="folio">04 / 07</div>
+      </div>
+
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+
+        // Phase 1 — waterfall headline (v1's offsets) and the three ruled rows
+        tl.fromTo("#ui-eyebrow", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" }, 0.12);
+        tl.fromTo("#ui-line-1", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }, 0.2);
+        tl.fromTo("#ui-line-2", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }, 0.3);
+        tl.fromTo("#ui-meta", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 0.44);
+        tl.fromTo("#ui-features .ui-feature", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.5, stagger: 0.08, ease: "power2.out" }, 0.55);
+        tl.fromTo("#ui-note", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 0.95);
+
+        // Phase 2 — v1's 3D plate entrance: rotateX 6 settle, then a slow push
+        tl.fromTo(
+          "#ui-shot",
+          { opacity: 0, scale: 0.94, y: 35, rotateX: 6 },
+          { opacity: 1, scale: 1, y: 0, rotateX: 0, duration: 0.8, ease: "power3.out", transformPerspective: 1400 },
+          0.3,
+        );
+        tl.fromTo("#ui-rail", { scaleY: 0 }, { scaleY: 1, duration: 0.8, ease: "power3.out" }, 0.98);
+        tl.to("#ui-img", { scale: 1.012, duration: 6.4, ease: "none", transformOrigin: "50% 50%" }, 1.05);
+
+        window.__timelines["scene-main-ui"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

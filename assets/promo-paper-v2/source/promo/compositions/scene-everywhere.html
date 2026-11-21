@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          overflow: hidden;
+        }
+
+        .ew-left {
+          position: absolute;
+          left: 118px;
+          top: 302px;
+          width: 720px;
+        }
+
+        #ew-title {
+          margin-top: 26px;
+          font-family: var(--serif);
+          font-weight: 300;
+          font-size: 132px;
+          line-height: 0.95;
+          letter-spacing: -0.025em;
+          color: var(--ink);
+        }
+
+        #ew-title span {
+          display: block;
+        }
+
+        #ew-rule {
+          margin-top: 44px;
+        }
+
+        #ew-deck {
+          margin-top: 26px;
+        }
+
+        .ew-card {
+          position: absolute;
+          left: 1032px;
+          top: 232px;
+          width: 770px;
+          height: 660px;
+          padding: 34px 40px 30px;
+        }
+
+        .ew-card-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          height: 52px;
+          padding-bottom: 18px;
+          border-bottom: 1.5px solid var(--line);
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        .ew-keycap {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 56px;
+          height: 42px;
+          border: 1.5px solid var(--gold-dark);
+          border-radius: 6px;
+          color: var(--gold-dark);
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          background: rgba(166, 141, 113, 0.07);
+          text-transform: none;
+        }
+
+        #ew-rows {
+          margin-top: 8px;
+        }
+
+        .ew-row {
+          position: relative;
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          height: 78px;
+          border-bottom: 1.5px solid var(--line);
+          border-radius: 4px;
+        }
+
+        /* the wave's accent: a gold rule drawn under the name, not a lighter name */
+        .ew-tick {
+          position: absolute;
+          left: 0;
+          bottom: 0;
+          width: 96px;
+          height: 3px;
+          background: var(--gold);
+          transform-origin: left center;
+        }
+
+        .ew-row:last-child {
+          border-bottom: 0;
+        }
+
+        .ew-name {
+          font-family: var(--serif);
+          font-weight: 400;
+          font-size: 38px;
+          line-height: 1;
+          color: var(--ink);
+          padding-top: 22px;
+        }
+
+        .ew-kind {
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 500;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        .ew-card-foot {
+          position: absolute;
+          left: 40px;
+          right: 40px;
+          bottom: 26px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 500;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        #ew-key-ring {
+          position: absolute;
+          right: 26px;
+          top: 22px;
+          width: 70px;
+          height: 56px;
+          border: 2px solid var(--gold);
+          border-radius: 8px;
+          opacity: 0;
+        }
+      </style>
+
+      <div
+        id="root"
+        data-composition-id="scene-everywhere"
+        data-width="1920"
+        data-height="1080"
+        data-duration="4.8"
+      >
+        <div class="ew-left">
+          <div class="eyebrow" id="ew-eyebrow"><span class="dot"></span>Any app</div>
+          <h1 id="ew-title">
+            <span id="ew-line-1">Fix typos</span>
+            <span id="ew-line-2" class="it">in any app</span>
+          </h1>
+          <div class="gold-rule" id="ew-rule"></div>
+          <div class="micro" id="ew-deck">Global hotkeys F9 &amp; F10<br />No plugins to install</div>
+        </div>
+
+        <div class="card ew-card" id="ew-card">
+          <div class="ew-card-head"><span>Where you write</span><span class="ew-keycap" id="ew-key">F9</span></div>
+          <div id="ew-rows">
+            <div class="ew-row"><i class="ew-tick"></i><span class="ew-name">Gmail</span><span class="ew-kind">Mail</span></div>
+            <div class="ew-row"><i class="ew-tick"></i><span class="ew-name">Word</span><span class="ew-kind">Documents</span></div>
+            <div class="ew-row"><i class="ew-tick"></i><span class="ew-name">Chrome</span><span class="ew-kind">Browser</span></div>
+            <div class="ew-row"><i class="ew-tick"></i><span class="ew-name">VS Code</span><span class="ew-kind">Editor</span></div>
+            <div class="ew-row"><i class="ew-tick"></i><span class="ew-name">Obsidian</span><span class="ew-kind">Notes</span></div>
+            <div class="ew-row"><i class="ew-tick"></i><span class="ew-name">Notepad</span><span class="ew-kind">Text</span></div>
+          </div>
+          <div class="ew-card-foot">Selection in · review out</div>
+          <div id="ew-key-ring"></div>
+        </div>
+
+        <div class="folio">02 / 07</div>
+      </div>
+
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+
+        // Phase 1 — waterfall headline (v1's staggered slide, same offsets)
+        tl.fromTo("#ew-eyebrow", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 0.1);
+        tl.fromTo("#ew-line-1", { opacity: 0, x: -50 }, { opacity: 1, x: 0, duration: 0.75, ease: "power2.out" }, 0.12);
+        tl.fromTo("#ew-line-2", { opacity: 0, x: -35 }, { opacity: 1, x: 0, duration: 0.75, ease: "power2.out" }, 0.28);
+        tl.fromTo("#ew-rule", { scaleX: 0, opacity: 0 }, { scaleX: 1, opacity: 1, duration: 0.65, ease: "power2.out" }, 0.55);
+        tl.fromTo("#ew-deck", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 0.75);
+
+        // Phase 2 — panel slides in from the right
+        tl.fromTo(
+          "#ew-card",
+          { opacity: 0, x: 60, scale: 0.95 },
+          { opacity: 1, x: 0, scale: 1, duration: 0.85, ease: "power2.out" },
+          0.25,
+        );
+        tl.fromTo(
+          "#ew-rows .ew-row",
+          { opacity: 0, y: 16 },
+          { opacity: 1, y: 0, duration: 0.5, stagger: 0.06, ease: "power2.out" },
+          0.45,
+        );
+
+        tl.fromTo(".ew-tick", { scaleX: 0 }, { scaleX: 0, duration: 0.01 }, 0);
+
+        // Phase 3 — the wave that walks the six rows (v1 walked six app tiles)
+        const wave = ["#ew-rows .ew-row:nth-child(1)", "#ew-rows .ew-row:nth-child(2)", "#ew-rows .ew-row:nth-child(3)", "#ew-rows .ew-row:nth-child(4)", "#ew-rows .ew-row:nth-child(5)", "#ew-rows .ew-row:nth-child(6)"];
+        wave.forEach(function (row, i) {
+          const at = 0.95 + i * 0.35;
+          tl.to(
+            row,
+            {
+              y: -6,
+              backgroundColor: "rgba(166, 141, 113, 0.05)",
+              duration: 0.3,
+              ease: "power2.out",
+            },
+            at,
+          );
+          tl.to(row + " .ew-tick", { scaleX: 1, duration: 0.3, ease: "power2.out" }, at);
+          tl.to(
+            row,
+            {
+              y: 0,
+              backgroundColor: "rgba(166, 141, 113, 0)",
+              duration: 0.4,
+              ease: "power2.inOut",
+            },
+            at + 0.38,
+          );
+          tl.to(row + " .ew-tick", { scaleX: 0, duration: 0.4, ease: "power2.inOut" }, at + 0.38);
+        });
+
+        // Phase 4 — the hotkey answers
+        tl.to("#ew-key", { scale: 0.92, duration: 0.08, ease: "power2.in" }, 3.25);
+        tl.to("#ew-key", { scale: 1, duration: 0.22, ease: "power2.out" }, 3.35);
+        tl.fromTo(
+          "#ew-key-ring",
+          { opacity: 0.55, scale: 0.82 },
+          { opacity: 0, scale: 1.45, duration: 0.5, ease: "power2.out", immediateRender: false },
+          3.25,
+        );
+
+        window.__timelines["scene-everywhere"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          overflow: hidden;
+          perspective: 1200px;
+          padding-bottom: 24px;
+        }
+
+        #lc-glow {
+          position: absolute;
+          left: 50%;
+          top: 44%;
+          width: 900px;
+          height: 900px;
+          margin-left: -450px;
+          margin-top: -450px;
+          border-radius: 50%;
+          background: radial-gradient(
+            circle,
+            rgba(166, 141, 113, 0.2) 0%,
+            rgba(166, 141, 113, 0.06) 42%,
+            rgba(166, 141, 113, 0) 70%
+          );
+        }
+
+        .lc-ring {
+          position: absolute;
+          left: 50%;
+          top: 33%;
+          width: 260px;
+          height: 260px;
+          margin-left: -130px;
+          margin-top: -130px;
+          border-radius: 50%;
+          border: 1.5px solid rgba(166, 141, 113, 0.55);
+          opacity: 0;
+        }
+
+        #lc-stack {
+          position: relative;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          transform-style: preserve-3d;
+        }
+
+        #lc-badge {
+          width: 158px;
+          height: 158px;
+          background: var(--card);
+          border: 1.5px solid var(--line);
+          border-radius: 22px;
+          box-shadow: 0 24px 60px -18px rgba(26, 26, 26, 0.2);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          margin-bottom: 32px;
+          transform-style: preserve-3d;
+        }
+
+        #lc-badge svg {
+          width: 92px;
+          height: 92px;
+          display: block;
+          overflow: visible;
+        }
+
+        .lc-draw-caret {
+          stroke-dasharray: 26;
+          stroke-dashoffset: 26;
+        }
+
+        .lc-draw-frame {
+          stroke-dasharray: 99;
+          stroke-dashoffset: 99;
+        }
+
+        #lc-word {
+          font-family: var(--serif);
+          font-weight: 500;
+          font-size: 158px;
+          line-height: 1;
+          letter-spacing: -0.018em;
+          color: var(--ink);
+        }
+
+        #lc-tag {
+          margin-top: 22px;
+          font-family: var(--sans);
+          font-weight: 400;
+          font-size: 38px;
+          line-height: 1.4;
+          letter-spacing: -0.005em;
+          color: var(--ink-2);
+        }
+
+        #lc-badges {
+          margin-top: 28px;
+          display: flex;
+          align-items: center;
+          gap: 24px;
+          font-family: var(--sans);
+          font-size: 30px;
+          font-weight: 600;
+          line-height: 1;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--gold-dark);
+        }
+
+        #lc-badges i {
+          width: 7px;
+          height: 7px;
+          background: var(--gold);
+          display: block;
+        }
+
+        /* the CTA is the only ink plate in the film */
+        #lc-plate {
+          position: relative;
+          margin-top: 40px;
+          width: 640px;
+          height: 92px;
+          display: flex;
+          align-items: center;
+          background: var(--plate);
+          color: var(--paper);
+          padding-left: 38px;
+        }
+
+        #lc-plate .label {
+          font-family: var(--sans);
+          font-size: 29px;
+          font-weight: 600;
+          letter-spacing: 0.1em;
+          text-transform: uppercase;
+        }
+
+        #lc-plate .cell {
+          position: absolute;
+          right: 0;
+          top: 0;
+          bottom: 0;
+          width: 92px;
+          border-left: 1px solid rgba(253, 251, 247, 0.22);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          color: var(--gold-light);
+        }
+
+        #lc-plate .cell svg {
+          width: 32px;
+          height: 32px;
+          display: block;
+        }
+
+        #lc-url {
+          margin-top: 28px;
+          font-family: var(--sans);
+          font-size: 31px;
+          font-weight: 500;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+      </style>
+
+      <div
+        id="root"
+        data-composition-id="scene-logo-close"
+        data-width="1920"
+        data-height="1080"
+        data-duration="4.923"
+        data-layout-allow-overlap
+      >
+        <div id="lc-glow" data-layout-allow-overflow data-layout-ignore></div>
+        <div id="lc-ring-1" class="lc-ring" data-layout-ignore></div>
+        <div id="lc-ring-2" class="lc-ring" data-layout-ignore></div>
+
+        <div id="lc-stack">
+          <div id="lc-badge">
+            <svg viewBox="0 0 26 26" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect
+                id="lc-mark-frame"
+                class="lc-draw-frame"
+                x="0.75"
+                y="0.75"
+                width="24.5"
+                height="24.5"
+                fill="none"
+                stroke="#a68d71"
+                stroke-width="1.5"
+              />
+              <path
+                id="lc-mark-caret"
+                class="lc-draw-caret"
+                d="M5 16.93L13 6.99L21 16.93"
+                fill="none"
+                stroke="#796244"
+                stroke-width="2"
+                stroke-linejoin="bevel"
+              />
+            </svg>
+          </div>
+          <div id="lc-word">Stet</div>
+          <div id="lc-tag">A local writing assistant for Windows.</div>
+          <div id="lc-badges"><span>Offline</span><i></i><span>Private</span><i></i><span>Local</span></div>
+          <div id="lc-plate">
+            <span class="label">Download for Windows</span>
+            <span class="cell">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 12h14M11.5 5.5L18 12l-6.5 6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" />
+              </svg>
+            </span>
+          </div>
+          <div id="lc-url">github.com/AmrZriek/Stet</div>
+        </div>
+      </div>
+
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+
+        // Mirror of scene 01 — same phases, same eases, reversed in the cut
+        tl.fromTo(
+          "#lc-glow",
+          { opacity: 0, scale: 0.7 },
+          { opacity: 1, scale: 1.05, duration: 1.6, ease: "power2.out" },
+          0.1,
+        );
+        tl.fromTo(
+          "#lc-badge",
+          { opacity: 0, y: 50, rotateX: 25, scale: 0.82 },
+          { opacity: 1, y: 0, rotateX: 0, scale: 1, duration: 1.0, ease: "back.out(1.6)", transformPerspective: 1200 },
+          0.15,
+        );
+
+        tl.to("#lc-mark-caret", { strokeDashoffset: 0, duration: 0.75, ease: "power2.inOut" }, 0.2);
+        tl.to("#lc-mark-frame", { strokeDashoffset: 0, duration: 0.6, ease: "power2.inOut" }, 0.35);
+        tl.to("#lc-mark-caret", { strokeWidth: 4.6, stroke: "#382423", duration: 0.4, ease: "power2.out" }, 0.85);
+        tl.to("#lc-mark-frame", { stroke: "#a68d71", duration: 0.4, ease: "power2.out" }, 0.85);
+
+        tl.fromTo("#lc-ring-1", { scale: 0.7, opacity: 0.85 }, { scale: 3.2, opacity: 0, duration: 1.4, ease: "power2.out" }, 0.85);
+        tl.fromTo("#lc-ring-2", { scale: 0.7, opacity: 0.65 }, { scale: 2.6, opacity: 0, duration: 1.2, ease: "power2.out" }, 1.05);
+
+        tl.fromTo("#lc-word", { opacity: 0, y: 44, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 1.0, ease: "power3.out" }, 0.45);
+        tl.fromTo("#lc-tag", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.75, ease: "power2.out" }, 0.9);
+        tl.fromTo("#lc-badges", { opacity: 0, scale: 0.9, y: 16 }, { opacity: 1, scale: 1, y: 0, duration: 0.65, ease: "back.out(1.4)" }, 1.15);
+        tl.fromTo("#lc-plate", { opacity: 0, scale: 0.9, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.75, ease: "back.out(1.5)" }, 1.4);
+        tl.fromTo("#lc-url", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 1.7);
+
+        tl.to("#lc-stack", { y: -6, duration: 1.8, yoyo: true, repeat: 1, ease: "sine.inOut" }, 1.9);
+
+        window.__timelines["scene-logo-close"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

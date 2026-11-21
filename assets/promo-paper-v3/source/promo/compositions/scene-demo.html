@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          overflow: hidden;
+        }
+
+        #dm-cam {
+          position: absolute;
+          inset: 0;
+          transform-origin: 50% 50%;
+        }
+
+        .dm-head {
+          position: absolute;
+          left: 118px;
+          top: 178px;
+        }
+
+        #dm-title {
+          margin-top: 22px;
+          font-family: var(--serif);
+          font-weight: 300;
+          font-size: 80px;
+          line-height: 1.05;
+          letter-spacing: -0.02em;
+          color: var(--ink);
+        }
+
+        #dm-meta {
+          position: absolute;
+          right: 118px;
+          top: 190px;
+          text-align: right;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 500;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        #dm-meta span {
+          display: block;
+          line-height: 1.9;
+        }
+
+        /* the proof sheet: a manuscript page, not a window */
+        #dm-sheet {
+          position: absolute;
+          left: 200px;
+          top: 396px;
+          width: 1520px;
+          height: 306px;
+          background: var(--card);
+          border: 1.5px solid var(--line);
+          border-radius: 20px;
+          box-shadow: 0 20px 50px -15px rgba(26, 26, 26, 0.1);
+          overflow: hidden;
+        }
+
+        #dm-sheet-foot {
+          position: absolute;
+          left: 80px;
+          right: 80px;
+          bottom: 26px;
+          padding-top: 16px;
+          border-top: 1.5px solid var(--line);
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 500;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        #dm-cap {
+          position: absolute;
+          left: 80px;
+          top: 30px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        /* the reveal box carries 60 px of headroom so the proofing corrections
+           above the line are not clipped away by the wipe */
+        #dm-reveal {
+          position: absolute;
+          left: 80px;
+          right: 80px;
+          top: 52px;
+          padding-top: 60px;
+          padding-bottom: 26px;
+        }
+
+        .dm-type {
+          position: relative;
+          font-family: var(--serif);
+          font-weight: 300;
+          font-size: 54px;
+          line-height: 1;
+          letter-spacing: -0.005em;
+          color: var(--ink);
+          white-space: nowrap;
+        }
+
+        /* one error word: the wavy mark it carries, the strike that resolves it,
+           and the correction that sets above it */
+        .dm-word {
+          position: relative;
+          display: inline-block;
+          line-height: 1;
+        }
+
+        .dm-wavy {
+          position: absolute;
+          left: -2px;
+          right: -2px;
+          bottom: -6px;
+          height: 7px;
+          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='7' viewBox='0 0 14 7'%3E%3Cpath d='M0 3.6q3.5-4.2 7 0t7 0' fill='none' stroke='%23b44332' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E");
+          background-repeat: repeat-x;
+          background-size: 14px 7px;
+        }
+
+        .dm-strike {
+          position: absolute;
+          left: -3px;
+          right: -3px;
+          top: 57%;
+          height: 2.5px;
+          background: var(--sedge);
+          transform-origin: left center;
+        }
+
+        .dm-wash {
+          position: absolute;
+          left: -5px;
+          right: -5px;
+          top: -2px;
+          bottom: -8px;
+          background: rgba(166, 141, 113, 0.16);
+          opacity: 0;
+        }
+
+        .dm-fix {
+          position: absolute;
+          left: 0;
+          right: 0;
+          bottom: calc(100% + 3px);
+          text-align: center;
+          font-size: 30px;
+          font-style: italic;
+          font-weight: 400;
+          line-height: 1;
+          color: var(--gold-dark);
+          white-space: nowrap;
+          opacity: 0;
+        }
+
+        /* a hairline pointer tying the correction to the word it replaces */
+        .dm-fix::after {
+          content: "";
+          position: absolute;
+          left: 50%;
+          top: 100%;
+          width: 1.5px;
+          height: 6px;
+          background: var(--gold);
+          opacity: 0.75;
+        }
+
+        #dm-proofdot {
+          display: inline-block;
+          width: 9px;
+          height: 9px;
+          margin-left: 10px;
+          background: var(--gold);
+          vertical-align: 0.28em;
+          opacity: 0;
+        }
+
+        .dm-key {
+          position: absolute;
+          left: 200px;
+          top: 782px;
+          display: flex;
+          align-items: center;
+          gap: 22px;
+          opacity: 0;
+        }
+
+        .dm-keycap {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 84px;
+          height: 62px;
+          border: 1.5px solid var(--gold-dark);
+          border-radius: 7px;
+          color: var(--gold-dark);
+          font-family: var(--sans);
+          font-size: 30px;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          background: rgba(166, 141, 113, 0.07);
+        }
+
+        .dm-key-label {
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          line-height: 1;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--gold-dark);
+        }
+
+        #dm-key-ring {
+          position: absolute;
+          left: 200px;
+          top: 782px;
+          width: 84px;
+          height: 62px;
+          border: 2px solid var(--gold);
+          border-radius: 9px;
+          opacity: 0;
+        }
+
+        #dm-plate {
+          position: absolute;
+          left: 552px;
+          top: 326px;
+          width: 816px;
+          opacity: 0;
+        }
+
+        #dm-capwrap {
+          margin-bottom: 14px;
+        }
+
+        #dm-cap-rule {
+          margin-top: 10px;
+        }
+      </style>
+
+      <div
+        id="root"
+        data-composition-id="scene-demo"
+        data-width="1920"
+        data-height="1080"
+        data-duration="7.9"
+        data-layout-allow-overlap
+      >
+        <div id="dm-cam" data-layout-allow-overflow>
+          <div class="dm-head">
+            <div class="eyebrow" id="dm-eyebrow"><span class="dot"></span>In action</div>
+            <h1 id="dm-title">See <span class="it">Stet</span> in Action</h1>
+          </div>
+
+          <div id="dm-meta">
+            <span>Select text · press F9</span>
+            <span>Review the changes</span>
+          </div>
+
+          <div class="card" id="dm-sheet" data-layout-allow-overlap>
+            <div id="dm-cap">The paragraph as written</div>
+            <div id="dm-reveal" data-layout-allow-overlap>
+              <div class="dm-type" id="dm-sentence">
+                <span>I </span>
+                <span class="dm-word" id="dm-e1"
+                  ><i class="dm-wash"></i><i class="dm-wavy"></i><i class="dm-strike"></i
+                  ><em class="dm-fix">received</em>recieved</span
+                ><span> </span>
+                <span class="dm-word" id="dm-e2"
+                  ><i class="dm-wash"></i><i class="dm-wavy"></i><i class="dm-strike"></i
+                  ><em class="dm-fix">the</em>teh</span
+                ><span> package yesterday. The report </span>
+                <span class="dm-word" id="dm-e3"
+                  ><i class="dm-wash"></i><i class="dm-wavy"></i><i class="dm-strike"></i
+                  ><em class="dm-fix">is</em>are</span
+                ><span> ready for review.<i id="dm-proofdot"></i></span>
+              </div>
+            </div>
+            <div id="dm-sheet-foot">66 characters · one chunk</div>
+          </div>
+
+          <div class="dm-key" id="dm-key">
+            <span class="dm-keycap">F9</span>
+            <span class="dm-key-label">Press F9 to review</span>
+          </div>
+          <div id="dm-key-ring"></div>
+
+          <div id="dm-plate">
+            <div id="dm-capwrap">
+              <div class="plate-cap">Fig. 01 · Real capture — review</div>
+              <i class="gold-rule" id="dm-cap-rule"></i>
+            </div>
+            <div class="mat">
+              <img id="dm-img" src="assets/img/review-complete.jpg" alt="Stet Review window with three corrections applied" />
+            </div>
+          </div>
+
+          <div class="folio">03 / 07</div>
+        </div>
+      </div>
+
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+
+        // camera — constant rate under everything, so the mat is never dead
+        tl.fromTo("#dm-cam", { scale: 1, x: 0 }, { scale: 1.022, x: -12, duration: 7.85, ease: "none" }, 0.05);
+
+        // Phase 1 — header and the sheet
+        tl.fromTo("#dm-eyebrow", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.42, ease: "power2.out" }, 0.12);
+        tl.fromTo("#dm-title", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }, 0.18);
+        tl.fromTo("#dm-meta", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" }, 0.28);
+        tl.fromTo("#dm-sheet", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 0.14);
+        tl.fromTo("#dm-cap", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 0.34);
+
+        // Phase 2 — the line is set, left to right, with its wavy marks already on it.
+        // A wipe rather than a typewriter: the moving edge is the motion, and the
+        // sentence is intact for the corrections to work on.
+        tl.fromTo(
+          "#dm-reveal",
+          { clipPath: "inset(0% 100% 0% 0%)" },
+          { clipPath: "inset(0% 0% 0% 0%)", duration: 1.8, ease: "none" },
+          0.55,
+        );
+        tl.fromTo("#dm-sheet-foot", { opacity: 0 }, { opacity: 1, duration: 0.45, ease: "power2.out" }, 2.05);
+
+        // Phase 3 — the corrections actually resolve, one word at a time:
+        // the strike draws in red, the correction sets above it, the mark turns
+        // gold and the word steps back. This is the beat the page is for.
+        const ERRS = [
+          { id: "#dm-e1", at: 2.5 },
+          { id: "#dm-e2", at: 3.3 },
+          { id: "#dm-e3", at: 4.1 },
+        ];
+
+        ERRS.forEach(function (e) {
+          tl.fromTo(e.id + " .dm-strike", { scaleX: 0 }, { scaleX: 1, duration: 0.24, ease: "power2.out" }, e.at);
+          tl.fromTo(e.id + " .dm-wash", { opacity: 0 }, { opacity: 1, duration: 0.2, ease: "power2.out" }, e.at + 0.04);
+          tl.fromTo(
+            e.id + " .dm-fix",
+            { opacity: 0, y: 10 },
+            { opacity: 1, y: 0, duration: 0.34, ease: "power2.out" },
+            e.at + 0.16,
+          );
+          tl.to(e.id + " .dm-strike", { backgroundColor: "#a68d71", duration: 0.3, ease: "power2.out" }, e.at + 0.3);
+          tl.to(e.id + " .dm-wavy", { opacity: 0, duration: 0.36, ease: "power2.out" }, e.at + 0.24);
+          tl.to(e.id + " .dm-wash", { opacity: 0, duration: 0.62, ease: "power2.out" }, e.at + 0.36);
+          tl.to(e.id, { color: "#70695f", duration: 0.4, ease: "power2.out" }, e.at + 0.32);
+        });
+
+        // Phase 4 — the review affordance, then the window it opens
+        tl.fromTo("#dm-proofdot", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out" }, 4.62);
+        tl.fromTo("#dm-key", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.42, ease: "back.out(1.6)" }, 4.35);
+        tl.to("#dm-key .dm-keycap", { scale: 0.92, duration: 0.08, ease: "power2.in" }, 4.72);
+        tl.to("#dm-key .dm-keycap", { scale: 1, duration: 0.22, ease: "power2.out" }, 4.82);
+        tl.fromTo(
+          "#dm-key-ring",
+          { opacity: 0.6, scale: 0.9 },
+          { opacity: 0, scale: 1.35, duration: 0.55, ease: "power2.out" },
+          4.72,
+        );
+
+        // Phase 5 — the proof gives way to the real window, overlapping, no paper gap
+        tl.to("#dm-key", { opacity: 0, duration: 0.26 }, 5.06);
+        tl.to("#dm-sheet", { opacity: 0, y: -26, duration: 0.52, ease: "power2.in" }, 4.86);
+        tl.fromTo(
+          "#dm-plate",
+          { opacity: 0, y: 30 },
+          { opacity: 1, y: 0, duration: 0.74, ease: "power2.out" },
+          4.94,
+        );
+        tl.fromTo("#dm-cap-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power3.out" }, 5.6);
+        tl.fromTo(
+          "#dm-img",
+          { scale: 1 },
+          { scale: 1.048, duration: 2.7, ease: "none", transformOrigin: "50% 50%" },
+          5.12,
+        );
+
+        window.__timelines["scene-demo"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

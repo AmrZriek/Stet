@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          overflow: hidden;
+          perspective: 1200px;
+          padding-bottom: 16px;
+        }
+
+        /* warm light behind the card, not a neon glow */
+        #lo-glow {
+          position: absolute;
+          left: 50%;
+          top: 46%;
+          width: 900px;
+          height: 900px;
+          margin-left: -450px;
+          margin-top: -450px;
+          border-radius: 50%;
+          background: radial-gradient(
+            circle,
+            rgba(166, 141, 113, 0.2) 0%,
+            rgba(166, 141, 113, 0.06) 42%,
+            rgba(166, 141, 113, 0) 70%
+          );
+        }
+
+        .lo-ring {
+          position: absolute;
+          left: 50%;
+          top: 36%;
+          width: 260px;
+          height: 260px;
+          margin-left: -130px;
+          margin-top: -130px;
+          border-radius: 50%;
+          border: 1.5px solid rgba(166, 141, 113, 0.55);
+          opacity: 0;
+        }
+
+        #lo-stack {
+          position: relative;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          transform-style: preserve-3d;
+        }
+
+        /* the business card: white, hairline, plate lift */
+        #lo-badge {
+          width: 184px;
+          height: 184px;
+          background: var(--card);
+          border: 1.5px solid var(--line);
+          border-radius: 24px;
+          box-shadow: 0 24px 60px -18px rgba(26, 26, 26, 0.2);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          margin-bottom: 34px;
+          transform-style: preserve-3d;
+        }
+
+        #lo-badge svg {
+          width: 108px;
+          height: 108px;
+          display: block;
+          overflow: visible;
+        }
+
+        .lo-draw-caret {
+          stroke-dasharray: 26;
+          stroke-dashoffset: 26;
+        }
+
+        .lo-draw-frame {
+          stroke-dasharray: 99;
+          stroke-dashoffset: 99;
+        }
+
+        #lo-word {
+          font-family: var(--serif);
+          font-weight: 500;
+          font-size: 176px;
+          line-height: 1;
+          letter-spacing: -0.018em;
+          color: var(--ink);
+        }
+
+        #lo-tag {
+          margin-top: 26px;
+          font-family: var(--sans);
+          font-weight: 400;
+          font-size: 40px;
+          line-height: 1.4;
+          letter-spacing: -0.005em;
+          color: var(--ink-2);
+        }
+
+        #lo-badges {
+          margin-top: 34px;
+          display: flex;
+          align-items: center;
+          gap: 24px;
+          font-family: var(--sans);
+          font-size: 30px;
+          font-weight: 600;
+          line-height: 1;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--gold-dark);
+        }
+
+        #lo-badges i {
+          width: 7px;
+          height: 7px;
+          background: var(--gold);
+          display: block;
+        }
+      </style>
+
+      <div
+        id="root"
+        data-composition-id="scene-logo-open"
+        data-width="1920"
+        data-height="1080"
+        data-duration="4.2"
+        data-layout-allow-overlap
+      >
+        <div id="lo-glow" data-layout-allow-overflow data-layout-ignore></div>
+        <div id="lo-ring-1" class="lo-ring" data-layout-ignore></div>
+        <div id="lo-ring-2" class="lo-ring" data-layout-ignore></div>
+
+        <div id="lo-stack">
+          <div id="lo-badge">
+            <svg viewBox="0 0 26 26" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect
+                id="lo-mark-frame"
+                class="lo-draw-frame"
+                x="0.75"
+                y="0.75"
+                width="24.5"
+                height="24.5"
+                fill="none"
+                stroke="#a68d71"
+                stroke-width="1.5"
+              />
+              <path
+                id="lo-mark-caret"
+                class="lo-draw-caret"
+                d="M5 16.93L13 6.99L21 16.93"
+                fill="none"
+                stroke="#796244"
+                stroke-width="2"
+                stroke-linejoin="bevel"
+              />
+            </svg>
+          </div>
+          <div id="lo-word">Stet</div>
+          <div id="lo-tag">A local writing assistant for Windows.</div>
+          <div id="lo-badges">
+            <span>Offline</span><i></i><span>Private</span><i></i><span>Local</span>
+          </div>
+        </div>
+      </div>
+
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+
+        // Phase 1 — ambient bloom + 3D badge entrance (v1's spring, same numbers)
+        tl.fromTo(
+          "#lo-glow",
+          { opacity: 0, scale: 0.7 },
+          { opacity: 1, scale: 1.05, duration: 1.6, ease: "power2.out" },
+          0.1,
+        );
+        tl.fromTo(
+          "#lo-badge",
+          { opacity: 0, y: 50, rotateX: 25, scale: 0.82 },
+          { opacity: 1, y: 0, rotateX: 0, scale: 1, duration: 1.0, ease: "back.out(1.6)", transformPerspective: 1200 },
+          0.15,
+        );
+
+        // Phase 2 — the mark draws itself, then takes ink
+        tl.to("#lo-mark-caret", { strokeDashoffset: 0, duration: 0.75, ease: "power2.inOut" }, 0.2);
+        tl.to("#lo-mark-frame", { strokeDashoffset: 0, duration: 0.6, ease: "power2.inOut" }, 0.35);
+        tl.to("#lo-mark-caret", { strokeWidth: 4.6, stroke: "#382423", duration: 0.4, ease: "power2.out" }, 0.85);
+        tl.to("#lo-mark-frame", { stroke: "#a68d71", duration: 0.4, ease: "power2.out" }, 0.85);
+
+        // shockwave rings
+        tl.fromTo(
+          "#lo-ring-1",
+          { scale: 0.7, opacity: 0.9 },
+          { scale: 3.2, opacity: 0, duration: 1.4, ease: "power2.out" },
+          0.85,
+        );
+        tl.fromTo(
+          "#lo-ring-2",
+          { scale: 0.7, opacity: 0.7 },
+          { scale: 2.6, opacity: 0, duration: 1.2, ease: "power2.out" },
+          1.05,
+        );
+
+        // Phase 3 — wordmark
+        tl.fromTo(
+          "#lo-word",
+          { opacity: 0, y: 44, scale: 0.94 },
+          { opacity: 1, y: 0, scale: 1, duration: 1.0, ease: "power3.out" },
+          0.45,
+        );
+
+        // Phase 4 — tagline and badges
+        tl.fromTo(
+          "#lo-tag",
+          { opacity: 0, y: 24 },
+          { opacity: 1, y: 0, duration: 0.75, ease: "power2.out" },
+          0.9,
+        );
+        tl.fromTo(
+          "#lo-badges",
+          { opacity: 0, scale: 0.9, y: 16 },
+          { opacity: 1, scale: 1, y: 0, duration: 0.65, ease: "back.out(1.4)" },
+          1.15,
+        );
+
+        // idle hover
+        tl.to("#lo-stack", { y: -8, duration: 1.8, yoyo: true, repeat: 1, ease: "sine.inOut" }, 1.5);
+
+        window.__timelines["scene-logo-open"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

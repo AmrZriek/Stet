@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          overflow: hidden;
+        }
+
+        .cr-left {
+          position: absolute;
+          left: 118px;
+          top: 300px;
+          width: 700px;
+        }
+
+        #cr-title {
+          font-family: var(--serif);
+          font-weight: 300;
+          font-size: 132px;
+          line-height: 0.96;
+          letter-spacing: -0.025em;
+          color: var(--ink);
+        }
+
+        #cr-title span {
+          display: block;
+        }
+
+        #cr-title .it {
+          color: var(--gold-dark);
+        }
+
+        .cr-list {
+          position: absolute;
+          left: 980px;
+          top: 292px;
+          width: 822px;
+        }
+
+        .cr-row {
+          position: relative;
+          display: flex;
+          gap: 34px;
+          padding: 30px 0 28px 26px;
+          border-top: 1.5px solid var(--line);
+        }
+
+        .cr-row:last-child {
+          border-bottom: 1.5px solid var(--line);
+        }
+
+        .cr-bar {
+          position: absolute;
+          left: 0;
+          top: 0;
+          bottom: 0;
+          width: 3px;
+          background: var(--gold);
+          transform-origin: top center;
+        }
+
+        .cr-row .n {
+          width: 52px;
+          flex: 0 0 auto;
+          font-family: var(--serif);
+          font-weight: 500;
+          font-size: 30px;
+          line-height: 1.3;
+          color: var(--gold-dark);
+          font-variant-numeric: tabular-nums;
+        }
+
+        .cr-row h2 {
+          font-family: var(--serif);
+          font-weight: 400;
+          font-size: 42px;
+          line-height: 1.1;
+          letter-spacing: -0.01em;
+          color: var(--ink);
+        }
+
+        .cr-row p {
+          margin-top: 8px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 400;
+          line-height: 1.4;
+          color: var(--muted);
+        }
+
+        #cr-note {
+          position: absolute;
+          left: 980px;
+          top: 948px;
+          width: 822px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--gold-dark);
+        }
+      </style>
+
+      <div
+        id="root"
+        data-composition-id="scene-correct"
+        data-width="1920"
+        data-height="1080"
+        data-duration="4.8"
+      >
+        <div class="cr-left">
+          <h1 id="cr-title"><span>Correct.</span><span>Rewrite.</span><span class="it">Polish.</span></h1>
+        </div>
+
+        <div class="cr-list" id="cr-list">
+          <div class="cr-row"><div class="cr-bar"></div><div class="n">01</div><div><h2>Spelling Only</h2><p>Fix spelling and obvious typos.</p></div></div>
+          <div class="cr-row"><div class="cr-bar"></div><div class="n">02</div><div><h2>Full Correction</h2><p>Fix grammar, punctuation, and word use.</p></div></div>
+          <div class="cr-row"><div class="cr-bar"></div><div class="n">03</div><div><h2>Rewrite &amp; Polish</h2><p>Improve clarity and flow.</p></div></div>
+          <div class="cr-row"><div class="cr-bar"></div><div class="n">04</div><div><h2>Custom instructions</h2><p>Tell Stet how you want it to write.</p></div></div>
+        </div>
+
+        <div id="cr-note">Three strengths · custom instructions</div>
+        <div class="folio">05 / 07</div>
+      </div>
+
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+
+        // Phase 1 — waterfall headline (v1: y 40 + x -15, staggered)
+        tl.fromTo(
+          "#cr-title span",
+          { opacity: 0, y: 40, x: -15 },
+          { opacity: 1, y: 0, x: 0, duration: 0.75, stagger: 0.15, ease: "power2.out" },
+          0.12,
+        );
+
+        // Phase 2 — the four rows
+        tl.fromTo(
+          ".cr-row",
+          { opacity: 0, y: 16 },
+          { opacity: 1, y: 0, duration: 0.5, stagger: 0.09, ease: "power2.out" },
+          0.45,
+        );
+        tl.fromTo(".cr-bar", { scaleY: 0 }, { scaleY: 0, duration: 0.01 }, 0);
+        tl.fromTo("#cr-note", { opacity: 0 }, { opacity: 1, duration: 0.4 }, 1.0);
+
+        // Phase 3 — v1's cascading highlight, walked down the four levels and left on 03
+        const rows = ["#cr-list .cr-row:nth-child(1)", "#cr-list .cr-row:nth-child(2)", "#cr-list .cr-row:nth-child(3)", "#cr-list .cr-row:nth-child(4)"];
+        rows.forEach(function (row, i) {
+          const at = 1.1 + i * 0.58;
+          tl.to(row, { backgroundColor: "rgba(166, 141, 113, 0.07)", duration: 0.28, ease: "power2.out" }, at);
+          tl.to(row + " h2", { color: "#382423", duration: 0.28, ease: "power2.out" }, at);
+          tl.to(row + " .cr-bar", { scaleY: 1, duration: 0.3, ease: "power2.out" }, at);
+          if (i < 3) {
+            tl.to(row, { backgroundColor: "rgba(166, 141, 113, 0)", duration: 0.4, ease: "power2.inOut" }, at + 0.52);
+            tl.to(row + " h2", { color: "#1a1a1a", duration: 0.4, ease: "power2.inOut" }, at + 0.52);
+            tl.to(row + " .cr-bar", { scaleY: 0, duration: 0.4, ease: "power2.inOut" }, at + 0.52);
+          }
+        });
+
+        window.__timelines["scene-correct"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

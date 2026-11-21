@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          overflow: hidden;
+        }
+
+        .dm-head {
+          position: absolute;
+          left: 118px;
+          top: 178px;
+        }
+
+        #dm-title {
+          margin-top: 22px;
+          font-family: var(--serif);
+          font-weight: 300;
+          font-size: 80px;
+          line-height: 1.05;
+          letter-spacing: -0.02em;
+          color: var(--ink);
+        }
+
+        #dm-meta {
+          position: absolute;
+          right: 118px;
+          top: 190px;
+          text-align: right;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 500;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        #dm-meta span {
+          display: block;
+          line-height: 1.9;
+        }
+
+        /* the proof sheet: a manuscript page, not a window */
+        #dm-sheet {
+          position: absolute;
+          left: 200px;
+          top: 396px;
+          width: 1520px;
+          height: 306px;
+          background: var(--card);
+          border: 1.5px solid var(--line);
+          border-radius: 20px;
+          box-shadow: 0 20px 50px -15px rgba(26, 26, 26, 0.1);
+          overflow: hidden;
+        }
+
+        #dm-sheet-foot {
+          position: absolute;
+          left: 80px;
+          right: 80px;
+          bottom: 26px;
+          padding-top: 16px;
+          border-top: 1.5px solid var(--line);
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 500;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        #dm-cap {
+          position: absolute;
+          left: 80px;
+          top: 30px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        .dm-type {
+          position: absolute;
+          left: 80px;
+          right: 80px;
+          top: 112px;
+          font-family: var(--serif);
+          font-weight: 300;
+          font-size: 54px;
+          line-height: 1.85;
+          letter-spacing: -0.005em;
+          color: var(--ink);
+        }
+
+        #dm-proof {
+          opacity: 0;
+        }
+
+        .dm-typo {
+          position: relative;
+          text-decoration: underline wavy var(--sedge);
+          text-decoration-thickness: 2.5px;
+          text-underline-offset: 0.2em;
+        }
+
+        .dm-corr {
+          position: absolute;
+          bottom: calc(100% + 0.2em);
+          left: 50%;
+          transform: translateX(-50%);
+          font-size: 0.56em;
+          font-style: italic;
+          font-weight: 400;
+          line-height: 1;
+          color: var(--gold-dark);
+          text-decoration: none;
+          white-space: nowrap;
+          opacity: 0;
+        }
+
+        .dm-corr::after {
+          content: "";
+          position: absolute;
+          top: 100%;
+          left: 50%;
+          width: 2px;
+          height: 0.3em;
+          background: var(--gold);
+          opacity: 0.7;
+        }
+
+        /* the sweep: one band of light crossing the page */
+        #dm-scan {
+          position: absolute;
+          left: 80px;
+          top: -2px;
+          bottom: -2px;
+          width: 128px;
+          opacity: 0;
+          background: linear-gradient(
+            90deg,
+            rgba(166, 141, 113, 0) 0%,
+            rgba(166, 141, 113, 0.07) 38%,
+            rgba(166, 141, 113, 0.42) 50%,
+            rgba(166, 141, 113, 0.07) 62%,
+            rgba(166, 141, 113, 0) 100%
+          );
+        }
+
+        #dm-scan::after {
+          content: "";
+          position: absolute;
+          left: 63px;
+          top: 0;
+          bottom: 0;
+          width: 2px;
+          background: rgba(166, 141, 113, 0.75);
+        }
+
+        .dm-key {
+          position: absolute;
+          left: 200px;
+          top: 782px;
+          display: flex;
+          align-items: center;
+          gap: 22px;
+          opacity: 0;
+        }
+
+        .dm-keycap {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 84px;
+          height: 62px;
+          border: 1.5px solid var(--gold-dark);
+          border-radius: 7px;
+          color: var(--gold-dark);
+          font-family: var(--sans);
+          font-size: 30px;
+          font-weight: 600;
+          letter-spacing: 0.06em;
+          background: rgba(166, 141, 113, 0.07);
+        }
+
+        .dm-key-label {
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          line-height: 1;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--gold-dark);
+        }
+
+        #dm-plate {
+          position: absolute;
+          left: 552px;
+          top: 326px;
+          width: 816px;
+          opacity: 0;
+        }
+
+        #dm-plate .plate-cap {
+          margin-bottom: 14px;
+        }
+      </style>
+
+      <div
+        id="root"
+        data-composition-id="scene-demo"
+        data-width="1920"
+        data-height="1080"
+        data-duration="7.8"
+      >
+        <div class="dm-head">
+          <div class="eyebrow" id="dm-eyebrow"><span class="dot"></span>In action</div>
+          <h1 id="dm-title">See <span class="it">Stet</span> in Action</h1>
+        </div>
+
+        <div id="dm-meta">
+          <span>Select text · press F9</span>
+          <span>Review the changes</span>
+        </div>
+
+        <div class="card" id="dm-sheet" data-layout-allow-overlap>
+          <div id="dm-cap">The paragraph as written</div>
+          <div class="dm-type" id="dm-live">I recieved teh package yesterday. The report are ready for review.</div>
+          <div class="dm-type" id="dm-proof">I <span class="dm-typo">recieved<em class="dm-corr">received</em></span> <span class="dm-typo">teh<em class="dm-corr">the</em></span> package yesterday. The report <span class="dm-typo">are<em class="dm-corr">is</em></span> ready for review.</div>
+          <div id="dm-sheet-foot">66 characters · one chunk</div>
+          <div id="dm-scan"></div>
+        </div>
+
+        <div class="dm-key" id="dm-key">
+          <span class="dm-keycap">F9</span>
+          <span class="dm-key-label">Press F9 to review</span>
+        </div>
+
+        <div id="dm-plate">
+          <div class="plate-cap">Fig. 01 · Real capture — review</div>
+          <div class="mat">
+            <img id="dm-img" src="assets/img/review-complete.jpg" alt="Stet Review window with three corrections applied" />
+          </div>
+        </div>
+
+        <div class="folio">03 / 07</div>
+      </div>
+
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+
+        const SENTENCE = "I recieved teh package yesterday. The report are ready for review.";
+
+        // Phase 1 — header, then the sheet
+        tl.fromTo("#dm-eyebrow", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" }, 0.15);
+        tl.fromTo("#dm-title", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 0.22);
+        tl.fromTo("#dm-meta", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5, ease: "power2.out" }, 0.32);
+        tl.fromTo("#dm-sheet", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.65, ease: "power3.out" }, 0.2);
+        tl.fromTo("#dm-live", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 0.4);
+
+        // Phase 2 — the sentence is typed, four frames a beat, as v1 typed it
+        const live = document.getElementById("dm-live");
+        const typed = { n: 0 };
+        tl.to(
+          typed,
+          {
+            n: SENTENCE.length,
+            duration: 1.15,
+            ease: "none",
+            onUpdate: function () {
+              live.textContent = SENTENCE.slice(0, Math.floor(typed.n));
+            },
+          },
+          0.45,
+        );
+
+        // Phase 3 — the proof marks land: identical glyphs, so the swap reads as marks appearing
+        tl.to("#dm-live", { opacity: 0, duration: 0.12 }, 1.62);
+        tl.to("#dm-proof", { opacity: 1, duration: 0.12 }, 1.62);
+        tl.fromTo(
+          ".dm-corr",
+          { opacity: 0, y: 8 },
+          { opacity: 1, y: 0, duration: 0.35, stagger: 0.1, ease: "power2.out" },
+          1.72,
+        );
+
+        // Phase 4 — the hotkey, with v1's spring
+        tl.fromTo("#dm-key", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.4, ease: "back.out(1.8)" }, 1.85);
+        tl.to("#dm-key .dm-keycap", { scale: 0.92, duration: 0.08, ease: "power2.in" }, 2.05);
+        tl.to("#dm-key .dm-keycap", { scale: 1, duration: 0.22, ease: "power2.out" }, 2.15);
+
+        // Phase 5 — one band of light crosses the page
+        tl.fromTo("#dm-scan", { opacity: 0 }, { opacity: 1, duration: 0.12 }, 2.3);
+        tl.fromTo("#dm-scan", { x: 0 }, { x: 1150, duration: 0.9, ease: "power1.inOut" }, 2.38);
+        tl.to("#dm-scan", { opacity: 0, duration: 0.2 }, 3.18);
+
+        // Phase 6 — the proof gives way to the real window
+        tl.to("#dm-key", { opacity: 0, duration: 0.22 }, 3.18);
+        tl.to("#dm-sheet", { opacity: 0, duration: 0.28, ease: "power2.in" }, 3.3);
+        tl.fromTo("#dm-plate", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 3.52);
+        tl.fromTo(
+          "#dm-img",
+          { scale: 1 },
+          { scale: 1.02, duration: 3.9, ease: "none", transformOrigin: "50% 50%" },
+          3.75,
+        );
+
+        window.__timelines["scene-demo"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

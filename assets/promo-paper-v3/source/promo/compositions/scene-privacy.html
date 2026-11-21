@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <template>
+      <style>
+        #root {
+          position: absolute;
+          inset: 0;
+          overflow: hidden;
+        }
+
+        #pv-cam {
+          position: absolute;
+          inset: 0;
+          transform-origin: 50% 50%;
+        }
+
+        .pv-left {
+          position: absolute;
+          left: 118px;
+          top: 306px;
+          width: 600px;
+        }
+
+        #pv-title {
+          font-family: var(--serif);
+          font-weight: 300;
+          font-size: 100px;
+          line-height: 1;
+          letter-spacing: -0.022em;
+          color: var(--ink);
+        }
+
+        #pv-title span {
+          display: block;
+        }
+
+        #pv-title .it {
+          color: var(--gold-dark);
+        }
+
+        #pv-sub {
+          margin-top: 40px;
+          font-family: var(--sans);
+          font-size: 34px;
+          font-weight: 400;
+          line-height: 1.45;
+          letter-spacing: -0.005em;
+          color: var(--ink-2);
+        }
+
+        #pv-note {
+          margin-top: 28px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--gold-dark);
+        }
+
+        #pv-rule {
+          display: block;
+          width: 96px;
+          height: 3px;
+          margin-top: 20px;
+          background: var(--gold);
+          transform-origin: left center;
+        }
+
+        .pv-panel {
+          position: absolute;
+          left: 980px;
+          top: 272px;
+          width: 822px;
+          height: 652px;
+          padding: 36px 44px 30px;
+        }
+
+        .pv-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding-bottom: 20px;
+          border-bottom: 1.5px solid var(--line);
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 600;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+
+        #pv-cloud {
+          position: relative;
+          display: inline-block;
+          opacity: 0.55;
+        }
+
+        #pv-cloud i {
+          position: absolute;
+          left: -4px;
+          right: -4px;
+          top: 52%;
+          height: 2px;
+          background: var(--sedge);
+          transform-origin: left center;
+        }
+
+        .pv-node {
+          display: flex;
+          gap: 28px;
+          padding: 12px 0;
+        }
+
+        .pv-node .n {
+          width: 46px;
+          flex: 0 0 auto;
+          font-family: var(--serif);
+          font-weight: 500;
+          font-size: 28px;
+          line-height: 1.35;
+          color: var(--gold-dark);
+          font-variant-numeric: tabular-nums;
+        }
+
+        .pv-node h3 {
+          font-family: var(--serif);
+          font-weight: 400;
+          font-size: 38px;
+          line-height: 1.1;
+          letter-spacing: -0.01em;
+          color: var(--ink);
+        }
+
+        .pv-node p {
+          margin-top: 6px;
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 400;
+          line-height: 1.4;
+          color: var(--muted);
+        }
+
+        .pv-line {
+          margin-left: 21px;
+          width: 4px;
+          height: 38px;
+          background: var(--gold);
+          transform-origin: top center;
+        }
+
+        .pv-foot {
+          position: absolute;
+          left: 44px;
+          right: 44px;
+          bottom: 30px;
+          padding-top: 18px;
+          border-top: 1.5px solid var(--line);
+          font-family: var(--sans);
+          font-size: 28px;
+          font-weight: 500;
+          line-height: 1.45;
+          letter-spacing: 0.05em;
+          text-transform: uppercase;
+          color: var(--muted);
+        }
+      </style>
+
+      <div
+        id="root"
+        data-composition-id="scene-privacy"
+        data-width="1920"
+        data-height="1080"
+        data-duration="5.4"
+        data-layout-allow-overlap
+      >
+        <div id="pv-cam" data-layout-allow-overflow>
+          <div class="pv-left">
+            <h1 id="pv-title">
+              <span id="pv-line-1">Your words</span>
+              <span id="pv-line-2">never leave</span>
+              <span id="pv-line-3" class="it">your machine.</span>
+            </h1>
+            <div id="pv-sub">No cloud. No account. No API keys.</div>
+            <div id="pv-note">Local-first · offline by default</div>
+            <i id="pv-rule"></i>
+          </div>
+
+          <div class="card pv-panel" id="pv-panel">
+            <div class="pv-head"><span>Your machine</span><span id="pv-cloud">Cloud<i id="pv-cloud-strike"></i></span></div>
+            <div id="pv-flow">
+              <div class="pv-node"><div class="n">01</div><div><h3>Select</h3><p>Text in the app you use.</p></div></div>
+              <div class="pv-line"></div>
+              <div class="pv-node"><div class="n">02</div><div><h3>Correct</h3><p>Your local model, on your hardware.</p></div></div>
+              <div class="pv-line"></div>
+              <div class="pv-node"><div class="n">03</div><div><h3>Review</h3><p>Keep, copy, or replace the selection.</p></div></div>
+            </div>
+            <div class="pv-foot">Correction stays on this machine. Downloads and updates can use the network.</div>
+          </div>
+
+          <div class="folio">06 / 07</div>
+        </div>
+      </div>
+
+      <script>
+        window.__timelines = window.__timelines || {};
+        const tl = gsap.timeline({ paused: true });
+
+        // camera push over everything, plus a slower drift on the card itself, so the
+        // page reads as two planes rather than one still
+        tl.fromTo("#pv-cam", { scale: 1, x: 0 }, { scale: 1.026, x: -8, duration: 5.35, ease: "none" }, 0.05);
+        tl.to("#pv-panel", { y: -6, duration: 4.6, ease: "none" }, 0.2);
+
+        // Phase 1 — headline, sub, label
+        tl.fromTo("#pv-line-1", { opacity: 0, y: 35, x: -15 }, { opacity: 1, y: 0, x: 0, duration: 0.7, ease: "power2.out" }, 0.1);
+        tl.fromTo("#pv-line-2", { opacity: 0, y: 35, x: -15 }, { opacity: 1, y: 0, x: 0, duration: 0.7, ease: "power2.out" }, 0.22);
+        tl.fromTo("#pv-line-3", { opacity: 0, y: 35, x: -15 }, { opacity: 1, y: 0, x: 0, duration: 0.7, ease: "power2.out" }, 0.34);
+        tl.fromTo("#pv-sub", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.55, ease: "power2.out" }, 0.52);
+        tl.fromTo("#pv-note", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.45, ease: "power2.out" }, 0.7);
+
+        // Phase 2 — the card and its three steps
+        tl.fromTo(
+          "#pv-panel",
+          { opacity: 0, scale: 0.96, x: 46 },
+          { opacity: 1, scale: 1, x: 0, duration: 0.8, ease: "power2.out" },
+          0.18,
+        );
+        tl.fromTo(".pv-node", { opacity: 0, x: 20 }, { opacity: 1, x: 0, duration: 0.45, stagger: 0.09, ease: "power2.out" }, 0.36);
+        tl.fromTo(".pv-line", { scaleY: 0 }, { scaleY: 1, duration: 0.32, stagger: 0.09, ease: "power2.out" }, 0.5);
+
+        // Phase 3 — the masking beat, then the word being retired
+        tl.fromTo("#pv-cloud-strike", { scaleX: 0 }, { scaleX: 1, duration: 0.42, ease: "power3.out" }, 1.9);
+        tl.to("#pv-cloud", { opacity: 0.28, duration: 0.55, ease: "power2.inOut" }, 2.6);
+        tl.fromTo("#pv-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power3.out" }, 3.3);
+
+        window.__timelines["scene-privacy"] = tl;
+      </script>
+    </template>
+  </body>
+</html>

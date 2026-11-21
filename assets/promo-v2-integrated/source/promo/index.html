@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<title>Stet — V2 integrated promo</title>
+<script src="assets/vendor/gsap.min.js"></script>
+<style>
+@font-face { font-family: "Stet Sans"; src: url("assets/fonts/segoeui.ttf") format("truetype"); font-weight: 400; }
+@font-face { font-family: "Stet Sans"; src: url("assets/fonts/seguisb.ttf") format("truetype"); font-weight: 600; }
+@font-face { font-family: "Stet Sans"; src: url("assets/fonts/segoeuib.ttf") format("truetype"); font-weight: 700; }
+@font-face { font-family: "Stet Mono"; src: url("assets/fonts/CascadiaMono.ttf") format("truetype"); font-weight: 400; }
+
+:root {
+  --page: #0a0b0d; --field: #0e1013; --card: #111317; --bar: #181b20;
+  --raised: #22262c; --paper: #1a1b1b; --paper-rule: #52504b;
+  --border: #383e46; --quiet: #2b3037;
+  --ink: #f4f5f7; --sub: #d2d6dc; --muted: #b9c0ca;
+  --bone: #d9d2c4; --amber: #e0ad78; --focus: #f5c28c;
+  --removed: #ee9b91; --corrected: #a8d5a2; --edited: #a7c7e8; --green: #a8d5a2;
+  --red-bg: #382725; --green-bg: #26352b; --blue-bg: #253441;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--page); }
+body { font-family: "Stet Sans", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+#root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: var(--page); perspective: 1400px; }
+.clip { position: absolute; inset: 0; overflow: hidden; }
+.scene { position: absolute; inset: 0; background: transparent; }
+.mono { font-family: "Stet Mono", monospace; text-transform: uppercase; }
+.eyebrow { font-family: "Stet Mono", monospace; font-size: 17px; line-height: 1; letter-spacing: 0.24em; text-transform: uppercase; color: var(--muted); }
+.accent { color: var(--bone); }
+.muted { color: var(--muted); }
+.rule { height: 1px; background: var(--border); transform-origin: left center; }
+.hair { height: 1px; background: var(--quiet); transform-origin: left center; }
+.mark { display: block; width: 100%; height: 100%; color: var(--ink); }
+
+/* persistent app-bar chrome */
+#chrome { position: absolute; left: 96px; right: 96px; top: 54px; height: 48px; display: flex; align-items: center; justify-content: space-between; z-index: 40; opacity: 0; }
+.lockup { display: flex; align-items: center; gap: 16px; }
+.lockup-mark { width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 9px; background: var(--bar); display: flex; align-items: center; justify-content: center; padding: 7px; }
+.lockup-word { font-weight: 700; font-size: 25px; letter-spacing: 0.15em; line-height: 1; color: var(--ink); }
+.lockup-div { width: 1px; height: 36px; background: var(--border); }
+.lockup-meta { font-size: 15px; color: var(--muted); letter-spacing: 0.04em; }
+.chrome-meta { font-family: "Stet Mono", monospace; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--sub); }
+#chrome-rule { position: absolute; left: 96px; right: 96px; top: 128px; height: 1px; background: var(--border); z-index: 40; opacity: 0; transform-origin: left center; }
+.scene-foot { position: absolute; left: 96px; right: 96px; bottom: 38px; padding-top: 15px; border-top: 1px solid var(--quiet); display: flex; align-items: baseline; justify-content: space-between; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted); }
+
+/* shared animated app window */
+.appwin { background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 34px 90px rgba(0,0,0,.62), inset 0 1px 0 rgba(255,255,255,.03); overflow: hidden; }
+.win-bar { height: 54px; background: var(--bar); border-bottom: 1px solid var(--quiet); display: flex; align-items: center; gap: 14px; padding: 0 20px; }
+.bar-mark { width: 26px; height: 26px; color: var(--ink); }
+.win-name { font-weight: 600; font-size: 16px; letter-spacing: 0.05em; color: var(--ink); }
+.win-sep { width: 1px; height: 24px; background: var(--border); }
+.win-sub { font-size: 14px; color: var(--muted); }
+.spacer { flex: 1; }
+.status { display: inline-flex; align-items: center; gap: 8px; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--green); }
+.status i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px rgba(125,220,138,.7); display: block; }
+.win-dots { display: flex; gap: 8px; margin-left: 6px; }
+.win-dots i { width: 11px; height: 11px; border-radius: 50%; background: var(--raised); border: 1px solid var(--border); display: block; }
+.keycap { display: inline-flex; align-items: center; justify-content: center; min-width: 52px; height: 36px; padding: 0 10px; border: 1px solid var(--amber); border-radius: 7px; background: rgba(224,173,120,.07); color: var(--amber); font-family: "Stet Mono", monospace; font-size: 15px; }
+
+/* 01 intro */
+.intro-glow { position: absolute; inset: 0; background: radial-gradient(ellipse 820px 660px at 50% 44%, rgba(224,173,120,.085), transparent 68%), radial-gradient(ellipse 1180px 920px at 50% 46%, #121419 0%, var(--page) 68%); }
+.stars { position: absolute; inset: -30px; }
+.star { position: absolute; border-radius: 50%; background: var(--ink); opacity: 0; }
+.star.warm { background: var(--amber); }
+.orbits { position: absolute; left: 50%; top: 46%; width: 0; height: 0; }
+.orbit { position: absolute; border-radius: 50%; border: 1px dashed var(--quiet); }
+.o1 { width: 500px; height: 500px; left: -250px; top: -250px; opacity: .8; }
+.o2 { width: 780px; height: 780px; left: -390px; top: -390px; opacity: .5; }
+.o3 { width: 1060px; height: 1060px; left: -530px; top: -530px; opacity: .3; }
+.intro-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 232px; }
+.intro-badge { width: 152px; height: 152px; border: 1px solid var(--border); border-radius: 30px; background: linear-gradient(160deg, var(--bar), var(--card)); display: flex; align-items: center; justify-content: center; padding: 26px; box-shadow: 0 24px 70px rgba(0,0,0,.6), 0 0 46px rgba(224,173,120,.1); }
+#intro-mark { width: 100%; height: 100%; opacity: 1; }
+#intro-word { margin-top: 52px; font-weight: 700; font-size: 152px; line-height: 1; letter-spacing: -0.045em; color: var(--ink); opacity: 0; }
+#intro-tag { margin-top: 30px; font-size: 31px; line-height: 1.4; color: var(--sub); opacity: 0; }
+.badge-line { margin-top: 44px; display: flex; align-items: center; gap: 22px; font-family: "Stet Mono", monospace; font-size: 15px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--sub); opacity: 0; }
+.badge-line i { width: 5px; height: 5px; background: var(--amber); display: block; }
+
+/* 02 hooks */
+.hook-left { position: absolute; left: 96px; top: 250px; width: 760px; }
+#hook-title { margin-top: 26px; font-weight: 700; font-size: 128px; line-height: .96; letter-spacing: -0.04em; color: var(--ink); }
+#hook-title span { display: block; }
+#hook-rule { margin-top: 48px; width: 690px; }
+#hook-meta { margin-top: 26px; font-family: "Stet Mono", monospace; font-size: 16px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--sub); }
+#hook-panel { position: absolute; right: 96px; top: 214px; width: 856px; height: 640px; opacity: 0; }
+#hook-status { color: var(--green); }
+.hook-body { padding: 28px 30px 26px; }
+.app-grid2 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.app-tile { height: 164px; border: 1px solid var(--quiet); border-radius: 12px; background: var(--field); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.app-tile .ico { width: 54px; height: 54px; display: flex; align-items: center; justify-content: center; }
+.app-tile .ico img { width: 46px; height: 46px; object-fit: contain; }
+.app-tile .nm { font-weight: 600; font-size: 20px; color: var(--ink); }
+.app-tile .kd { font-family: "Stet Mono", monospace; font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); }
+.hook-foot { position: relative; margin-top: 22px; border: 1px solid var(--border); border-radius: 10px; background: var(--field); padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; }
+.hook-foot .txt { font-size: 17px; color: var(--sub); }
+.hook-foot .txt b { color: var(--amber); font-weight: 600; }
+#f9-ring { position: absolute; right: 10px; top: 7px; width: 62px; height: 46px; border: 1px solid var(--amber); border-radius: 7px; opacity: 0; }
+
+/* 03 review demo */
+.demo-head { position: absolute; left: 96px; top: 116px; }
+#demo-title { font-weight: 700; font-size: 86px; line-height: 1.04; letter-spacing: -0.04em; color: var(--ink); }
+#demo-meta { margin-top: 16px; font-family: "Stet Mono", monospace; font-size: 16px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--sub); }
+#review-win { position: absolute; left: 212px; top: 262px; width: 1496px; height: 726px; opacity: 0; }
+.review-tool { height: 66px; background: var(--field); border-bottom: 1px solid var(--quiet); display: flex; align-items: center; gap: 18px; padding: 0 26px; }
+.tool-label { font-size: 15px; color: var(--muted); }
+.select { min-width: 268px; height: 40px; border: 1px solid var(--border); border-radius: 7px; background: var(--raised); color: var(--ink); display: flex; align-items: center; justify-content: space-between; padding: 0 14px; font-size: 16px; }
+.select .chev { color: var(--muted); font-size: 13px; }
+.link { font-size: 14px; color: var(--amber); }
+.chip-row { display: flex; align-items: center; gap: 10px; padding: 16px 26px 0; }
+.chip { border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px; font-size: 14px; color: var(--sub); background: var(--field); }
+.chip.on { border-color: var(--amber); color: var(--amber); background: rgba(224,173,120,.08); }
+.legend { display: flex; align-items: center; gap: 22px; padding: 18px 26px 12px; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.legend .sw { display: inline-flex; align-items: center; gap: 8px; }
+.legend .sw i { width: 12px; height: 12px; border-radius: 2px; display: block; }
+.sw.rem i { background: var(--removed); } .sw.cor i { background: var(--corrected); } .sw.edi i { background: var(--edited); }
+.legend .right { margin-left: auto; color: var(--sub); }
+.paper { position: relative; margin: 0 26px; height: 306px; background: var(--paper); border: 1px solid var(--paper-rule); border-radius: 6px; padding: 30px 34px; overflow: hidden; }
+.paper-txt { font-size: 32px; line-height: 1.55; color: var(--ink); }
+.typo { text-decoration: underline wavy var(--removed) 2px; text-underline-offset: 7px; }
+.removed { color: var(--removed); background: var(--red-bg); border-radius: 3px; padding: 0 4px; text-decoration: line-through; text-decoration-thickness: 2px; }
+.corrected { color: var(--corrected); background: var(--green-bg); border-radius: 3px; padding: 0 4px; }
+.caret { display: inline-block; width: 3px; height: 34px; background: var(--amber); vertical-align: -6px; margin-left: 3px; box-shadow: 0 0 10px rgba(224,173,120,.6); }
+#scan { position: absolute; top: 0; left: 30px; width: 5px; height: 100%; background: linear-gradient(180deg, rgba(224,173,120,0), var(--amber), rgba(224,173,120,0)); box-shadow: 0 0 26px var(--amber); opacity: 0; }
+.paper-foot { display: flex; justify-content: space-between; padding: 10px 28px 0; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.review-actions { display: flex; align-items: center; gap: 12px; padding: 14px 26px; }
+.ask { flex: 1; border: 1px solid var(--border); border-radius: 7px; background: var(--field); padding: 11px 14px; font-size: 14px; color: var(--muted); }
+.btn { border: 1px solid var(--border); border-radius: 7px; background: var(--raised); padding: 11px 16px; font-size: 14px; color: var(--ink); }
+.btn.primary { background: var(--bone); border-color: var(--bone); color: var(--page); font-weight: 700; }
+.review-keys { border-top: 1px solid var(--quiet); padding: 10px 26px; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+#hotkey-badge { position: absolute; left: 50%; top: 46%; transform: translate(-50%,-50%); border: 1px solid var(--amber); border-radius: 16px; background: var(--bar); box-shadow: 0 26px 80px rgba(0,0,0,.8), 0 0 44px rgba(224,173,120,.25); padding: 22px 42px; display: flex; align-items: center; gap: 22px; opacity: 0; z-index: 20; }
+#hotkey-badge .k { font-weight: 700; font-size: 48px; color: var(--amber); border: 1px solid var(--amber); border-radius: 11px; background: var(--raised); padding: 4px 22px; }
+#hotkey-badge .t { font-family: "Stet Mono", monospace; font-size: 17px; letter-spacing: 0.12em; color: var(--ink); }
+#toast { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); border: 1px solid rgba(125,220,138,.45); border-radius: 30px; background: var(--bar); box-shadow: 0 16px 46px rgba(0,0,0,.7); padding: 13px 30px; display: flex; align-items: center; gap: 14px; opacity: 0; z-index: 20; }
+#toast .ok { width: 26px; height: 26px; border-radius: 50%; background: var(--green); color: var(--page); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; }
+#toast .msg { font-size: 16px; color: var(--ink); }
+#toast .msg em { font-style: normal; color: var(--amber); }
+
+/* 04 settings */
+.control-left { position: absolute; left: 96px; top: 200px; width: 680px; }
+#control-title { margin-top: 22px; font-weight: 700; font-size: 62px; line-height: 1.04; letter-spacing: -0.04em; color: var(--ink); }
+#control-title span { display: block; }
+#control-meta { margin-top: 22px; font-family: "Stet Mono", monospace; font-size: 14px; letter-spacing: 0.14em; line-height: 1.7; text-transform: uppercase; color: var(--sub); }
+.features { margin-top: 50px; }
+.feature { position: relative; display: grid; grid-template-columns: 44px 1fr; column-gap: 14px; padding: 18px 0 20px; border-top: 1px solid var(--quiet); }
+.feature .n { font-family: "Stet Mono", monospace; font-size: 11px; letter-spacing: 0.12em; color: var(--amber); padding-top: 7px; }
+.feature h3 { font-weight: 600; font-size: 23px; line-height: 1.2; color: var(--sub); }
+.feature p { margin-top: 6px; font-size: 17px; line-height: 1.35; color: var(--muted); }
+#control-note { margin-top: 24px; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+#settings-win { position: absolute; left: 800px; top: 206px; width: 1024px; height: 744px; opacity: 0; }
+.tabs { height: 58px; background: var(--field); border-bottom: 1px solid var(--quiet); display: flex; align-items: stretch; padding: 0 18px; gap: 26px; }
+.tab { display: flex; align-items: center; font-size: 15px; color: var(--muted); border-bottom: 2px solid transparent; }
+.tab.on { color: var(--ink); border-bottom-color: var(--amber); }
+.set-body { padding: 30px 34px; }
+.set-row { border-bottom: 1px solid var(--quiet); padding-bottom: 26px; margin-bottom: 26px; }
+.set-row .lbl { font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-bottom: 14px; }
+.set-row .desc { margin-top: 12px; font-size: 14px; color: var(--muted); line-height: 1.5; }
+.set-chips { display: flex; gap: 10px; flex-wrap: wrap; }
+#settings-rail { position: absolute; left: 0; top: 0; width: 3px; height: 100%; background: var(--amber); transform-origin: top center; }
+.set-body { position: relative; }
+#set-highlight { position: absolute; left: 0; top: 18px; width: 3px; height: 96px; background: var(--amber); }
+
+/* 05 strengths */
+.strengths-left { position: absolute; left: 96px; top: 226px; width: 780px; }
+#strengths-title { font-weight: 700; font-size: 136px; line-height: .98; letter-spacing: -0.045em; color: var(--ink); }
+#strengths-title span { display: block; }
+#strength-win { position: absolute; left: 900px; top: 226px; width: 924px; height: 628px; opacity: 0; }
+.strength-head { padding: 22px 26px; border-bottom: 1px solid var(--quiet); font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; }
+.opt { position: relative; display: grid; grid-template-columns: 54px 1fr; column-gap: 16px; padding: 24px 26px; border-bottom: 1px solid var(--quiet); }
+.opt .n { font-family: "Stet Mono", monospace; font-size: 12px; color: var(--amber); padding-top: 9px; }
+.opt h2 { font-weight: 600; font-size: 34px; line-height: 1.1; color: var(--sub); }
+.opt p { margin-top: 7px; font-size: 17px; color: var(--muted); }
+.opt-bar { position: absolute; left: 0; top: 0; width: 3px; height: 104px; background: var(--amber); transform-origin: top center; }
+#strengths-note { position: absolute; left: 96px; top: 928px; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.17em; text-transform: uppercase; color: var(--muted); }
+
+/* 06 privacy */
+.privacy-left { position: absolute; left: 96px; top: 214px; width: 760px; }
+#privacy-title { font-weight: 700; font-size: 112px; line-height: .99; letter-spacing: -0.045em; color: var(--ink); }
+#privacy-title span { display: block; }
+#privacy-sub { margin-top: 50px; font-size: 31px; line-height: 1.45; color: var(--sub); }
+#privacy-note { margin-top: 22px; font-family: "Stet Mono", monospace; font-size: 13px; letter-spacing: 0.17em; text-transform: uppercase; color: var(--amber); }
+#privacy-win { position: absolute; right: 96px; top: 230px; width: 844px; height: 620px; opacity: 0; }
+.p-head { padding: 22px 28px; border-bottom: 1px solid var(--quiet); display: flex; align-items: center; justify-content: space-between; font-family: "Stet Mono", monospace; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; }
+.p-head .local { color: var(--ink); }
+#cloud { position: relative; color: var(--muted); }
+#cloud-strike { position: absolute; left: -8px; right: -8px; top: 52%; height: 2px; background: var(--amber); transform: rotate(-9deg) scaleX(0); transform-origin: left center; }
+.flow { padding: 28px 28px 0; }
+.fnode { display: grid; grid-template-columns: 48px 1fr; column-gap: 16px; align-items: start; }
+.fnode .n { font-family: "Stet Mono", monospace; font-size: 12px; color: var(--amber); padding-top: 8px; }
+.fnode h3 { font-weight: 600; font-size: 34px; line-height: 1.1; color: var(--ink); }
+.fnode p { margin-top: 6px; font-size: 17px; color: var(--sub); }
+.fline { width: 2px; height: 34px; background: var(--border); margin: 10px 0 10px 22px; transform-origin: top center; }
+.p-note { position: absolute; left: 28px; right: 28px; bottom: 24px; padding-top: 16px; border-top: 1px solid var(--quiet); font-family: "Stet Mono", monospace; font-size: 11px; line-height: 1.7; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+#local-chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 20px; padding: 7px 14px; font-family: "Stet Mono", monospace; font-size: 11px; letter-spacing: 0.16em; color: var(--green); }
+#local-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px rgba(125,220,138,.7); }
+
+/* 07 outro */
+.outro-inner { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 190px; }
+.outro-badge { width: 140px; height: 140px; border: 1px solid var(--border); border-radius: 28px; background: linear-gradient(160deg, var(--bar), var(--card)); display: flex; align-items: center; justify-content: center; padding: 24px; box-shadow: 0 22px 64px rgba(0,0,0,.6); }
+#outro-mark { width: 100%; height: 100%; opacity: 0; }
+#outro-word { margin-top: 44px; font-weight: 700; font-size: 140px; line-height: 1; letter-spacing: -0.045em; color: var(--ink); opacity: 0; }
+#outro-tag { margin-top: 26px; font-size: 29px; color: var(--sub); opacity: 0; }
+#outro-badges { margin-top: 32px; }
+#outro-btn { margin-top: 38px; display: inline-flex; align-items: center; justify-content: center; height: 54px; padding: 0 34px; border-radius: 8px; background: var(--bone); color: var(--page); font-family: "Stet Mono", monospace; font-size: 13px; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 700; opacity: 0; }
+#outro-url { margin-top: 18px; font-family: "Stet Mono", monospace; font-size: 11px; letter-spacing: 0.14em; color: var(--muted); opacity: 0; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="36.933" data-width="1920" data-height="1080" data-fx-chain="{&quot;version&quot;:1,&quot;nodes&quot;:[{&quot;type&quot;:&quot;gain&quot;,&quot;id&quot;:&quot;master-gain&quot;,&quot;label&quot;:&quot;Master lift&quot;,&quot;params&quot;:{&quot;gain&quot;:10}},{&quot;type&quot;:&quot;truepeak&quot;,&quot;id&quot;:&quot;master&quot;,&quot;label&quot;:&quot;Delivery ceiling&quot;,&quot;params&quot;:{&quot;ceiling&quot;:-2,&quot;lookahead&quot;:5,&quot;release&quot;:120}}]}">
+
+  <!-- 01 intro -->
+  <section id="s-intro" class="clip" data-start="0" data-duration="3.75" data-track-index="0">
+    <div class="scene">
+      <div class="intro-glow"></div><div class="stars" id="stars"></div>
+      <div class="orbits"><div class="orbit o1" id="orbit-1"></div><div class="orbit o2" id="orbit-2"></div><div class="orbit o3" id="orbit-3"></div></div>
+      <div class="intro-center" id="intro-center">
+        <div class="intro-badge" id="intro-badge"><div id="intro-mark"><svg class="mark" viewBox="0 0 26 26"><rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6" stroke-linecap="butt" stroke-linejoin="bevel"/></svg></div></div>
+        <div id="intro-word">Stet</div>
+        <div id="intro-tag">A local writing assistant for Windows.</div>
+        <div class="badge-line" id="intro-badges"><span>Offline</span><i></i><span>Private</span><i></i><span>Local</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 hooks -->
+  <section id="s-hook" class="clip" data-start="3.6" data-duration="4.45" data-track-index="1">
+    <div class="scene">
+      <div class="hook-left">
+        <div class="eyebrow" id="hook-eyebrow">Any app</div>
+        <div id="hook-title"><span id="hook-line-1">Fix typos</span><span id="hook-line-2" class="accent">in any app</span></div>
+        <div class="rule" id="hook-rule"></div>
+        <div id="hook-meta">Global hotkey &middot; F9 &amp; F10 &middot; No plugins</div>
+      </div>
+      <div id="hook-panel" class="appwin">
+        <div class="win-bar"><span class="bar-mark"><svg class="mark" viewBox="0 0 26 26"><rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6"/></svg></span><span class="win-name">Universal hooks</span><span class="win-sep"></span><span class="win-sub">Where you write</span><span class="spacer"></span><span class="status" id="hook-status"><i></i><span id="hook-status-text">Scanning desktop</span></span></div>
+        <div class="hook-body">
+          <div class="app-grid2">
+            <div class="app-tile" id="tile-gmail"><div class="ico"><img src="assets/logos/gmail.svg" alt="Gmail"></div><div class="nm">Gmail</div><div class="kd">Mail</div></div>
+            <div class="app-tile" id="tile-vscode"><div class="ico"><img src="assets/logos/vscode.svg" alt="VS Code"></div><div class="nm">VS Code</div><div class="kd">Editor</div></div>
+            <div class="app-tile" id="tile-obsidian"><div class="ico"><img src="assets/logos/obsidian.svg" alt="Obsidian"></div><div class="nm">Obsidian</div><div class="kd">Notes</div></div>
+            <div class="app-tile" id="tile-chrome"><div class="ico"><img src="assets/logos/chrome.svg" alt="Chrome"></div><div class="nm">Chrome</div><div class="kd">Browser</div></div>
+            <div class="app-tile" id="tile-word"><div class="ico"><img src="assets/logos/word.svg" alt="Word"></div><div class="nm">Word</div><div class="kd">Documents</div></div>
+            <div class="app-tile" id="tile-notepad"><div class="ico"><span class="mono" style="font-size:30px;color:var(--muted)">||</span></div><div class="nm">Notepad</div><div class="kd">Text</div></div>
+          </div>
+          <div class="hook-foot"><span class="txt">Press <b>F9</b> anywhere on your desktop</span><span class="keycap" id="f9-key">F9</span><div id="f9-ring"></div></div>
+        </div>
+      </div>
+      <div class="scene-foot" data-layout-allow-overlap><span>Stet / Local writing for Windows</span><span>02 / 07</span></div>
+    </div>
+  </section>
+
+  <!-- 03 review demo -->
+  <section id="s-demo" class="clip" data-start="7.9" data-duration="7.55" data-track-index="2">
+    <div class="scene">
+      <div class="demo-head"><div id="demo-title">See <span class="accent">Stet</span> in Action</div><div id="demo-meta">Select text &middot; Press F9 &middot; Review the changes</div></div>
+      <div id="review-win" class="appwin">
+        <div class="win-bar"><span class="bar-mark"><svg class="mark" viewBox="0 0 26 26"><rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6"/></svg></span><span class="win-name">Review</span><span class="win-sep"></span><span class="win-sub" id="review-file">Capture &mdash; one chunk</span><span class="spacer"></span><span class="status"><i></i>Model ready</span><span class="win-dots"><i></i><i></i><i></i></span></div>
+        <div class="review-tool"><span class="tool-label">Correction</span><span class="select"><span>Full Correction</span><span class="chev">&#9662;</span></span><span class="spacer"></span><span class="link">Model settings</span></div>
+        <div class="chip-row"><span class="chip on">Dictation Cleanup</span><span class="chip">Notes from Prose</span><span class="chip">Edit Existing Notes</span><span class="chip">Professional Tone</span><span class="link" style="align-self:center">&gt; Manage...</span></div>
+        <div class="legend"><span>Correction</span><span class="sw rem"><i></i>Removed</span><span class="sw cor"><i></i>Correction</span><span class="sw edi"><i></i>Edited</span><span class="right" id="change-count">3 changes &middot; Using: Full Correction</span></div>
+        <div class="paper"><div class="paper-txt" id="paper-text"></div><div id="scan"></div></div>
+        <div class="paper-foot"><span>Chunking: 1 chunk</span><span>66 characters</span></div>
+        <div class="review-actions"><span class="ask">Ask about this text</span><span class="btn">Copy original</span><span class="btn">Copy corrected</span><span class="btn primary">Replace selection</span></div>
+        <div class="review-keys">F6 review &middot; F7 silent &middot; F8 rewrite</div>
+      </div>
+      <div id="hotkey-badge"><span class="k">F9</span><span class="t">GLOBAL SHORTCUT &middot; REVIEW THE SELECTION</span></div>
+      <div id="toast"><span class="ok">&#10003;</span><span class="msg">Review ready &middot; <em>copy or replace the selection</em></span></div>
+      <div class="scene-foot" data-layout-allow-overlap><span>Stet / Local writing for Windows</span><span>03 / 07</span></div>
+    </div>
+  </section>
+
+  <!-- 04 settings -->
+  <section id="s-control" class="clip" data-start="15.3" data-duration="7.95" data-track-index="3">
+    <div class="scene">
+      <div class="control-left">
+        <div class="eyebrow" id="control-eyebrow">Full control</div>
+        <div id="control-title"><span id="control-line-1">Full Control</span><span id="control-line-2" class="accent">Main UI Workspace</span></div>
+        <div id="control-meta">Inline diff &middot; Templates &middot; Custom instructions</div>
+        <div class="features" id="features">
+          <div class="feature" id="feat-1"><span class="n">01</span><div><h3>Correction strengths</h3><p>Spelling, correction, or rewrite.</p></div></div>
+          <div class="feature" id="feat-2"><span class="n">02</span><div><h3>Reusable templates</h3><p>Dictation, notes, professional tone.</p></div></div>
+          <div class="feature" id="feat-3"><span class="n">03</span><div><h3>Protected terms</h3><p>Names and links stay untouched.</p></div></div>
+        </div>
+        <div id="control-note">Settings &rarr; Writing</div>
+      </div>
+      <div id="settings-win" class="appwin">
+        <div class="win-bar"><span class="bar-mark"><svg class="mark" viewBox="0 0 26 26"><rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6"/></svg></span><span class="win-name">Settings</span><span class="win-sep"></span><span class="win-sub">Writing</span><span class="spacer"></span><span class="win-dots"><i></i><i></i><i></i></span></div>
+        <div class="tabs"><span class="tab">General</span><span class="tab on">Writing</span><span class="tab">Shortcuts</span><span class="tab">About</span></div>
+        <div class="set-body"><div id="set-highlight"></div>
+          <div class="set-row" id="set-row-1"><div class="lbl">Correction strength</div><div class="select" style="max-width:420px"><span>Full Correction</span><span class="chev">&#9662;</span></div><div class="desc">Fix grammar, punctuation and word use.</div></div>
+          <div class="set-row" id="set-row-2"><div class="lbl">Templates</div><div class="set-chips"><span class="chip">Dictation Cleanup</span><span class="chip">Notes from Prose</span><span class="chip">Professional Tone</span></div></div>
+          <div class="set-row" id="set-row-3"><div class="lbl">Protected terms</div><div class="set-chips"><span class="chip">https://&hellip;</span><span class="chip">`code`</span><span class="chip">names</span></div><div class="desc">Masked before inference, restored verbatim.</div></div>
+        </div>
+        <div id="settings-rail"></div>
+        </div>
+      <div class="scene-foot" data-layout-allow-overlap><span>Stet / Local writing for Windows</span><span>04 / 07</span></div>
+    </div>
+  </section>
+
+  <!-- 05 strengths -->
+  <section id="s-strengths" class="clip" data-start="23.1" data-duration="4.55" data-track-index="4">
+    <div class="scene">
+      <div class="strengths-left"><div id="strengths-title"><span>Correct.</span><span>Rewrite.</span><span class="accent">Polish.</span></div></div>
+      <div id="strength-win" class="appwin">
+        <div class="strength-head"><span>Correction strength</span><span>Select a mode</span></div>
+        <div class="opt" id="opt-1"><span class="n">01</span><div><h2>Spelling Only</h2><p>Fix spelling and obvious typos.</p></div></div>
+        <div class="opt" id="opt-2"><span class="n">02</span><div><h2>Full Correction</h2><p>Fix grammar, punctuation, and word use.</p></div></div>
+        <div class="opt" id="opt-3"><span class="n">03</span><div><h2>Rewrite &amp; Polish</h2><p>Improve clarity and flow.</p></div></div>
+        <div class="opt" id="opt-4"><span class="n">04</span><div><h2>Custom instructions</h2><p>Tell Stet how you want it to write.</p></div></div>
+        <div class="opt-bar" id="opt-bar"></div>
+      </div>
+      <div id="strengths-note">Three strengths &middot; Custom instructions</div>
+      <div class="scene-foot" data-layout-allow-overlap><span>Stet / Local writing for Windows</span><span>05 / 07</span></div>
+    </div>
+  </section>
+
+  <!-- 06 privacy -->
+  <section id="s-privacy" class="clip" data-start="27.5" data-duration="4.58" data-track-index="5">
+    <div class="scene">
+      <div class="privacy-left">
+        <div id="privacy-title"><span>Your words</span><span>never leave</span><span class="accent">your machine.</span></div>
+        <div id="privacy-sub">No cloud. No account. No API keys.</div>
+        <div id="privacy-note">Local-first &middot; Offline by default</div>
+      </div>
+      <div id="privacy-win" class="appwin">
+        <div class="p-head"><span class="local">Your machine</span><span id="cloud">Cloud<span id="cloud-strike"></span></span><span id="local-chip"><i></i>LOCAL</span></div>
+        <div class="flow">
+          <div class="fnode" id="fnode-1"><span class="n">01</span><div><h3>Select</h3><p>Text in the app you use.</p></div></div>
+          <div class="fline" id="fline-1"></div>
+          <div class="fnode" id="fnode-2"><span class="n">02</span><div><h3>Correct</h3><p>Your local model, on your hardware.</p></div></div>
+          <div class="fline" id="fline-2"></div>
+          <div class="fnode" id="fnode-3"><span class="n">03</span><div><h3>Review</h3><p>Keep, copy, or replace the selection.</p></div></div>
+        </div>
+        <div class="p-note">Correction stays on this machine. Downloads and updates can use the network.</div>
+      </div>
+      <div class="scene-foot" data-layout-allow-overlap><span>Stet / Local writing for Windows</span><span>06 / 07</span></div>
+    </div>
+  </section>
+
+  <!-- 07 outro -->
+  <section id="s-outro" class="clip" data-start="31.93" data-duration="5.003" data-track-index="6">
+    <div class="scene">
+      <div class="outro-inner">
+        <div class="outro-badge" id="outro-badge"><div id="outro-mark"><svg class="mark" viewBox="0 0 26 26"><rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6"/></svg></div></div>
+        <div id="outro-word">Stet</div>
+        <div id="outro-tag">A local writing assistant for Windows.</div>
+        <div class="badge-line" id="outro-badges"><span>Offline</span><i></i><span>Private</span><i></i><span>Local</span></div>
+        <div id="outro-btn">Download for Windows</div>
+        <div id="outro-url">github.com/AmrZriek/Stet</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- persistent chrome -->
+  <div id="chrome">
+    <div class="lockup"><span class="lockup-mark"><svg class="mark" viewBox="0 0 26 26"><rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6"/></svg></span><span class="lockup-word">STET</span><span class="lockup-div"></span><span class="lockup-meta">Local writing for Windows</span></div>
+    <div class="chrome-meta">Offline &middot; Private &middot; Local</div>
+  </div>
+  <div id="chrome-rule"></div>
+
+  <audio id="bed" src="assets/audio/bgm/bed.wav" data-start="0" data-duration="36.933" data-track-index="10" data-volume="1" data-automation="{&quot;version&quot;:1,&quot;lanes&quot;:[{&quot;target&quot;:&quot;volume&quot;,&quot;points&quot;:[{&quot;t&quot;:0,&quot;v&quot;:0},{&quot;t&quot;:1.8,&quot;v&quot;:0.34},{&quot;t&quot;:3.35,&quot;v&quot;:0.34},{&quot;t&quot;:3.7,&quot;v&quot;:0.20},{&quot;t&quot;:4.4,&quot;v&quot;:0.32},{&quot;t&quot;:7.7,&quot;v&quot;:0.32},{&quot;t&quot;:8.05,&quot;v&quot;:0.18},{&quot;t&quot;:8.8,&quot;v&quot;:0.30},{&quot;t&quot;:15.1,&quot;v&quot;:0.30},{&quot;t&quot;:15.45,&quot;v&quot;:0.18},{&quot;t&quot;:16.2,&quot;v&quot;:0.29},{&quot;t&quot;:22.9,&quot;v&quot;:0.29},{&quot;t&quot;:23.25,&quot;v&quot;:0.18},{&quot;t&quot;:24.0,&quot;v&quot;:0.28},{&quot;t&quot;:27.3,&quot;v&quot;:0.28},{&quot;t&quot;:27.65,&quot;v&quot;:0.18},{&quot;t&quot;:28.4,&quot;v&quot;:0.27},{&quot;t&quot;:31.7,&quot;v&quot;:0.27},{&quot;t&quot;:32.08,&quot;v&quot;:0.16},{&quot;t&quot;:33.2,&quot;v&quot;:0.26},{&quot;t&quot;:35.6,&quot;v&quot;:0.22},{&quot;t&quot;:36.93,&quot;v&quot;:0}]}]}"></audio>
+  <audio id="sfx-intro" src="assets/sfx/whoosh-short-2.mp3" data-start="0.32" data-duration="0.57" data-track-index="11" data-volume="0.16"></audio>
+  <audio id="sfx-pop" src="assets/sfx/pop.mp3" data-start="1.5" data-duration="0.72" data-track-index="12" data-volume="0.18"></audio>
+  <audio id="sfx-hook" src="assets/sfx/whoosh-short-2.mp3" data-start="3.55" data-duration="0.57" data-track-index="13" data-volume="0.24"></audio>
+  <audio id="sfx-demo" src="assets/sfx/whoosh-short-2.mp3" data-start="7.86" data-duration="0.57" data-track-index="14" data-volume="0.26"></audio>
+  <audio id="sfx-key" src="assets/sfx/key-press.mp3" data-start="9.55" data-duration="0.4" data-track-index="15" data-volume="0.26"></audio>
+  <audio id="sfx-chime" src="assets/sfx/chime.mp3" data-start="9.98" data-duration="2.5" data-track-index="16" data-volume="0.13"></audio>
+  <audio id="sfx-control" src="assets/sfx/whoosh-short-2.mp3" data-start="15.25" data-duration="0.57" data-track-index="17" data-volume="0.26"></audio>
+  <audio id="sfx-strengths" src="assets/sfx/whoosh-short-2.mp3" data-start="23.05" data-duration="0.57" data-track-index="18" data-volume="0.24"></audio>
+  <audio id="sfx-privacy" src="assets/sfx/whoosh-short-2.mp3" data-start="27.45" data-duration="0.57" data-track-index="19" data-volume="0.24"></audio>
+  <audio id="sfx-outro" src="assets/sfx/whoosh-short-2.mp3" data-start="31.88" data-duration="0.57" data-track-index="20" data-volume="0.26"></audio>
+  <audio id="sfx-cta" src="assets/sfx/click-soft.mp3" data-start="34.42" data-duration="0.37" data-track-index="21" data-volume="0.18"></audio>
+</div>
+
+<script>
+function mulberry32(a){return function(){a|=0;a=(a+0x6d2b79f5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return ((t^(t>>>14))>>>0)/4294967296;};}
+const rand=mulberry32(20261117);
+const stars=document.getElementById("stars");
+for(let i=0;i<104;i++){const s=document.createElement("span");s.className="star"+(i%12===0?" warm":"");const z=1+rand()*1.9;s.style.width=z+"px";s.style.height=z+"px";s.style.left=rand()*100+"%";s.style.top=rand()*100+"%";s.dataset.max=(0.08+rand()*0.5).toFixed(3);stars.appendChild(s);}
+
+document.fonts.ready.then(function(){
+  const tl=gsap.timeline({paused:true});
+
+  // chrome
+  tl.to("#chrome",{opacity:1,duration:0.45,ease:"power2.out"},3.45);
+  tl.fromTo("#chrome-rule",{scaleX:0,opacity:1},{scaleX:1,opacity:1,duration:0.7,ease:"power3.out"},3.45);
+  tl.to("#chrome",{opacity:0,duration:0.35,ease:"power2.in"},31.9);
+  tl.to("#chrome-rule",{opacity:0,duration:0.35},31.9);
+
+  // 01 intro
+  gsap.utils.toArray(".star").forEach(function(star,i){tl.to(star,{opacity:Number(star.dataset.max),duration:1.1+(i%7)*0.08,ease:"sine.out"},0.05+(i%23)*0.045);});
+  tl.to("#stars",{y:-14,duration:3.75,ease:"none"},0);
+  tl.to("#orbit-1",{rotation:9,duration:3.75,ease:"none",transformOrigin:"50% 50%"},0);
+  tl.to("#orbit-2",{rotation:-7,duration:3.75,ease:"none",transformOrigin:"50% 50%"},0);
+  tl.to("#orbit-3",{rotation:4,duration:3.75,ease:"none",transformOrigin:"50% 50%"},0);
+  tl.fromTo("#intro-badge",{scale:1.06},{scale:1,duration:2.9,ease:"sine.out"},0);
+  tl.fromTo("#intro-word",{opacity:0,y:26},{opacity:1,y:0,duration:0.9,ease:"power3.out"},0.62);
+  tl.fromTo("#intro-tag",{opacity:0,y:14},{opacity:1,y:0,duration:0.7,ease:"power3.out"},0.98);
+  tl.fromTo("#intro-badges",{opacity:0,y:10},{opacity:1,y:0,duration:0.6,ease:"power3.out"},1.24);
+  tl.to("#intro-center",{opacity:0,y:-16,duration:0.38,ease:"power2.in"},3.34);
+
+  // 02 hooks
+  tl.fromTo("#hook-eyebrow",{opacity:0,y:12},{opacity:1,y:0,duration:0.5,ease:"power2.out"},3.72);
+  tl.fromTo("#hook-line-1",{opacity:0,x:-50},{opacity:1,x:0,duration:0.75,ease:"power2.out"},3.8);
+  tl.fromTo("#hook-line-2",{opacity:0,x:-35},{opacity:1,x:0,duration:0.75,ease:"power2.out"},3.96);
+  tl.fromTo("#hook-rule",{scaleX:0},{scaleX:1,duration:0.7,ease:"power3.out"},4.2);
+  tl.fromTo("#hook-meta",{opacity:0,y:10},{opacity:1,y:0,duration:0.5,ease:"power2.out"},4.34);
+  tl.fromTo("#hook-panel",{opacity:0,x:60,scale:0.96},{opacity:1,x:0,scale:1,duration:0.85,ease:"power3.out"},3.78);
+  const tiles=["#tile-gmail","#tile-vscode","#tile-obsidian","#tile-chrome","#tile-word","#tile-notepad"];
+  tl.fromTo(tiles,{opacity:0,y:18},{opacity:1,y:0,duration:0.5,stagger:0.07,ease:"power2.out"},4.0);
+  const names=["Gmail","VS Code","Obsidian","Chrome","Word","Notepad"];
+  const statusText=document.getElementById("hook-status-text");
+  tiles.forEach(function(sel,i){const at=5.0+i*0.34;
+    tl.to(sel,{y:-9,scale:1.045,borderColor:"#e0ad78",backgroundColor:"rgba(224,173,120,0.10)",boxShadow:"0 14px 34px rgba(224,173,120,0.22)",duration:0.3,ease:"power2.out"},at);
+    tl.to(sel,{y:0,scale:1,borderColor:"#2b3037",backgroundColor:"#0e1013",boxShadow:"0 0 0 rgba(0,0,0,0)",duration:0.4,ease:"power2.inOut"},at+0.3);
+    tl.call(function(){statusText.textContent="Active hook: "+names[i];},null,at);
+  });
+  tl.call(function(){statusText.textContent="All 6 hooks active";},null,7.12);
+  tl.to("#f9-key",{scale:0.9,duration:0.08,ease:"power2.in"},7.18);
+  tl.to("#f9-key",{scale:1,duration:0.2,ease:"back.out(2)"},7.28);
+  tl.fromTo("#f9-ring",{opacity:0.6,scale:0.85},{opacity:0,scale:1.35,duration:0.45,ease:"power2.out"},7.18);
+  tl.to("#s-hook .scene",{opacity:0,duration:0.22,ease:"power2.in"},7.8);
+
+  // 03 review demo
+  tl.fromTo("#demo-title",{opacity:0,y:24},{opacity:1,y:0,duration:0.7,ease:"power3.out"},8.0);
+  tl.fromTo("#demo-meta",{opacity:0,y:10},{opacity:1,y:0,duration:0.5,ease:"power2.out"},8.2);
+  tl.fromTo("#review-win",{opacity:0,y:22,scale:0.98},{opacity:1,y:0,scale:1,duration:0.75,ease:"power3.out"},8.05);
+  const draft="I recieved teh package yesterday. The report are ready for review.";
+  const paper=document.getElementById("paper-text");
+  const typeObj={n:0};
+  tl.to(typeObj,{n:draft.length,duration:1.7,ease:"none",onUpdate:function(){paper.textContent=draft.substring(0,Math.floor(typeObj.n));}},8.35);
+  tl.call(function(){paper.innerHTML='I <span class="typo">recieved</span> <span class="typo">teh</span> package yesterday. The report <span class="typo">are</span> ready for review.<span class="caret"></span>';},null,10.12);
+  tl.fromTo("#hotkey-badge",{opacity:0,y:18,scale:0.92},{opacity:1,y:0,scale:1,duration:0.4,ease:"back.out(1.8)"},10.2);
+  tl.to("#hotkey-badge",{scale:0.94,duration:0.1,yoyo:true,repeat:1,ease:"power2.inOut"},10.6);
+  tl.to("#hotkey-badge",{opacity:0,scale:1.06,duration:0.3,ease:"power2.in"},10.85);
+  tl.fromTo("#scan",{x:0,opacity:0},{opacity:1,duration:0.1},10.95);
+  tl.to("#scan",{x:1160,duration:0.9,ease:"power1.inOut"},11.05);
+  tl.to("#scan",{opacity:0,duration:0.2},11.95);
+  tl.call(function(){paper.innerHTML='I <span class="removed">recieved</span> <span class="corrected">received</span> <span class="removed">teh</span> <span class="corrected">the</span> package yesterday. The report <span class="removed">are</span> <span class="corrected">is</span> ready for review.';},null,11.5);
+  tl.fromTo("#toast",{opacity:0,y:14},{opacity:1,y:0,duration:0.5,ease:"back.out(1.5)"},11.95);
+  tl.to("#s-demo .scene",{opacity:0,duration:0.22,ease:"power2.in"},15.18);
+
+  // 04 settings
+  tl.fromTo("#control-eyebrow",{opacity:0,y:10},{opacity:1,y:0,duration:0.45,ease:"power2.out"},15.4);
+  tl.fromTo("#control-line-1",{opacity:0,y:26},{opacity:1,y:0,duration:0.65,ease:"power3.out"},15.48);
+  tl.fromTo("#control-line-2",{opacity:0,y:26},{opacity:1,y:0,duration:0.65,ease:"power3.out"},15.58);
+  tl.fromTo("#control-meta",{opacity:0,y:10},{opacity:1,y:0,duration:0.5,ease:"power2.out"},15.78);
+  tl.fromTo("#feat-1,#feat-2,#feat-3",{opacity:0,y:16},{opacity:1,y:0,duration:0.5,stagger:0.1,ease:"power2.out"},15.95);
+  tl.fromTo("#control-note",{opacity:0},{opacity:1,duration:0.4},16.4);
+  tl.fromTo("#settings-win",{opacity:0,y:24,scale:0.98},{opacity:1,y:0,scale:1,duration:0.8,ease:"power3.out"},15.62);
+  tl.fromTo("#settings-rail",{scaleY:0},{scaleY:1,duration:0.8,ease:"power3.out"},16.0);
+  tl.fromTo("#set-highlight",{scaleY:0,y:12},{scaleY:1,y:12,duration:0.4,ease:"power2.out"},16.1);
+  tl.to("#set-highlight",{y:165,duration:0.9,ease:"power2.inOut"},17.1);
+  tl.to("#set-highlight",{y:318,duration:0.9,ease:"power2.inOut"},18.2);
+  tl.to("#set-highlight",{y:318,duration:1.6,ease:"power1.inOut"},19.3);
+  tl.to("#set-highlight",{y:12,duration:1.6,ease:"power1.inOut"},20.9);
+  tl.to("#s-control .scene",{opacity:0,duration:0.22,ease:"power2.in"},22.98);
+
+  // 05 strengths
+  tl.fromTo("#strengths-title span",{opacity:0,y:30},{opacity:1,y:0,duration:0.6,stagger:0.1,ease:"power3.out"},23.22);
+  tl.fromTo("#opt-1,#opt-2,#opt-3,#opt-4",{opacity:0,y:18},{opacity:1,y:0,duration:0.5,stagger:0.1,ease:"power2.out"},23.35);
+  tl.fromTo("#strength-win",{opacity:0,x:34},{opacity:1,x:0,duration:0.7,ease:"power3.out"},23.3);
+  tl.fromTo("#opt-bar",{scaleY:0,y:0},{scaleY:1,y:0,duration:0.4,ease:"power2.out"},23.9);
+  tl.to("#opt-bar",{y:104,duration:0.6,ease:"power2.inOut"},24.5);
+  tl.to("#opt-bar",{y:208,duration:0.6,ease:"power2.inOut"},25.1);
+  tl.to("#opt-bar",{y:312,duration:0.6,ease:"power2.inOut"},25.7);
+  tl.fromTo("#strengths-note",{opacity:0},{opacity:1,duration:0.4},25.4);
+  tl.to("#s-strengths .scene",{opacity:0,duration:0.22,ease:"power2.in"},27.38);
+
+  // 06 privacy
+  tl.fromTo("#privacy-title span:nth-child(1)",{opacity:0,y:28},{opacity:1,y:0,duration:0.6,ease:"power3.out"},27.64);
+  tl.fromTo("#privacy-title span:nth-child(2)",{opacity:0,y:28},{opacity:1,y:0,duration:0.6,ease:"power3.out"},27.74);
+  tl.fromTo("#privacy-title span:nth-child(3)",{opacity:0,y:28},{opacity:1,y:0,duration:0.6,ease:"power3.out"},27.84);
+  tl.fromTo("#privacy-sub",{opacity:0,y:12},{opacity:1,y:0,duration:0.5,ease:"power2.out"},28.05);
+  tl.fromTo("#privacy-note",{opacity:0},{opacity:1,duration:0.4},28.25);
+  tl.fromTo("#privacy-win",{opacity:0,x:40,scale:0.98},{opacity:1,x:0,scale:1,duration:0.7,ease:"power3.out"},27.72);
+  tl.fromTo("#fnode-1,#fnode-2,#fnode-3",{opacity:0,y:14},{opacity:1,y:0,duration:0.45,stagger:0.12,ease:"power2.out"},28.0);
+  tl.fromTo("#fline-1,#fline-2",{scaleY:0},{scaleY:1,duration:0.35,stagger:0.12,ease:"power2.out"},28.12);
+  // innerHTML here is safe: both strings are fixed literals in this file, no user or network input.
+  tl.fromTo("#cloud-strike",{scaleX:0,rotation:-9},{scaleX:1,rotation:-9,duration:0.4,ease:"power2.out"},29.15);
+  tl.to("#local-chip i",{opacity:0.35,duration:0.55,repeat:5,yoyo:true,ease:"sine.inOut"},28.9);
+  tl.to("#s-privacy .scene",{opacity:0,duration:0.22,ease:"power2.in"},31.82);
+
+  // 07 outro
+  tl.fromTo("#outro-mark",{opacity:0,scale:0.94},{opacity:1,scale:1,duration:0.75,ease:"power3.out"},32.18);
+  tl.fromTo("#outro-word",{opacity:0,y:24},{opacity:1,y:0,duration:0.75,ease:"power3.out"},32.4);
+  tl.fromTo("#outro-tag",{opacity:0,y:12},{opacity:1,y:0,duration:0.6,ease:"power2.out"},32.62);
+  tl.fromTo("#outro-badges",{opacity:0,y:10},{opacity:1,y:0,duration:0.5,ease:"power2.out"},32.8);
+  tl.fromTo("#outro-btn",{opacity:0,y:12},{opacity:1,y:0,duration:0.5,ease:"power2.out"},33.0);
+  tl.fromTo("#outro-url",{opacity:0},{opacity:1,duration:0.4},33.2);
+  tl.to("#s-outro .scene",{opacity:0,duration:0.4,ease:"power2.in"},36.5);
+
+  window.__timelines["main"]=tl;
+  tl.seek(0);
+});
+</script>
+</body>
+</html>
