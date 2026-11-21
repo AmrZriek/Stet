@@ -10,6 +10,7 @@ mod clip;
 mod clip_materialize;
 #[allow(dead_code)]
 mod focus;
+pub use focus::{FocusSnapshot, poll_focus};
 #[allow(dead_code)]
 mod inject;
 #[allow(dead_code)]

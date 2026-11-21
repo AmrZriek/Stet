@@ -221,3 +221,13 @@ test("captureNote identifies the capture method and any previous failed attempt"
     "Captured via UIA",
   );
 });
+
+
+test("an unverifiable selection can be corrected and copied but cannot be replaced", () => {
+  const state = reviewModel(inspect({
+    job: 3, corrected: "Fixed.", eligible: true, captureInfo: { replaceable: false },
+  }));
+  assert.equal(state.actions.replace.available, false);
+  assert.match(state.actions.replace.reason, /Copy the correction/);
+  assert.equal(state.actions.copyCorrected.available, true);
+});

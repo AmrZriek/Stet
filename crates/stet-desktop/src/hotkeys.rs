@@ -9,7 +9,6 @@
 //! registration table is shared so the host can publish a later retry. Cancellation is not
 //! a separate global binding: a hotkey pressed while a correction runs cancels that
 //! operation in the host, so the review keeps its explicit Cancel button and safety wording.
-use std::time::Instant;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BindingRequest {
@@ -335,7 +334,7 @@ impl Registrations {
 pub struct HotkeyEvent {
     pub id: String,
     pub binding: String,
-    pub received_at: Instant,
+    pub origin: Option<stet_v2_native::FocusSnapshot>,
     /// Stamped on the pump thread so a delayed recorded press can never run a correction.
     pub recording: Option<u64>,
 }
@@ -1112,7 +1111,7 @@ mod imp {
                     let _ = event_tx.send(HotkeyEvent {
                         id: binding.request.id.clone(),
                         binding: binding.request.binding.clone(),
-                        received_at: Instant::now(),
+                        origin: stet_v2_native::poll_focus(),
                         recording: recorded,
                     });
                 }

@@ -173,6 +173,24 @@ fn measured_context(report: &Value) -> Value {
 impl Host {
     /// Recording stays session-only. Text disclosure follows the persisted owner
     /// setting; routine events and credential fields never become content logs.
+    /// Turning recording off takes effect even if the profile cannot be written.
+    pub fn set_diagnostic_recording(&mut self, enabled: bool) -> Result<(), String> {
+        if !enabled {
+            self.diagnostics.disable();
+        }
+        self.settings.set("diagnostics.content_recording", json!(enabled)).map_err(|error| {
+            if enabled {
+                format!("Recording could not be enabled: {error}")
+            } else {
+                format!("Recording is off for this session. The preference could not be saved: {error}")
+            }
+        })?;
+        if enabled {
+            self.diagnostics.enable();
+        }
+        Ok(())
+    }
+
     pub fn record_diagnostic(&mut self, entry: &Value) -> Result<(), String> {
         use stet_v2_store::diagnostics::{RecordOutcome, redact_credentials, redact_value};
         let redact = self.settings.boolean("diagnostics.redact_text") != Some(false);
@@ -1649,6 +1667,26 @@ mod tests {
         let root = std::env::temp_dir().join(format!("stet-state-{name}-{stamp}"));
         std::fs::create_dir_all(&root).unwrap();
         Host::open(root, Some("review".into()))
+    }
+
+    #[test]
+    fn failed_diagnostic_preference_save_leaves_recording_off_and_reports_failure() {
+        let mut host = temporary_host("diagnostics-settings-readonly");
+        assert!(host.diagnostics.is_enabled());
+        let preserved = host.root.with_extension("preserved");
+        std::fs::rename(&host.root, &preserved).unwrap();
+        std::fs::write(&host.root, b"not a directory").unwrap();
+
+        let error = host.set_diagnostic_recording(false).unwrap_err();
+        assert!(error.contains("off for this session"));
+        assert!(!host.diagnostics.is_enabled());
+        assert_eq!(
+            host.settings.boolean("diagnostics.content_recording"),
+            Some(true)
+        );
+
+        assert!(host.set_diagnostic_recording(true).is_err());
+        assert!(!host.diagnostics.is_enabled());
     }
 
     #[test]

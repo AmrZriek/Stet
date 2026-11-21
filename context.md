@@ -39,7 +39,8 @@ The preceding audit reconciled 74 capture failures across 659 logged events. Cur
 2. **Native Selection & Fallback (`stet-native`)**:
    - Double-read verification uses a 4-check loop (`MAX_VERIFY_CHECKS = 4`) with progressive backoff (25ms, 40ms, 55ms, ~120ms total) to accommodate DOM/UIA focus latency in Electron and VS Code.
    - `SidecarClient::read_range` and `outcome_for_error_code` preserve explicit sidecar refusal outcomes (`E_ELEVATED_TARGET`/`E_ELEVATED`, `Protected`, `Unsupported`, etc.) even when `frame.ok == true`, mapping un-errored non-`Selected` outcomes to canonical `E_*` codes recognized by `outcome_for_error_code` rather than unmapped `OUTCOME_*` labels. For `0..0` post-paste full-document readback (`range.start == range.end`), `read_range` permits `CaptureOutcome::Empty` (`E_EMPTY_SELECTION`) when `frame.data.is_some()` so readback verification and undo minting work while keeping non-empty range refusals strict.
-   - Non-UIA clipboard fallback is decoupled from UIA `document_complete` when UIA reports `Unsupported`. In `observe_fallback`, such a control is admitted on the window and process identity alone (matching foreground HWND and process start time, re-verifying `focused_signature` when a UIA identity was captured alongside `Unsupported`) and only on an explicit `CaptureOutcome::Unsupported`, propagating provider refusals (`Timeout`, `Protected`, `Denied`, `Elevated`, `TargetLost`) and transport `SidecarError`s (`HungBroker`, `Io`) rather than allowing fallback across errors. That path reads no range, selection or document, so `replacement_check` records `admitted_on_window_only`, `content_carried_from_capture`, `document_reread: false` and `selection_reread: false` — never `document_matches`/`selected_text_matches`/`window_stable`, which it did not measure — and no undo is minted because the post-paste document cannot be read back.
+   - Clipboard-only captures support review and Copy. Replace requires an independent live selection and full-document read. A fallback capture with a complete UIA witness uses the same witness again for replacement.
+   - Global shortcuts carry the foreground window, process, and native focus from the hotkey pump. Deferred requests keep that target binding and report waiting until a capture has actually succeeded.
 
 3. **Desktop Lifecycle, Shutdown & Telemetry (`stet-desktop`)**:
    - Launching a second instance on `LeaseError::Busy` signals the active instance's profile-scoped Win32 auto-reset activation event (`Local\StetV2.Activate.<volume-serial>.<file-id>` via `AllowSetForegroundWindow(ASFW_ANY)` + `SetEvent`) and exits with code 0 instead of displaying a modal error dialog; the active instance's `ActivationListener` clears `view["windowDismissed"]`, records `single_instance_activated`, and brings forward the existing window (calling `unminimize()` only when `is_minimized()` is true).
@@ -49,6 +50,14 @@ The preceding audit reconciled 74 capture failures across 659 logged events. Cur
 
 4. **Global Shortcuts (`stet-desktop`)**:
    - Win32 error 1409 hotkey collisions use a bounded 5-attempt retry timer with exponential backoff (`[2000, 4000, 8000, 16000, 30000]` ms) before terminating the timer; Shortcut Recorder commands preserve `retry_attempts` and active timer backoff.
+
+## Release audit repairs (2026-11-22)
+
+History clearing retains the previous journal as a backup and discloses that
+in the confirmation. Diagnostic recording turns off immediately and reports a
+failed preference save. The Windows packaging release mode signs staged
+executables before manifest generation, verifies the Ed25519 manifest signature,
+then signs and verifies the installer. See the [packaging guide](tools/packaging/README.md).
 
 ## Verification and current local artifact
 

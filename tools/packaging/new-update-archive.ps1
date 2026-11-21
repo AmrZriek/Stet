@@ -3,15 +3,10 @@
     Build a staged-update archive for Stet V2 from a built payload folder.
 
 .DESCRIPTION
-    Two steps, both reviewable:
-      1. The payload manifest is written by 'stet-v2-update manifest', which is the
-         only implementation of the manifest format. Do not hand-edit it.
-      2. The folder is archived with Compress-Archive, so the extraction tests and
-         this release step agree about what a real upload looks like.
-
-    Nothing here signs anything. A produced archive is unsigned, and 'verify' says
-    so. Authenticode signing and the clean-machine Windows 10/11 run remain owner
-    steps; this script prints them rather than implying they happened.
+    Generate and verify the payload manifest before archiving. With -Release,
+    sign the canonical manifest using the supplied Ed25519 PEM key and verify
+    against the public key pinned by STET_UPDATE_PUBLIC_KEY_HEX at compilation.
+    Sign the payload executables with Authenticode before calling this script.
 
 .PARAMETER PayloadDir
     Folder holding the built host/helper files that belong in versions/<version>/.
@@ -30,7 +25,10 @@
 param(
     [Parameter(Mandatory = $true)][string]$PayloadDir,
     [Parameter(Mandatory = $true)][string]$Version,
-    [Parameter(Mandatory = $true)][string]$OutputArchive
+    [Parameter(Mandatory = $true)][string]$OutputArchive,
+    [switch]$Release,
+    [string]$ManifestSigningKey,
+    [string]$OpenSslPath = "openssl"
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,13 +46,50 @@ if ($archiveFolder -and -not (Test-Path -LiteralPath $archiveFolder)) {
     New-Item -ItemType Directory -Path $archiveFolder | Out-Null
 }
 
+$signaturePath = Join-Path $PayloadDir "stet-update-signature.txt"
+if (Test-Path -LiteralPath $signaturePath) {
+    throw "refusing to overwrite an existing update signature"
+}
+if ($Release) {
+    if ($env:STET_UPDATE_PUBLIC_KEY_HEX -cnotmatch '^[0-9a-f]{64}$') {
+        throw "release packaging requires STET_UPDATE_PUBLIC_KEY_HEX"
+    }
+    if (-not $ManifestSigningKey -or -not (Test-Path -LiteralPath $ManifestSigningKey -PathType Leaf)) {
+        throw "release packaging requires an existing Ed25519 PEM file"
+    }
+    $key = (Resolve-Path -LiteralPath $ManifestSigningKey).Path
+    $payloadRoot = (Resolve-Path -LiteralPath $PayloadDir).Path.TrimEnd('\') + '\'
+    if ([IO.Path]::GetFullPath($OutputArchive).StartsWith($payloadRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "the output archive must be outside the payload directory"
+    }
+    if ($key.StartsWith($payloadRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "the manifest signing key must be outside the payload directory"
+    }
+} elseif ($ManifestSigningKey) {
+    throw "pass -Release to use a manifest signing key"
+}
 $manifestPath = Join-Path $PayloadDir $ManifestName
 Write-Host "step 1/3: write the payload manifest"
-& cargo run --quiet --manifest-path (Join-Path $RepoRoot "Cargo.toml") -p stet-v2-update -- manifest $PayloadDir $Version $manifestPath
+& cargo run --quiet --locked --manifest-path (Join-Path $RepoRoot "Cargo.toml") -p stet-v2-update -- manifest $PayloadDir $Version $manifestPath
 if ($LASTEXITCODE -ne 0) { throw "manifest generation failed (exit $LASTEXITCODE)" }
 
 Write-Host "step 2/3: verify the payload folder"
-& cargo run --quiet --manifest-path (Join-Path $RepoRoot "Cargo.toml") -p stet-v2-update -- verify $PayloadDir
+$verification = @()
+if ($Release) {
+    $signingInput = [IO.Path]::GetFullPath($OutputArchive) + ".manifest-input"
+    $rawSignature = [IO.Path]::GetFullPath($OutputArchive) + ".manifest-signature"
+    if (Test-Path -LiteralPath $rawSignature) { throw "raw signature output already exists" }
+    & cargo run --quiet --locked --manifest-path (Join-Path $RepoRoot "Cargo.toml") -p stet-v2-update -- signing-input $manifestPath $signingInput
+    if ($LASTEXITCODE -ne 0) { throw "could not prepare the signing input (exit $LASTEXITCODE)" }
+    & $OpenSslPath pkeyutl -sign -rawin -inkey $key -in $signingInput -out $rawSignature
+    if ($LASTEXITCODE -ne 0) { throw "update manifest signing failed (exit $LASTEXITCODE)" }
+    $signature = [IO.File]::ReadAllBytes($rawSignature)
+    if ($signature.Length -ne 64) { throw "expected a 64-byte Ed25519 signature" }
+    $hex = ([BitConverter]::ToString($signature)).Replace("-", "").ToLowerInvariant()
+    [IO.File]::WriteAllText([IO.Path]::GetFullPath($signaturePath), "stet-update-ed25519 1`nsignature $hex`n")
+    $verification += "--release"
+}
+& cargo run --quiet --locked --manifest-path (Join-Path $RepoRoot "Cargo.toml") -p stet-v2-update -- verify $PayloadDir @verification
 if ($LASTEXITCODE -ne 0) { throw "payload verification failed (exit $LASTEXITCODE)" }
 
 Write-Host "step 3/3: archive the payload"
@@ -70,11 +105,8 @@ Write-Host "archive:       $OutputArchive"
 Write-Host "size:          $size bytes"
 Write-Host "sha256:        $hash"
 Write-Host "version:       $Version"
-Write-Host "signature:     none. This archive is unsigned and no signature was produced."
-Write-Host ""
-Write-Host "owner steps still open (this script does none of them):"
-Write-Host "  - Authenticode-sign the host, helper and installer artifacts"
-Write-Host "  - Record the signing identity, timestamp authority and artifact digests"
-Write-Host "  - Run install, update, rollback and interrupted-update rehearsals on a clean Windows 10/11 x64 machine"
-Write-Host ""
-Write-Host "checksums are integrity evidence, not a digital signature: do not label SHA256SUMS as signed."
+if ($Release) {
+    Write-Host "manifest signature: verified against the compiled release key"
+} else {
+    Write-Host "signature: unsigned development archive"
+}

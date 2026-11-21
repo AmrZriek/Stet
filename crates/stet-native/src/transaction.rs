@@ -1,6 +1,4 @@
-use crate::sidecar::{
-    CaptureReply, SidecarClient, SidecarConfig, SidecarError, outcome_for_error_code,
-};
+use crate::sidecar::{CaptureReply, SidecarClient, SidecarConfig};
 use crate::state::CaptureOutcome;
 use crate::token::{CaptureMethod, LiveObservation, TargetToken, WatchedKey};
 use std::path::PathBuf;
@@ -57,6 +55,7 @@ pub struct CapturedTarget {
     document: String,
     trigger: u32,
     consumed: bool,
+    selection_proven: bool,
 }
 impl CapturedTarget {
     pub fn original(&self) -> &str {
@@ -78,6 +77,7 @@ impl CapturedTarget {
             "method": self.token.capture_method.code(),
             "controlType": self.token.control_signature.control_type,
             "className": self.token.control_signature.class_name,
+            "replaceable": self.selection_proven,
             "selectionUnits": self.token.selection_range.len_units(),
         })
     }
@@ -175,6 +175,7 @@ fn mint_undo(
             document: observed.to_owned(),
             trigger: captured.trigger,
             consumed: false,
+            selection_proven: true,
         },
     })
 }
@@ -408,18 +409,6 @@ fn validate_capture_data<'a>(
     })
 }
 
-/// What a clipboard-captured token could still re-read about its target before injection.
-enum FallbackSource {
-    /// The provider answered: range, selection, document and control identity were compared.
-    ReadBack,
-    /// The control answers no text pattern at all. Only the window and the process could be
-    /// read; the range, the selection and the document are carried from the capture. The
-    /// `focused_identity` comparison is present only when UIA identity existed at capture.
-    WindowOnly {
-        focused_identity: Option<(bool, bool)>,
-    },
-}
-
 fn target_check(token: &TargetToken, observed: &LiveObservation) -> serde_json::Value {
     serde_json::json!({"phase":"before_paste",
         "window_exists":observed.window_exists,
@@ -523,6 +512,7 @@ impl NativeSession {
             document: pre_document,
             trigger: post.trigger,
             consumed: true,
+            selection_proven: true,
         };
         let expected = crate::verify::DocumentExpectation::new(
             &pre.document,
@@ -546,6 +536,42 @@ impl NativeSession {
 
     /// Call after model readiness and before bringing the review window forward.
     pub fn capture(&mut self, job: u64, trigger: u32) -> Result<CapturedTarget, String> {
+        self.capture_from(job, trigger, None)
+    }
+
+    /// Bind shortcut capture to the window and native focus observed by the hotkey pump.
+    pub fn capture_from(
+        &mut self,
+        job: u64,
+        trigger: u32,
+        origin: Option<(u64, u32, u64)>,
+    ) -> Result<CapturedTarget, String> {
+        let check_origin = || {
+            if let Some(expected) = origin
+                && !crate::focus::poll_focus().is_some_and(|focus| {
+                    (
+                        focus.foreground_hwnd,
+                        focus.foreground_pid,
+                        focus.focus_hwnd,
+                    ) == expected
+                })
+            {
+                return Err("refused(shortcut_target_changed)".into());
+            }
+            Ok(())
+        };
+        check_origin()?;
+        let captured = self.capture_target(job, trigger, check_origin)?;
+        check_origin()?;
+        Ok(captured)
+    }
+
+    fn capture_target(
+        &mut self,
+        job: u64,
+        trigger: u32,
+        check_origin: impl Fn() -> Result<(), String>,
+    ) -> Result<CapturedTarget, String> {
         // Drain diagnostic focus notifications; atomics retain every change.
         while self.focus.changes.try_recv().is_ok() {}
         let focus_epoch = self.epochs.focus();
@@ -565,6 +591,7 @@ impl NativeSession {
             .process_start(pid)
             .ok_or("refused(target_lost)")?;
         self.await_key_release(trigger)?;
+        check_origin()?;
         if self.platform.foreground() != hwnd || self.platform.process_start(pid) != Some(start) {
             return Err("refused(target_lost)".into());
         }
@@ -585,6 +612,7 @@ impl NativeSession {
                     focus_epoch,
                     input_epoch,
                     &reply,
+                    &check_origin,
                 );
             }
             require_selection(&reply, "capture")?;
@@ -609,6 +637,7 @@ impl NativeSession {
                 document: validated.document.into(),
                 trigger,
                 consumed: false,
+                selection_proven: true,
             };
             let observation = self.observe(&capture)?;
             match crate::token::verify_before_injection(&capture.token, &observation) {
@@ -645,6 +674,7 @@ impl NativeSession {
         focus_epoch: u64,
         input_epoch: u64,
         reply: &CaptureReply,
+        check_origin: &impl Fn() -> Result<(), String>,
     ) -> Result<CapturedTarget, String> {
         let protected = reply
             .diagnostic
@@ -704,6 +734,7 @@ impl NativeSession {
             return Err("refused(target_lost)".into());
         }
         self.await_key_release(trigger)?;
+        check_origin()?;
         let inserted = self.capture_clipboard.send_copy();
         if let Some(resolution) = crate::inject::resolution_for_insertion(
             crate::inject::expected_copy_event_count(),
@@ -760,13 +791,12 @@ impl NativeSession {
         {
             return Err(format!("refused({})", witness.outcome.code()));
         }
-        let (element_runtime_id, control_signature, range, slice, document) = if witness.outcome
-            == CaptureOutcome::Selected
+        let selection_proven = witness.outcome == CaptureOutcome::Selected
             && witness
                 .data
                 .as_ref()
-                .is_some_and(|d| d.document_complete && d.document_text.is_some())
-        {
+                .is_some_and(|d| d.document_complete && d.document_text.is_some());
+        let (element_runtime_id, control_signature, range, slice, document) = if selection_proven {
             // `data.hwnd` is `CurrentNativeWindowHandle().unwrap_or(0)`, which is 0
             // for windowless UIA elements (Chromium, Electron, WebView2, WPF) and a
             // child HWND for nested Win32 controls. `resolve_capture_element` in the
@@ -842,28 +872,31 @@ impl NativeSession {
             document,
             trigger,
             consumed: false,
+            selection_proven,
         };
         let mut checks = 0;
-        loop {
-            checks += 1;
-            match self.observe(&capture) {
-                Ok(observation) => {
-                    match crate::token::verify_before_injection(&capture.token, &observation) {
-                        Ok(()) => break,
-                        Err(e) => return Err(format!("refused({})", e.reason_code())),
+        if selection_proven {
+            loop {
+                checks += 1;
+                match self.observe(&capture) {
+                    Ok(observation) => {
+                        match crate::token::verify_before_injection(&capture.token, &observation) {
+                            Ok(()) => break,
+                            Err(e) => return Err(format!("refused({})", e.reason_code())),
+                        }
                     }
+                    Err(e)
+                        if !self.platform.simulated()
+                            && crate::token::retry_allowed(checks)
+                            && e == "refused(target_mismatch)"
+                            && self.platform.foreground() == hwnd
+                            && self.platform.process_start(pid) == Some(start) =>
+                    {
+                        let backoff_ms = (checks as u64) * 15 + 10;
+                        std::thread::sleep(Duration::from_millis(backoff_ms));
+                    }
+                    Err(e) => return Err(e),
                 }
-                Err(e)
-                    if !self.platform.simulated()
-                        && crate::token::retry_allowed(checks)
-                        && e == "refused(target_mismatch)"
-                        && self.platform.foreground() == hwnd
-                        && self.platform.process_start(pid) == Some(start) =>
-                {
-                    let backoff_ms = (checks as u64) * 15 + 10;
-                    std::thread::sleep(Duration::from_millis(backoff_ms));
-                }
-                Err(e) => return Err(e),
             }
         }
         self.undo = None;
@@ -883,14 +916,16 @@ impl NativeSession {
     }
 
     fn observe(&mut self, captured: &CapturedTarget) -> Result<LiveObservation, String> {
-        if captured.token.capture_method.is_fallback() {
-            return self.observe_fallback(captured);
+        if !captured.selection_proven {
+            return Err("refused(selection_unverifiable)".into());
         }
         let t = &captured.token;
-        let reply = self
-            .sidecar
-            .capture(t.hwnd, t.pid, 1000)
-            .map_err(|e| e.to_string())?;
+        let reply = if t.capture_method.is_fallback() {
+            self.sidecar.witness(t.hwnd, t.pid, 1000)
+        } else {
+            self.sidecar.capture(t.hwnd, t.pid, 1000)
+        }
+        .map_err(|e| e.to_string())?;
         // A provider refusal is evidence of an unreadable selection, not a
         // successful read of a different control. Preserve its actual outcome.
         require_selection(&reply, "target revalidation")?;
@@ -915,161 +950,6 @@ impl NativeSession {
         Ok(o)
     }
 
-    /// Revalidation for a clipboard-captured token: the independent
-    /// `read_range` and focused identity must still agree with the token. The
-    /// clipboard is not consulted again, and `verify_before_injection` remains
-    /// unchanged.
-    fn observe_fallback(&mut self, captured: &CapturedTarget) -> Result<LiveObservation, String> {
-        let t = &captured.token;
-        let read = self.sidecar.read_range(
-            t.hwnd,
-            t.pid,
-            t.selection_range,
-            1000,
-            Some(&t.original_sha256),
-        );
-        let (document, live_text, element_runtime_id, control_signature, source) = match read {
-            Ok(read) if read.document_complete && read.document_text.is_some() => {
-                let doc = read
-                    .document_text
-                    .as_deref()
-                    .ok_or("refused(ambiguous)")?
-                    .to_string();
-                self.replacement_check = serde_json::json!({"phase":"fallback_range",
-                        "selected_text_matches":read.text.as_deref() == Some(t.original_text.as_str()),
-                        "runtime_identity_matches":read.element_runtime_id == t.element_runtime_id,
-                        "control_signature_matches":read.control_signature.as_ref() == Some(&t.control_signature)});
-                if read.text.as_deref() != Some(t.original_text.as_str())
-                    || read.element_runtime_id != t.element_runtime_id
-                    || read.control_signature.as_ref() != Some(&t.control_signature)
-                {
-                    return Err("refused(target_mismatch)".into());
-                }
-                let identity = self
-                    .sidecar
-                    .focused_signature(t.hwnd, t.pid, 1000)
-                    .ok_or("refused(target_mismatch)")?;
-                self.replacement_check["phase"] = "fallback_focus".into();
-                self.replacement_check["focused_runtime_identity_matches"] =
-                    (identity.element_runtime_id == t.element_runtime_id).into();
-                self.replacement_check["focused_control_signature_matches"] =
-                    (identity.signature == t.control_signature).into();
-                if identity.element_runtime_id != t.element_runtime_id
-                    || identity.signature != t.control_signature
-                {
-                    return Err("refused(target_mismatch)".into());
-                }
-                (
-                    doc,
-                    read.text,
-                    identity.element_runtime_id,
-                    identity.signature,
-                    FallbackSource::ReadBack,
-                )
-            }
-            Ok(_) => {
-                return Err("refused(ambiguous)".into());
-            }
-            Err(SidecarError::Remote { code, detail }) => match outcome_for_error_code(&code) {
-                Some(CaptureOutcome::Unsupported) => {
-                    let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
-                    let foreground_matches = self.platform.foreground() == hwnd;
-                    let process_lifetime_matches =
-                        self.platform.process_start(t.pid) == Some(t.pid_start_time);
-                    let record_mismatch =
-                        |this: &mut Self, runtime_ok: Option<bool>, sig_ok: Option<bool>| {
-                            let mut check = serde_json::json!({
-                                "phase": "fallback_non_uia",
-                                "foreground_window_matches": foreground_matches,
-                                "process_lifetime_matches": process_lifetime_matches,
-                                "selection_reread": false,
-                                "document_reread": false,
-                                "content_carried_from_capture": true,
-                                "admitted_on_window_only": false,
-                            });
-                            if let Some(ok) = runtime_ok {
-                                check["focused_runtime_identity_matches"] = ok.into();
-                            }
-                            if let Some(ok) = sig_ok {
-                                check["focused_control_signature_matches"] = ok.into();
-                            }
-                            this.replacement_check = check;
-                        };
-                    if !foreground_matches || !process_lifetime_matches {
-                        record_mismatch(self, None, None);
-                        return Err("refused(target_mismatch)".into());
-                    }
-                    // Re-verify focused control identity when UIA identity was captured alongside
-                    // Unsupported TextPattern. Pure NonUia/Window fallback tokens have no prior
-                    // UIA identity to match against (real UIA hosts may still report a root/widget
-                    // element for focused_signature), so they rely on foreground + pid start checks.
-                    let had_uia_identity = t.control_signature
-                        != crate::token::ControlSignature::new("NonUia", "Window", "");
-                    let mut focused_identity = None;
-                    if had_uia_identity {
-                        let Some(identity) = self.sidecar.focused_signature(t.hwnd, t.pid, 1000)
-                        else {
-                            record_mismatch(self, Some(false), Some(false));
-                            return Err("refused(target_mismatch)".into());
-                        };
-                        let runtime_ok = identity.element_runtime_id == t.element_runtime_id;
-                        let sig_ok = identity.signature == t.control_signature;
-                        focused_identity = Some((runtime_ok, sig_ok));
-                        if !runtime_ok || !sig_ok {
-                            record_mismatch(self, Some(runtime_ok), Some(sig_ok));
-                            return Err("refused(target_mismatch)".into());
-                        }
-                    }
-                    (
-                        captured.document.clone(),
-                        Some(t.original_text.clone()),
-                        t.element_runtime_id.clone(),
-                        t.control_signature.clone(),
-                        FallbackSource::WindowOnly { focused_identity },
-                    )
-                }
-                Some(outcome) => return Err(format!("refused({})", outcome.code())),
-                None => return Err(SidecarError::Remote { code, detail }.to_string()),
-            },
-            Err(err) => return Err(err.to_string()),
-        };
-        let mut observation = LiveObservation::unknown();
-        observation.selection_range = Some(t.selection_range);
-        observation.live_document_sha256 = Some(crate::sha256::hex_digest_str(&document));
-        observation.focused_control = Some(control_signature);
-        observation.element_runtime_id = Some(element_runtime_id);
-        observation.live_text = live_text;
-        self.refresh(t, captured.trigger, &mut observation);
-        // Only a control that answered the provider records a full comparison. A window-only
-        // control cannot report its range, selection or document, so the values the injection
-        // gate compares against are the captured ones; record that instead of presenting them
-        // as freshly observed matches.
-        self.replacement_check = match source {
-            FallbackSource::ReadBack => target_check(t, &observation),
-            FallbackSource::WindowOnly { focused_identity } => {
-                let mut check = serde_json::json!({
-                    "phase": "fallback_non_uia",
-                    "window_exists": observation.window_exists,
-                    "process_alive": observation.process_alive,
-                    "process_lifetime_matches": observation.pid_start_time == Some(t.pid_start_time),
-                    "foreground_window_matches": observation.foreground_hwnd == t.hwnd,
-                    "foreground_process_matches": observation.foreground_pid == t.pid,
-                    "selection_reread": false,
-                    "document_reread": false,
-                    "content_carried_from_capture": true,
-                    "admitted_on_window_only": true,
-                });
-                if let Some((runtime_ok, signature_ok)) = focused_identity {
-                    check["focused_runtime_identity_matches"] = runtime_ok.into();
-                    check["focused_control_signature_matches"] = signature_ok.into();
-                }
-                check
-            }
-        };
-        Ok(observation)
-    }
-
-    /// Content-free comparison facts; never includes either editor's text or identity values.
     pub fn replacement_check(&self) -> serde_json::Value {
         self.replacement_check.clone()
     }
@@ -1105,6 +985,9 @@ impl NativeSession {
         };
         if captured.consumed || captured.job != job {
             return stopped("refused(stale_job)");
+        }
+        if !captured.selection_proven {
+            return stopped("refused(selection_unverifiable)");
         }
         captured.consumed = true;
         if cancel.is_cancelled() {
@@ -1658,6 +1541,7 @@ mod tests {
             document: original.into(),
             trigger: 0x78,
             consumed: true,
+            selection_proven: true,
             token: TargetToken::new(
                 42,
                 100,
@@ -1708,6 +1592,7 @@ mod tests {
             document: original.into(),
             trigger: 0x78,
             consumed: true,
+            selection_proven: true,
             token: TargetToken::new(
                 42,
                 100,

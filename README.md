@@ -67,7 +67,7 @@ Corrections run through a local model process communicating over authenticated l
 
 Stet uses Windows selection access and, when appropriate, a guarded clipboard fallback. Copy writes to the Windows clipboard; replacement can also use it. Windows clipboard history, cloud clipboard synchronization and the target application's own syncing are outside Stet's control.
 
-Settings, local history and logs live under `%LOCALAPPDATA%\Stet\V2`. **History can store original and corrected text.** Check its recording setting in History; disabling recording retains existing entries until you clear them. Diagnostic recording is enabled by default with text redaction on. Turning redaction off allows diagnostic logs to retain text and requests. Inspect exports before sharing them. These local files are not an encrypted vault.
+Settings, local history and logs live under `%LOCALAPPDATA%\Stet\V2`. **History can store original and corrected text.** Check its recording setting in History; disabling recording retains existing entries. Clearing History empties the active journal and keeps the previous journal as a local backup. Diagnostic recording is enabled by default with text redaction on. Turning redaction off allows diagnostic logs to retain text and requests. Inspect exports before sharing them. These local files are not an encrypted vault.
 
 ## What Stet can and cannot preserve
 

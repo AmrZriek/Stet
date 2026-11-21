@@ -100,6 +100,8 @@ export function reviewModel(state, now) {
   var original = textOr(data.original);
   var delivery = object(data.delivery);
   var eligible = data.eligible === true;
+  var selectionVerifiable = data.captureInfo?.replaceable !== false;
+  var copyOnlyReason = "Stet cannot verify the live selection. Copy the correction and paste it in your editor.";
   var editable = !busy && corrected !== null && data.workerAlive !== false && delivery?.outcome !== "verified" && data.taskChanged !== true;
   var undoAvailable = data.undoAvailable === true;
   var chat = object(data.chat) || {};
@@ -175,6 +177,7 @@ export function reviewModel(state, now) {
   else if (busy && (availability === "Loading" || modelState === "Loading" || isLoadPhase(phase))) {
     hint = "Loading the model, then correcting your selection. Keep the text selected; cancel is available.";
   } else if (busy) hint = (phase ? phase + "\u2026 " : "Working\u2026 ") + "The text shown now is provisional and cannot be copied or replaced.";
+  else if (job !== 0 && corrected !== null && !selectionVerifiable) hint = copyOnlyReason;
   else if (job !== 0 && corrected !== null) hint = "Review the correction, then Replace selection. Select new text and press " + binding + " to start a fresh review.";
   else if (job !== 0 && availability !== "Ready") {
     hint = "The model is not ready" + (availabilityReason ? ": " + availabilityReason : "")
@@ -221,10 +224,12 @@ export function reviewModel(state, now) {
     actions: {
       edit: action(editable, busy ? busyReason : "No editable correction is available."),
       replace: action(
-        !busy && eligible && corrected !== null,
+        !busy && eligible && corrected !== null && selectionVerifiable,
         busy ? busyReason : corrected === null
           ? (job === 0 ? "No correction yet to replace." : "No complete correction is available to replace.")
-          : "This correction is not eligible for replacement.",
+          : !selectionVerifiable
+            ? copyOnlyReason
+            : "This correction is not eligible for replacement.",
       ),
       copyCorrected: action(
         !busy && corrected !== null,

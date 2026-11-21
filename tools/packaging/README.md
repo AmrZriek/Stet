@@ -1,8 +1,9 @@
 # Stet V2 packaging and release steps
 
-This folder holds the release path for the **per-user Windows install**. It produces a
-versioned install tree, an update archive, and - when Inno Setup is present - an
-installer. It signs nothing, runs nothing, downloads nothing and deletes nothing.
+This folder builds the per-user Windows installer and its staged-update archive.
+The default path produces unsigned development artifacts. Pass `-Release` to
+build with a pinned Ed25519 public key, sign the payload and installer, and
+verify the signatures.
 
 | File | Purpose |
 |---|---|
@@ -267,22 +268,29 @@ No production key is configured here. The latest build-03 setup includes this so
 Manifest signature verification binds the declared file hashes; Authenticode
 signing of executables and setup remains a separate release requirement.
 
-## Owner step 1 - build and sign the release
+## Build and sign a release
 
-1. `pwsh -File tools/packaging/build-installer.ps1 -VerifyOnly` - every check must print
-   `[ok]`, and the only `[blocked]` line may be the missing `ISCC.exe`. Any other finding
-   (for example a build-machine path inside a binary) must be fixed before packaging; do
-   not pass `-AllowDevelopmentBuild` for a release build.
-2. Install Inno Setup 6 (`winget install --id JRSoftware.InnoSetup --source winget`).
-3. `pwsh -File tools/packaging/build-installer.ps1 -Version <version>`
-   Expect: `[ok]` lines for every guard, staged payload lines for the four binaries, the
-   update archive hash, then `installer: ...` with size and SHA-256.
-4. Sign the artifacts **outside** this build (no signature material exists in the repo):
-   `signtool sign /fd SHA256 /tr <timestamp-url> /td SHA256 /a <setup file>` and the same
-   for each installed executable that ships. Record the signing identity, timestamp
-   authority and the resulting SHA-256 values. Never call an unsigned build "signed".
-5. Keep the produced SHA-256 values with the release; re-run `-VerifyOnly` and confirm the
-   payload digest of the staged version still matches.
+Set `STET_UPDATE_PUBLIC_KEY_HEX` to the 64 lower-case hex digits of the trusted
+Ed25519 public key before building. Keep the corresponding private PEM outside
+the repository and payload. Prepare a PowerShell Authenticode signing script
+that takes one executable path and returns a nonzero exit code on failure. The
+script can use your certificate provider and timestamping policy.
+
+```powershell
+./tools/packaging/build-installer.ps1 -Release -VerifyOnly `
+  -ManifestSigningKey <private-pem-path> -AuthenticodeSigner <signer-script-path>
+./tools/packaging/build-installer.ps1 -Release `
+  -ManifestSigningKey <private-pem-path> -AuthenticodeSigner <signer-script-path>
+```
+
+Use `-OpenSslPath` if OpenSSL is unavailable on PATH. Release mode builds the
+desktop and updater against the supplied public key. It verifies Authenticode
+on staged executables before hashing them, signs and verifies the canonical
+payload manifest, and verifies Authenticode on the compiled installer. Sign
+executables before manifest generation so the update hashes match the shipped
+bytes. Use the same update public key for the initial installer and compatible
+updates so rollback can verify both versions. Keep the resulting SHA-256 digests
+with the artifacts and run the clean-machine checks below.
 
 ## Owner step 2 - clean-machine verification (Windows 10/11 x64)
 

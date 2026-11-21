@@ -82,6 +82,7 @@ fn run(arguments: &[String]) -> Result<(), UpdateError> {
     match command {
         "manifest" => command_manifest(rest),
         "verify" => command_verify(rest),
+        "signing-input" => command_signing_input(rest),
         "extract" => command_extract(rest),
         "install" => command_install(rest),
         "status" => command_status(rest),
@@ -105,6 +106,7 @@ fn usage() -> ! {
          \n\
          Commands:\n\
          manifest <payload-dir> <version> [manifest-file]  write a payload manifest\n\
+         signing-input <manifest> <output>                write bytes for the offline signer\n\
          verify <payload-dir> [--release]                  verify a payload folder\n\
          extract <archive.zip> <destination>               bounded extraction only\n\
          install <install-root> <archive.zip> <version> [--development-unsigned]\n\
@@ -260,6 +262,22 @@ fn command_manifest(arguments: &[String]) -> Result<(), UpdateError> {
         None => print!("{rendered}"),
     }
     Ok(())
+}
+
+fn command_signing_input(arguments: &[String]) -> Result<(), UpdateError> {
+    let [manifest, output] = arguments else {
+        usage()
+    };
+    let manifest = PayloadManifest::read(std::path::Path::new(manifest))?;
+    let output = std::path::Path::new(output);
+    let bytes = stet_v2_update::signature::manifest_signing_input(&manifest);
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(output)
+        .and_then(|mut file| file.write_all(&bytes))
+        .map_err(|error| UpdateError::from_io("write the manifest signing input", output, error))
 }
 
 fn command_verify(arguments: &[String]) -> Result<(), UpdateError> {

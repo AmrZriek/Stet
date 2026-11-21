@@ -1977,7 +1977,7 @@ const CLICK_ACTIONS = {
     send("chat_model_set", { path: null });
   },
   "history-clear": function () {
-    askConfirm("Clear history?", "This removes every stored record and the in-memory undo. The history file is kept.", "Clear history", function () {
+    askConfirm("Clear history?", "This clears the active history and its undo state. The previous history file remains on disk as a backup.", "Clear history", function () {
       closeHistoryDetail();
       send("history_clear", {});
     });
@@ -2010,9 +2010,10 @@ const CLICK_ACTIONS = {
 async function setDiagnostics(enabled) {
   try {
     if (invokeNative) await invokeNative("set_diagnostics", { enabled: enabled });
-    await poll();
   } catch (error) {
     notice(messageOf(error), "error");
+  } finally {
+    await poll();
   }
 }
 

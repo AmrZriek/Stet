@@ -4,6 +4,19 @@ mod common;
 use common::{Fixture, GATE_LOCK, StandinScript, fixture_pid, session_with_clipboard};
 
 #[test]
+fn queued_shortcut_without_its_original_window_refuses_before_capture() {
+    let _guard = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let fixture = Fixture::new(123, fixture_pid(), "another editor", "another");
+    let mut session = common::session_with(&fixture, &StandinScript::default());
+    // No real window can match this deliberately impossible press-time identity.
+    let result = session.capture_from(1, 0x78, Some((0, 0, 0)));
+    assert_eq!(
+        result.err().as_deref(),
+        Some("refused(shortcut_target_changed)")
+    );
+}
+
+#[test]
 fn non_uia_empty_copied_text_is_refused_known_empty() {
     let _guard = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fixture = Fixture::new(123, fixture_pid(), "hello world", "hello");
@@ -149,7 +162,7 @@ fn non_uia_fallback_timeout_when_copy_fails() {
 }
 
 #[test]
-fn non_uia_fallback_refuses_when_sidecar_hangs_or_crashes_mid_transaction() {
+fn witnessed_fallback_refuses_when_fresh_selection_cannot_be_read() {
     let _guard = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fixture = Fixture::new(123, fixture_pid(), "hello world", "hello");
     let clipboard = &[
@@ -159,12 +172,11 @@ fn non_uia_fallback_refuses_when_sidecar_hangs_or_crashes_mid_transaction() {
         "inserted=10",
     ];
 
-    // Initial fallback capture sends `capture` (#1), `capture` witness (#2),
-    // and preflight `read_range` (#3); `replace()` sends the verification
-    // `read_range` (#4) where the hang or crash occurs.
+    // The regular capture is unsupported, then two witness reads prove the selection.
+    // The next witness read must succeed before Replace can touch the clipboard.
     for (label, hang_after, crash_after) in [("hang", Some(3), None), ("crash", None, Some(3))] {
         let script = StandinScript {
-            outcome: "unsupported".to_string(),
+            outcome: "selected".to_string(),
             hang_after,
             crash_after,
             ..Default::default()
@@ -172,9 +184,12 @@ fn non_uia_fallback_refuses_when_sidecar_hangs_or_crashes_mid_transaction() {
         let mut session = session_with_clipboard(&fixture, &script, clipboard);
         let mut captured = session
             .capture(1, 0x78)
-            .expect("initial unsupported fallback capture before failure must succeed");
+            .expect("capture with a complete witness must succeed");
         let delivery = session.replace(&mut captured, 1, "HELLO", &Default::default());
-        assert_ne!(delivery.outcome, "verified", "{label}: {delivery:?}");
+        assert_ne!(
+            delivery.outcome, "refused(test_injection_disabled)",
+            "{label}: {delivery:?}"
+        );
         assert_eq!(delivery.inserted_events, 0, "{label}: {delivery:?}");
         assert_eq!(delivery.clipboard, "untouched", "{label}: {delivery:?}");
         assert!(!delivery.undo_available, "{label}: {delivery:?}");
@@ -182,7 +197,7 @@ fn non_uia_fallback_refuses_when_sidecar_hangs_or_crashes_mid_transaction() {
 }
 
 #[test]
-fn non_uia_fallback_records_window_only_evidence_and_refuses_on_focus_loss() {
+fn clipboard_only_capture_preserves_review_but_cannot_replace() {
     let _guard = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fixture = Fixture::new(123, fixture_pid(), "hello world", "hello");
     let script = StandinScript {
@@ -196,48 +211,12 @@ fn non_uia_fallback_records_window_only_evidence_and_refuses_on_focus_loss() {
     );
     let mut captured = session
         .capture(1, 0x78)
-        .expect("non-uia capture should succeed");
-    let first = session.replacement_check();
-    assert_eq!(first["admitted_on_window_only"], true, "check={first}");
-    assert_eq!(first["content_carried_from_capture"], true, "check={first}");
-    assert_eq!(first["document_reread"], false, "check={first}");
-    assert_eq!(first["selection_reread"], false, "check={first}");
-    // A control with no text pattern was never read, so nothing may claim a fresh comparison.
-    for unread in [
-        "document_matches",
-        "selected_text_matches",
-        "selection_range_matches",
-        "runtime_identity_matches",
-        "control_signature_matches",
-        "window_stable",
-    ] {
-        assert!(first.get(unread).is_none(), "{unread} in {first}");
-    }
-
+        .expect("clipboard capture for review");
+    assert_eq!(captured.original(), "hello");
+    assert_eq!(captured.provenance_summary()["replaceable"], false);
     let delivery = session.replace(&mut captured, 1, "HELLO", &Default::default());
-    assert_eq!(delivery.outcome, "refused(test_injection_disabled)");
-    let check = session.replacement_check();
-    assert_eq!(check["admitted_on_window_only"], true, "check={check}");
-    assert_eq!(check["foreground_window_matches"], true, "check={check}");
-    assert_eq!(check["process_lifetime_matches"], true, "check={check}");
-
-    // The only identity this control can prove is its window and process, so losing focus
-    // must still refuse and must say that nothing was admitted.
-    let mut session_lost = session_with_clipboard(
-        &fixture,
-        &script,
-        &["pre=old clipboard", "copy=hello", "inserted=4"],
-    );
-    let mut captured_lost = session_lost
-        .capture(2, 0x78)
-        .expect("initial capture should succeed");
-    {
-        let mut win = fixture.window.lock().unwrap();
-        win.foreground = false;
-    }
-    let delivery_lost = session_lost.replace(&mut captured_lost, 2, "HELLO", &Default::default());
-    assert_eq!(delivery_lost.outcome, "refused(target_mismatch)");
-    let lost = session_lost.replacement_check();
-    assert_eq!(lost["admitted_on_window_only"], false, "check={lost}");
-    assert_eq!(lost["foreground_window_matches"], false, "check={lost}");
+    assert_eq!(delivery.outcome, "refused(selection_unverifiable)");
+    assert_eq!(delivery.clipboard, "untouched");
+    assert_eq!(delivery.inserted_events, 0);
+    assert!(!delivery.undo_available);
 }

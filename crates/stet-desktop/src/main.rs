@@ -840,6 +840,10 @@ fn capture_reason(refusal: &Refusal<'_>) -> String {
             "A key was still held when capture started",
             "Release the keys, then press F9 again.",
         ),
+        "shortcut_target_changed" => (
+            "Focus moved after the shortcut was pressed",
+            "Reselect the passage in your editor and press F9 again.",
+        ),
         "focus_lost" => (
             "Focus left the editor before Stet could read it",
             "Click back into the editor and press F9 again.",
@@ -899,10 +903,18 @@ fn capture_target_with_log(
     session: &mut NativeSession,
     shared: &Arc<Mutex<Shared>>,
     job: u64,
-    trigger: u32,
+    args: &Value,
 ) -> Result<CapturedTarget, String> {
+    let trigger = args["trigger"].as_u64().unwrap_or(0x78) as u32;
+    let origin = args.get("captureOrigin").map(|focus| {
+        (
+            focus["window"].as_u64().unwrap_or(0),
+            focus["pid"].as_u64().unwrap_or(0) as u32,
+            focus["control"].as_u64().unwrap_or(0),
+        )
+    });
     let target = session
-        .capture(job, trigger)
+        .capture_from(job, trigger, origin)
         .map_err(|error| explain_capture_failure(shared, error))?;
     record_routine_event(shared, |events| {
         events.record_capture_completed(target.capture_method().code())
@@ -963,7 +975,7 @@ fn capture_and_protect(
     session: &mut NativeSession,
     shared: &Arc<Mutex<Shared>>,
     next_job: u64,
-    trigger: u32,
+    args: &Value,
     selection: &stet_v2_desktop::state::RunSelection,
     cancel: &CancellationToken,
 ) -> Result<
@@ -974,7 +986,7 @@ fn capture_and_protect(
     ),
     String,
 > {
-    let target = capture_target_with_log(session, shared, next_job, trigger)?;
+    let target = capture_target_with_log(session, shared, next_job, args)?;
     if cancel.is_cancelled() {
         return Err("Capture cancelled; no replacement attempted".into());
     }
@@ -1367,6 +1379,9 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
     ) && request.args["revision"] != shared.view["revision"]
     {
         return Err("The proof changed. Review the current result before acting.".into());
+    }
+    if request.name == "replace" && shared.view["captureInfo"]["replaceable"] == false {
+        return Err("Stet cannot verify the live selection. Copy the correction and paste it in your editor.".into());
     }
     if (request.name == "replace" && shared.view["eligible"] != true)
         || (matches!(request.name.as_str(), "edit" | "keep_all")
@@ -1932,21 +1947,11 @@ fn set_diagnostics(state: State<Controller>, enabled: bool) -> Result<(), String
         .shared
         .lock()
         .map_err(|_| "Application state unavailable")?;
-    if let Some(host) = shared.host.as_mut() {
-        if enabled {
-            host.diagnostics.enable();
-        } else {
-            host.diagnostics.disable();
-        }
-        // The choice outlives the session; "off every launch" made the record useless for
-        // reporting a problem that already happened.
-        let _ = host
-            .settings
-            .set("diagnostics.content_recording", serde_json::json!(enabled));
-    }
-    shared.view["diagnostics"] = enabled.into();
-    shared.view["diagnosticError"] = Value::Null;
-    Ok(())
+    let host = shared.host.as_mut().ok_or("Diagnostics are unavailable")?;
+    let result = host.set_diagnostic_recording(enabled);
+    shared.view["diagnostics"] = host.diagnostics.is_enabled().into();
+    shared.view["diagnosticError"] = json!(result.as_ref().err());
+    result
 }
 
 #[tauri::command]
@@ -3382,8 +3387,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                             Ok(selection) => {
                                                 if let Some(session) = native.as_mut() {
                                                     next_job += 1;
-                                                    let trigger = req.args["trigger"].as_u64().unwrap_or(0x78) as u32;
-                                                    match capture_and_protect(session, &shared, next_job, trigger, &selection, &cancel) {
+                                                    match capture_and_protect(session, &shared, next_job, &req.args, &selection, &cancel) {
                                                         Ok((target, doc, opts)) => {
                                                             let capture_info = target.provenance_summary();
                                                             if !prep_silent {
@@ -3540,7 +3544,6 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     // Freeze the selection before loading or showing a window. Keep capture
                     // failure separate: the shortcut must still make the model ready.
                     next_job += 1;
-                    let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
                     let preparation = native
                         .as_mut()
                         .ok_or_else(|| {
@@ -3548,7 +3551,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 .to_owned()
                         })
                         .and_then(|session| {
-                            capture_and_protect(session, &shared, next_job, trigger, &selection, &cancel)
+                            capture_and_protect(session, &shared, next_job, &request.args, &selection, &cancel)
                         });
                     if cancel.is_cancelled() {
                         return Err("Capture cancelled; no replacement attempted".into());
@@ -3725,8 +3728,8 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Native helper unavailable. Build the complete workspace before launching.",
                     )?;
                     next_job += 1;
-                    let trigger = request.args["trigger"].as_u64().unwrap_or(0x78) as u32;
-                    let target = capture_target_with_log(session, &shared, next_job, trigger)?;
+                    let target =
+                        capture_target_with_log(session, &shared, next_job, &request.args)?;
                     if cancel.is_cancelled() {
                         return Err("Capture cancelled; no replacement attempted".into());
                     }
@@ -3948,12 +3951,8 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     let proof = job.as_mut().ok_or("No saved review")?;
                     let session = native.as_mut().ok_or("Native helper unavailable")?;
                     next_job += 1;
-                    let target = capture_target_with_log(
-                        session,
-                        &shared,
-                        next_job,
-                        request.args["trigger"].as_u64().unwrap_or(0x78) as u32,
-                    )?;
+                    let target =
+                        capture_target_with_log(session, &shared, next_job, &request.args)?;
                     if cancel.is_cancelled() || target.original() != proof.original() {
                         if !cancel.is_cancelled() {
                             record_routine_event(&shared, |events| {
@@ -5262,7 +5261,21 @@ fn main() {
                         {
                             epochs.activation();
                         }
-                        let _received_at = event.received_at;
+                        let origin = event
+                            .origin
+                            .as_ref()
+                            .map(|focus| {
+                                json!({
+                                    "window": focus.foreground_hwnd,
+                                    "pid": focus.foreground_pid,
+                                    "control": focus.focus_hwnd,
+                                })
+                            })
+                            .unwrap_or(Value::Null);
+                        let stamp = |mut request: Request| {
+                            request.args["captureOrigin"] = origin.clone();
+                            request
+                        };
                         // One consistent snapshot: reading job, busy, operation and the binding
                         // table under separate locks let an operation settle in between, which is
                         // how a press could be classified as a cancellation of an operation that
@@ -5296,6 +5309,7 @@ fn main() {
                         // publishes why it could not, and a panel press always brings the window
                         // forward so its result is actually visible.
                         let capture = |request: Request| {
+                            let request = stamp(request);
                             let silent = request.args["mode"].as_str() == Some("silent");
                             let label = binding
                                 .map(|binding| binding.binding.as_str())
@@ -5373,7 +5387,7 @@ fn main() {
                                 };
                                 let _ = enqueue(&controller, cancel);
                                 let capture_notify = if let Ok(mut state) = shared.lock() {
-                                    state.pending_capture = Some(request);
+                                    state.pending_capture = Some(stamp(request));
                                     Some(state.capture_notify.clone())
                                 } else {
                                     None
@@ -5383,13 +5397,13 @@ fn main() {
                                 }
                                 show_silent_status(
                                     &hotkey_handle,
-                                    "Finishing previous correction — selection captured",
+                                    "Finishing previous correction. Keep your selection active.",
                                     osd::OsdKind::Info,
                                 );
                             }
                             HotkeyAction::QueueCapture(request) => {
                                 let capture_notify = if let Ok(mut state) = shared.lock() {
-                                    state.pending_capture = Some(request);
+                                    state.pending_capture = Some(stamp(request));
                                     Some(state.capture_notify.clone())
                                 } else {
                                     None
@@ -5399,7 +5413,7 @@ fn main() {
                                 }
                                 show_silent_status(
                                     &hotkey_handle,
-                                    "Model loading — selection captured",
+                                    "Model loading. Keep your selection active.",
                                     osd::OsdKind::Info,
                                 );
                             }

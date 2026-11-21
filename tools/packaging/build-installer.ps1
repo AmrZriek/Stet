@@ -27,8 +27,9 @@
       3. Invokes Inno Setup's ISCC.exe when it exists. When it does not, it says exactly
          what is missing and what the owner has to install - it never fabricates a setup.
 
-    Nothing is signed here and no clean-machine run happens here. Those stay owner steps;
-    tools/packaging/README.md lists them.
+    Without -Release this produces unsigned development artifacts. The release
+    path verifies Authenticode and update signatures. Clean-machine verification
+    is a separate step in the packaging guide.
 
 .PARAMETER Version
     Version to package, for example 0.1.0. Defaults to the version in
@@ -60,6 +61,18 @@
     Permit a development-only setup even though the payload still contains the build
     machine's paths. Such a setup is NOT a release candidate and must not be published.
 
+.PARAMETER Release
+    Build with the pinned public key, sign, and verify the release artifacts.
+
+.PARAMETER ManifestSigningKey
+    Ed25519 private PEM outside the payload, used only by OpenSSL.
+
+.PARAMETER AuthenticodeSigner
+    PowerShell script taking one executable path and returning a nonzero exit on failure.
+
+.PARAMETER OpenSslPath
+    OpenSSL executable or command name. Defaults to openssl.
+
 .PARAMETER PythonPath
     Optional Python executable used only for the offline dependency notice inventory.
     Defaults to python on PATH. There is no skip-notices switch.
@@ -87,7 +100,11 @@ param(
     [string]$PythonPath = "",
     [switch]$VerifyOnly,
     [switch]$SkipBuild,
-    [switch]$AllowDevelopmentBuild
+    [switch]$AllowDevelopmentBuild,
+    [switch]$Release,
+    [string]$ManifestSigningKey,
+    [string]$AuthenticodeSigner,
+    [string]$OpenSslPath = "openssl"
 )
 
 $ErrorActionPreference = "Stop"
@@ -306,7 +323,7 @@ function Invoke-NoticeCheck([string]$python, [string]$script, [string]$workspace
 
 # Relative paths are resolved from the repository root so the output is predictable
 # regardless of the caller's working directory.
-foreach ($named in @("OutputRoot", "InstallRoot", "IssPath", "IsccPath", "PythonPath")) {
+foreach ($named in @("OutputRoot", "InstallRoot", "IssPath", "IsccPath", "PythonPath", "ManifestSigningKey", "AuthenticodeSigner")) {
     $value = Get-Variable -Name $named -ValueOnly
     if ($value -and -not [System.IO.Path]::IsPathRooted($value)) {
         Set-Variable -Name $named -Value (Join-Path $RepoRoot $value)
@@ -337,6 +354,40 @@ Write-Host ("version:      " + $Version + " (VersionInfoVersion " + $versionQuad
 
 # --- guards ---------------------------------------------------------------
 Write-Section "guards"
+if ($Release) {
+    if ($SkipBuild -or $AllowDevelopmentBuild) {
+        throw "release packaging requires a fresh build without -AllowDevelopmentBuild"
+    }
+    if ($env:STET_UPDATE_PUBLIC_KEY_HEX -cnotmatch '^[0-9a-f]{64}$') {
+        Add-Finding "release packaging requires STET_UPDATE_PUBLIC_KEY_HEX (the public Ed25519 key)"
+    }
+    if (-not $ManifestSigningKey -or -not (Test-Path -LiteralPath $ManifestSigningKey -PathType Leaf)) {
+        Add-Finding "release packaging requires an existing Ed25519 PEM file with -ManifestSigningKey"
+    }
+    if (-not $AuthenticodeSigner -or -not (Test-Path -LiteralPath $AuthenticodeSigner -PathType Leaf)) {
+        Add-Finding "release packaging requires an Authenticode signing script with -AuthenticodeSigner"
+    }
+    if (-not (Get-Command $OpenSslPath -CommandType Application -ErrorAction SilentlyContinue)) {
+        Add-Finding "release packaging requires OpenSSL, available via -OpenSslPath"
+    }
+    if (-not $VerifyOnly -and $findings.Count -gt 0) {
+        throw ("release signing prerequisites are missing: " + ($findings -join "; "))
+    }
+} elseif ($ManifestSigningKey -or $AuthenticodeSigner) {
+    throw "pass -Release to use signing inputs"
+}
+
+function Sign-ReleaseExecutable([string]$path) {
+    & pwsh -NoProfile -File $AuthenticodeSigner $path
+    if ($LASTEXITCODE -ne 0) {
+        throw ("Authenticode signer failed for " + (Split-Path -Leaf $path))
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $path
+    if ($signature.Status -ne "Valid") {
+        throw ("Authenticode verification failed for " + (Split-Path -Leaf $path) + ": " + $signature.Status)
+    }
+}
+
 
 $installedVersionDir = Join-Path (Join-Path $InstallRoot "versions") $Version
 if (Test-Path -LiteralPath $installedVersionDir) {
@@ -488,7 +539,11 @@ else {
 }
 
 Write-Host ""
-Write-Host "signing status: UNSIGNED. This script produces no signature and verifies none."
+if ($Release) {
+    Write-Host "signing mode: release. Payload signatures are checked before packaging."
+} else {
+    Write-Host "signing status: UNSIGNED. Development artifacts only."
+}
 Write-Host "No SHA-256 value printed here is a digital signature; do not label checksums 'signed'."
 Write-Host "Clean-machine install/update/rollback on Windows 10/11 x64 and Authenticode signing are owner steps; see tools/packaging/README.md."
 
@@ -546,6 +601,7 @@ foreach ($name in $RequiredArtifacts) {
     $target = Join-Path $payloadDir $name
     Copy-Item -LiteralPath $source -Destination $target
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw ("failed to stage " + $name) }
+    if ($Release) { Sign-ReleaseExecutable $target }
     $size = (Get-Item -LiteralPath $target).Length
     Write-Host ("staged " + $name + " (" + $size + " bytes)")
 }
@@ -599,7 +655,11 @@ Write-Host ("first-party GPL-3.0 sha256: " + $gplHash)
 
 Write-Section "update archive"
 $archivePath = Join-Path $stageRoot ("stet-v2-" + $Version + ".zip")
-& pwsh -NoProfile -File $ArchiveScript -PayloadDir $payloadDir -Version $Version -OutputArchive $archivePath
+$archiveArguments = @("-PayloadDir", $payloadDir, "-Version", $Version, "-OutputArchive", $archivePath)
+if ($Release) {
+    $archiveArguments += @("-Release", "-ManifestSigningKey", $ManifestSigningKey, "-OpenSslPath", $OpenSslPath)
+}
+& pwsh -NoProfile -File $ArchiveScript @archiveArguments
 if ($LASTEXITCODE -ne 0) { throw ("update archive step failed with exit code " + $LASTEXITCODE) }
 if (-not (Test-Path -LiteralPath $archivePath -PathType Leaf)) { throw ("update archive was not created: " + $archivePath) }
 
@@ -689,6 +749,13 @@ $setupPath = Join-Path $stageRoot ("stet-v2-" + $Version + "-x64-unsigned.exe")
 if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
     throw ("ISCC.exe reported success but the expected setup file is missing: " + $setupPath)
 }
+if ($Release) {
+    Sign-ReleaseExecutable $setupPath
+    $signedPath = Join-Path $stageRoot ("stet-v2-" + $Version + "-x64-signed.exe")
+    if (Test-Path -LiteralPath $signedPath) { throw "signed setup output already exists" }
+    Move-Item -LiteralPath $setupPath -Destination $signedPath
+    $setupPath = $signedPath
+}
 $setupSize = (Get-Item -LiteralPath $setupPath).Length
 $setupHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
 Write-Host ""
@@ -698,8 +765,10 @@ Write-Host ("installer sha256: " + $setupHash)
 Write-Host ("update archive: " + $archivePath)
 Write-Host ("update archive sha256: " + (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant())
 Write-Host ""
-Write-Host "This setup is UNSIGNED. Authenticode signing is an owner step:"
-Write-Host "  signtool sign /fd SHA256 /tr <timestamp-url> /td SHA256 /a <setup file>"
-Write-Host "  then re-run: pwsh -File tools/packaging/build-installer.ps1 -VerifyOnly and record the digests"
+if ($Release) {
+    Write-Host "Authenticode signatures and the update manifest signature were verified."
+} else {
+    Write-Host "This setup is an unsigned development artifact."
+}
 Write-Host "A clean Windows 10/11 x64 install/update/rollback run remains an owner step."
 exit 0
