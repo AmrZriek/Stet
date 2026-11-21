@@ -189,7 +189,7 @@ fn startup_installed_command_supports_deep_paths_up_to_1024() {
     // updater: <install_root>\versions\<version>\stet-v2-update.exe
     // rendered: "<updater>" launch "<install_root>" --start-in-tray
     let base_root = r"C:\StetInstallationRoot";
-    let version = "0.1.1";
+    let version = "2.0.0";
     let short_updater = format!("{base_root}\\versions\\{version}\\stet-v2-update.exe");
     let cmd_short = LaunchCommand::installed(&short_updater, base_root).unwrap();
     let short_units = cmd_short.render().encode_utf16().count();

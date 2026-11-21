@@ -111,3 +111,10 @@ Three corrections from the first render:
    "Full Control / Main UI Workspace", the settings rail that translated outside the canvas, and
    the row dimming that made the settings panel look disabled. Added motion after 19.2 s so the
    settings beat no longer holds still. `hyperframes check` now reports **0 layout findings**.
+
+## Revision 3 (2026-11-21), design & accuracy pass
+
+- **Beat 05 (`#s-strengths`).** Scoped `#opt-bar` inside `.opt-list` with uniform `118px` rows so the active indicator bar aligns flush with each mode instead of straddling dividers or the panel header; removed trailing dead space under row `04`.
+- **Beat 03 (`#s-demo`).** Corrected footer hotkeys from `F6 / F7 / F8` to `F9 review · F10 silent · Shift+F9 rewrite` and cleared stale `Dictation Cleanup` chip activation while `Full Correction` is active.
+- **Beat 04 (`#s-control`) & Beat 06 (`#s-privacy`).** Removed the stray outer `#settings-rail` border stripe, aligned `#set-highlight` inside `.set-body` to each row, and converted `#privacy-win` to content-hugging height to remove the empty lower void.
+- Regenerated `stet-promo-v2-integrated.mp4` (`4,211,022` bytes, `36.933333 s`), `.webm`, and `-poster.webp`, and inspected decoded MP4 frames.

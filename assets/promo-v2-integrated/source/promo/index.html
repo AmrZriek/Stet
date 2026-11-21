@@ -131,7 +131,7 @@ body { font-family: "Stet Sans", sans-serif; color: var(--ink); -webkit-font-smo
 #hotkey-badge { position: absolute; left: 50%; top: 46%; transform: translate(-50%,-50%); border: 1px solid var(--amber); border-radius: 16px; background: var(--bar); box-shadow: 0 26px 80px rgba(0,0,0,.8), 0 0 44px rgba(224,173,120,.25); padding: 22px 42px; display: flex; align-items: center; gap: 22px; opacity: 0; z-index: 20; }
 #hotkey-badge .k { font-weight: 700; font-size: 48px; color: var(--amber); border: 1px solid var(--amber); border-radius: 11px; background: var(--raised); padding: 4px 22px; }
 #hotkey-badge .t { font-family: "Stet Mono", monospace; font-size: 17px; letter-spacing: 0.12em; color: var(--ink); }
-#toast { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); border: 1px solid rgba(125,220,138,.45); border-radius: 30px; background: var(--bar); box-shadow: 0 16px 46px rgba(0,0,0,.7); padding: 13px 30px; display: flex; align-items: center; gap: 14px; opacity: 0; z-index: 20; }
+#toast { position: absolute; left: 50%; bottom: 48px; transform: translateX(-50%); border: 1px solid rgba(125,220,138,.45); border-radius: 30px; background: var(--bar); box-shadow: 0 16px 46px rgba(0,0,0,.7); padding: 13px 30px; display: flex; align-items: center; gap: 14px; opacity: 0; z-index: 20; }
 #toast .ok { width: 26px; height: 26px; border-radius: 50%; background: var(--green); color: var(--page); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; }
 #toast .msg { font-size: 16px; color: var(--ink); }
 #toast .msg em { font-style: normal; color: var(--amber); }
@@ -147,50 +147,51 @@ body { font-family: "Stet Sans", sans-serif; color: var(--ink); -webkit-font-smo
 .feature h3 { font-weight: 600; font-size: 23px; line-height: 1.2; color: var(--sub); }
 .feature p { margin-top: 6px; font-size: 17px; line-height: 1.35; color: var(--muted); }
 #control-note { margin-top: 24px; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
-#settings-win { position: absolute; left: 800px; top: 206px; width: 1024px; height: 744px; opacity: 0; }
+#settings-win { position: absolute; left: 800px; top: 214px; width: 1024px; opacity: 0; }
 .tabs { height: 58px; background: var(--field); border-bottom: 1px solid var(--quiet); display: flex; align-items: stretch; padding: 0 18px; gap: 26px; }
 .tab { display: flex; align-items: center; font-size: 15px; color: var(--muted); border-bottom: 2px solid transparent; }
 .tab.on { color: var(--ink); border-bottom-color: var(--amber); }
-.set-body { padding: 30px 34px; }
-.set-row { border-bottom: 1px solid var(--quiet); padding-bottom: 26px; margin-bottom: 26px; }
+.set-body { position: relative; padding: 26px 34px 28px; }
+.set-row { border-bottom: 1px solid var(--quiet); padding: 0 0 24px 18px; margin-bottom: 24px; }
+.set-row:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 4px; }
 .set-row .lbl { font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-bottom: 14px; }
 .set-row .desc { margin-top: 12px; font-size: 14px; color: var(--muted); line-height: 1.5; }
 .set-chips { display: flex; gap: 10px; flex-wrap: wrap; }
-#settings-rail { position: absolute; left: 0; top: 0; width: 3px; height: 100%; background: var(--amber); transform-origin: top center; }
-.set-body { position: relative; }
-#set-highlight { position: absolute; left: 0; top: 18px; width: 3px; height: 96px; background: var(--amber); }
+#set-highlight { position: absolute; left: 26px; top: 26px; width: 3px; height: 128px; border-radius: 2px; background: var(--amber); transform-origin: top center; }
 
 /* 05 strengths */
-.strengths-left { position: absolute; left: 96px; top: 226px; width: 780px; }
+.strengths-left { position: absolute; left: 96px; top: 226px; width: 760px; }
 #strengths-title { font-weight: 700; font-size: 136px; line-height: .98; letter-spacing: -0.045em; color: var(--ink); }
 #strengths-title span { display: block; }
-#strength-win { position: absolute; left: 900px; top: 226px; width: 924px; height: 628px; opacity: 0; }
+#strength-win { position: absolute; left: 900px; top: 238px; width: 924px; opacity: 0; }
 .strength-head { padding: 22px 26px; border-bottom: 1px solid var(--quiet); font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; }
-.opt { position: relative; display: grid; grid-template-columns: 54px 1fr; column-gap: 16px; padding: 24px 26px; border-bottom: 1px solid var(--quiet); }
-.opt .n { font-family: "Stet Mono", monospace; font-size: 12px; color: var(--amber); padding-top: 9px; }
+.opt-list { position: relative; }
+.opt { position: relative; display: grid; grid-template-columns: 54px 1fr; column-gap: 16px; align-items: center; height: 118px; padding: 0 26px; border-bottom: 1px solid var(--quiet); }
+.opt:last-of-type { border-bottom: 0; }
+.opt .n { font-family: "Stet Mono", monospace; font-size: 12px; color: var(--amber); padding-top: 2px; }
 .opt h2 { font-weight: 600; font-size: 34px; line-height: 1.1; color: var(--sub); }
 .opt p { margin-top: 7px; font-size: 17px; color: var(--muted); }
-.opt-bar { position: absolute; left: 0; top: 0; width: 3px; height: 104px; background: var(--amber); transform-origin: top center; }
-#strengths-note { position: absolute; left: 96px; top: 928px; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.17em; text-transform: uppercase; color: var(--muted); }
+.opt-bar { position: absolute; left: 0; top: 0; width: 4px; height: 118px; background: var(--amber); transform-origin: top center; box-shadow: 0 0 14px rgba(224,173,120,.35); }
+#strengths-note { position: absolute; left: 96px; top: 890px; font-family: "Stet Mono", monospace; font-size: 12px; letter-spacing: 0.17em; text-transform: uppercase; color: var(--muted); }
 
 /* 06 privacy */
-.privacy-left { position: absolute; left: 96px; top: 214px; width: 760px; }
+.privacy-left { position: absolute; left: 96px; top: 220px; width: 760px; }
 #privacy-title { font-weight: 700; font-size: 112px; line-height: .99; letter-spacing: -0.045em; color: var(--ink); }
 #privacy-title span { display: block; }
-#privacy-sub { margin-top: 50px; font-size: 31px; line-height: 1.45; color: var(--sub); }
+#privacy-sub { margin-top: 46px; font-size: 31px; line-height: 1.45; color: var(--sub); }
 #privacy-note { margin-top: 22px; font-family: "Stet Mono", monospace; font-size: 13px; letter-spacing: 0.17em; text-transform: uppercase; color: var(--amber); }
-#privacy-win { position: absolute; right: 96px; top: 230px; width: 844px; height: 620px; opacity: 0; }
+#privacy-win { position: absolute; right: 96px; top: 244px; width: 844px; opacity: 0; }
 .p-head { padding: 22px 28px; border-bottom: 1px solid var(--quiet); display: flex; align-items: center; justify-content: space-between; font-family: "Stet Mono", monospace; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; }
 .p-head .local { color: var(--ink); }
 #cloud { position: relative; color: var(--muted); }
-#cloud-strike { position: absolute; left: -8px; right: -8px; top: 52%; height: 2px; background: var(--amber); transform: rotate(-9deg) scaleX(0); transform-origin: left center; }
-.flow { padding: 28px 28px 0; }
+#cloud-strike { position: absolute; left: -8px; right: -8px; top: 50%; height: 2px; background: var(--amber); transform: rotate(-6deg) scaleX(0); transform-origin: left center; }
+.flow { padding: 30px 28px 28px; }
 .fnode { display: grid; grid-template-columns: 48px 1fr; column-gap: 16px; align-items: start; }
 .fnode .n { font-family: "Stet Mono", monospace; font-size: 12px; color: var(--amber); padding-top: 8px; }
 .fnode h3 { font-weight: 600; font-size: 34px; line-height: 1.1; color: var(--ink); }
 .fnode p { margin-top: 6px; font-size: 17px; color: var(--sub); }
-.fline { width: 2px; height: 34px; background: var(--border); margin: 10px 0 10px 22px; transform-origin: top center; }
-.p-note { position: absolute; left: 28px; right: 28px; bottom: 24px; padding-top: 16px; border-top: 1px solid var(--quiet); font-family: "Stet Mono", monospace; font-size: 11px; line-height: 1.7; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.fline { width: 2px; height: 34px; background: var(--border); margin: 12px 0 12px 22px; transform-origin: top center; }
+.p-note { padding: 18px 28px 22px; border-top: 1px solid var(--quiet); font-family: "Stet Mono", monospace; font-size: 11px; line-height: 1.7; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
 #local-chip { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 20px; padding: 7px 14px; font-family: "Stet Mono", monospace; font-size: 11px; letter-spacing: 0.16em; color: var(--green); }
 #local-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px rgba(125,220,138,.7); }
 
@@ -256,12 +257,12 @@ body { font-family: "Stet Sans", sans-serif; color: var(--ink); -webkit-font-smo
       <div id="review-win" class="appwin">
         <div class="win-bar"><span class="bar-mark"><svg class="mark" viewBox="0 0 26 26"><rect x="0.75" y="0.75" width="24.5" height="24.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 16.93L13 6.99L21 16.93" fill="none" stroke="currentColor" stroke-width="4.6"/></svg></span><span class="win-name">Review</span><span class="win-sep"></span><span class="win-sub" id="review-file">Capture &mdash; one chunk</span><span class="spacer"></span><span class="status"><i></i>Model ready</span><span class="win-dots"><i></i><i></i><i></i></span></div>
         <div class="review-tool"><span class="tool-label">Correction</span><span class="select"><span>Full Correction</span><span class="chev">&#9662;</span></span><span class="spacer"></span><span class="link">Model settings</span></div>
-        <div class="chip-row"><span class="chip on">Dictation Cleanup</span><span class="chip">Notes from Prose</span><span class="chip">Edit Existing Notes</span><span class="chip">Professional Tone</span><span class="link" style="align-self:center">&gt; Manage...</span></div>
+        <div class="chip-row"><span class="chip">Dictation Cleanup</span><span class="chip">Notes from Prose</span><span class="chip">Edit Existing Notes</span><span class="chip">Professional Tone</span><span class="link" style="align-self:center">&gt; Manage...</span></div>
         <div class="legend"><span>Correction</span><span class="sw rem"><i></i>Removed</span><span class="sw cor"><i></i>Correction</span><span class="sw edi"><i></i>Edited</span><span class="right" id="change-count">3 changes &middot; Using: Full Correction</span></div>
         <div class="paper"><div class="paper-txt" id="paper-text"></div><div id="scan"></div></div>
         <div class="paper-foot"><span>Chunking: 1 chunk</span><span>66 characters</span></div>
         <div class="review-actions"><span class="ask">Ask about this text</span><span class="btn">Copy original</span><span class="btn">Copy corrected</span><span class="btn primary">Replace selection</span></div>
-        <div class="review-keys">F6 review &middot; F7 silent &middot; F8 rewrite</div>
+        <div class="review-keys">F9 review &middot; F10 silent &middot; Shift+F9 rewrite</div>
       </div>
       <div id="hotkey-badge"><span class="k">F9</span><span class="t">GLOBAL SHORTCUT &middot; REVIEW THE SELECTION</span></div>
       <div id="toast"><span class="ok">&#10003;</span><span class="msg">Review ready &middot; <em>copy or replace the selection</em></span></div>
@@ -291,7 +292,6 @@ body { font-family: "Stet Sans", sans-serif; color: var(--ink); -webkit-font-smo
           <div class="set-row" id="set-row-2"><div class="lbl">Templates</div><div class="set-chips"><span class="chip">Dictation Cleanup</span><span class="chip">Notes from Prose</span><span class="chip">Professional Tone</span></div></div>
           <div class="set-row" id="set-row-3"><div class="lbl">Protected terms</div><div class="set-chips"><span class="chip">https://&hellip;</span><span class="chip">`code`</span><span class="chip">names</span></div><div class="desc">Masked before inference, restored verbatim.</div></div>
         </div>
-        <div id="settings-rail"></div>
         </div>
       <div class="scene-foot" data-layout-allow-overlap><span>Stet / Local writing for Windows</span><span>04 / 07</span></div>
     </div>
@@ -303,11 +303,13 @@ body { font-family: "Stet Sans", sans-serif; color: var(--ink); -webkit-font-smo
       <div class="strengths-left"><div id="strengths-title"><span>Correct.</span><span>Rewrite.</span><span class="accent">Polish.</span></div></div>
       <div id="strength-win" class="appwin">
         <div class="strength-head"><span>Correction strength</span><span>Select a mode</span></div>
-        <div class="opt" id="opt-1"><span class="n">01</span><div><h2>Spelling Only</h2><p>Fix spelling and obvious typos.</p></div></div>
-        <div class="opt" id="opt-2"><span class="n">02</span><div><h2>Full Correction</h2><p>Fix grammar, punctuation, and word use.</p></div></div>
-        <div class="opt" id="opt-3"><span class="n">03</span><div><h2>Rewrite &amp; Polish</h2><p>Improve clarity and flow.</p></div></div>
-        <div class="opt" id="opt-4"><span class="n">04</span><div><h2>Custom instructions</h2><p>Tell Stet how you want it to write.</p></div></div>
-        <div class="opt-bar" id="opt-bar"></div>
+        <div class="opt-list">
+          <div class="opt" id="opt-1"><span class="n">01</span><div><h2>Spelling Only</h2><p>Fix spelling and obvious typos.</p></div></div>
+          <div class="opt" id="opt-2"><span class="n">02</span><div><h2>Full Correction</h2><p>Fix grammar, punctuation, and word use.</p></div></div>
+          <div class="opt" id="opt-3"><span class="n">03</span><div><h2>Rewrite &amp; Polish</h2><p>Improve clarity and flow.</p></div></div>
+          <div class="opt" id="opt-4"><span class="n">04</span><div><h2>Custom instructions</h2><p>Tell Stet how you want it to write.</p></div></div>
+          <div class="opt-bar" id="opt-bar"></div>
+        </div>
       </div>
       <div id="strengths-note">Three strengths &middot; Custom instructions</div>
       <div class="scene-foot" data-layout-allow-overlap><span>Stet / Local writing for Windows</span><span>05 / 07</span></div>
@@ -448,12 +450,11 @@ document.fonts.ready.then(function(){
   tl.fromTo("#feat-1,#feat-2,#feat-3",{opacity:0,y:16},{opacity:1,y:0,duration:0.5,stagger:0.1,ease:"power2.out"},15.95);
   tl.fromTo("#control-note",{opacity:0},{opacity:1,duration:0.4},16.4);
   tl.fromTo("#settings-win",{opacity:0,y:24,scale:0.98},{opacity:1,y:0,scale:1,duration:0.8,ease:"power3.out"},15.62);
-  tl.fromTo("#settings-rail",{scaleY:0},{scaleY:1,duration:0.8,ease:"power3.out"},16.0);
-  tl.fromTo("#set-highlight",{scaleY:0,y:12},{scaleY:1,y:12,duration:0.4,ease:"power2.out"},16.1);
-  tl.to("#set-highlight",{y:165,duration:0.9,ease:"power2.inOut"},17.1);
-  tl.to("#set-highlight",{y:318,duration:0.9,ease:"power2.inOut"},18.2);
-  tl.to("#set-highlight",{y:318,duration:1.6,ease:"power1.inOut"},19.3);
-  tl.to("#set-highlight",{y:12,duration:1.6,ease:"power1.inOut"},20.9);
+  tl.fromTo("#set-highlight",{scaleY:0,y:0},{scaleY:1,y:0,duration:0.4,ease:"power2.out"},16.1);
+  tl.to("#set-highlight",{y:150,height:88,duration:0.9,ease:"power2.inOut"},17.1);
+  tl.to("#set-highlight",{y:262,height:118,duration:0.9,ease:"power2.inOut"},18.2);
+  tl.to("#set-highlight",{y:262,height:118,duration:1.6,ease:"power1.inOut"},19.3);
+  tl.to("#set-highlight",{y:0,height:128,duration:1.6,ease:"power1.inOut"},20.9);
   tl.to("#s-control .scene",{opacity:0,duration:0.22,ease:"power2.in"},22.98);
 
   // 05 strengths
@@ -461,9 +462,23 @@ document.fonts.ready.then(function(){
   tl.fromTo("#opt-1,#opt-2,#opt-3,#opt-4",{opacity:0,y:18},{opacity:1,y:0,duration:0.5,stagger:0.1,ease:"power2.out"},23.35);
   tl.fromTo("#strength-win",{opacity:0,x:34},{opacity:1,x:0,duration:0.7,ease:"power3.out"},23.3);
   tl.fromTo("#opt-bar",{scaleY:0,y:0},{scaleY:1,y:0,duration:0.4,ease:"power2.out"},23.9);
-  tl.to("#opt-bar",{y:104,duration:0.6,ease:"power2.inOut"},24.5);
-  tl.to("#opt-bar",{y:208,duration:0.6,ease:"power2.inOut"},25.1);
-  tl.to("#opt-bar",{y:312,duration:0.6,ease:"power2.inOut"},25.7);
+  tl.to("#opt-1",{backgroundColor:"rgba(224,173,120,0.05)",duration:0.3},23.9);
+  tl.to("#opt-1 h2",{color:"#f4f5f7",duration:0.3},23.9);
+  tl.to("#opt-bar",{y:118,duration:0.55,ease:"power2.inOut"},24.5);
+  tl.to("#opt-1",{backgroundColor:"transparent",duration:0.3},24.5);
+  tl.to("#opt-1 h2",{color:"#d2d6dc",duration:0.3},24.5);
+  tl.to("#opt-2",{backgroundColor:"rgba(224,173,120,0.05)",duration:0.3},24.65);
+  tl.to("#opt-2 h2",{color:"#f4f5f7",duration:0.3},24.65);
+  tl.to("#opt-bar",{y:236,duration:0.55,ease:"power2.inOut"},25.2);
+  tl.to("#opt-2",{backgroundColor:"transparent",duration:0.3},25.2);
+  tl.to("#opt-2 h2",{color:"#d2d6dc",duration:0.3},25.2);
+  tl.to("#opt-3",{backgroundColor:"rgba(224,173,120,0.05)",duration:0.3},25.35);
+  tl.to("#opt-3 h2",{color:"#f4f5f7",duration:0.3},25.35);
+  tl.to("#opt-bar",{y:354,duration:0.55,ease:"power2.inOut"},25.9);
+  tl.to("#opt-3",{backgroundColor:"transparent",duration:0.3},25.9);
+  tl.to("#opt-3 h2",{color:"#d2d6dc",duration:0.3},25.9);
+  tl.to("#opt-4",{backgroundColor:"rgba(224,173,120,0.05)",duration:0.3},26.05);
+  tl.to("#opt-4 h2",{color:"#f4f5f7",duration:0.3},26.05);
   tl.fromTo("#strengths-note",{opacity:0},{opacity:1,duration:0.4},25.4);
   tl.to("#s-strengths .scene",{opacity:0,duration:0.22,ease:"power2.in"},27.38);
 

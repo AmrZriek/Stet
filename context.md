@@ -40,14 +40,16 @@ Local build: `dist/build-cc5a762-20261115T152631/` (dirty-source manifest publis
 
 ## Model and prompt state
 
-The catalog pins llama.cpp b12359. LFM3 1.7B Q8 is the first-run recommendation;
-Ling and Qwen3.8 2B/4B remain alternatives. The default recommendation is separate
-from saved model paths and explicit sampling-preset application. Correction uses
-the LFM3 adapter for every job whose verified GGUF chat-template hash matches it,
-including owner instructions. Other supported templates retain their existing
-route. [The prompt contract](docs/contracts/PROMPT-ENGINEERING-REVIEW.md) owns wire
-behavior; [dated verification](docs/evidence/verification-2026-11-13.md) owns measured
-results and remaining semantic limitations.
+The catalog pins llama.cpp b12359. Ling 3.0 tiny Q4 (5.34 GB) is the first-run
+recommendation for accuracy, with LFM3 1.7B Q8 (1.85 GB) offered as a smaller
+option for lower-VRAM hardware; Qwen3.8 2B/4B remain alternatives. The default
+recommendation is separate from saved model paths and explicit sampling-preset
+application. Correction uses the constrained-JSON adapter (`lfm3::supports`) for
+every job whose verified GGUF chat-template hash matches LFM3 or Ling, including
+owner instructions. Other supported templates retain their existing route.
+[The prompt contract](docs/contracts/PROMPT-ENGINEERING-REVIEW.md) owns wire
+behavior; [dated verification](docs/evidence/verification-2026-11-13.md) owns
+measured results and remaining semantic limitations.
 
 ## Permanent Adversarial Test Suites
 

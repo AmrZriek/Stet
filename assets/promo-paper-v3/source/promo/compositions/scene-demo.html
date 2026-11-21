@@ -367,7 +367,7 @@
 
         // Phase 4 — the review affordance, then the window it opens
         tl.fromTo("#dm-proofdot", { opacity: 0, scale: 0.6 }, { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out" }, 4.62);
-        tl.fromTo("#dm-key", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.42, ease: "back.out(1.6)" }, 4.35);
+        tl.fromTo("#dm-key", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.42, ease: "back.out(1.6)" }, 3.85);
         tl.to("#dm-key .dm-keycap", { scale: 0.92, duration: 0.08, ease: "power2.in" }, 4.72);
         tl.to("#dm-key .dm-keycap", { scale: 1, duration: 0.22, ease: "power2.out" }, 4.82);
         tl.fromTo(
@@ -378,7 +378,7 @@
         );
 
         // Phase 5 — the proof gives way to the real window, overlapping, no paper gap
-        tl.to("#dm-key", { opacity: 0, duration: 0.26 }, 5.06);
+        tl.to("#dm-key", { opacity: 0, duration: 0.26 }, 5.18);
         tl.to("#dm-sheet", { opacity: 0, y: -26, duration: 0.52, ease: "power2.in" }, 4.86);
         tl.fromTo(
           "#dm-plate",

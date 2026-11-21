@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/stet-core", "crates/stet-engine", "crates/stet-native", "crates/stet-native-tests", "crates/stet-uia", "crates/stet-desktop", "crates/stet-wire", "crates/stet-store", "crates/stet-update"]
 
 [workspace.package]
-version = "0.1.1"
+version = "2.0.0"
 edition = "2024"
 license = "GPL-3.0-only"
 

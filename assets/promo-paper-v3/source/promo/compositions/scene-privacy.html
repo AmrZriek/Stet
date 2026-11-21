@@ -21,8 +21,8 @@
         .pv-left {
           position: absolute;
           left: 118px;
-          top: 306px;
-          width: 600px;
+          top: 292px;
+          width: 720px;
         }
 
         #pv-title {
@@ -43,7 +43,7 @@
         }
 
         #pv-sub {
-          margin-top: 40px;
+          margin-top: 34px;
           font-family: var(--sans);
           font-size: 34px;
           font-weight: 400;
@@ -53,13 +53,14 @@
         }
 
         #pv-note {
-          margin-top: 28px;
+          margin-top: 26px;
           font-family: var(--sans);
           font-size: 28px;
           font-weight: 600;
-          letter-spacing: 0.16em;
+          letter-spacing: 0.12em;
           text-transform: uppercase;
           color: var(--gold-dark);
+          white-space: nowrap;
         }
 
         #pv-rule {
@@ -73,18 +74,20 @@
 
         .pv-panel {
           position: absolute;
-          left: 980px;
-          top: 272px;
-          width: 822px;
-          height: 652px;
-          padding: 36px 44px 30px;
+          left: 960px;
+          top: 224px;
+          width: 842px;
+          padding: 34px 44px 32px;
+          display: flex;
+          flex-direction: column;
         }
 
         .pv-head {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          padding-bottom: 20px;
+          padding-bottom: 18px;
+          margin-bottom: 14px;
           border-bottom: 1.5px solid var(--line);
           font-family: var(--sans);
           font-size: 28px;
@@ -112,8 +115,8 @@
 
         .pv-node {
           display: flex;
-          gap: 28px;
-          padding: 12px 0;
+          gap: 26px;
+          padding: 10px 0;
         }
 
         .pv-node .n {
@@ -137,35 +140,31 @@
         }
 
         .pv-node p {
-          margin-top: 6px;
+          margin-top: 5px;
           font-family: var(--sans);
           font-size: 28px;
           font-weight: 400;
-          line-height: 1.4;
+          line-height: 1.38;
           color: var(--muted);
         }
 
         .pv-line {
           margin-left: 21px;
-          width: 4px;
-          height: 38px;
+          width: 3px;
+          height: 28px;
           background: var(--gold);
           transform-origin: top center;
         }
 
         .pv-foot {
-          position: absolute;
-          left: 44px;
-          right: 44px;
-          bottom: 30px;
+          margin-top: 22px;
           padding-top: 18px;
           border-top: 1.5px solid var(--line);
           font-family: var(--sans);
           font-size: 28px;
           font-weight: 500;
-          line-height: 1.45;
-          letter-spacing: 0.05em;
-          text-transform: uppercase;
+          line-height: 1.42;
+          letter-spacing: 0.04em;
           color: var(--muted);
         }
       </style>
