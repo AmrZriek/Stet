@@ -148,6 +148,14 @@ test("welcome sample renders through the inline diff wrapper", () => {
   assert.ok(!app.includes('holder.append(el("del"'), "a bare del/ins pair is not the approved diff rendering");
 });
 
+test("the review pane never paints the accent focus ring around the document", () => {
+  // Focus lands on the pane after every capture, so a document-sized accent outline reads as
+  // a yellow border around the window.
+  assert.match(css, /\.review-document:focus-visible\s*\{[^}]*outline:\s*none/);
+  assert.match(app, /focus\(\{ preventScroll: true, focusVisible: false \}\)/,
+    "neutral focus must not request a visible focus ring");
+});
+
 test("user text is rendering-safe and direction-isolated", () => {
   assert.ok(html.includes('id="review" tabindex="0"'));
   assert.match(html, /id="review"[^>]*dir="auto"/);

@@ -35,7 +35,7 @@ function harness(invoke = async () => {}) {
         addEventListener(name, handler) { handlers.set(name, handler); },
         async fire(name, event = {}) { return handlers.get(name)?.(event); },
         attributes: {},
-        focus() { context.document.activeElement = this; },
+        focus(options) { this.focusOptions = options; context.document.activeElement = this; },
         blur() { if (context.document.activeElement === this) context.document.activeElement = null; },
         select() {},
         setAttribute(name, value) { this.attributes[name] = String(value); },
@@ -429,6 +429,23 @@ test("a refused correction keeps its output labelled and cannot be copied or rep
   assert.match(node("review-refusal-reason").textContent, /selection changed/);
   assert.equal(node("review-refusal-lines").hidden, true, "line recovery is only offered for a multiline layout refusal");
   assert.equal(node("action-reason").hidden, true, "the banner already explains why nothing can be applied");
+});
+
+test("a refused capture with no correction states its reason on Review", () => {
+  const { api, node } = harness();
+  // The press selects Review before it knows whether the selection can be captured, so a
+  // refusal must explain itself where the owner is looking.
+  const state = inspect({ job: 0, busy: false, corrected: null, availability: "Ready", modelState: "Ready",
+    lastFailure: { operation: "capture", reason: "No text is selected. Select the passage you want corrected." } });
+  api.setState(state);
+  api.renderReview(state);
+  assert.equal(node("review-refusal").hidden, false);
+  assert.equal(node("review-refusal-title").textContent, "Nothing was applied");
+  assert.match(node("review-refusal-reason").textContent, /No text is selected/);
+  // Another host failure (a model load) never paints the empty review as refused.
+  api.renderReview(inspect({ job: 0, busy: false, corrected: null, availability: "Error", modelState: "Error",
+    lastFailure: { operation: "model_load", reason: "The server exited." } }));
+  assert.equal(node("review-refusal").hidden, true);
 });
 
 test("a failed read states the failure once and leaves a retry", () => {
@@ -1226,6 +1243,19 @@ test("navigating into Review neutralizes stale nav button focus without stealing
   const settingBtn = node("setting-nav-btn");
   settingBtn.focus();
   assert.equal(document.activeElement, settingBtn, "opening Settings does not pull focus back to Review");
+});
+
+test("neutral focus never asks the review pane for a focus ring", () => {
+  const { api, node, document } = harness();
+  api.setState(inspect({ job: 4, revision: 1, eligible: true, corrected: "Done.", busy: false }));
+  const review = node("review");
+  review.focusOptions = null;
+  assert.equal(api.focusReviewNeutral(), true);
+  assert.equal(document.activeElement, review);
+  assert.ok(review.focusOptions, "focus must be called with options");
+  assert.equal(review.focusOptions.preventScroll, true);
+  assert.equal(review.focusOptions.focusVisible, false,
+    "the browser must not paint the accent ring around the whole document pane");
 });
 
 test("first paint never focuses the review, so opening the app does not outline the document", () => {

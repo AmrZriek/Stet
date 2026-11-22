@@ -695,6 +695,22 @@ the remaining release gates.
   acceptance result. Chat dispatch waits for host acceptance before clearing its
   submitted draft and blocks duplicate pending submissions.
 
+## 17. Capture press navigation and review focus — 2026-11-22
+
+- A panel press that captures text (`capture`, `retry_capture`, `load_on_capture`, including the
+  tray's Correct Text items) selects Review when the worker accepts the press, not when the work
+  settles. The press's answer — a correction, a refusal, a retry, or the result of a model load it
+  started — is on Review whenever the window comes forward, never on the settings page the owner
+  left open. Silent mode still changes nothing, and a navigation the owner makes after the press
+  is not overridden.
+- A refused capture that produced no correction states its reason in the Review refusal banner
+  ("Nothing was applied") as well as the status line, because that surface is where the press
+  arrives.
+- The review pane never paints the accent focus ring. Neutral focus after a capture is bookkeeping
+  for Enter/Copy, and a document-sized outline around the pane reads as a yellow border around the
+  window: `.review-document:focus-visible` is explicitly unstyled, and programmatic neutral focus
+  requests no visible ring.
+
 ### Remaining implementation — 2026-10-18
 
 - While a correction is running, `streamSegments` contains plain generated text.

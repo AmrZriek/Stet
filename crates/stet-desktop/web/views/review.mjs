@@ -154,8 +154,11 @@ export function reviewModel(state, now) {
     documentLabel = "Model output \u2014 not accepted";
   }
 
+  // A refused capture never produced a correction, so the review has no job to attach the
+  // reason to. The banner still states it there: the press selects Review, and the reason it
+  // could not capture belongs on the surface that press opened, not only in the status line.
   var refusal = null;
-  if (!busy && corrected === null && job !== 0) {
+  if (!busy && corrected === null && (job !== 0 || failure !== null)) {
     if (cancelled) {
       refusal = {
         kind: "cancelled",

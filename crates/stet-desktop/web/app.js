@@ -216,7 +216,11 @@ function focusReviewNeutral() {
   const review = byId("review");
   if (!review || typeof review.focus !== "function") return false;
   try {
-    review.focus({ preventScroll: true });
+    // Moving focus here is bookkeeping, not keyboard navigation: the pane is a reading
+    // surface, and letting the browser paint its focus ring around the whole document
+    // reads as a yellow edge on the window. A real Tab into the pane still gets the
+    // pane's own focus treatment.
+    review.focus({ preventScroll: true, focusVisible: false });
   } catch {
     review.focus();
   }

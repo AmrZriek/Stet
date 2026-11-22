@@ -2568,6 +2568,26 @@ fn capture_view(shared: &Arc<Mutex<Shared>>, silent: bool) -> Option<&'static st
     Some("review")
 }
 
+/// Operations that capture the owner's selection: a panel press of one of these is a request to
+/// see Review, whatever the outcome is.
+fn capture_operation(name: &str) -> bool {
+    matches!(name, "capture" | "retry_capture" | "load_on_capture")
+}
+
+/// Select Review for a panel capture press and tell the open surface to follow.
+///
+/// This happens when the press is accepted, not when the work settles: a capture that starts by
+/// loading a model, a retry or a refusal must all answer on the review surface, and selecting it
+/// up front never overrides a navigation the owner makes afterwards.
+fn select_review_for_capture(app: &tauri::AppHandle, shared: &Arc<Mutex<Shared>>, name: &str) {
+    if !capture_operation(name) {
+        return;
+    }
+    if let Some(view) = capture_view(shared, false) {
+        let _ = app.emit("stet://navigate", json!({"view": view}));
+    }
+}
+
 fn show_status_without_focus(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let handle = app.clone();
@@ -3215,6 +3235,13 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             continue;
         }
         let mut silent = request.args["mode"].as_str() == Some("silent");
+        // A panel press captures text so that the owner can see its result on Review. Selecting
+        // that surface here, before any loading or selection work, is what makes a refusal, a
+        // retry or a capture against an unloaded model answer on Review instead of leaving the
+        // settings page the owner last opened on screen when the window comes forward.
+        if !silent {
+            select_review_for_capture(&app, &shared, &request.name);
+        }
         // A fresh capture supersedes the old review even if loading or selection validation
         // fails. Retry is a separate operation and keeps its saved-original comparison.
         if matches!(request.name.as_str(), "capture" | "load_on_capture") {
@@ -3391,6 +3418,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                                         Ok((target, doc, opts)) => {
                                                             let capture_info = target.provenance_summary();
                                                             if !prep_silent {
+                                                                // This press arrived while a settings-initiated load was
+                                                                // running; it still asks for Review, so the window this
+                                                                // load later opens (or the refusal it reports) shows the
+                                                                // capture instead of the settings page.
+                                                                select_review_for_capture(&app, &shared, &req.name);
                                                                 set(&shared, |view| view["windowDismissed"] = false.into());
                                                             } else {
                                                                 show_silent_status(&app, "Loading model…", osd::OsdKind::Loading);
@@ -3505,8 +3537,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 prep_silent,
                             );
                         });
-                        if let Some(view) = capture_view(&shared, prep_silent) {
-                            let _ = app.emit("stet://navigate", json!({"view": view}));
+                        // Review was selected when this press was accepted; a panel press now
+                        // brings the window forward to show the captured text.
+                        if !prep_silent {
                             show(&app);
                         }
                         correct(
@@ -3757,10 +3790,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         view["capturedTemplate"] = json!(selection.template_id);
                         reset_capture_delivery_view(view);
                     });
-                    // The panel flow brings Review forward before correcting. Silent mode
-                    // must leave the editor focused; its notice appears after the copy.
-                    if let Some(view) = capture_view(&shared, silent) {
-                        let _ = app.emit("stet://navigate", json!({"view": view}));
+                    // Review was selected when this press was accepted; the panel flow now
+                    // brings the window forward before correcting. Silent mode must leave the
+                    // editor focused; its notice appears after the copy.
+                    if !silent {
                         show(&app);
                     }
                     correct(
@@ -5925,6 +5958,37 @@ mod operation_tests {
                 assert_eq!(state.view["job"], 17);
                 assert_eq!(state.view["original"], "The captured original.");
             }
+        }
+    }
+
+    #[test]
+    fn every_panel_capture_press_answers_on_review() {
+        // A press that retries a replacement or one that must load the model first is still a
+        // capture press: it selects Review, so a refusal or a slow load cannot leave the window
+        // showing the settings page the owner last opened.
+        for name in ["capture", "retry_capture", "load_on_capture"] {
+            assert!(capture_operation(name), "{name} captures text");
+            for previous in ["settings.models", "chat", "history", "about"] {
+                let (controller, _) = fixture(initial_view(previous));
+                let root = std::env::temp_dir().join(format!(
+                    "stet-capture-press-{}-{}-{}",
+                    std::process::id(),
+                    name,
+                    previous
+                ));
+                let mut host = Host::open(root, Some(previous.into()));
+                host.view = previous.into();
+                controller.shared.lock().unwrap().host = Some(host);
+                // What the worker does when it accepts the press, minus the app handle that
+                // emits the navigation.
+                assert_eq!(capture_view(&controller.shared, false), Some("review"));
+                let state = controller.shared.lock().unwrap();
+                assert_eq!(state.view["view"], "review", "{name} from {previous}");
+                assert_eq!(state.host.as_ref().unwrap().view, "review");
+            }
+        }
+        for name in ["load", "model_restart", "rerun", "edit", "shutdown"] {
+            assert!(!capture_operation(name), "{name} is not a capture press");
         }
     }
 

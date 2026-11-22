@@ -205,3 +205,33 @@ across two views and still arrives as one chunk. Invariants and tests:
   - Added header Settings button (`#app-settings` SVG cogwheel) in `.app-controls` beside `?` (hidden while inside Settings).
   - Added an above-the-fold `Keep loaded: On/Off` toggle button (`#model-keep-loaded-btn`, `toggle-keep-loaded`) in `Settings -> Models`, synced with `models.correction.keep_loaded`; disabled `#correction-idle` and `#chat-idle` inputs with explicit auto-release-off notes while `keep_loaded` is active.
   - Shortened the clipped `#chat-settings-model` placeholder (`"Inherits correction"`).
+
+## 2026-11-22: capture press always answers on Review, and the pane stops drawing a focus ring
+
+- **Wrong surface after a capture press (`main.rs`)**: a panel press only selected Review on the
+  paths that reached `capture_view` at capture time, so a refused capture, a replacement retry, and
+  a capture queued behind a settings-initiated model load all brought the window forward on the
+  settings page the owner had left open (reproduced live: F9 with no live selection from
+  Settings → window appeared on Settings with only a status-line reason). `select_review_for_capture`
+  now selects Review when the worker accepts a `capture`/`retry_capture`/`load_on_capture` press,
+  including a pending press taken inside the load loop; silent presses are unchanged, and a
+  navigation made after the press is not overridden. The duplicate capture-time selections were
+  removed because the press-time selection covers them.
+- **Refusal banner (`web/views/review.mjs`)**: a refused capture never mints a job, so the review
+  banner was suppressed (`job !== 0`) and the reason lived only in the status line. The banner now
+  states "Nothing was applied" with the recorded capture reason; host failures that are not
+  correction operations (a model load) still never paint the empty review as refused.
+- **Yellow window edges (`web/app.js`, `web/style.css`)**: `focusReviewNeutral` focuses the review
+  pane after every capture so Enter-to-replace has an owner. Once the page had seen keyboard input,
+  Chromium matched `:focus-visible` on that pane and the global accent rule drew a 2px amber
+  outline around the whole review document, which reads as a yellow border around the window (the
+  report's "text window opens highlighted sometimes"). Neutral focus now passes
+  `focusVisible: false`, and `.review-document:focus-visible` never paints the accent ring.
+- **Tests**: `operation_tests::every_panel_capture_press_answers_on_review`, JS
+  `neutral focus never asks the review pane for a focus ring`,
+  `a refused capture with no correction states its reason on Review`, and the structural guard for
+  the pane's focus rule. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+  --locked -- -D warnings`, `cargo test --workspace --locked` and 269 web tests pass; verified in
+  the real WebView2 through CDP: hidden Settings + refused capture → Review with the banner, live
+  selection + Enter → `Replacement verified.`, and no accent outline while `#review` held
+  `:focus-visible`.

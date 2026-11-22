@@ -25,6 +25,10 @@ button{cursor:pointer}
 button:disabled{cursor:not-allowed;opacity:.5}
 a{color:var(--amber)}
 :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+/* The review pane is a reading surface and the Enter target, not a control. Focused
+   programmatically after every capture, its document-sized accent ring read as a yellow
+   border around the window, so the pane never paints one. */
+.review-document:focus-visible{outline:none}
 ::selection{background:var(--amber);color:var(--base)}
 ::placeholder{color:var(--muted);opacity:1}
 .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
