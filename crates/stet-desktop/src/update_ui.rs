@@ -130,11 +130,13 @@ impl UpdateState {
     }
 
     pub fn check(&mut self) -> Result<(), String> {
+        let local_phase = matches!(self.phase.as_str(), "staged" | "restart-required")
+            .then(|| self.phase.clone());
         self.refresh();
         // No production feed/key is configured. This is an honest unavailable
         // state, never an “up to date” claim and never a network call.
         self.available = None;
-        self.phase = "unavailable".into();
+        self.phase = local_phase.unwrap_or_else(|| "unavailable".into());
         self.error =
             Some("No update feed is configured for this build; no update was checked.".into());
         Ok(())
@@ -514,8 +516,13 @@ mod tests {
         let mut update =
             UpdateState::open_at(&root, "1.0.0", VerificationPolicy::development_unsigned());
         update.staged = Some(staged);
+        update.phase = "staged".into();
+        update.check().unwrap();
+        assert_eq!(update.view()["phase"], "staged");
+        assert_eq!(update.view()["stagedVersion"], "2.0.0");
         update.install().unwrap();
         assert_eq!(install.current_version().unwrap(), Some(version));
+        update.check().unwrap();
         assert_eq!(update.view()["phase"], "restart-required");
         assert_eq!(update.view()["restartRequired"], true);
     }

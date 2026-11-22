@@ -53,6 +53,18 @@ The preceding audit reconciled 74 capture failures across 659 logged events. Cur
 
 ## Release audit repairs (2026-11-22)
 
+The follow-up to the independent audit makes recording opt-in for new history
+journals and makes journal consent authoritative on restart. Diagnostics preview
+and export scrub credential fields even in older stored lines. Temporary clipboard
+operations require restorable formats, and clipboard capture refuses known terminal
+processes and ambiguous terminal hosts. A capture queued during model loading keeps
+its original foreground target and can report a refusal while loading continues.
+The update feed check preserves locally staged and restart-required states.
+Verification on Windows passed 1,127 workspace tests (20 ignored), 269 web
+tests, strict Clippy and the standalone native check. The release build
+passed the private-desktop launch and close smoke after a nonactivating
+status reveal. Physical clipboard, terminal and model testing remain open.
+
 History clearing retains the previous journal as a backup and discloses that
 in the confirmation. Diagnostic recording turns off immediately and reports a
 failed preference save. The Windows packaging release mode signs staged

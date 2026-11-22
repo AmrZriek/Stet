@@ -653,7 +653,7 @@ pub fn redact_credentials(value: &Value) -> Value {
 /// Redact one stored JSON line for preview or export.
 pub fn redact_line(line: &str) -> String {
     match serde_json::from_str::<Value>(line) {
-        Ok(value) => redact_value(&value).to_string(),
+        Ok(value) => redact_value(&redact_credentials(&value)).to_string(),
         Err(_) => {
             // Never echo text this build cannot classify.
             format!("<unparsed diagnostic line: {} chars>", line.chars().count())

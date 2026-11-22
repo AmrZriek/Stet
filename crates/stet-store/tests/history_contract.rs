@@ -10,7 +10,8 @@ use std::path::Path;
 
 use serde_json::Value;
 use stet_v2_store::history::{
-    Consent, DeliveryState, HISTORY_CAP, HISTORY_DOCUMENT, History, HistoryEntry, UndoRedeem,
+    Consent, DeliveryState, HISTORY_CAP, HISTORY_DOCUMENT, HISTORY_MAX_BYTES, History,
+    HistoryEntry, UndoRedeem,
 };
 
 use common::temp_root;
@@ -32,6 +33,24 @@ fn enabled_history(root: &Path) -> History {
     history.load().unwrap();
     history.enable(Consent::owner_granted()).unwrap();
     history
+}
+
+#[test]
+fn history_cap_counts_escaped_bytes_and_leaves_room_to_disable() {
+    let root = temp_root("history-escaped-byte-cap");
+    let mut history = enabled_history(&root);
+    for i in 0..5 {
+        let mut entry = HistoryEntry::new(format!("escaped-{i}"), "\"".repeat(450_000));
+        entry.corrected = Some("\\".repeat(450_000));
+        assert!(history.record(entry).unwrap());
+    }
+    assert_eq!(history.entries().len(), 4);
+    assert_eq!(history.entries()[0].id, "escaped-1");
+    assert!(fs::metadata(root.join(HISTORY_DOCUMENT)).unwrap().len() <= HISTORY_MAX_BYTES as u64);
+    history.disable().unwrap();
+    history.load().unwrap();
+    assert!(!history.is_enabled());
+    assert_eq!(history.entries().len(), 4);
 }
 
 fn entry(id: &str, delivery: DeliveryState) -> HistoryEntry {

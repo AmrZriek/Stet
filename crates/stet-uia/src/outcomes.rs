@@ -45,8 +45,13 @@ pub fn exceeds_capture_cap(text_units: usize, text_utf8_bytes: usize) -> bool {
 ///
 /// `ConsoleWindowClass` is the classic conhost window class; `CASCADIA_HOSTING_WINDOW_CLASS`
 /// is Windows Terminal's host window class (documented window classes of the console hosts).
-pub const TERMINAL_WINDOW_CLASSES: &[&str] =
-    &["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"];
+pub const TERMINAL_WINDOW_CLASSES: &[&str] = &[
+    "ConsoleWindowClass",
+    "CASCADIA_HOSTING_WINDOW_CLASS",
+    "mintty",
+    "PuTTY",
+    "VirtualConsoleClass",
+];
 
 /// Win32 window class names are compared exactly: they are byte strings, not
 /// case-folded identifiers.
@@ -427,9 +432,12 @@ mod tests {
     }
 
     #[test]
-    fn terminal_classes_are_exactly_the_console_hosts() {
+    fn terminal_classes_match_known_hosts_without_blocking_shared_web_classes() {
         assert!(is_terminal_window_class("ConsoleWindowClass"));
         assert!(is_terminal_window_class("CASCADIA_HOSTING_WINDOW_CLASS"));
+        assert!(is_terminal_window_class("mintty"));
+        assert!(is_terminal_window_class("PuTTY"));
+        assert!(!is_terminal_window_class("Chrome_WidgetWin_1"));
         assert!(!is_terminal_window_class("Notepad"));
         assert!(!is_terminal_window_class("consolewindowclass"));
         assert!(!is_terminal_window_class(""));

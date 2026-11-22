@@ -496,6 +496,11 @@ fn a_separate_chat_backend_is_available_while_the_correction_model_is_unloaded()
     host.sync(&mut view, "Unloaded", None);
     assert_eq!(view["chat"]["available"], true);
     assert_eq!(view["chat"]["modelState"], "Unloaded");
+    assert_eq!(
+        host.action(&mut view, "chat_send", &json!({"text": "Explain this"}))
+            .unwrap(),
+        Some(Deferred::ChatSend)
+    );
     // The worker reports the separate chat process loaded; correction stays unloaded.
     host.chat_loaded = true;
     host.sync(&mut view, "Unloaded", None);
@@ -506,6 +511,12 @@ fn a_separate_chat_backend_is_available_while_the_correction_model_is_unloaded()
 #[test]
 fn busy_chat_rejects_another_send_without_mutating_the_conversation() {
     let (mut host, mut view) = host("chat-busy");
+    let server = host.root.join("llama-server.exe");
+    let model = host.root.join("correction.gguf");
+    for path in [&server, &model] {
+        std::fs::write(path, b"stub").unwrap();
+    }
+    host.settings.set_paths(&server, &model).unwrap();
     view["availability"] = json!("Ready");
     view["original"] = json!("Selected text 😀");
     host.action(&mut view, "chat_send", &json!({"text": "Explain this"}))

@@ -92,7 +92,7 @@ pub fn default_document() -> Value {
             {"id": "silent", "binding": "F10", "mode": "silent", "task": "spelling"},
             {"id": "rewrite", "binding": "Shift+F9", "mode": "panel", "task": "rewrite"}
         ]},
-        "history": {"requested_enabled": true, "limit": 200},
+        "history": {"requested_enabled": false, "limit": 200},
         "diagnostics": {"redact_text": true, "content_recording": true},
         "migration": {}
     })
@@ -168,9 +168,6 @@ pub struct SettingsDocument {
     write_blocked: Option<String>,
     settings_paths: Vec<String>,
     warning: Option<String>,
-    /// True only when the stored document was read and understood. Defaults are in use
-    /// otherwise, so anything that needs the owner's actual stored choice must check this.
-    stored_readable: bool,
 }
 
 impl SettingsDocument {
@@ -183,15 +180,12 @@ impl SettingsDocument {
         let mut warning = None;
         let mut persist = false;
         let mut write_blocked = None;
-        let mut stored_readable = false;
         let mut body = match store.load_optional(&spec) {
             Ok(Some(loaded)) => {
-                stored_readable = loaded.warning.is_none();
                 if let Some(surface) = loaded.warning {
                     warning = Some(surface.detail);
                 }
                 if let Err(detail) = validate_shapes(&loaded.body) {
-                    stored_readable = false;
                     write_blocked = Some(detail.clone());
                     warning = Some(format!(
                         "The settings document has a shape this build does not understand, so defaults are in use and the file was kept unchanged: {detail}"
@@ -250,7 +244,6 @@ impl SettingsDocument {
             body,
             settings_paths,
             warning,
-            stored_readable,
         };
         if persist && let Err(error) = document.save() {
             document.warning = Some(format!("Settings were not written: {error}"));
@@ -283,12 +276,6 @@ impl SettingsDocument {
 
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
-    }
-
-    /// Whether the stored document was read and understood as written. When it was not, the
-    /// body is the shipped default, which is not the owner's saved choice.
-    pub fn stored_readable(&self) -> bool {
-        self.stored_readable
     }
 
     pub fn write_blocked_reason(&self) -> Option<&str> {
@@ -633,6 +620,11 @@ impl SettingsDocument {
     /// dedicated history consent writer (history_enable is the only path).
     pub fn set_history_requested(&mut self, enabled: bool) -> Result<(), String> {
         self.body["history"]["requested_enabled"] = Value::Bool(enabled);
+        self.save()
+    }
+
+    pub fn set_diagnostic_recording(&mut self, enabled: bool) -> Result<(), String> {
+        self.body["diagnostics"]["content_recording"] = Value::Bool(enabled);
         self.save()
     }
 
@@ -993,8 +985,9 @@ fn settable_paths() -> Vec<String> {
         }
         walk(value, &format!("writing.{key}"), &mut paths);
     }
-    const DEDICATED_ACTIONS: [&str; 5] = [
+    const DEDICATED_ACTIONS: [&str; 6] = [
         "history.requested_enabled",
+        "diagnostics.content_recording",
         "chat.session_mode",
         "backend.executable.path",
         "models.correction.path",

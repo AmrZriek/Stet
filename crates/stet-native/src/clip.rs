@@ -639,6 +639,22 @@ impl Snapshot {
         self.blobs.iter().map(|blob| blob.bytes.len()).sum()
     }
 
+    pub(crate) fn require_restorable(&self) -> Result<(), ClipError> {
+        let has_dib = self
+            .blobs
+            .iter()
+            .any(|blob| matches!(blob.format, F_DIB | F_DIBV5));
+        for (format, name) in &self.synthesised {
+            if *format != CF_BITMAP.0 as u32 || !has_dib {
+                return Err(ClipError::UnsupportedFormat {
+                    format: *format,
+                    name: name.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub fn to_json(&self) -> crate::json::Json {
         crate::json::Json::object(vec![
             ("seq", crate::json::Json::Int(self.seq as i64)),
@@ -1268,17 +1284,6 @@ fn assemble_snapshot(
         // A positively observed empty clipboard: a valid state, not a refusal.
         return Ok((Vec::new(), Vec::new()));
     }
-    // Windows materialises a `CF_BITMAP` beside a DIB placed on the
-    // clipboard (measured on this build), and a GDI object is not a
-    // duplicable representation. When a DIB is present the synthesis is
-    // recorded and skipped: the §7 table carries the DIB itself, and
-    // refusing here would make the documented DIB/DIBV5 set impossible to
-    // snapshot. With no DIB there is nothing to attribute a bitmap to, so
-    // it still refuses — an unduplicable format must never be a silent
-    // drop.
-    let has_dib = formats
-        .iter()
-        .any(|id| *id == CF_DIB.0 as u32 || *id == CF_DIBV5.0 as u32);
     let mut synthesised: Vec<(u32, String)> = Vec::new();
     let mut blobs = Vec::new();
     let mut total_bytes = 0usize;
@@ -1287,18 +1292,9 @@ fn assemble_snapshot(
         let class = classify_format(format, Some(&name), html_id, rtf_id, marker_id);
         match class {
             FormatClass::Supported | FormatClass::PrivacyMarker | FormatClass::ProbeMarker => {}
-            FormatClass::SynthesisedBitmap if has_dib => {
-                synthesised.push((format, name));
-                continue;
-            }
             FormatClass::SynthesisedBitmap | FormatClass::Unsupported => {
-                // The clipboard frequently carries private or app-registered
-                // formats (for example a shell DataObject) that are handles,
-                // not duplicable bytes. Refusing the whole publication made
-                // Copy corrected and Replace unusable whenever such a format
-                // was present. Record the format as seen-and-skipped and keep
-                // the supported representations; the publication replaces the
-                // clipboard anyway.
+                // Permanent Copy can use a partial snapshot. Temporary callers
+                // check whether every skipped format is reconstructible.
                 synthesised.push((format, name));
                 continue;
             }
@@ -2123,14 +2119,11 @@ pub struct PasteSession {
 }
 
 impl PasteSession {
-    /// Snapshot the clipboard best-effort, then publish `text` as a
+    /// Snapshot the clipboard, then publish `text` as a
     /// delayed-render promise with the §7 privacy and publication markers.
     ///
-    /// Supported representations are duplicated before anything is mutated so
-    /// they can be restored. Private/registered formats that cannot be
-    /// duplicated are recorded as seen-and-skipped instead of blocking Copy
-    /// corrected or Replace. Returns once the publication is on the clipboard
-    /// and the owner is pumping.
+    /// Refuses if any representation cannot be restored. Returns once the
+    /// publication is on the clipboard and the owner is pumping.
     pub fn begin(text: &str) -> Result<Self, ClipError> {
         preflight_text(text)?;
         let paste_text = clipboard_text(text);
@@ -2396,7 +2389,10 @@ unsafe fn transaction_body(
         // refused rather than partially read. The gate after it lets the
         // isolated regression copy something newer in the window between
         // snapshot and publication; in a normal run the gate is inert.
-        let snapshot = match live_snapshot() {
+        let snapshot = match live_snapshot().and_then(|snapshot| {
+            snapshot.require_restorable()?;
+            Ok(snapshot)
+        }) {
             Ok(snapshot) => snapshot,
             Err(err) => {
                 let _ = published.send(Err(err.clone()));
@@ -3596,6 +3592,25 @@ mod tests {
             vec![CF_DIB.0 as u32]
         );
         assert_eq!(synthesised, vec![(bitmap, "Bitmap".to_string())]);
+    }
+
+    #[test]
+    fn temporary_clipboard_mutation_requires_every_format_to_be_restorable() {
+        let mut prior = Snapshot::empty(1);
+        assert!(prior.require_restorable().is_ok());
+        prior.synthesised.push((0xC123, "Private".into()));
+        assert!(matches!(
+            prior.require_restorable(),
+            Err(ClipError::UnsupportedFormat { format: 0xC123, .. })
+        ));
+        prior.synthesised = vec![(CF_BITMAP.0 as u32, "Bitmap".into())];
+        assert!(prior.require_restorable().is_err());
+        prior.blobs.push(FormatBlob {
+            format: F_DIB,
+            name: "CF_DIB".into(),
+            bytes: dib(0, 48),
+        });
+        assert!(prior.require_restorable().is_ok());
     }
 
     #[test]

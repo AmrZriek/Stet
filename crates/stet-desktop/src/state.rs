@@ -178,7 +178,7 @@ impl Host {
         if !enabled {
             self.diagnostics.disable();
         }
-        self.settings.set("diagnostics.content_recording", json!(enabled)).map_err(|error| {
+        self.settings.set_diagnostic_recording(enabled).map_err(|error| {
             if enabled {
                 format!("Recording could not be enabled: {error}")
             } else {
@@ -350,21 +350,9 @@ impl Host {
     pub fn open(root: PathBuf, startup_view: Option<String>) -> Host {
         let events = crate::runtime_events::RuntimeEvents::new(&root);
         let settings = SettingsDocument::open(&root);
-        let warning = settings.warning().map(str::to_owned);
-        let mut history = HistoryUi::open(&root);
-        // A saved request is a real request: recording resumes at launch instead of waiting
-        // for the owner to toggle a checkbox that already reads "on".
-        let mut warning = warning.clone();
-        // Only a settings document this build actually read can start recording. A document
-        // it had to repair or that belongs to a newer schema is not consent, so an unreadable
-        // profile never begins recording even though the in-memory default asks for it.
-        if settings.stored_readable()
-            && settings.boolean("history.requested_enabled") == Some(true)
-            && !history.enabled()
-            && let Err(error) = history.set_enabled(true)
-        {
-            warning = Some(format!("History recording could not start: {error}"));
-        }
+        let mut warning = settings.warning().map(str::to_owned);
+        // The journal owns consent. A legacy true preference may have been a shipped default.
+        let history = HistoryUi::open(&root);
         if let Some(backend_path) = settings.backend_executable()
             && backend_path.contains("b12110")
             && warning.is_none()
@@ -636,6 +624,28 @@ impl Host {
         })
     }
 
+    fn chat_unavailable_reason(&self, view: &Value) -> Option<&'static str> {
+        if view["busy"] == true {
+            return Some("Wait for the current operation to finish before asking Stet.");
+        }
+        let model = self
+            .settings
+            .chat_path()
+            .or_else(|| self.settings.correction_path());
+        if self
+            .settings
+            .backend_executable()
+            .is_none_or(|path| !Path::new(&path).is_file())
+            || model.is_none_or(|path| !Path::new(&path).is_file())
+        {
+            return Some("Choose an existing local server and model before asking Stet.");
+        }
+        if view["original"].as_str().is_none_or(str::is_empty) {
+            return Some("Capture a selection before asking about it.");
+        }
+        None
+    }
+
     /// Write the additive contract block into the state document. Availability comes from
     /// the worker; modelState is derived from it here so the two can never disagree.
     pub fn sync(&self, view: &mut Value, availability: &str, reason: Option<&str>) {
@@ -694,25 +704,7 @@ impl Host {
         } else {
             "Unloaded"
         };
-        let chat_disabled = if self.settings.backend_executable().is_none()
-            || (inherits && self.settings.correction_path().is_none())
-        {
-            Some("Choose a local server and model before asking Stet.".to_owned())
-        } else if view["busy"] == true {
-            Some("Wait for the current operation to finish before asking Stet.".to_owned())
-        } else if view["original"].as_str().is_none_or(str::is_empty) {
-            Some("Capture a selection before asking about it.".to_owned())
-        } else if chat_path
-            .as_deref()
-            .is_some_and(|path| !Path::new(path).is_file())
-        {
-            Some(
-                "The configured chat model file is missing; choose another or clear it to inherit the correction model."
-                    .to_owned(),
-            )
-        } else {
-            None
-        };
+        let chat_disabled = self.chat_unavailable_reason(view).map(str::to_owned);
         view["chat"] = self.chat.view(
             chat_disabled.is_none(),
             chat_disabled,
@@ -954,6 +946,9 @@ impl Host {
                         "Use the explicit Windows startup toggle so registration can be verified."
                             .into(),
                     );
+                }
+                if path == "diagnostics.content_recording" {
+                    return Err("Use the dedicated diagnostics recording control.".into());
                 }
                 if path.starts_with("models.shared_hardware.") || path == "backend.device" {
                     return Err("Use the Models hardware controls; unload the model before changing its launch settings.".into());
@@ -1426,10 +1421,8 @@ impl Host {
             }
             "chat_send" => {
                 let text = args["text"].as_str().ok_or("Missing chat text")?;
-                if view["busy"] == true || view["availability"] != "Ready" {
-                    return Err(
-                        "Load the model and wait for the current operation before chatting.".into(),
-                    );
+                if let Some(reason) = self.chat_unavailable_reason(view) {
+                    return Err(reason.into());
                 }
                 let source = view["original"]
                     .as_str()
@@ -1716,6 +1709,46 @@ mod tests {
     }
 
     #[test]
+    fn history_requires_journal_consent_across_launches() {
+        let mut host = temporary_host("history-consent");
+        let root = host.root.clone();
+        assert!(!host.history.enabled());
+        assert!(!Host::open(root.clone(), None).history.enabled());
+        host.settings.set_history_requested(true).unwrap();
+        let mut host = Host::open(root.clone(), None);
+        assert!(!host.history.enabled(), "legacy default is not consent");
+        let mut view = json!({"busy":false,"job":0,"availability":"Unloaded"});
+        host.action(&mut view, "history_enable", &json!({"enabled":true}))
+            .unwrap();
+        assert!(Host::open(root.clone(), None).history.enabled());
+        host.history.set_enabled(false).unwrap();
+        assert!(
+            !Host::open(root, None).history.enabled(),
+            "the journal's disable survives a stale request"
+        );
+    }
+
+    #[test]
+    fn diagnostics_recording_cannot_be_set_through_generic_settings() {
+        let mut host = temporary_host("diagnostics-owner-action");
+        let mut view = json!({"busy":false,"job":0,"availability":"Unloaded"});
+        let result = host.action(
+            &mut view,
+            "settings_set",
+            &json!({"path":"diagnostics.content_recording","value":false}),
+        );
+        assert!(result.is_err());
+        assert!(host.diagnostics.is_enabled());
+        assert!(
+            !host
+                .settings
+                .settings_paths()
+                .iter()
+                .any(|path| path == "diagnostics.content_recording")
+        );
+    }
+
+    #[test]
     fn history_disable_stops_recording_even_if_settings_are_read_only() {
         let mut host = temporary_host("history-disable-readonly");
         let root = host.root.clone();
@@ -1755,17 +1788,16 @@ mod tests {
             !host.history.enabled(),
             "a failed enable must not start recording"
         );
-        // The rollback restores what the profile asked for before the attempt. Recording is
-        // requested by default now, so that is what a fresh profile holds.
+        // The rollback restores the disabled preference of a fresh profile.
         assert_eq!(
             host.settings.boolean("history.requested_enabled"),
-            Some(true)
+            Some(false)
         );
         assert_eq!(
             Host::open(root.clone(), None)
                 .settings
                 .boolean("history.requested_enabled"),
-            Some(true)
+            Some(false)
         );
         // An unreadable journal still never yields an open recording session.
         assert!(!Host::open(root.clone(), None).history.enabled());
@@ -1778,13 +1810,21 @@ mod tests {
     #[test]
     fn invalid_chat_drafts_preserve_the_conversation_from_a_previous_capture() {
         let mut host = temporary_host("invalid-chat");
+        let server = host.root.join("llama-server.exe");
+        let model = host.root.join("foundation.gguf");
+        std::fs::write(&server, b"fixture").unwrap();
+        std::fs::write(&model, b"fixture").unwrap();
+        host.settings.set_backend_path(&server).unwrap();
+        host.settings.set_correction_path(&model).unwrap();
         host.chat.set_source("first capture");
         host.chat
             .push_user("Question about the first capture")
             .unwrap();
         host.chat.push_assistant("The first answer");
         let previous = host.chat.turns("System");
-        let mut view = json!({"busy":false,"availability":"Ready","original":"new capture"});
+        let mut view = json!({"busy":false,"availability":"Unloaded","original":"new capture"});
+        host.sync(&mut view, "Unloaded", None);
+        assert_eq!(view["chat"]["available"], true);
         for text in [
             " ".to_owned(),
             "x".repeat(crate::chat::MAX_MESSAGE_SCALARS + 1),

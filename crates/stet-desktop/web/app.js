@@ -38,7 +38,7 @@ function setHidden(id, hidden) {
 }
 
 function ensureChecked(input, checked) {
-  if (input && document.activeElement !== input && input.checked !== checked) input.checked = checked;
+  if (input && input.checked !== checked) input.checked = checked;
 }
 
 function ensureValue(input, value) {

@@ -143,6 +143,10 @@ The clipboard transaction MUST use §7's strict full-format snapshot
 before mutation; unsupported formats refuse without touching it. Restore
 only under the publication sequence+marker guard so a newer user copy
 wins, and keep the owner alive long enough for a delayed consumer read.
+This applies to temporary capture, Replace and Undo. Explicit Copy may
+replace the clipboard at the owner's request even if a private format is
+unavailable to the snapshot. A bitmap derived from a captured DIB can be
+restored through the DIB representation.
 This deliberately does **not** import Handy's default fixed-delay,
 text-or-image-only clipboard snapshot, which could discard formats and
 overwrite a later copy. Source consulted:

@@ -403,6 +403,28 @@ fn redacted_preview_and_export_hide_content_and_user_paths() {
 }
 
 #[test]
+fn stored_credential_fields_are_scrubbed_from_preview_and_both_export_modes() {
+    let root = temp_root("diag-legacy-credentials");
+    let log = BoundedLog::new(&root, "corrections.jsonl").unwrap();
+    log.append_record(&json!({
+        "requests": [{"Authorization":"credential-sentinel","api_key":"nested-sentinel"}],
+        "original": "original-sentinel"
+    }))
+    .unwrap();
+    let diagnostics = ContentDiagnostics::new(&root).unwrap();
+    let preview = diagnostics.preview(10).unwrap();
+    let redacted = diagnostics.export_redacted().unwrap();
+    let full = diagnostics.export_with_redaction(false).unwrap();
+    for report in [&preview, &redacted, &full] {
+        assert!(!report.contains("credential-sentinel"));
+        assert!(!report.contains("nested-sentinel"));
+    }
+    assert!(!preview.contains("original-sentinel"));
+    assert!(!redacted.contains("original-sentinel"));
+    assert!(full.contains("original-sentinel"));
+}
+
+#[test]
 fn redaction_never_echoes_a_line_it_cannot_parse() {
     let redacted = redact_line("not json The owners secret payload 12345");
     assert!(!redacted.contains("secret"));

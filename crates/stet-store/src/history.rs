@@ -43,13 +43,9 @@ pub const HISTORY_CAP: usize = 200;
 /// as the entry ceiling drops them.
 pub const HISTORY_MAX_BYTES: usize = 8 * 1024 * 1024;
 
-/// Rough retained size of one record: its text plus the fixed per-record overhead.
+/// Encoded JSONL size, including escaping and the line separator.
 fn record_bytes(entry: &HistoryEntry) -> usize {
-    entry.id.len() + entry.original.len() + entry.corrected.as_deref().map_or(0, str::len) + 256
-}
-
-fn records_bytes(records: &[HistoryEntry]) -> usize {
-    records.iter().map(record_bytes).sum()
+    entry.to_json().to_string().len() + 1
 }
 
 /// The stored history document inside a profile root.
@@ -509,11 +505,13 @@ impl History {
         }
         // The byte ceiling is the second half of the same promise: retained history has a
         // size the owner can predict, and the oldest records are the ones that go.
-        let mut bytes = records_bytes(&records);
+        // Leave room for the slightly longer disabled header so Stop still fits.
+        let mut bytes = encode_history(false, &[], &self.quarantine).len()
+            + records.iter().map(record_bytes).sum::<usize>();
         while bytes > HISTORY_MAX_BYTES && records.len() > 1 {
             let evicted = records.remove(0);
             undo.remove(&evicted.id);
-            bytes = records_bytes(&records);
+            bytes -= record_bytes(&evicted);
         }
         self.commit(self.enabled, records, undo)?;
         Ok(true)

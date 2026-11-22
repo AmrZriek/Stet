@@ -9,10 +9,12 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
 use windows::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+use windows::core::PWSTR;
 
 /// May be signalled from the hotkey/UI thread without taking the native mutex.
 #[derive(Clone, Default)]
@@ -691,7 +693,13 @@ impl NativeSession {
             // A simulated session must never fall through to the live clipboard.
             return Err("refused(unsupported)".into());
         }
-        let snapshot = self.capture_clipboard.snapshot();
+        if !self.platform.simulated() && is_terminal_process(pid).ok_or("refused(target_lost)")? {
+            return Err("refused(terminal)".into());
+        }
+        let snapshot = self.capture_clipboard.snapshot().and_then(|snapshot| {
+            snapshot.require_restorable()?;
+            Ok(snapshot)
+        });
         let (pre, readiness) = match snapshot {
             Ok(snapshot) => (
                 Some(Arc::new(snapshot)),
@@ -735,6 +743,9 @@ impl NativeSession {
         }
         self.await_key_release(trigger)?;
         check_origin()?;
+        if self.capture_clipboard.sequence() != pre.seq {
+            return Err("refused(clipboard_changed)".into());
+        }
         let inserted = self.capture_clipboard.send_copy();
         if let Some(resolution) = crate::inject::resolution_for_insertion(
             crate::inject::expected_copy_event_count(),
@@ -1359,6 +1370,47 @@ fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize)
         },
     }
 }
+fn is_terminal_process(pid: u32) -> Option<bool> {
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut path = vec![0; 32_768];
+    let mut length = path.len() as u32;
+    let result = unsafe {
+        let result = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(path.as_mut_ptr()),
+            &mut length,
+        );
+        let _ = CloseHandle(handle);
+        result
+    };
+    result.ok()?;
+    let path = String::from_utf16_lossy(&path[..length as usize]);
+    Some(terminal_image(&path))
+}
+
+fn terminal_image(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or_default();
+    // Code can host a terminal under the same window class as its editor.
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "windowsterminal.exe"
+            | "conhost.exe"
+            | "openconsole.exe"
+            | "mintty.exe"
+            | "putty.exe"
+            | "conemu.exe"
+            | "conemu64.exe"
+            | "wezterm-gui.exe"
+            | "alacritty.exe"
+            | "tabby.exe"
+            | "hyper.exe"
+            | "code.exe"
+            | "code - insiders.exe"
+            | "vscodium.exe"
+    )
+}
+
 pub(crate) fn process_start(pid: u32) -> Option<u64> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -1429,6 +1481,14 @@ impl NativeSession {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn copy_fallback_refuses_terminal_images_without_matching_similar_names() {
+        assert!(super::terminal_image(r"C:\Tools\WezTerm\WEZTERM-GUI.EXE"));
+        assert!(super::terminal_image("C:/Tools/Code/Code.exe"));
+        assert!(!super::terminal_image("C:/Tools/Code/CodeEditor.exe"));
+        assert!(!super::terminal_image("C:/Tools/putty/notepad.exe"));
+    }
+
     use super::*;
 
     #[test]

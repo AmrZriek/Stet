@@ -305,10 +305,11 @@ reports any rollback failure. Disabling stops recording before saving the prefer
 if that settings write fails, the error explicitly says recording is off. Existing
 records remain intact in either case.
 
-Recording is **on by default** (owner amendment, 2026-11-01). A saved request resumes at
-launch, but only when the stored settings document was read and understood: an unreadable
-or newer-schema document is not consent and never starts recording. Retention has two
-ceilings, both dropping the oldest records first — 200 entries and 8 MiB.
+Recording is **off by default**. The journal's consent header determines whether
+recording resumes. A settings preference alone cannot grant consent, including the
+true default written by older builds. Enabled journals keep their state and entries.
+Retention drops the oldest records as needed, within the configured entry limit
+(200 by default) and an 8 MiB encoded journal limit.
 
 Routine diagnostic events are always recorded, content-free. The content log is on by
 default with text redaction on, and its four files form a fixed rolling window: when the
@@ -507,7 +508,7 @@ plus contextual controls).
 
 The draft's Welcome screen becomes the real first-run view, shown only while
 `general.show_welcome` is true: illustrative sample clearly labelled as such, a model-setup entry
-point, the local-history offer (recording is on by default as of 2026-11-01), and Dismiss. It
+point, the opt-in local-history offer, and Dismiss. It
 must not block Review.
 
 Development iteration: `web/dev.html` + `web/dev-mock.js` may exist for browser-only iteration
@@ -537,7 +538,8 @@ things. They are part of the contract.
    as `inspect.settingsPaths` and the rendered-but-not-settable list as
    `inspect.settingsReadonlyPaths`. Strengths, templates and protected terms are never set through
    `settings_set`; they have their own actions. The list **excludes every dedicated-action leaf**:
-   `history.requested_enabled` (consent must go through `history_enable`), `chat.session_mode`
+   `history.requested_enabled` (consent must go through `history_enable`),
+   `diagnostics.content_recording` (owned by `set_diagnostics`), `chat.session_mode`
    (must go through `chat_mode_set`), `writing.default_strength`/`writing.default_template`, all model
    path leaves, `models.recents`, and every `settingsReadonlyPaths` entry. A `settings_set` on one of
    those is refused with a typed error rather than silently bypassing its owner action.

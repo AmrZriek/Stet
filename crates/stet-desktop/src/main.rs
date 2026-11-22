@@ -208,6 +208,7 @@ impl Drop for WorkerGuard {
             state.view["workerAlive"] = false.into();
             state.view["workerStopped"] = true.into();
             state.view["busy"] = false.into();
+            clear_active_operation_fields(&mut state.view);
             state.view["eligible"] = false.into();
             let message = WORKER_STOPPED;
             state.view["availability"] = "Error".into();
@@ -302,6 +303,7 @@ impl Controller {
         shared.view["workerAlive"] = true.into();
         shared.view["workerStopped"] = false.into();
         shared.view["busy"] = false.into();
+        clear_active_operation_fields(&mut shared.view);
         shared.view["eligible"] = false.into();
         shared.view["cancelled"] = false.into();
         shared.view["availability"] = "Unloaded".into();
@@ -801,8 +803,12 @@ fn capture_reason(refusal: &Refusal<'_>) -> String {
             "Select the text and press F9 there; if it keeps failing, try another editor control.",
         ),
         "unsupported_clipboard_format" => (
-            "The clipboard holds a format Stet cannot read",
-            "Select the text in the editor and press F9 again, or copy it as plain text.",
+            "The clipboard holds a format Stet cannot safely restore",
+            "Copy ordinary text to the clipboard before retrying, or use an editor that exposes the selection directly.",
+        ),
+        "clipboard_changed" => (
+            "The clipboard changed before Stet could copy the selection",
+            "Reselect the text and press F9 again.",
         ),
         "known_empty" | "empty" => (
             "No text is selected",
@@ -948,8 +954,10 @@ fn protect_capture_selection(
 fn explain_capture_failure(shared: &Arc<Mutex<Shared>>, error: String) -> String {
     let refusal = if let Some(prefix) = error.strip_prefix("sidecar ") {
         Refusal {
-            code: if prefix.starts_with("timeout") {
+            code: if prefix.starts_with('`') && prefix.contains(" exceeded its ") {
                 "sidecar_timeout"
+            } else if prefix.starts_with("unresponsive") {
+                "hung_broker"
             } else {
                 "helper_unavailable"
             },
@@ -1023,6 +1031,8 @@ fn delivery_reason(outcome: &str) -> &'static str {
         "Replacement was refused before any paste. Copy corrected remains available for recovery."
     } else if outcome == "verified" {
         "Replacement verified."
+    } else if outcome == "cancelled" {
+        "Replacement cancelled before pasting. Your original is unchanged."
     } else {
         "Check the result in your editor before starting another replacement. Copy corrected remains available for recovery."
     }
@@ -1448,6 +1458,7 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
     begin_operation_state(&mut shared, &request);
     if let Err(error) = controller.send_locked(&mut shared, request) {
         shared.view["busy"] = false.into();
+        clear_active_operation_fields(&mut shared.view);
         return Err(error);
     }
     if !silent {
@@ -1467,21 +1478,19 @@ fn rewrite_capture_for_load(shared: &Shared, request: &mut Request) {
             )
         })
         .unwrap_or((None, None));
-    let task = request.args.get("taskId").cloned().unwrap_or(Value::Null);
-    let trigger = request.args.get("trigger").cloned().unwrap_or(Value::Null);
-    let mode = request.args.get("mode").cloned().unwrap_or(Value::Null);
-    let binding = request.args.get("binding").cloned().unwrap_or(Value::Null);
     request.name = "load_on_capture".into();
-    // Loading on capture keeps the invocation's identity: a silent press must not become
-    // a panel capture just because the model had to load first.
-    request.args = json!({
-        "server": server,
-        "model": model,
-        "taskId": task,
-        "trigger": trigger,
-        "mode": mode,
-        "binding": binding,
-    });
+    // Retain the original foreground target and shortcut mode while loading.
+    if !request.args.is_object() {
+        request.args = json!({});
+    }
+    request.args["server"] = json!(server);
+    request.args["model"] = json!(model);
+}
+
+fn clear_active_operation_fields(view: &mut Value) {
+    view["operationName"] = Value::Null;
+    view["operationPhase"] = Value::Null;
+    view["operationStartedAt"] = Value::Null;
 }
 
 fn begin_operation_state(shared: &mut Shared, request: &Request) {
@@ -2532,7 +2541,6 @@ fn apply_prepared_load_capture_view(
     task_id: &str,
     strength_id: &str,
     template_id: Option<&str>,
-    silent: bool,
 ) {
     view["job"] = job_id.into();
     view["original"] = original.into();
@@ -2541,9 +2549,6 @@ fn apply_prepared_load_capture_view(
     view["capturedStrength"] = json!(strength_id);
     view["capturedTemplate"] = json!(template_id);
     reset_capture_delivery_view(view);
-    if !silent {
-        view["windowDismissed"] = false.into();
-    }
 }
 
 fn window_dismissed(app: &tauri::AppHandle) -> bool {
@@ -3060,6 +3065,41 @@ fn discard_review(
     });
 }
 
+fn start_native_session(shared: &Arc<Mutex<Shared>>) -> Option<NativeSession> {
+    let session = std::env::current_exe()
+        .map_err(|_| "Cannot locate the native helper beside this executable".to_owned())
+        .and_then(|executable| NativeSession::start(executable.with_file_name("stet-v2-uia.exe")));
+    if let Ok(mut state) = shared.lock() {
+        state.native_epochs = session.as_ref().ok().map(NativeSession::epoch_recorder);
+        state.view["nativeReady"] = session.is_ok().into();
+        state.view["nativeError"] = session
+            .as_ref()
+            .err()
+            .map_or(Value::Null, |error| json!(error));
+    }
+    session.ok()
+}
+
+fn show_load_capture_refusal(
+    app: &tauri::AppHandle,
+    shared: &Arc<Mutex<Shared>>,
+    error: &str,
+    silent: bool,
+    binding: &str,
+) {
+    let notice = if silent {
+        silent_reason(error.to_owned(), binding)
+    } else {
+        set(shared, |view| {
+            view["lastFailure"] = json!({"operation": "capture", "reason": error});
+            view["status"] = json!(error);
+        });
+        show_status_without_focus(app);
+        panel_failure_notice(error).to_owned()
+    };
+    show_silent_status(app, &notice, osd::OsdKind::Warning);
+}
+
 fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Receiver<Request>) {
     // Held for the whole thread: if any operation panics, the guard clears the latched busy
     // state so the next trigger can recover instead of being refused forever.
@@ -3077,23 +3117,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             return;
         }
     };
-    let sidecar = std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(|path| path.join("stet-v2-uia.exe")));
-    let native_result = sidecar
-        .ok_or_else(|| "Cannot locate the native helper beside this executable".to_owned())
-        .and_then(NativeSession::start);
-    let (mut native, native_error) = match native_result {
-        Ok(session) => (Some(session), None),
-        Err(error) => (None, Some(error)),
-    };
-    if let Ok(mut state) = shared.lock() {
-        state.native_epochs = native.as_ref().map(NativeSession::epoch_recorder);
-    }
-    set(&shared, |view| {
-        view["nativeReady"] = native.is_some().into();
-        view["nativeError"] = native_error.clone().map(Value::from).unwrap_or(Value::Null);
-    });
+    let mut native = start_native_session(&shared);
     let mut backend: Option<OwnedBackend> = None;
     let mut chat_backend: Option<(ChatBackendKey, OwnedBackend)> = None;
     let mut job: Option<CorrectionJob> = None;
@@ -3117,7 +3141,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             prepare_pending_capture(&mut state, &mut req, ready);
             Some(req)
         });
-        let request = if let Some(req) = pending {
+        let mut request = if let Some(req) = pending {
             req
         } else {
             match receiver.recv_timeout(Duration::from_millis(250)) {
@@ -3142,6 +3166,17 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         if request.name == "shutdown" {
             guard.disarm();
             break;
+        }
+        if request.name == "capture"
+            && !backend
+                .as_ref()
+                .is_some_and(|backend| backend.state() == BackendState::Ready)
+            && let Ok(mut state) = shared.lock()
+            && state.view["availability"] != "Missing"
+        {
+            rewrite_capture_for_load(&state, &mut request);
+            state.view["operationName"] = json!(request.name);
+            state.view["operationPhase"] = operation_phase(&request.name).into();
         }
         let operation_started = std::time::Instant::now();
         record_event(
@@ -3242,6 +3277,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         if !silent {
             select_review_for_capture(&app, &shared, &request.name);
         }
+        if capture_operation(&request.name) && native.is_none() && !cancel.is_cancelled() {
+            // A new press can retry readiness, without replaying any previous input.
+            native = start_native_session(&shared);
+        }
         // A fresh capture supersedes the old review even if loading or selection validation
         // fails. Retry is a separate operation and keeps its saved-original comparison.
         if matches!(request.name.as_str(), "capture" | "load_on_capture") {
@@ -3269,6 +3308,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         }
         let mut model_load_attempted = false;
         let mut loaded_capture_prepared = false;
+        let mut panel_capture_refusal_shown = false;
         let mut pass = |operation: &str| -> Result<(), String> {
             match operation {
                 "clipboard_restore" => {
@@ -3398,68 +3438,59 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 _ = notify.notified() => {
                                     let pending = shared.lock().ok().and_then(|mut s| s.pending_capture.take());
                                     if let Some(req) = pending {
+                                        // The latest press owns the preparation, even if it refuses.
+                                        preparation = None;
+                                        panel_capture_refusal_shown = false;
                                         let prep_silent = req.args["mode"].as_str() == Some("silent");
                                         let binding = req.args["binding"]
                                             .as_str()
                                             .unwrap_or("the silent shortcut")
                                             .to_owned();
-                                        let selection_res = if let Ok(state) = shared.lock()
-                                            && let Some(host) = state.host.as_ref()
-                                        {
-                                            host.run_selection(req.args["taskId"].as_str())
-                                        } else {
-                                            Err("Application state unavailable".to_owned())
-                                        };
-                                        match selection_res {
-                                            Ok(selection) => {
-                                                if let Some(session) = native.as_mut() {
-                                                    next_job += 1;
-                                                    match capture_and_protect(session, &shared, next_job, &req.args, &selection, &cancel) {
-                                                        Ok((target, doc, opts)) => {
-                                                            let capture_info = target.provenance_summary();
-                                                            if !prep_silent {
-                                                                // This press arrived while a settings-initiated load was
-                                                                // running; it still asks for Review, so the window this
-                                                                // load later opens (or the refusal it reports) shows the
-                                                                // capture instead of the settings page.
-                                                                select_review_for_capture(&app, &shared, &req.name);
-                                                                set(&shared, |view| view["windowDismissed"] = false.into());
-                                                            } else {
-                                                                show_silent_status(&app, "Loading model…", osd::OsdKind::Loading);
-                                                            }
-                                                            preparation = Some(PreparedLoadCapture {
-                                                                target,
-                                                                document: doc,
-                                                                options: opts,
-                                                                task_id: selection.task_id.clone(),
-                                                                strength_id: selection.strength_id.clone(),
-                                                                template_id: selection.template_id.clone(),
-                                                                capture_info,
-                                                                silent: prep_silent,
-                                                                binding,
-                                                            });
-                                                        }
-                                                        Err(err) => {
-                                                            if !cancel.is_cancelled() {
-                                                                let notice = if prep_silent {
-                                                                    silent_reason(err, &binding)
-                                                                } else {
-                                                                    panel_failure_notice(&err).to_owned()
-                                                                };
-                                                                show_silent_status(&app, &notice, osd::OsdKind::Warning);
-                                                            }
-                                                        }
-                                                    }
+                                        if !prep_silent {
+                                            set(&shared, |view| {
+                                                view["windowDismissed"] = false.into();
+                                                view["lastFailure"] = Value::Null;
+                                            });
+                                            select_review_for_capture(&app, &shared, &req.name);
+                                        }
+                                        if native.is_none() && !cancel.is_cancelled() {
+                                            native = start_native_session(&shared);
+                                        }
+                                        let prepared = (|| {
+                                            let selection = {
+                                                let state = shared.lock().map_err(|_| "Application state unavailable")?;
+                                                let host = state.host.as_ref().ok_or("Settings unavailable")?;
+                                                host.run_selection(req.args["taskId"].as_str())?
+                                            };
+                                            let session = native.as_mut().ok_or("Native helper unavailable. Press the shortcut again to retry.")?;
+                                            next_job += 1;
+                                            let (target, document, options) = capture_and_protect(
+                                                session, &shared, next_job, &req.args, &selection, &cancel,
+                                            )?;
+                                            Ok::<_, String>(PreparedLoadCapture {
+                                                capture_info: target.provenance_summary(),
+                                                target,
+                                                document,
+                                                options,
+                                                task_id: selection.task_id,
+                                                strength_id: selection.strength_id,
+                                                template_id: selection.template_id,
+                                                silent: prep_silent,
+                                                binding: binding.clone(),
+                                            })
+                                        })();
+                                        match prepared {
+                                            Ok(prepared) => {
+                                                if prep_silent {
+                                                    show_silent_status(&app, "Loading model…", osd::OsdKind::Loading);
                                                 }
+                                                preparation = Some(prepared);
                                             }
-                                            Err(err) => {
-                                                let notice = if prep_silent {
-                                                    silent_reason(err, &binding)
-                                                } else {
-                                                    panel_failure_notice(&err).to_owned()
-                                                };
-                                                show_silent_status(&app, &notice, osd::OsdKind::Warning);
+                                            Err(error) if !cancel.is_cancelled() => {
+                                                panel_capture_refusal_shown = !prep_silent;
+                                                show_load_capture_refusal(&app, &shared, &error, prep_silent, &binding);
                                             }
+                                            Err(_) => {}
                                         }
                                     }
                                 }
@@ -3470,9 +3501,6 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         loaded_capture_prepared = true;
                         silent = prep.silent;
                         silent_label = prep.binding.clone();
-                        if !prep.silent {
-                            set(&shared, |view| view["windowDismissed"] = false.into());
-                        }
                     }
                     let loaded = match load_res {
                         Ok(loaded) => loaded,
@@ -3506,6 +3534,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Ready",
                         "Model ready. Select text in your editor and press your review shortcut.",
                     );
+                    if panel_capture_refusal_shown {
+                        set(&shared, |view| {
+                            view["status"] = view["lastFailure"]["reason"].clone()
+                        });
+                    }
                     if let Some(prep) = preparation {
                         let original = prep.target.original().to_owned();
                         let capture_info = prep.capture_info;
@@ -3534,7 +3567,6 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 &task_id,
                                 &strength_id,
                                 template_id.as_deref(),
-                                prep_silent,
                             );
                         });
                         // Review was selected when this press was accepted; a panel press now
@@ -3590,6 +3622,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         return Err("Capture cancelled; no replacement attempted".into());
                     }
                     let had_capture = preparation.is_ok();
+                    let capture_error = preparation.as_ref().err().cloned();
                     let (target, document, options) = load_for_capture(preparation, || {
                         model_load_attempted = true;
                         if let Some(mut old) = backend.take() {
@@ -3605,6 +3638,12 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 "Loading the selected local model… Cancel is available."
                             },
                         );
+                        if let Some(error) = capture_error.as_deref()
+                            && !silent
+                        {
+                            panel_capture_refusal_shown = true;
+                            show_load_capture_refusal(&app, &shared, error, false, &silent_label);
+                        }
                         let loaded = runtime
                             .block_on(OwnedBackend::start_cancelable_request(
                                 BackendConfig {
@@ -3646,8 +3685,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     review = None;
                     attempted = false;
                     set(&shared, reset_capture_delivery_view);
-                    if let Some(view) = capture_view(&shared, silent) {
-                        let _ = app.emit("stet://navigate", json!({"view": view}));
+                    if !silent {
                         show(&app);
                     }
                     correct(
@@ -4105,7 +4143,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             // reach the owner some other way; otherwise the press looks like it did nothing.
             // The card gets the first sentence only: the full reason appears on the review
             // surface, and a paragraph of diagnostics is unreadable there.
-            if !silent && matches!(operation.as_str(), "capture" | "retry_capture") {
+            if !silent
+                && !cancel.is_cancelled()
+                && !panel_capture_refusal_shown
+                && matches!(operation.as_str(), "capture" | "retry_capture")
+            {
                 show_silent_status(&app, panel_failure_notice(&error), osd::OsdKind::Warning);
             }
             settle_failure(&shared, &operation, error, cancelled_model_load);
@@ -4207,7 +4249,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 osd::OsdKind::Warning
             };
             show_silent_status(&app, notice, kind);
-        } else if status_without_focus(&operation, success) {
+        } else if panel_capture_refusal_shown || status_without_focus(&operation, success) {
             show_status_without_focus(&app);
         } else {
             show(&app);
@@ -6163,9 +6205,7 @@ mod operation_tests {
         // Content logging is on by default now, so this turns it off explicitly: the point is
         // that a typed failure still reaches the routine event log without it.
         if let Some(host) = controller.shared.lock().unwrap().host.as_mut() {
-            host.settings
-                .set("diagnostics.content_recording", json!(false))
-                .unwrap();
+            host.set_diagnostic_recording(false).unwrap();
         }
         drop(controller);
         let reopened = Host::open(root.clone(), None);
@@ -6198,10 +6238,7 @@ mod operation_tests {
             now_ms()
         ));
         let mut host = Host::open(root.clone(), None);
-        host.settings
-            .set("diagnostics.content_recording", json!(false))
-            .unwrap();
-        host.diagnostics.disable();
+        host.set_diagnostic_recording(false).unwrap();
         controller.shared.lock().unwrap().host = Some(host);
         set(&controller.shared, |view| {
             view["job"] = 7.into();
@@ -6731,9 +6768,7 @@ mod operation_tests {
         assert_eq!(event["outcome"], "failed");
         // The routine record is content-free whatever the content-logging default is.
         if let Some(host) = controller.shared.lock().unwrap().host.as_mut() {
-            host.settings
-                .set("diagnostics.content_recording", json!(false))
-                .unwrap();
+            host.set_diagnostic_recording(false).unwrap();
         }
         drop(controller);
         let reopened = Host::open(root, None);
@@ -8075,7 +8110,8 @@ mod silent_tests {
             Request {
                 name: "capture".into(),
                 job: 0,
-                args: json!({"trigger":0x79,"taskId":"spelling","mode":"silent","binding":"F10"}),
+                args: json!({"trigger":0x79,"taskId":"spelling","mode":"silent","binding":"F10",
+                    "captureOrigin":{"window":123,"pid":456,"control":789}}),
             },
         )
         .unwrap();
@@ -8085,6 +8121,10 @@ mod silent_tests {
         assert_eq!(queued.args["binding"].as_str(), Some("F10"));
         assert_eq!(queued.args["trigger"].as_u64(), Some(0x79));
         assert_eq!(queued.args["taskId"].as_str(), Some("spelling"));
+        assert_eq!(
+            queued.args["captureOrigin"],
+            json!({"window":123,"pid":456,"control":789})
+        );
     }
 
     #[test]
@@ -8264,7 +8304,6 @@ mod silent_tests {
                 "full",
                 "gentle",
                 Some("formal"),
-                true,
             );
             assert_eq!(state.view["job"], 14);
             assert_eq!(state.view["original"], "raw input");
@@ -8289,9 +8328,8 @@ mod silent_tests {
                 "spelling",
                 "medium",
                 None,
-                false,
             );
-            assert_eq!(state.view["windowDismissed"], false);
+            assert_eq!(state.view["windowDismissed"], true);
         }
         assert_eq!(capture_view(&shared, false), Some("review"));
         assert_eq!(shared.lock().unwrap().host.as_ref().unwrap().view, "review");
