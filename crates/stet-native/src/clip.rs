@@ -4105,6 +4105,30 @@ pub mod test_support {
     fn deferred_owner_roundtrip() -> Result<(), String> {
         use windows::Win32::UI::WindowsAndMessaging::IsWindow;
         verify_deferred_station()?;
+        let unsupported =
+            register_format("StetIsolatedUnsupportedFormat").map_err(|error| error.to_string())?;
+        let prior = publish_with(move |identity| {
+            let text: Vec<u16> = "synthetic prior clipboard"
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            let mut prepared = prepare_text_publication(identity, &text)?;
+            prepared.push(Prepared::new(
+                unsupported,
+                "StetIsolatedUnsupportedFormat".into(),
+                &[1, 2, 3, 4],
+            )?);
+            Ok(prepared)
+        })
+        .map_err(|error| error.to_string())?;
+        if !matches!(
+            PasteSession::begin("synthetic correction"),
+            Err(ClipError::UnsupportedFormat { format, .. }) if format == unsupported
+        ) || snap()?.seq != prior.sequence()
+        {
+            return Err("unsupported clipboard format did not refuse without mutation".into());
+        }
+        println!("PASS: unsupported clipboard format blocked paste before mutation");
         for inserted in [4, 2] {
             live_publish_text("synthetic prior clipboard Ω").map_err(|error| error.to_string())?;
             let prior = formats(&snap()?);

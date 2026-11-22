@@ -84,6 +84,17 @@ test("retry appears only after a non-verified delivery", () => {
   assert.equal(verified.actions.retry.visible, false);
 });
 
+test("a clipboard-blocked replacement keeps Replace and Copy available", () => {
+  const model = reviewModel({ ...complete, delivery: {
+    outcome: "refused(unsupported_clipboard_format)", clipboard: "untouched",
+  } });
+  assert.match(model.delivery, /could not preserve a clipboard format/);
+  assert.equal(model.actions.replace.available, true);
+  assert.equal(model.actions.copyCorrected.available, true);
+  assert.equal(model.actions.retry.visible, false);
+  assert.equal(model.actions.undo.visible, false);
+});
+
 test("undo is exposed only while the host reports a live undo token", () => {
   const noToken = reviewModel({ ...complete, delivery: { outcome: "verified", clipboard: false }, undoAvailable: false });
   assert.equal(noToken.actions.undo.visible, false);

@@ -118,6 +118,11 @@ impl RuntimeEvents {
                     .map_err(|e| e.to_string())?;
             }
         }
+        if let Some(format) = checks["clipboard_format_id"].as_u64() {
+            record = record
+                .count("clipboard_format_id", format)
+                .map_err(|e| e.to_string())?;
+        }
         let log = self
             .0
             .lock()
@@ -488,6 +493,20 @@ mod admission_code_tests {
         assert_eq!(record["counts"]["foreground_window_matches"], 0);
         assert_eq!(record["counts"]["runtime_identity_matches"], 1);
         assert!(!text.contains("private selected words"));
+        events
+            .record_delivery(
+                "refused(unsupported_clipboard_format)",
+                &serde_json::json!({
+                    "clipboard_format_id": 49152,
+                    "clipboard_format_name": "private app format",
+                }),
+            )
+            .unwrap();
+        let text = std::fs::read_to_string(root.join("logs/events.jsonl")).unwrap();
+        let row: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(row["reason"], "unsupported_clipboard_format");
+        assert_eq!(row["counts"]["clipboard_format_id"], 49152);
+        assert!(!text.contains("private app format"));
     }
 
     #[test]

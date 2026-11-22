@@ -1023,7 +1023,9 @@ fn binding_instruction(view: &Value, text: &str) -> String {
 }
 
 fn delivery_reason(outcome: &str) -> &'static str {
-    if outcome.starts_with("refused(target_mismatch)") {
+    if outcome == "refused(unsupported_clipboard_format)" {
+        "Copy plain text from Notepad, then choose Replace selection again. Or choose Copy corrected and paste it yourself."
+    } else if outcome.starts_with("refused(target_mismatch)") {
         "Stet could not verify the original text control. Nothing was replaced. Choose Retry replacement, then reselect the original in your editor and press F9."
     } else if outcome.starts_with("refused(unsupported)") {
         "The editor's selection could not be read again. Nothing was replaced. Copy corrected remains available."
@@ -3944,19 +3946,24 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         return Err("Replacement already attempted".into());
                     }
                     let proof = job.as_mut().ok_or("No completed correction")?;
+                    let identity = proof.identity();
                     let text = proof
-                        .take_replacement(proof.identity())
+                        .replacement_text(identity)
                         .map_err(|error| {
                             format!(
                                 "This correction cannot be replaced ({}). Copy the original if you need it, then capture again.",
                                 admission_phrase(&error)
                             )
                         })?;
-                    attempted = true;
                     let session = native.as_mut().ok_or("Native helper unavailable")?;
                     let target = captured.as_mut().ok_or("No native target authority")?;
-                    let delivery =
-                        session.replace(target, proof.identity().job, &text, &native_cancel);
+                    let delivery = session.replace(target, identity.job, text, &native_cancel);
+                    attempted = !delivery.blocked_by_clipboard_format();
+                    if attempted {
+                        proof
+                            .take_replacement(identity)
+                            .map_err(|error| admission_phrase(&error).to_owned())?;
+                    }
                     let checks = session.replacement_check();
                     let events = shared
                         .lock()

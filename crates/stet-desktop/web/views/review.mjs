@@ -99,6 +99,7 @@ export function reviewModel(state, now) {
   var corrected = typeof data.corrected === "string" ? data.corrected : null;
   var original = textOr(data.original);
   var delivery = object(data.delivery);
+  var clipboardBlockedReplace = delivery?.outcome === "refused(unsupported_clipboard_format)" && !delivery.undoCopyOriginal;
   var eligible = data.eligible === true;
   var selectionVerifiable = data.captureInfo?.replaceable !== false;
   var copyOnlyReason = "Stet cannot verify the live selection. Copy the correction and paste it in your editor.";
@@ -243,7 +244,7 @@ export function reviewModel(state, now) {
         busy ? busyReason : "No captured original to copy.",
       ),
       retry: (function () {
-        var visible = delivery !== null && delivery.outcome !== "verified" && corrected !== null;
+        var visible = delivery !== null && delivery.outcome !== "verified" && corrected !== null && !clipboardBlockedReplace;
         return action(!busy && visible, busy ? busyReason : "No failed delivery to retry.", visible);
       })(),
       undo: (function () {

@@ -623,14 +623,17 @@ impl CorrectionJob {
         Ok(())
     }
 
-    /// Consume eligibility before crossing into the native adapter. No retry.
-    pub fn take_replacement(&mut self, identity: Identity) -> Result<String, CorrectionError> {
+    /// Borrow the current correction for a synchronous, guarded native replacement.
+    pub fn replacement_text(&self, identity: Identity) -> Result<&str, CorrectionError> {
         self.check(identity)?;
-        let text = self
-            .corrected
-            .as_ref()
-            .ok_or(CorrectionError::NotComplete)?
-            .clone();
+        self.corrected
+            .as_deref()
+            .ok_or(CorrectionError::NotComplete)
+    }
+
+    /// Consume eligibility for a replacement.
+    pub fn take_replacement(&mut self, identity: Identity) -> Result<String, CorrectionError> {
+        let text = self.replacement_text(identity)?.to_owned();
         self.attempted = true;
         Ok(text)
     }

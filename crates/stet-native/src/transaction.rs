@@ -98,6 +98,15 @@ pub struct Delivery {
     pub undo_copy_original: bool,
 }
 
+impl Delivery {
+    /// Replace stopped during clipboard preflight, before publication or injection.
+    pub fn blocked_by_clipboard_format(&self) -> bool {
+        self.outcome == "refused(unsupported_clipboard_format)"
+            && self.clipboard == "untouched"
+            && self.inserted_events == 0
+    }
+}
+
 /// One clipboard settlement vocabulary, used by every `Delivery` construction
 /// path: the replace spellings, never the `RestoreDecision` debug names.
 fn clipboard_verdict(restore: crate::clip::RestoreDecision) -> String {
@@ -965,7 +974,8 @@ impl NativeSession {
         self.replacement_check.clone()
     }
 
-    /// Consumes authority even on refusal. No retry can replay an uncertain edit.
+    /// Consumes authority unless a read-only clipboard snapshot refused the paste.
+    /// Every invocation validates the target before any publication or injection.
     pub fn replace(
         &mut self,
         captured: &mut CapturedTarget,
@@ -1075,6 +1085,12 @@ impl NativeSession {
             Ok(p) => p,
             Err(e) => {
                 let mut delivery = stopped(&format!("refused({})", e.code()));
+                if let crate::clip::ClipError::UnsupportedFormat { format, .. } = &e {
+                    // This error comes from the read-only snapshot, before any clipboard write.
+                    self.replacement_check["clipboard_format_id"] =
+                        serde_json::Value::from(*format);
+                    captured.consumed = false;
+                }
                 delivery.clipboard = match e {
                     crate::clip::ClipError::RestoreFailed { .. } => {
                         "failed(restore_failed); original retained in memory".into()

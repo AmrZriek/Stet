@@ -514,7 +514,17 @@ fn retry_requires_new_job_same_configuration_and_retains_review_once() {
         .unwrap();
     let next = Identity { job: 2, ..id() };
     assert!(proof.rebind_retry(next).is_err());
+    assert_eq!(proof.replacement_text(id()), Ok("I received it."));
+    assert_eq!(
+        proof.replacement_text(next),
+        Err(CorrectionError::StaleResult)
+    );
+    assert_eq!(proof.replacement_text(id()), Ok("I received it."));
     assert_eq!(proof.take_replacement(id()).unwrap(), "I received it.");
+    assert_eq!(
+        proof.replacement_text(id()),
+        Err(CorrectionError::AlreadyAttempted)
+    );
     assert_eq!(proof.rebind_retry(id()), Err(CorrectionError::StaleResult));
     assert_eq!(
         proof.rebind_retry(Identity { model: 9, ..next }),
