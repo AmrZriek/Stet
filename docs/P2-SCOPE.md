@@ -156,9 +156,10 @@ overwrite a later copy. Source consulted:
 ## 7. Clipboard policy (brief §§9–10)
 
 Supported detached formats for snapshot/restore: `CF_UNICODETEXT` (+`CF_LOCALE`), `CF_TEXT`,
-`CF_OEMTEXT`, `HTML Format`, `Rich Text Format`, `CF_DIB`, `CF_DIBV5`, `CF_HDROP`, plus recognition of
-privacy markers. Every existing representation must be duplicable, else refuse mutation
-(`refused(unsupported_clipboard_format)`).
+`CF_OEMTEXT`, `HTML Format`, `Rich Text Format`, `CF_DIB`, `CF_DIBV5`, `CF_HDROP`, and
+the privacy markers. Chromium's web custom MIME data, source frame token, and source URL
+are copied as opaque bytes and restored with the original clipboard content. Every existing
+representation must be duplicable, else refuse mutation (`refused(unsupported_clipboard_format)`).
 
 Caps (explicit limits to test, not measurements): `MAX_SNAPSHOT_BYTES = 32 MiB` aggregate;
 `MATERIALIZE_TIMEOUT_MS = 1000`. Delayed rendering (`SetClipboardData` with a null handle) may call

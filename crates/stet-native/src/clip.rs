@@ -14,7 +14,7 @@
 //!   thread owning a hidden `HWND`.
 //! * Supported detached formats: `CF_UNICODETEXT` (+`CF_LOCALE`), `CF_TEXT`,
 //!   `CF_OEMTEXT`, `HTML Format`, `Rich Text Format`, `CF_DIB`, `CF_DIBV5`,
-//!   `CF_HDROP`, plus recognition of the privacy markers. Every present
+//!   `CF_HDROP`, the Chromium byte formats below, and the privacy markers. Every present
 //!   representation must be duplicable, else mutation is refused with
 //!   `refused(unsupported_clipboard_format)` — a handle/private format is
 //!   never guessed at, and a delayed format that does not render within the
@@ -84,6 +84,13 @@ pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 /// Registered format names (§7).
 pub const HTML_FORMAT_NAME: &str = "HTML Format";
 pub const RTF_FORMAT_NAME: &str = "Rich Text Format";
+// Chromium publishes these representations as moveable global memory.
+// Restore their bytes together with the content so source information stays attached.
+const CHROMIUM_BYTE_FORMATS: [&str; 3] = [
+    "Chromium Web Custom MIME Data Format",
+    "Chromium internal source RFH token",
+    "Chromium internal source URL",
+];
 /// One fixed registered format; the random per-publication identity is DATA,
 /// not another registered name in Win32's finite clipboard-format table.
 pub const MARKER_FORMAT_NAME: &str = "StetP0NativeProbeMarker";
@@ -124,7 +131,7 @@ fn static_format_ids() -> [(u32, &'static str); 7] {
     ]
 }
 
-/// The supported detached-format table: `(id, stable name)`.
+/// The fixed detached-format ids and the pre-registered HTML and RTF ids.
 pub fn supported_table(html_id: u32, rtf_id: u32) -> Vec<(u32, &'static str)> {
     let mut table: Vec<(u32, &'static str)> = static_format_ids()
         .iter()
@@ -140,9 +147,9 @@ pub fn is_standard_supported(id: u32) -> bool {
     static_format_ids().iter().any(|(known, _)| *known == id)
 }
 
-/// True for the two supported registered-format names.
+/// True for registered formats known to contain detached bytes.
 pub fn is_registered_supported_name(name: &str) -> bool {
-    name == HTML_FORMAT_NAME || name == RTF_FORMAT_NAME
+    name == HTML_FORMAT_NAME || name == RTF_FORMAT_NAME || CHROMIUM_BYTE_FORMATS.contains(&name)
 }
 
 /// True for `CF_PRIVATEFIRST..=CF_PRIVATELAST` (512..=767): application-
@@ -179,7 +186,11 @@ pub fn classify_format(
     if id == marker_id || name.is_some_and(is_probe_marker_name) {
         return FormatClass::ProbeMarker;
     }
-    if is_standard_supported(id) || id == html_id || id == rtf_id {
+    if is_standard_supported(id)
+        || id == html_id
+        || id == rtf_id
+        || ((0xC000..=0xFFFF).contains(&id) && name.is_some_and(is_registered_supported_name))
+    {
         return FormatClass::Supported;
     }
     if id == CF_BITMAP.0 as u32 {
@@ -362,8 +373,7 @@ pub fn is_valid_hdrop(bytes: &[u8]) -> bool {
 
 /// Validate a read representation against the structure its format defines,
 /// so a snapshot never carries bytes that could not be re-issued as a usable
-/// representation. Flat byte formats (text, HTML, RTF, locale, markers) have
-/// no asserted internal structure and are accepted as-is.
+/// representation. Flat formats are preserved byte for byte without interpretation.
 pub fn validate_representation(format: u32, name: &str, bytes: &[u8]) -> Result<(), ClipError> {
     let malformed = |detail: String| ClipError::MalformedRepresentation {
         format,
@@ -4130,8 +4140,30 @@ pub mod test_support {
         }
         println!("PASS: unsupported clipboard format blocked paste before mutation");
         for inserted in [4, 2] {
-            live_publish_text("synthetic prior clipboard Ω").map_err(|error| error.to_string())?;
-            let prior = formats(&snap()?);
+            publish_with(|identity| {
+                let text: Vec<u16> = "synthetic prior clipboard Ω"
+                    .encode_utf16()
+                    .chain([0])
+                    .collect();
+                let mut prepared = prepare_text_publication(identity, &text)?;
+                for (index, name) in CHROMIUM_BYTE_FORMATS.into_iter().enumerate() {
+                    let bytes = [index as u8 + 1; 16];
+                    prepared.push(Prepared::new(register_format(name)?, name.into(), &bytes)?);
+                }
+                Ok(prepared)
+            })
+            .map_err(|error| error.to_string())?;
+            let snapshot = snap()?;
+            for (index, name) in CHROMIUM_BYTE_FORMATS.into_iter().enumerate() {
+                if !snapshot
+                    .blobs
+                    .iter()
+                    .any(|blob| blob.name == name && blob.bytes == [index as u8 + 1; 16])
+                {
+                    return Err(format!("snapshot did not preserve {name}"));
+                }
+            }
+            let prior = formats(&snapshot);
             let mut paste = PasteSession::begin("synthetic corrected clipboard 😀")
                 .map_err(|error| error.to_string())?;
             let hwnd =
@@ -4172,7 +4204,7 @@ pub mod test_support {
                 );
             }
             println!(
-                "PASS inserted={inserted}: no actual input, owner destroyed, corrected persisted, exact prior recovered"
+                "PASS inserted={inserted}: exact prior clipboard with all three Chromium formats recovered, no actual input"
             );
         }
         live_publish_text("synthetic prior for newer-copy case")
