@@ -14,11 +14,14 @@
 //!   thread owning a hidden `HWND`.
 //! * Supported detached formats: `CF_UNICODETEXT` (+`CF_LOCALE`), `CF_TEXT`,
 //!   `CF_OEMTEXT`, `HTML Format`, `Rich Text Format`, `CF_DIB`, `CF_DIBV5`,
-//!   `CF_HDROP`, the Chromium byte formats below, and the privacy markers. Every present
-//!   representation must be duplicable, else mutation is refused with
-//!   `refused(unsupported_clipboard_format)` — a handle/private format is
-//!   never guessed at, and a delayed format that does not render within the
-//!   helper budget refuses with `refused(materialization_timeout)`.
+//!   `CF_HDROP`, the registered byte formats below, and the privacy markers.
+//!   Auxiliary un-duplicable OLE/private/GDI formats (e.g. `DataObject`,
+//!   `Ole Private Data`, `CF_BITMAP`) are skipped when duplicable content was
+//!   captured; a clipboard holding only un-duplicable/private formats (and no
+//!   content) refuses mutation with `refused(unsupported_clipboard_format)` — a
+//!   handle/private format is never guessed at, and a delayed format that does
+//!   not render within the helper budget refuses with
+//!   `refused(materialization_timeout)`.
 //! * `MAX_SNAPSHOT_BYTES = 32 MiB` aggregate; oversize snapshots are refused
 //!   with `refused(snapshot_too_large)` and the clipboard is untouched.
 //! * **Per-publication data identity.** The fixed `StetP0NativeProbeMarker`
@@ -84,12 +87,35 @@ pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 /// Registered format names (§7).
 pub const HTML_FORMAT_NAME: &str = "HTML Format";
 pub const RTF_FORMAT_NAME: &str = "Rich Text Format";
-// Chromium publishes these representations as moveable global memory.
-// Restore their bytes together with the content so source information stays attached.
-const CHROMIUM_BYTE_FORMATS: [&str; 3] = [
+// Safe, fast HGLOBAL registered byte formats (Chromium, VS Code, images, URLs, Shell, Mozilla).
+// Restore their bytes together with the content so source/rich metadata stays attached.
+// Do NOT include OLE proxies ("DataObject", "Ole Private Data") here: they must remain
+// FormatClass::Unsupported so GetClipboardData never fetches them.
+const REGISTERED_BYTE_FORMATS: [&str; 24] = [
     "Chromium Web Custom MIME Data Format",
     "Chromium internal source RFH token",
     "Chromium internal source URL",
+    "vscode-editor-data",
+    "PNG",
+    "image/png",
+    "JFIF",
+    "GIF",
+    "text/html",
+    "text/plain",
+    "UniformResourceLocator",
+    "UniformResourceLocatorW",
+    "Shell IDList Array",
+    "Preferred DropEffect",
+    "Performed DropEffect",
+    "Logical Performed DropEffect",
+    "FileName",
+    "FileNameW",
+    "text/x-moz-url",
+    "text/x-moz-url-data",
+    "text/x-moz-url-desc",
+    "text/x-moz-url-priv",
+    "application/x-moz-custom-clipdata",
+    "Clipboard Viewer Ignore",
 ];
 /// One fixed registered format; the random per-publication identity is DATA,
 /// not another registered name in Win32's finite clipboard-format table.
@@ -149,7 +175,7 @@ pub fn is_standard_supported(id: u32) -> bool {
 
 /// True for registered formats known to contain detached bytes.
 pub fn is_registered_supported_name(name: &str) -> bool {
-    name == HTML_FORMAT_NAME || name == RTF_FORMAT_NAME || CHROMIUM_BYTE_FORMATS.contains(&name)
+    name == HTML_FORMAT_NAME || name == RTF_FORMAT_NAME || REGISTERED_BYTE_FORMATS.contains(&name)
 }
 
 /// True for `CF_PRIVATEFIRST..=CF_PRIVATELAST` (512..=767): application-
@@ -650,19 +676,20 @@ impl Snapshot {
     }
 
     pub(crate) fn require_restorable(&self) -> Result<(), ClipError> {
-        let has_dib = self
-            .blobs
-            .iter()
-            .any(|blob| matches!(blob.format, F_DIB | F_DIBV5));
-        for (format, name) in &self.synthesised {
-            if *format != CF_BITMAP.0 as u32 || !has_dib {
-                return Err(ClipError::UnsupportedFormat {
-                    format: *format,
-                    name: name.clone(),
-                });
-            }
+        let has_content = self.blobs.iter().any(|blob| {
+            !matches!(
+                blob.name.as_str(),
+                EXCLUDE_MONITOR_NAME | INCLUDE_HISTORY_NAME | UPLOAD_CLOUD_NAME
+            ) && !is_probe_marker_name(&blob.name)
+        });
+        if self.synthesised.is_empty() || has_content {
+            return Ok(());
         }
-        Ok(())
+        let (format, name) = &self.synthesised[0];
+        Err(ClipError::UnsupportedFormat {
+            format: *format,
+            name: name.clone(),
+        })
     }
 
     pub fn to_json(&self) -> crate::json::Json {
@@ -3608,19 +3635,71 @@ mod tests {
     fn temporary_clipboard_mutation_requires_every_format_to_be_restorable() {
         let mut prior = Snapshot::empty(1);
         assert!(prior.require_restorable().is_ok());
+
+        // Unsupported-only -> Err
         prior.synthesised.push((0xC123, "Private".into()));
         assert!(matches!(
             prior.require_restorable(),
             Err(ClipError::UnsupportedFormat { format: 0xC123, .. })
         ));
+
+        // Privacy-marker-only + unsupported -> Err
+        prior.blobs.push(FormatBlob {
+            format: 0xC001,
+            name: EXCLUDE_MONITOR_NAME.into(),
+            bytes: vec![1, 0, 0, 0],
+        });
+        assert!(matches!(
+            prior.require_restorable(),
+            Err(ClipError::UnsupportedFormat { format: 0xC123, .. })
+        ));
+
+        // CF_BITMAP with no DIB/content -> Err
+        prior.blobs.clear();
         prior.synthesised = vec![(CF_BITMAP.0 as u32, "Bitmap".into())];
         assert!(prior.require_restorable().is_err());
+
+        // CF_DIB + CF_BITMAP -> Ok
         prior.blobs.push(FormatBlob {
             format: F_DIB,
             name: "CF_DIB".into(),
             bytes: dib(0, 48),
         });
         assert!(prior.require_restorable().is_ok());
+
+        // CF_UNICODETEXT + DataObject / Ole Private Data / custom 0xC123 -> Ok
+        prior.blobs = vec![FormatBlob {
+            format: F_UNICODETEXT,
+            name: "CF_UNICODETEXT".into(),
+            bytes: b"h\0i\0\0\0".to_vec(),
+        }];
+        prior.synthesised = vec![
+            (0xC100, "DataObject".into()),
+            (0xC101, "Ole Private Data".into()),
+            (0xC123, "Private".into()),
+        ];
+        assert!(prior.require_restorable().is_ok());
+
+        for name in [
+            "vscode-editor-data",
+            "PNG",
+            "Shell IDList Array",
+            "Preferred DropEffect",
+            "Chromium Web Custom MIME Data Format",
+        ] {
+            assert_eq!(
+                classify_format(0xC200, Some(name), HTML_ID, RTF_ID, MARKER_ID),
+                FormatClass::Supported,
+                "{name} should be FormatClass::Supported"
+            );
+        }
+        for name in ["DataObject", "Ole Private Data"] {
+            assert_eq!(
+                classify_format(0xC200, Some(name), HTML_ID, RTF_ID, MARKER_ID),
+                FormatClass::Unsupported,
+                "{name} should be FormatClass::Unsupported"
+            );
+        }
     }
 
     #[test]
@@ -4117,18 +4196,12 @@ pub mod test_support {
         verify_deferred_station()?;
         let unsupported =
             register_format("StetIsolatedUnsupportedFormat").map_err(|error| error.to_string())?;
-        let prior = publish_with(move |identity| {
-            let text: Vec<u16> = "synthetic prior clipboard"
-                .encode_utf16()
-                .chain([0])
-                .collect();
-            let mut prepared = prepare_text_publication(identity, &text)?;
-            prepared.push(Prepared::new(
+        let prior = publish_with(move |_identity| {
+            Ok(vec![Prepared::new(
                 unsupported,
                 "StetIsolatedUnsupportedFormat".into(),
                 &[1, 2, 3, 4],
-            )?);
-            Ok(prepared)
+            )?])
         })
         .map_err(|error| error.to_string())?;
         if !matches!(
@@ -4139,14 +4212,20 @@ pub mod test_support {
             return Err("unsupported clipboard format did not refuse without mutation".into());
         }
         println!("PASS: unsupported clipboard format blocked paste before mutation");
+        let roundtrip_formats = [
+            "Chromium Web Custom MIME Data Format",
+            "Chromium internal source RFH token",
+            "Chromium internal source URL",
+            "vscode-editor-data",
+        ];
         for inserted in [4, 2] {
-            publish_with(|identity| {
+            publish_with(move |identity| {
                 let text: Vec<u16> = "synthetic prior clipboard Ω"
                     .encode_utf16()
                     .chain([0])
                     .collect();
                 let mut prepared = prepare_text_publication(identity, &text)?;
-                for (index, name) in CHROMIUM_BYTE_FORMATS.into_iter().enumerate() {
+                for (index, name) in roundtrip_formats.into_iter().enumerate() {
                     let bytes = [index as u8 + 1; 16];
                     prepared.push(Prepared::new(register_format(name)?, name.into(), &bytes)?);
                 }
@@ -4154,7 +4233,7 @@ pub mod test_support {
             })
             .map_err(|error| error.to_string())?;
             let snapshot = snap()?;
-            for (index, name) in CHROMIUM_BYTE_FORMATS.into_iter().enumerate() {
+            for (index, name) in roundtrip_formats.into_iter().enumerate() {
                 if !snapshot
                     .blobs
                     .iter()

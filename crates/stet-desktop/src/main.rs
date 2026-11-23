@@ -1024,7 +1024,7 @@ fn binding_instruction(view: &Value, text: &str) -> String {
 
 fn delivery_reason(outcome: &str) -> &'static str {
     if outcome == "refused(unsupported_clipboard_format)" {
-        "Copy plain text from Notepad, then choose Replace selection again. Or choose Copy corrected and paste it yourself."
+        "The clipboard holds a private format Stet cannot preserve. Copy plain text first and try Replace selection again, or choose Copy corrected."
     } else if outcome.starts_with("refused(target_mismatch)") {
         "Stet could not verify the original text control. Nothing was replaced. Choose Retry replacement, then reselect the original in your editor and press F9."
     } else if outcome.starts_with("refused(unsupported)") {
@@ -3987,7 +3987,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             .map(Value::from)
                             .unwrap_or(Value::Null)
                     });
-                    proof_view(&shared, proof, &review, false);
+                    proof_view(&shared, proof, &review, !attempted);
                     transition_history(&shared, &last_history, &delivery.outcome);
                 }
                 "undo" => {

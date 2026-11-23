@@ -103,7 +103,9 @@ unchanged sequence ⇒ `timeout`; sequence changed but no supported text ⇒ `am
 Token fields (recorded per job): `pid`, `pid_start_time` (`GetProcessTimes`), `hwnd`, `element_runtime_id`,
 `control_signature` (control type + class name + automation id), `selection_range{start,end}`,
 `original_text`, `original_sha256`, `capture_method` (`uia` | `clipboard_capture`), `focus_epoch`,
-`input_epoch`, `captured_at_ms`.
+`input_epoch`, `captured_at_ms`. When a target is bound by `element_runtime_id`, control-signature
+matching treats `element_runtime_id`, `control_type`, and `automation_id` as invariant and tolerates
+dynamic `class_name` changes (e.g., Chromium/WebView2 focus/hover class transitions).
 
 Before injection: wait for physical trigger/Shift/Ctrl/Alt release (`GetAsyncKeyState` poll, ≤500 ms,
 else `refused(keys_held)`) → if foreground is not the captured window, restore captured focus **once**
@@ -140,7 +142,9 @@ Unicode-typing fallback. A missing receipt or unavailable read-back is
 uncertain, never upgraded to verified.
 
 The clipboard transaction MUST use §7's strict full-format snapshot
-before mutation; unsupported formats refuse without touching it. Restore
+before mutation; private-only or un-duplicable-only clipboards refuse
+without touching it, while auxiliary OLE/synthesized formats are skipped
+when primary content is captured. Restore
 only under the publication sequence+marker guard so a newer user copy
 wins, and keep the owner alive long enough for a delayed consumer read.
 This applies to temporary capture, Replace and Undo. Explicit Copy may
@@ -156,10 +160,14 @@ overwrite a later copy. Source consulted:
 ## 7. Clipboard policy (brief §§9–10)
 
 Supported detached formats for snapshot/restore: `CF_UNICODETEXT` (+`CF_LOCALE`), `CF_TEXT`,
-`CF_OEMTEXT`, `HTML Format`, `Rich Text Format`, `CF_DIB`, `CF_DIBV5`, `CF_HDROP`, and
-the privacy markers. Chromium's web custom MIME data, source frame token, and source URL
-are copied as opaque bytes and restored with the original clipboard content. Every existing
-representation must be duplicable, else refuse mutation (`refused(unsupported_clipboard_format)`).
+`CF_OEMTEXT`, `HTML Format`, `Rich Text Format`, `CF_DIB`, `CF_DIBV5`, `CF_HDROP`, common
+safe HGLOBAL registered byte formats (Chromium custom MIME/source metadata, `vscode-editor-data`,
+`PNG`/`image/png`/`JFIF`/`GIF`, `text/html`/`text/plain`, `UniformResourceLocator`/`W`,
+Shell/DropEffect/`FileName`/`W`, Mozilla URL/custom clipdata, `Clipboard Viewer Ignore`), and
+the privacy markers. OLE proxy formats (`DataObject`, `Ole Private Data`) are never fetched via
+`GetClipboardData`. Auxiliary un-duplicable OLE/private/GDI formats are skipped when at least
+one non-marker content format is captured; a clipboard holding only un-duplicable/private
+formats (and no content) refuses mutation (`refused(unsupported_clipboard_format)`).
 
 Caps (explicit limits to test, not measurements): `MAX_SNAPSHOT_BYTES = 32 MiB` aggregate;
 `MATERIALIZE_TIMEOUT_MS = 1000`. Delayed rendering (`SetClipboardData` with a null handle) may call

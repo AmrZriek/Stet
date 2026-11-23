@@ -421,13 +421,22 @@ fn validate_capture_data<'a>(
 }
 
 fn target_check(token: &TargetToken, observed: &LiveObservation) -> serde_json::Value {
+    let runtime_matches = !token.element_runtime_id.is_empty()
+        && observed.element_runtime_id.as_deref() == Some(token.element_runtime_id.as_slice());
+    let control_signature_matches = observed.focused_control.as_ref().is_some_and(|sig| {
+        if runtime_matches {
+            sig.matches_same_runtime_element(&token.control_signature)
+        } else {
+            *sig == token.control_signature
+        }
+    });
     serde_json::json!({"phase":"before_paste",
         "window_exists":observed.window_exists,
         "process_alive":observed.process_alive,
         "process_lifetime_matches":observed.pid_start_time == Some(token.pid_start_time),
         "foreground_window_matches":observed.foreground_hwnd == token.hwnd,
         "foreground_process_matches":observed.foreground_pid == token.pid,
-        "control_signature_matches":observed.focused_control.as_ref() == Some(&token.control_signature),
+        "control_signature_matches":control_signature_matches,
         "runtime_identity_matches":observed.element_runtime_id.as_deref() == Some(token.element_runtime_id.as_slice()),
         "selection_range_matches":observed.selection_range == Some(token.selection_range),
         "selected_text_matches":observed.live_text.as_deref() == Some(token.original_text.as_str()),
@@ -1175,7 +1184,10 @@ impl NativeSession {
                 None,
             ) && read.document_complete
                 && read.element_runtime_id == t.element_runtime_id
-                && read.control_signature.as_ref() == Some(&t.control_signature)
+                && read
+                    .control_signature
+                    .as_ref()
+                    .is_some_and(|sig| sig.matches_same_runtime_element(&t.control_signature))
                 && let Some(document) = read.document_text
             {
                 seen_document = true;
@@ -1270,7 +1282,10 @@ impl NativeSession {
             || read.document_text.as_deref() != Some(&grant.target.document)
             || read.text.as_deref() != Some(&t.original_text)
             || read.element_runtime_id != t.element_runtime_id
-            || read.control_signature.as_ref() != Some(&t.control_signature)
+            || read
+                .control_signature
+                .as_ref()
+                .is_none_or(|sig| !sig.matches_same_runtime_element(&t.control_signature))
         {
             return stopped("refused(undo_stale_original)");
         }
@@ -1846,6 +1861,66 @@ mod tests {
         cancel.cancel();
         assert!(!cancel.claim_attempt());
         assert!(cancel.is_cancelled());
+    }
+
+    #[test]
+    fn target_check_allows_class_name_drift_only_when_runtime_id_matches() {
+        let tok = TargetToken::new(
+            4242,
+            133_000_000_000_000_000,
+            0x0000_0000_0012_3456,
+            vec![42, 7],
+            crate::token::ControlSignature::new("Document", "ProseMirror", "editor"),
+            crate::token::SelectionRange::new(0, 5),
+            "hello",
+            "hello",
+            crate::token::CaptureMethod::Uia,
+            1,
+            1,
+            1_700_000_000_000,
+        );
+        let mut obs = LiveObservation::unknown();
+        obs.element_runtime_id = Some(vec![42, 7]);
+        obs.focused_control = Some(crate::token::ControlSignature::new(
+            "Document",
+            "ProseMirror ProseMirror-focused",
+            "editor",
+        ));
+        assert_eq!(
+            target_check(&tok, &obs)["control_signature_matches"],
+            serde_json::json!(true)
+        );
+
+        obs.focused_control = Some(crate::token::ControlSignature::new(
+            "Text",
+            "ProseMirror ProseMirror-focused",
+            "editor",
+        ));
+        assert_eq!(
+            target_check(&tok, &obs)["control_signature_matches"],
+            serde_json::json!(false)
+        );
+
+        obs.focused_control = Some(crate::token::ControlSignature::new(
+            "Document",
+            "ProseMirror ProseMirror-focused",
+            "other-editor",
+        ));
+        assert_eq!(
+            target_check(&tok, &obs)["control_signature_matches"],
+            serde_json::json!(false)
+        );
+
+        obs.element_runtime_id = Some(vec![42, 8]);
+        obs.focused_control = Some(crate::token::ControlSignature::new(
+            "Document",
+            "ProseMirror ProseMirror-focused",
+            "editor",
+        ));
+        assert_eq!(
+            target_check(&tok, &obs)["control_signature_matches"],
+            serde_json::json!(false)
+        );
     }
 }
 

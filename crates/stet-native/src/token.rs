@@ -111,6 +111,15 @@ impl ControlSignature {
         }
     }
 
+    /// Matches control identity within a verified UIA runtime element.
+    /// Web/Electron hosts expose live DOM CSS classes through `class_name`,
+    /// which can toggle focus classes (e.g. `ProseMirror-focused`) when
+    /// focus shifts; `control_type` and `automation_id` remain invariant for
+    /// the same `element_runtime_id`.
+    pub fn matches_same_runtime_element(&self, other: &ControlSignature) -> bool {
+        self.control_type == other.control_type && self.automation_id == other.automation_id
+    }
+
     pub fn to_json(&self) -> Json {
         Json::object(vec![
             ("control_type", Json::string(&self.control_type)),
@@ -487,18 +496,18 @@ pub fn verify_before_injection(
             "foreground window belongs to another process",
         ));
     }
-    // 6. Both the focused signature and this job's runtime identity must match.
-    match &observed.focused_control {
-        Some(signature) if *signature == token.control_signature => {}
-        Some(_) => return Err(PreInjectionRefusal::TargetMismatch),
-        None => return Err(PreInjectionRefusal::TargetMismatch),
-    }
-    // 7. The range, selected text and whole-document hash must still match.
+    // 6. This job's runtime identity and focused control signature must match.
     if token.element_runtime_id.is_empty()
         || observed.element_runtime_id.as_deref() != Some(token.element_runtime_id.as_slice())
     {
         return Err(PreInjectionRefusal::TargetMismatch);
     }
+    match &observed.focused_control {
+        Some(signature) if signature.matches_same_runtime_element(&token.control_signature) => {}
+        Some(_) => return Err(PreInjectionRefusal::TargetMismatch),
+        None => return Err(PreInjectionRefusal::TargetMismatch),
+    }
+    // 7. The range, selected text and whole-document hash must still match.
     if observed.selection_range != Some(token.selection_range) {
         return Err(PreInjectionRefusal::StaleOriginal);
     }
@@ -907,5 +916,55 @@ mod tests {
     fn selection_range_containment() {
         assert!(SelectionRange::new(0, 20).contains(SelectionRange::new(5, 10)));
         assert!(!SelectionRange::new(0, 20).contains(SelectionRange::new(19, 21)));
+    }
+
+    #[test]
+    fn allows_class_name_drift_within_same_runtime_element() {
+        let mut tok = token();
+        tok.control_signature = ControlSignature::new("Document", "ProseMirror", "editor");
+        let mut observed = good_observation();
+        observed.focused_control = Some(ControlSignature::new(
+            "Document",
+            "ProseMirror ProseMirror-focused",
+            "editor",
+        ));
+        assert_eq!(verify_before_injection(&tok, &observed), Ok(()));
+    }
+
+    #[test]
+    fn refuses_control_type_or_automation_id_change_even_with_same_runtime_id() {
+        let tok = token();
+        let mut diff_type = good_observation();
+        diff_type.focused_control = Some(ControlSignature::new("Text", "Edit", "edit-main"));
+        assert_eq!(
+            verify_before_injection(&tok, &diff_type),
+            Err(PreInjectionRefusal::TargetMismatch)
+        );
+
+        let mut diff_auto = good_observation();
+        diff_auto.focused_control = Some(ControlSignature::new("Edit", "Edit", "edit-other"));
+        assert_eq!(
+            verify_before_injection(&tok, &diff_auto),
+            Err(PreInjectionRefusal::TargetMismatch)
+        );
+    }
+
+    #[test]
+    fn refuses_empty_or_different_runtime_id_even_with_identical_signature() {
+        let mut empty_tok = token();
+        empty_tok.element_runtime_id.clear();
+        let mut empty_obs = good_observation();
+        empty_obs.element_runtime_id = Some(Vec::new());
+        assert_eq!(
+            verify_before_injection(&empty_tok, &empty_obs),
+            Err(PreInjectionRefusal::TargetMismatch)
+        );
+
+        let mut diff_obs = good_observation();
+        diff_obs.element_runtime_id = Some(vec![99, 1]);
+        assert_eq!(
+            verify_before_injection(&token(), &diff_obs),
+            Err(PreInjectionRefusal::TargetMismatch)
+        );
     }
 }

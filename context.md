@@ -247,3 +247,12 @@ across two views and still arrives as one chunk. Invariants and tests:
   the real WebView2 through CDP: hidden Settings + refused capture → Review with the banner, live
   selection + Enter → `Replacement verified.`, and no accent outline while `#review` held
   `:focus-visible`.
+
+## 2026-11-23: clipboard preservation & runtime-bound control signature rules
+
+- **Clipboard preservation (`crates/stet-native/src/clip.rs`, `crates/stet-desktop/src/main.rs`)**:
+  - `REGISTERED_BYTE_FORMATS` expands the safe HGLOBAL registered byte format allowlist (Chromium metadata, `vscode-editor-data`, `PNG`/`image/png`/`JFIF`/`GIF`, `text/html`/`text/plain`, `UniformResourceLocator`/`W`, Shell/DropEffect/`FileName`/`W`, Mozilla URL/clipdata, `Clipboard Viewer Ignore`) while keeping OLE proxies (`DataObject`, `Ole Private Data`) as `FormatClass::Unsupported` so `GetClipboardData` never fetches them.
+  - `Snapshot::require_restorable` skips auxiliary OLE/synthesized/private formats whenever at least one non-marker content blob was captured, and refuses only private-only / un-duplicable-only clipboards (`refused(unsupported_clipboard_format)`).
+  - Clipboard-blocked replacement keeps the proof eligible (`!attempted`) in `main.rs` and updates the user-facing refusal message.
+- **Runtime-bound control signature matching (`crates/stet-native/src/token.rs`, `transaction.rs`)**:
+  - When a target is bound by `element_runtime_id`, `class_name` may change dynamically in Chromium/WebView2 controls while `element_runtime_id`, `control_type`, and `automation_id` remain invariant.
