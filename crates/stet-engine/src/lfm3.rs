@@ -522,6 +522,9 @@ struct Sink<'a> {
 struct Preview {
     field: &'static str,
     raw: String,
+    body_start: Option<usize>,
+    decode_at: usize,
+    decoded: String,
     shown: String,
     held: String,
     cursor: WireCursor,
@@ -536,6 +539,9 @@ impl Preview {
         Self {
             field,
             raw: String::new(),
+            body_start: None,
+            decode_at: 0,
+            decoded: String::new(),
             shown: String::new(),
             held: String::new(),
             cursor: WireCursor::default(),
@@ -568,9 +574,21 @@ impl Preview {
             return true;
         }
         self.raw.push_str(delta);
-        let Some((value, closed)) = field_value(&self.raw, self.field) else {
-            return true;
+        let body_start = match self.body_start {
+            Some(start) => start,
+            None => {
+                let Some(start) = find_field_body_start(&self.raw, self.field) else {
+                    return true;
+                };
+                self.body_start = Some(start);
+                start
+            }
         };
+        let closed = decode_json_string_into(
+            &self.raw[body_start..],
+            &mut self.decode_at,
+            &mut self.decoded,
+        );
         if !self.started {
             self.started = true;
             let prefix = wire.prefix.to_owned();
@@ -578,7 +596,7 @@ impl Preview {
                 return false;
             }
         }
-        match self.restore_prefix(wire, &value) {
+        match self.restore_prefix(wire) {
             Some(text) => {
                 if !self.emit(wire, breaks, &text, display) {
                     return false;
@@ -652,10 +670,10 @@ impl Preview {
     }
 
     /// Resolve wire aliases in order, stopping before anything a later delta can still change.
-    fn restore_prefix(&mut self, wire: &WireText<'_>, value: &str) -> Option<String> {
+    fn restore_prefix(&mut self, wire: &WireText<'_>) -> Option<String> {
         let mut out = String::new();
         loop {
-            let rest = value.get(self.cursor.consumed..)?;
+            let rest = self.decoded.get(self.cursor.consumed..)?;
             let Some((alias, marker, separators)) = wire.aliases.get(self.cursor.alias) else {
                 let safe = stable_prefix(rest, &wire.alias_prefix);
                 out.push_str(&rest[..safe]);
@@ -703,11 +721,10 @@ fn stable_prefix_before_alias(rest: &str, alias: &str, separators: &str, tag: &s
     rest.len() - hold
 }
 
-/// The string value of `field` as far as it has arrived, and whether its closing quote was
-/// reached. An incomplete escape is held back, so the decoded value only ever grows. Every
-/// occurrence of the key is considered, because a quoted word earlier in the object (an
-/// `errors` entry, say) is not the value.
-fn field_value(raw: &str, field: &str) -> Option<(String, bool)> {
+/// Byte offset in `raw` immediately after the opening quote of `field`'s string value.
+/// Every occurrence of the key is considered, because a quoted word earlier in the object
+/// (an `errors` entry, say) is not the value.
+fn find_field_body_start(raw: &str, field: &str) -> Option<usize> {
     let key = format!("\"{field}\"");
     let mut search = 0;
     while let Some(found) = raw[search..].find(&key) {
@@ -719,23 +736,32 @@ fn field_value(raw: &str, field: &str) -> Option<(String, bool)> {
         let Some(body) = rest.trim_start().strip_prefix('"') else {
             continue;
         };
-        return Some(decode_json_string(body));
+        return Some(raw.len() - body.len());
     }
     None
 }
 
-/// Decode the longest complete prefix of a JSON string body, which starts after the opening
-/// quote. The bool reports whether the closing quote was reached.
-fn decode_json_string(input: &str) -> (String, bool) {
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+/// The string value of `field` as far as it has arrived, and whether its closing quote was
+/// reached. An incomplete escape is held back, so the decoded value only ever grows.
+#[cfg(test)]
+fn field_value(raw: &str, field: &str) -> Option<(String, bool)> {
+    let start = find_field_body_start(raw, field)?;
     let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'"' => return (out, true),
+    let mut out = String::with_capacity(raw.len() - start);
+    let closed = decode_json_string_into(&raw[start..], &mut at, &mut out);
+    Some((out, closed))
+}
+
+/// Incrementally decode a JSON string body starting at `*at`, appending complete characters
+/// into `out` and advancing `*at`. Returns `true` when the closing quote is reached.
+fn decode_json_string_into(input: &str, at: &mut usize, out: &mut String) -> bool {
+    let bytes = input.as_bytes();
+    while *at < bytes.len() {
+        match bytes[*at] {
+            b'"' => return true,
             b'\\' => {
-                let Some(escape) = bytes.get(at + 1).copied() else {
-                    return (out, false);
+                let Some(escape) = bytes.get(*at + 1).copied() else {
+                    return false;
                 };
                 let simple = match escape {
                     b'"' => Some('"'),
@@ -747,52 +773,52 @@ fn decode_json_string(input: &str) -> (String, bool) {
                     b'r' => Some('\r'),
                     b't' => Some('\t'),
                     b'u' => None,
-                    _ => return (out, false),
+                    _ => return false,
                 };
                 if let Some(ch) = simple {
                     out.push(ch);
-                    at += 2;
+                    *at += 2;
                     continue;
                 }
-                let Some(code) = bytes.get(at + 2..at + 6).and_then(hex4) else {
-                    return (out, false);
+                let Some(code) = bytes.get(*at + 2..*at + 6).and_then(hex4) else {
+                    return false;
                 };
                 if (0xD800..0xDC00).contains(&code) {
-                    if bytes.get(at + 6..at + 8) != Some(b"\\u".as_slice()) {
-                        return (out, false);
+                    if bytes.get(*at + 6..*at + 8) != Some(b"\\u".as_slice()) {
+                        return false;
                     }
                     let low = bytes
-                        .get(at + 8..at + 12)
+                        .get(*at + 8..*at + 12)
                         .and_then(hex4)
                         .filter(|low| (0xDC00..0xE000).contains(low));
                     let Some(low) = low else {
-                        return (out, false);
+                        return false;
                     };
                     let Some(ch) =
                         char::from_u32(0x1_0000 + ((code - 0xD800) << 10) + (low - 0xDC00))
                     else {
-                        return (out, false);
+                        return false;
                     };
                     out.push(ch);
-                    at += 12;
+                    *at += 12;
                     continue;
                 }
                 let Some(ch) = char::from_u32(code) else {
-                    return (out, false);
+                    return false;
                 };
                 out.push(ch);
-                at += 6;
+                *at += 6;
             }
             _ => {
-                let Some(ch) = input[at..].chars().next() else {
-                    return (out, false);
+                let Some(ch) = input[*at..].chars().next() else {
+                    return false;
                 };
                 out.push(ch);
-                at += ch.len_utf8();
+                *at += ch.len_utf8();
             }
         }
     }
-    (out, false)
+    false
 }
 
 fn hex4(bytes: &[u8]) -> Option<u32> {
@@ -1203,6 +1229,7 @@ impl OwnedBackend {
     pub(super) async fn lfm3_completion(
         &mut self,
         request: (&str, &str, &str, Value),
+        capacity: usize,
         reservation: &str,
         progress: (&str, &mut bool, &mut impl FnMut(&str) -> bool),
         sampling_cfg: (Sampling, Option<f64>),
@@ -1216,7 +1243,6 @@ impl OwnedBackend {
             .await?;
         measured.output_tokens = output_reservation(self.token_count(reservation, false).await?)?;
         measured.repeat_penalty = repeat_penalty;
-        let capacity = self.slot_capacity().await?;
         if !measured.fits(capacity) {
             self.last_run = Some(self.overflow_report(&measured, capacity, "lfm3_json_too_large"));
             return Err(EngineError::ContextOverflow);
@@ -1259,12 +1285,13 @@ impl OwnedBackend {
     async fn lfm3_previewed_completion(
         &mut self,
         request: (&str, &str, &str, Value),
+        run: (usize, Sampling),
         preview_cfg: (&str, &'static str, &WireText<'_>, &[&str]),
-        sampling: Sampling,
         progress: (&str, &mut bool, &mut impl FnMut(&str) -> bool),
         sink: &mut Sink<'_>,
         reports: &mut Vec<Value>,
     ) -> Result<(String, String), EngineError> {
+        let (capacity, sampling) = run;
         let (reservation, field, wire, breaks) = preview_cfg;
         let preview = std::cell::RefCell::new(Preview::new(field));
         let mut emit = |delta: &str| {
@@ -1279,6 +1306,7 @@ impl OwnedBackend {
         let (output, report) = self
             .lfm3_completion(
                 request,
+                capacity,
                 reservation,
                 progress,
                 (sampling, Some(1.0)),
@@ -1295,11 +1323,12 @@ impl OwnedBackend {
         &mut self,
         task: (Route, &str, Option<&str>, &[(String, String)]),
         content: &str,
-        sampling: Sampling,
+        run: (usize, Sampling),
         progress: (&str, &mut bool, &mut impl FnMut(&str) -> bool),
         sink: &mut Sink<'_>,
         reports: &mut Vec<Value>,
     ) -> Result<(String, Option<String>), EngineError> {
+        let (capacity, sampling) = run;
         let (route, custom_body, additional, markers) = task;
         let (prefix, retried, reset) = progress;
         let (wire_content, breaks) = if matches!(route, Route::Notes { .. }) {
@@ -1331,6 +1360,7 @@ impl OwnedBackend {
                     let (output, report) = self
                         .lfm3_completion(
                             (&system, &user, content, format.clone()),
+                            capacity,
                             &json!(scaffold).to_string(),
                             (prefix, retried, reset),
                             (sampling, None),
@@ -1357,8 +1387,8 @@ impl OwnedBackend {
                 let (output, shown) = self
                     .lfm3_previewed_completion(
                         (&system, &user, content, notes_format()),
+                        (capacity, sampling),
                         (&reservation, "notes", &wire, &breaks),
-                        sampling,
                         (prefix, retried, reset),
                         sink,
                         reports,
@@ -1379,8 +1409,8 @@ impl OwnedBackend {
                 let (output, shown) = self
                     .lfm3_previewed_completion(
                         (&system, &user, content, text_only_format()),
+                        (capacity, sampling),
                         (&reservation, "corrected", &wire, &breaks),
-                        sampling,
                         (prefix, retried, reset),
                         sink,
                         reports,
@@ -1427,6 +1457,7 @@ impl OwnedBackend {
             .map(|(marker, atom)| (marker.to_owned(), atom.to_owned()))
             .collect();
         let selected_content_tokens = self.token_count(&source, false).await?;
+        let capacity = self.slot_capacity().await?;
         let (target_bytes, max_words) = match route {
             Route::Spelling => (SPELLING_CHUNK_BYTES, Some(SPELLING_MAX_WORDS)),
             Route::Notes { .. } => (NOTES_CHUNK_BYTES, None),
@@ -1445,7 +1476,7 @@ impl OwnedBackend {
         let mut assembled = String::new();
         let mut reports = Vec::new();
         let mut retried = false;
-        for chunk_plan in &planned {
+        for (chunk_index, chunk_plan) in planned.iter().enumerate() {
             let content = &source[chunk_plan.content.clone()];
             if content.is_empty() {
                 assembled.push_str(&chunk_plan.trailing);
@@ -1457,20 +1488,45 @@ impl OwnedBackend {
             // Every unit previews. If the whole-object attempt is refused and retried line by
             // line, the provisional text is replaced by the admitted prefix before the retry.
             let streaming = true;
-            let whole_attempt = match self
-                .lfm3_chunk(
-                    (route, &custom_body, additional.as_deref(), &markers),
-                    content,
-                    sampling,
-                    (&assembled, &mut retried, reset),
-                    &mut Sink {
-                        preview: streaming,
-                        display: &mut display,
-                    },
-                    &mut reports,
-                )
-                .await
-            {
+            let reports_len = reports.len();
+            let mut chunk_transient_retried = false;
+            let raw_attempt = loop {
+                let chunk_streamed = std::cell::Cell::new(false);
+                let mut chunk_display = |text: &str| {
+                    chunk_streamed.set(true);
+                    display(text)
+                };
+                match self
+                    .lfm3_chunk(
+                        (route, &custom_body, additional.as_deref(), &markers),
+                        content,
+                        (capacity, sampling),
+                        (&assembled, &mut retried, &mut *reset),
+                        &mut Sink {
+                            preview: streaming,
+                            display: &mut chunk_display,
+                        },
+                        &mut reports,
+                    )
+                    .await
+                {
+                    Ok(pair) => break Ok(pair),
+                    Err(error)
+                        if chunk_index > 0
+                            && !chunk_transient_retried
+                            && crate::is_transient(&error)
+                            && !chunk_streamed.get()
+                            && self.child_running() =>
+                    {
+                        chunk_transient_retried = true;
+                        reports.truncate(reports_len);
+                        self.client = crate::backend_client(self.config.request_budget)?;
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    }
+                    Err(error) => break Err(error),
+                }
+            };
+            let whole_attempt = match raw_attempt {
                 Ok((edited, shown)) if chunk::same_markers(content, &edited) => {
                     if structured_notes {
                         Ok((edited.trim_end().to_owned(), shown))
@@ -1508,7 +1564,7 @@ impl OwnedBackend {
                     }
                     let sublines = plan_each_line(content, target_bytes, max_words);
                     let mut sub_assembled = String::new();
-                    for subline in &sublines {
+                    for (sub_index, subline) in sublines.iter().enumerate() {
                         let sub_content = &content[subline.content.clone()];
                         if sub_content.is_empty() {
                             sub_assembled.push_str(&subline.trailing);
@@ -1517,19 +1573,45 @@ impl OwnedBackend {
                             }
                             continue;
                         }
-                        let (sub_edited, sub_shown) = self
-                            .lfm3_chunk(
-                                (route, &custom_body, additional.as_deref(), &markers),
-                                sub_content,
-                                sampling,
-                                (&format!("{assembled}{sub_assembled}"), &mut retried, reset),
-                                &mut Sink {
-                                    preview: true,
-                                    display: &mut display,
-                                },
-                                &mut reports,
-                            )
-                            .await?;
+                        let sub_reports_len = reports.len();
+                        let mut sub_transient_retried = false;
+                        let (sub_edited, sub_shown) = loop {
+                            let sub_streamed = std::cell::Cell::new(false);
+                            let mut sub_display = |text: &str| {
+                                sub_streamed.set(true);
+                                display(text)
+                            };
+                            match self
+                                .lfm3_chunk(
+                                    (route, &custom_body, additional.as_deref(), &markers),
+                                    sub_content,
+                                    (capacity, sampling),
+                                    (&format!("{assembled}{sub_assembled}"), &mut retried, &mut *reset),
+                                    &mut Sink {
+                                        preview: true,
+                                        display: &mut sub_display,
+                                    },
+                                    &mut reports,
+                                )
+                                .await
+                            {
+                                Ok(pair) => break pair,
+                                Err(error)
+                                    if (chunk_index > 0 || sub_index > 0)
+                                        && !sub_transient_retried
+                                        && crate::is_transient(&error)
+                                        && !sub_streamed.get()
+                                        && self.child_running() =>
+                                {
+                                    sub_transient_retried = true;
+                                    reports.truncate(sub_reports_len);
+                                    self.client =
+                                        crate::backend_client(self.config.request_budget)?;
+                                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        };
                         if !chunk::same_markers(sub_content, &sub_edited) {
                             return Err(EngineError::Admission(CorrectionError::Protection(
                                 stet_v2_core::protection::ProtectionError::MarkerMismatch,

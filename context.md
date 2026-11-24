@@ -256,3 +256,14 @@ across two views and still arrives as one chunk. Invariants and tests:
   - Clipboard-blocked replacement keeps the proof eligible (`!attempted`) in `main.rs` and updates the user-facing refusal message.
 - **Runtime-bound control signature matching (`crates/stet-native/src/token.rs`, `transaction.rs`)**:
   - When a target is bound by `element_runtime_id`, `class_name` may change dynamically in Chromium/WebView2 controls while `element_runtime_id`, `control_type`, and `automation_id` remain invariant.
+
+## 2026-11-24: streaming performance & transient backend recovery (`stet-desktop`, `web/`)
+
+- **Transient backend recovery (`crates/stet-desktop/src/main.rs`)**:
+  - After a failed `correct` or `converse` (`chat_turn`) attempt with `BackendState::Error(_)`, `main.rs` calls `OwnedBackend::recover_if_healthy()`. When `llama-server` is still alive and passes `/health`, `observe_backend_state` restores `Ready` (`"Model ready."`) and reports a transient retryable reason instead of telling the owner to reload the model.
+  - `load_on_capture` checks `backend_matches` (executable, model, context, hardware `LaunchRequest` via `ChatBackendKey`) and `recover_if_healthy()` before stopping/reloading `llama-server`, skipping the 5.3 GB reload when the existing process is healthy and matches the active config.
+- **Streaming & polling overhead (`crates/stet-desktop/src/main.rs`, `web/app.js`, `web/tests/interactions.test.mjs`)**:
+  - `correct()` coalesces `preview.render(...)`, `shared.view["stream"]` / `streamSequence` updates, and `stet://stream` emission into one 32ms `flush_stream` window (forcing flush on `reset`).
+  - `inspect_snapshot` skips `startup_command()`, `startup::SystemRegistry.read()`, and `clipboard_recovery_available()` while `is_streaming_view` is true, preserving cached view fields and still computing `streamSegments`.
+  - `app.js` replaces `JSON.stringify` stream-preview and `modelRequests` signatures with lightweight field/summary comparisons (`lastStreamPreview`, `requestListKey`), defers off-screen view renders (`renderOffscreen`) while actively streaming on Review, and flushes immediately on view switch (`showView`) or completion.
+  - Added `interactions.test.mjs` coverage (`streaming on Review skips off-screen renders and flushes on view switch or completion`); `node --test crates/stet-desktop/web/tests/*.test.mjs` passes 271/271 tests.

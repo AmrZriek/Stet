@@ -538,6 +538,15 @@ fn settle_failure(
 }
 
 fn reported_engine_reason(shared: &Arc<Mutex<Shared>>, event: &str, error: &EngineError) -> String {
+    reported_engine_reason_with_recovery(shared, event, error, false)
+}
+
+fn reported_engine_reason_with_recovery(
+    shared: &Arc<Mutex<Shared>>,
+    event: &str,
+    error: &EngineError,
+    recovered: bool,
+) -> String {
     record_event(
         shared,
         event,
@@ -549,23 +558,46 @@ fn reported_engine_reason(shared: &Arc<Mutex<Shared>>, event: &str, error: &Engi
         Some(engine_code(error)),
         Duration::ZERO,
     );
-    engine_reason(error)
+    if recovered {
+        match error {
+            EngineError::Http => {
+                "The local model timed out or reset this request, but stayed loaded and ready. Try again.".into()
+            }
+            EngineError::Protocol => {
+                "The local server returned an incomplete response, but stayed loaded and ready. Try again.".into()
+            }
+            _ => engine_reason(error),
+        }
+    } else {
+        engine_reason(error)
+    }
 }
 
 fn observe_backend_state(shared: &Arc<Mutex<Shared>>, observed: BackendState) {
-    if let BackendState::Error(error) = observed
-        && shared
-            .lock()
-            .is_ok_and(|state| state.view["availability"] != "Error")
-    {
-        model_phase(shared, "Error", &engine_reason(&error));
-        record_event(
-            shared,
-            "backend_failed",
-            RoutineOutcome::Failed,
-            Some(engine_code(&error)),
-            Duration::ZERO,
-        );
+    match observed {
+        BackendState::Ready => {
+            if shared
+                .lock()
+                .is_ok_and(|state| state.view["availability"] == "Error")
+            {
+                model_phase(shared, "Ready", "Model ready.");
+            }
+        }
+        BackendState::Error(error)
+            if shared
+                .lock()
+                .is_ok_and(|state| state.view["availability"] != "Error") =>
+        {
+            model_phase(shared, "Error", &engine_reason(&error));
+            record_event(
+                shared,
+                "backend_failed",
+                RoutineOutcome::Failed,
+                Some(engine_code(&error)),
+                Duration::ZERO,
+            );
+        }
+        _ => {}
     }
 }
 
@@ -1879,22 +1911,44 @@ async fn inspect(app: tauri::AppHandle, state: State<'_, Controller>) -> Result<
         .map_err(|_| "Application inspection stopped unexpectedly".to_owned())?
 }
 
+fn is_streaming_view(view: &Value) -> bool {
+    view["busy"] == true
+        && view["corrected"].is_null()
+        && view["job"].as_u64().is_some_and(|id| id != 0)
+}
+
 fn inspect_snapshot(app: tauri::AppHandle, state: &Arc<Mutex<Shared>>) -> Result<Value, String> {
     use startup::Registry;
-    let command = startup_command();
-    let registration = startup::SystemRegistry.read();
+    let streaming = state
+        .lock()
+        .map_err(|_| "Application state unavailable")
+        .map(|shared| is_streaming_view(&shared.view))?;
+    let os_checks = if streaming {
+        None
+    } else {
+        Some((
+            startup_command(),
+            startup::SystemRegistry.read(),
+            stet_v2_native::clipboard_recovery_available(),
+        ))
+    };
     let mut shared = state.lock().map_err(|_| "Application state unavailable")?;
     expire_undo(&mut shared.view);
-    if let Some(host) = shared.host.as_mut() {
-        host.startup = startup::status(
-            host.settings.boolean("general.startup_requested"),
-            command.as_ref().map_err(String::as_str),
-            registration,
-        );
-        let startup = host.startup.clone();
-        let download = host.download.view();
-        shared.view["startup"] = startup;
-        shared.view["download"] = download;
+    if let Some((command, registration, clipboard_recovery)) = os_checks {
+        if let Some(host) = shared.host.as_mut() {
+            host.startup = startup::status(
+                host.settings.boolean("general.startup_requested"),
+                command.as_ref().map_err(String::as_str),
+                registration,
+            );
+            let startup = host.startup.clone();
+            let download = host.download.view();
+            shared.view["startup"] = startup;
+            shared.view["download"] = download;
+        }
+        shared.view["clipboardRecovery"] = clipboard_recovery.into();
+    } else if let Some(host) = shared.host.as_mut() {
+        shared.view["download"] = host.download.view();
     }
     // The pump retries a binding that failed at launch, so its outcome has to be read back
     // instead of frozen at startup; otherwise Settings keeps reporting a conflict that a later
@@ -1930,13 +1984,9 @@ fn inspect_snapshot(app: tauri::AppHandle, state: &Arc<Mutex<Shared>>) -> Result
             }
         }
     }
-    shared.view["clipboardRecovery"] = stet_v2_native::clipboard_recovery_available().into();
     let mut snapshot = shared.view.clone();
     drop(shared);
-    if snapshot["busy"] == true
-        && snapshot["corrected"].is_null()
-        && snapshot["job"].as_u64().is_some_and(|id| id != 0)
-    {
+    if is_streaming_view(&snapshot) {
         snapshot["streamSegments"] = review::streaming_snapshot(
             snapshot["original"].as_str().unwrap_or(""),
             snapshot["stream"].as_str().unwrap_or(""),
@@ -3121,6 +3171,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
     };
     let mut native = start_native_session(&shared);
     let mut backend: Option<OwnedBackend> = None;
+    let mut backend_key: Option<ChatBackendKey> = None;
     let mut chat_backend: Option<(ChatBackendKey, OwnedBackend)> = None;
     let mut job: Option<CorrectionJob> = None;
     let mut captured: Option<CapturedTarget> = None;
@@ -3240,6 +3291,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 &shared,
                 &runtime,
                 &mut backend,
+                &mut backend_key,
                 &mut chat_backend,
                 &mut model_epoch,
             );
@@ -3406,6 +3458,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         );
                     }
                     model_load_attempted = true;
+                    backend_key = None;
                     if let Some(mut old) = backend.take() {
                         old.stop();
                     }
@@ -3420,15 +3473,23 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         Err(_) => return Err("Application state unavailable".into()),
                     };
                     let mut preparation: Option<PreparedLoadCapture> = None;
+                    let context = settings_context(&shared)?;
+                    let hardware = settings_hardware(&shared, false)?;
+                    let key = ChatBackendKey {
+                        server: server.clone(),
+                        model: model.clone(),
+                        context,
+                        request: hardware,
+                    };
                     let mut load_future = std::pin::pin!(OwnedBackend::start_cancelable_request(
                         BackendConfig {
                             executable: server,
                             model,
-                            context: settings_context(&shared)?,
+                            context,
                             loading_budget: Duration::from_secs(120),
                             request_budget: Duration::from_secs(120),
                         },
-                        settings_hardware(&shared, false)?,
+                        hardware,
                         cancel.clone(),
                     ));
                     let load_res = runtime.block_on(async {
@@ -3530,6 +3591,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         }
                     };
                     backend = Some(loaded);
+                    backend_key = Some(key);
                     model_load_attempted = false;
                     model_phase(
                         &shared,
@@ -3625,8 +3687,26 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     }
                     let had_capture = preparation.is_ok();
                     let capture_error = preparation.as_ref().err().cloned();
+                    let context = settings_context(&shared)?;
+                    let hardware = settings_hardware(&shared, false)?;
+                    let key = ChatBackendKey {
+                        server: server.clone(),
+                        model: model.clone(),
+                        context,
+                        request: hardware,
+                    };
                     let (target, document, options) = load_for_capture(preparation, || {
+                        if backend_matches(backend.as_ref(), backend_key.as_ref(), &key)
+                            && backend.as_mut().is_some_and(|existing| {
+                                runtime.block_on(existing.recover_if_healthy())
+                            })
+                        {
+                            observe_backend_state(&shared, BackendState::Ready);
+                            model_phase(&shared, "Ready", "Model ready.");
+                            return Ok(());
+                        }
                         model_load_attempted = true;
+                        backend_key = None;
                         if let Some(mut old) = backend.take() {
                             old.stop();
                         }
@@ -3651,11 +3731,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 BackendConfig {
                                     executable: server,
                                     model,
-                                    context: settings_context(&shared)?,
+                                    context,
                                     loading_budget: Duration::from_secs(120),
                                     request_budget: Duration::from_secs(120),
                                 },
-                                settings_hardware(&shared, false)?,
+                                hardware,
                                 cancel.clone(),
                             ))
                             .map_err(|error| {
@@ -3670,6 +3750,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 format!("Model load failed: {}", engine_reason(&error))
                             })?;
                         backend = Some(loaded);
+                        backend_key = Some(key);
                         model_load_attempted = false;
                         model_phase(&shared, "Ready", "Model ready.");
                         Ok(())
@@ -3739,6 +3820,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     if !server.is_file() || !model.is_file() {
                         return Err("Choose a server and model before restarting.".into());
                     }
+                    backend_key = None;
                     if let Some(mut old) = backend.take() {
                         old.stop();
                     }
@@ -3754,17 +3836,25 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Loading",
                         "Restarting the local model… Cancel is available.",
                     );
+                    let context = settings_context(&shared)?;
+                    let hardware = settings_hardware(&shared, false)?;
+                    let key = ChatBackendKey {
+                        server: server.clone(),
+                        model: model.clone(),
+                        context,
+                        request: hardware,
+                    };
                     backend = Some(
                         runtime
                             .block_on(OwnedBackend::start_cancelable_request(
                                 BackendConfig {
                                     executable: server,
                                     model,
-                                    context: settings_context(&shared)?,
+                                    context,
                                     loading_budget: Duration::from_secs(120),
                                     request_budget: Duration::from_secs(120),
                                 },
-                                settings_hardware(&shared, false)?,
+                                hardware,
                                 cancel.clone(),
                             ))
                             .map_err(|error| {
@@ -3779,6 +3869,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                                 format!("Model restart failed: {}", engine_reason(&error))
                             })?,
                     );
+                    backend_key = Some(key);
                     model_phase(
                         &shared,
                         "Ready",
@@ -4325,7 +4416,7 @@ fn start_chat_backend(
         })
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct ChatBackendKey {
     server: PathBuf,
     model: PathBuf,
@@ -4333,10 +4424,26 @@ struct ChatBackendKey {
     request: LaunchRequest,
 }
 
+fn backend_matches(
+    backend: Option<&OwnedBackend>,
+    loaded_key: Option<&ChatBackendKey>,
+    active: &ChatBackendKey,
+) -> bool {
+    let Some(existing) = backend else {
+        return false;
+    };
+    let config = existing.config();
+    config.executable == active.server
+        && config.model == active.model
+        && config.context == active.context
+        && loaded_key.is_some_and(|key| key == active)
+}
+
 fn chat_turn(
     shared: &Arc<Mutex<Shared>>,
     runtime: &tokio::runtime::Runtime,
     backend: &mut Option<OwnedBackend>,
+    backend_key: &mut Option<ChatBackendKey>,
     chat_backend: &mut Option<(ChatBackendKey, OwnedBackend)>,
     model_epoch: &mut u64,
 ) {
@@ -4432,6 +4539,12 @@ fn chat_turn(
             ) {
                 Ok(loaded) => {
                     *backend = Some(loaded);
+                    *backend_key = Some(ChatBackendKey {
+                        server: server.into(),
+                        model: model.into(),
+                        context,
+                        request,
+                    });
                     *model_epoch += 1;
                 }
                 Err(error) => {
@@ -4495,10 +4608,16 @@ fn converse(
             reported_engine_reason(shared, "chat_failed", &error);
             Err("Chat cancelled; the partial reply was discarded.".into())
         }
-        Err(error) => Err(format!(
-            "Chat stopped: {}",
-            reported_engine_reason(shared, "chat_failed", &error)
-        )),
+        Err(error) => {
+            let recovered = matches!(backend.state(), BackendState::Error(_))
+                && runtime.block_on(backend.recover_if_healthy());
+            if recovered {
+                observe_backend_state(shared, backend.state());
+            }
+            let reason =
+                reported_engine_reason_with_recovery(shared, "chat_failed", &error, recovered);
+            Err(format!("Chat stopped: {reason}"))
+        }
     }
 }
 
@@ -4749,9 +4868,9 @@ fn correct(
     let reset_count = std::cell::Cell::new(0_u64);
     let raw_stream = std::cell::RefCell::new(String::new());
     // Push each preview frame to the webview instead of waiting for its poll. Coalesced so a fast
-    // CPU/GPU model cannot flood the IPC channel; the preview text is small and plain.
+    // CPU/GPU model cannot flood the IPC channel or re-render the preview on every token.
     let last_push = std::cell::Cell::new(None::<std::time::Instant>);
-    let push_stream = |text: &str, force: bool| {
+    let flush_stream = |force: bool| {
         let due = force
             || last_push
                 .get()
@@ -4760,16 +4879,26 @@ fn correct(
             return;
         }
         last_push.set(Some(std::time::Instant::now()));
-        let (job, revision, sequence) = shared.lock().map_or((0, 0, 0), |state| {
-            (
-                state.view["job"].as_u64().unwrap_or(0),
-                state.view["revision"].as_u64().unwrap_or(0),
-                state.view["streamSequence"].as_u64().unwrap_or(0),
-            )
+        let text = preview.render(&raw_stream.borrow());
+        let mut emitted = (0, 0, 0);
+        set(shared, |view| {
+            let sequence = view["streamSequence"].as_u64().unwrap_or(0) + 1;
+            view["stream"] = text.as_str().into();
+            view["streamSequence"] = sequence.into();
+            emitted = (
+                view["job"].as_u64().unwrap_or(0),
+                view["revision"].as_u64().unwrap_or(0),
+                sequence,
+            );
         });
         let _ = app.emit(
             "stet://stream",
-            json!({"job": job, "revision": revision, "streamSequence": sequence, "stream": text}),
+            json!({
+                "job": emitted.0,
+                "revision": emitted.1,
+                "streamSequence": emitted.2,
+                "stream": text,
+            }),
         );
     };
     set(shared, |view| {
@@ -4800,12 +4929,7 @@ fn correct(
             first_display_ms.set(Some(start_instant.elapsed().as_millis() as u64));
         }
         raw_stream.borrow_mut().push_str(chunk);
-        let text = preview.render(&raw_stream.borrow());
-        set(shared, |view| {
-            view["stream"] = text.clone().into();
-            view["streamSequence"] = (view["streamSequence"].as_u64().unwrap_or(0) + 1).into();
-        });
-        push_stream(&text, false);
+        flush_stream(false);
         true
     };
     let mut reset = |prefix: &str| {
@@ -4814,13 +4938,10 @@ fn correct(
         }
         reset_count.set(reset_count.get() + 1);
         *raw_stream.borrow_mut() = prefix.to_owned();
-        let text = preview.render(prefix);
         set(shared, |view| {
-            view["stream"] = text.clone().into();
-            view["streamSequence"] = (view["streamSequence"].as_u64().unwrap_or(0) + 1).into();
             view["status"] = "Output limit reached. Regenerating with a larger budget; review actions remain unavailable.".into();
         });
-        push_stream(&text, true);
+        flush_stream(true);
         true
     };
     let result = runtime.block_on(async {
@@ -4875,7 +4996,13 @@ fn correct(
         result.as_ref().map_err(engine_reason),
     );
     result.map_err(|error| {
-        let reason = reported_engine_reason(shared, "correction_failed", &error);
+        let recovered = matches!(backend.state(), BackendState::Error(_))
+            && runtime.block_on(backend.recover_if_healthy());
+        if recovered {
+            observe_backend_state(shared, backend.state());
+        }
+        let reason =
+            reported_engine_reason_with_recovery(shared, "correction_failed", &error, recovered);
         // A refusal the owner cannot explain reads as the app failing. The length of the
         // model's answer is the one cause the gate cannot name by itself.
         let reason =

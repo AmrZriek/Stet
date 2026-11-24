@@ -1459,3 +1459,60 @@ async fn chat_unset_sampling_keeps_the_previous_request_and_invalid_values_are_t
     assert_eq!(backend.state(), BackendState::Ready);
     backend.stop();
 }
+
+#[tokio::test]
+async fn recover_if_healthy_recovers_ready_when_health_200_and_child_live() {
+    let fixture = Fixture::serve(vec![Reply::Raw(http(
+        200,
+        "application/json",
+        "{\"status\":\"ok\"}",
+    ))]);
+    let mut backend = ready_backend(&fixture);
+    backend.state = BackendState::Error(EngineError::Http);
+    assert!(backend.recover_if_healthy().await);
+    assert_eq!(backend.state(), BackendState::Ready);
+    // Already Ready returns true without sending another /health probe.
+    assert!(backend.recover_if_healthy().await);
+    assert_eq!(fixture.requests(), 1);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn recover_if_healthy_transitions_to_exited_when_child_exited() {
+    let executable = std::env::current_exe().unwrap();
+    let process = process::OwnedProcess::spawn(
+        &executable,
+        &[
+            "--exact".into(),
+            "backend_tests::exit_fixture".into(),
+            "--ignored".into(),
+        ],
+        "fixture",
+    )
+    .unwrap();
+    while process.exit_code().unwrap().is_none() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let fixture = Fixture::serve(vec![]);
+    let mut backend = ready_backend(&fixture);
+    backend.stop();
+    backend.process = Some(process);
+    backend.state = BackendState::Error(EngineError::Http);
+    assert!(!backend.recover_if_healthy().await);
+    assert!(matches!(
+        backend.state(),
+        BackendState::Error(EngineError::Exited(_))
+    ));
+    assert_eq!(fixture.requests(), 0);
+}
+
+#[tokio::test]
+async fn recover_if_healthy_returns_false_when_health_fails() {
+    let fixture = Fixture::serve(vec![Reply::Raw(http(503, "text/plain", "loading"))]);
+    let mut backend = ready_backend(&fixture);
+    backend.state = BackendState::Error(EngineError::Protocol);
+    assert!(!backend.recover_if_healthy().await);
+    assert_eq!(backend.state(), BackendState::Error(EngineError::Protocol));
+    assert_eq!(fixture.requests(), 1);
+    backend.stop();
+}

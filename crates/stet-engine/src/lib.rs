@@ -143,6 +143,7 @@ fn launch_hardware_report(hardware: LaunchHardware) -> Value {
 fn backend_client(request_budget: Duration) -> Result<Client, EngineError> {
     Client::builder()
         .no_proxy()
+        .pool_max_idle_per_host(0)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(request_budget)
         .build()
@@ -1098,6 +1099,50 @@ impl OwnedBackend {
         }
         self.state.clone()
     }
+    /// Recover from a transient transport/protocol/status error back to `Ready` when the owned
+    /// child is still alive and responds 2xx to an authenticated `/health` probe.
+    pub async fn recover_if_healthy(&mut self) -> bool {
+        if self.state == BackendState::Ready {
+            return true;
+        }
+        if !matches!(
+            self.state,
+            BackendState::Error(
+                EngineError::Http | EngineError::Protocol | EngineError::BackendStatus { .. }
+            )
+        ) {
+            return false;
+        }
+        if let Some(code) = self
+            .process
+            .as_ref()
+            .and_then(|process| process.exit_code().ok().flatten())
+        {
+            self.state = BackendState::Error(EngineError::Exited(code));
+            return false;
+        }
+        let Ok(client) = backend_client(self.config.request_budget) else {
+            return false;
+        };
+        self.client = client;
+        let health = tokio::time::timeout(
+            Duration::from_secs(2),
+            self.client
+                .get(format!("{}/health", self.url))
+                .bearer_auth(&self.secret)
+                .timeout(Duration::from_secs(2))
+                .send(),
+        )
+        .await;
+        if let Ok(Ok(response)) = health
+            && response.status().is_success()
+        {
+            self.state = BackendState::Ready;
+            true
+        } else {
+            false
+        }
+    }
     pub fn config(&self) -> &BackendConfig {
         &self.config
     }
@@ -1470,7 +1515,7 @@ impl OwnedBackend {
         let mut input_tokens = 0_usize;
         let mut chunk_reports = Vec::new();
         let mut retried = false;
-        for planned in &chunks {
+        for (chunk_index, planned) in chunks.iter().enumerate() {
             let content = &masked[planned.content.clone()];
             if each_line && content.is_empty() {
                 assembled.push_str(&planned.trailing);
@@ -1480,35 +1525,63 @@ impl OwnedBackend {
                 continue;
             }
             let user = chunk::wrap(begin, end, content);
-            let measured = self.measure(&messages.system, &user, content).await?;
+            let mut chunk_transient_retried = false;
+            let (measured, output, output_tokens, attempts) = loop {
+                let chunk_streamed = std::cell::Cell::new(false);
+                let mut chunk_display = |text: &str| {
+                    chunk_streamed.set(true);
+                    display(text)
+                };
+                let attempt: Result<(Measured, stream::Output, usize, Value), EngineError> =
+                    async {
+                        let measured = self.measure(&messages.system, &user, content).await?;
+                        if !measured.fits(capacity) {
+                            // One chunk that cannot fit alone makes the selection indivisible at this
+                            // capacity: a typed too-large refusal, never a partial document.
+                            self.last_run =
+                                Some(self.overflow_report(&whole, capacity, "chunk_too_large"));
+                            return Err(EngineError::ContextOverflow);
+                        }
+                        let (output, output_tokens, attempts) = self
+                            .complete_measured(
+                                (&measured, capacity),
+                                sampling,
+                                &mut retried,
+                                &assembled,
+                                &mut chunk_display,
+                                &mut *reset,
+                            )
+                            .await?;
+                        Ok((measured, output, output_tokens, attempts))
+                    }
+                    .await;
+                match attempt {
+                    Ok(done) => break done,
+                    Err(error)
+                        if chunk_index > 0
+                            && !chunk_transient_retried
+                            && is_transient(&error)
+                            && !chunk_streamed.get()
+                            && self.child_running() =>
+                    {
+                        chunk_transient_retried = true;
+                        self.client = backend_client(self.config.request_budget)?;
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    Err(error) => return Err(error),
+                }
+            };
             input_tokens = input_tokens.saturating_add(measured.input_tokens);
-            let mut chunk_report = json!({
+            let chunk_report = json!({
                 "rendered_prompt": &measured.prompt,
                 "input_tokens": measured.input_tokens,
                 "selected_content_tokens": measured.selected_content_tokens,
-                "requested_output_tokens": measured.output_tokens
+                "requested_output_tokens": output_tokens,
+                "completion_attempts": attempts,
+                "raw_output": output.text,
+                "finish_reason": output.finish,
+                "usage": output.usage.clone()
             });
-            if !measured.fits(capacity) {
-                // One chunk that cannot fit alone makes the selection indivisible at this
-                // capacity: a typed too-large refusal, never a partial document.
-                self.last_run = Some(self.overflow_report(&whole, capacity, "chunk_too_large"));
-                return Err(EngineError::ContextOverflow);
-            }
-            let (output, output_tokens, attempts) = self
-                .complete_measured(
-                    (&measured, capacity),
-                    sampling,
-                    &mut retried,
-                    &assembled,
-                    &mut display,
-                    reset,
-                )
-                .await?;
-            chunk_report["requested_output_tokens"] = json!(output_tokens);
-            chunk_report["completion_attempts"] = attempts;
-            chunk_report["raw_output"] = json!(output.text);
-            chunk_report["finish_reason"] = json!(output.finish);
-            chunk_report["usage"] = output.usage.clone();
             // Preserve the attempted model response before any structural check can
             // refuse it. This remains RAM evidence unless content logging is enabled.
             self.last_run = Some(json!({"messages": &whole.turns,

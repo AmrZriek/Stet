@@ -47,6 +47,7 @@ type Correct = fn(&str) -> String;
 enum Limit {
     After(usize),
     Once(usize),
+    TransientOnce(usize),
 }
 
 fn identity(text: &str) -> String {
@@ -286,6 +287,13 @@ fn serve(socket: &mut TcpStream, fixture: &Fixture, completions: &AtomicUsize) {
         }
         "/v1/chat/completions" => {
             let served = completions.fetch_add(1, Ordering::SeqCst);
+            if matches!(fixture.fail_after, Some(Limit::TransientOnce(limit)) if served == limit) {
+                let _ = socket.write_all(
+                    b"HTTP/1.1 503 Busy\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy",
+                );
+                let _ = socket.flush();
+                return;
+            }
             let (_, user) = messages(&body);
             let masked = if body.get("response_format").is_some() {
                 user.as_str()
@@ -298,6 +306,7 @@ fn serve(socket: &mut TcpStream, fixture: &Fixture, completions: &AtomicUsize) {
             let (content, finish) = if fixture.fail_after.is_some_and(|limit| match limit {
                 Limit::After(limit) => served >= limit,
                 Limit::Once(limit) => served == limit,
+                Limit::TransientOnce(_) => false,
             }) {
                 (String::new(), "length")
             } else {
@@ -1181,7 +1190,102 @@ async fn chunk_retry_resets_to_completed_prefix_and_admits_only_the_whole_docume
             .len(),
         2
     );
+    let non_empty_chunks = report["chunk_reports"].as_array().unwrap().len() as u64;
     let (_, completions) = server.stop();
-    assert_eq!(completions as u64, report["chunks"].as_u64().unwrap() + 1);
+    assert_eq!(completions as u64, non_empty_chunks + 1);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn chunked_job_retries_pre_stream_transient_error_on_second_chunk_without_losing_first() {
+    let original = "I recieved teh package yesterday.\n".repeat(500);
+    let mut job = job(1, &original);
+    let server = Server::start(
+        2000,
+        Tokens::Quarter,
+        fixed,
+        None,
+        Some(Limit::TransientOnce(1)),
+    );
+    let mut backend = backend(server.address());
+    let identity = job.identity();
+    let mut resets = 0_usize;
+    let report = backend
+        .correct_cancelable_sampled_with_reset(
+            &mut job,
+            identity,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+            |_| {
+                resets += 1;
+                true
+            },
+        )
+        .await
+        .unwrap();
+    let expected = original
+        .replace("recieved", "received")
+        .replace("teh", "the");
+    assert_eq!(job.corrected(), Some(expected.as_str()));
+    assert_eq!(resets, 0);
+    assert_eq!(backend.state(), BackendState::Ready);
+    let non_empty_chunks = report["chunk_reports"].as_array().unwrap().len() as u64;
+    let (_, completions) = server.stop();
+    assert_eq!(completions as u64, non_empty_chunks + 1);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn lfm3_chunked_job_queries_slots_once_and_retries_transient_error_on_second_chunk() {
+    let original = format!(
+        "{}\n\n{}",
+        "I recieved teh first paragraph. ".repeat(15),
+        "I recieved teh second paragraph. ".repeat(15)
+    );
+    let mut job = job(1, &original);
+    let server = Server::start(
+        8192,
+        Tokens::Quarter,
+        structured_review,
+        None,
+        Some(Limit::TransientOnce(1)),
+    );
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let identity = job.identity();
+    let mut resets = 0_usize;
+    let report = backend
+        .correct_cancelable_sampled_with_reset(
+            &mut job,
+            identity,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+            |_| {
+                resets += 1;
+                true
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        job.corrected(),
+        Some(original.replace("recieved", "received").as_str())
+    );
+    assert_eq!(resets, 0);
+    assert_eq!(backend.state(), BackendState::Ready);
+    assert!(report["chunks"].as_u64().unwrap() >= 2);
+    let slots_requests = backend
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r["endpoint"] == "/slots")
+        .count();
+    assert_eq!(slots_requests, 1);
+    let non_empty_chunks = report["chunk_reports"].as_array().unwrap().len() as u64;
+    let (_, completions) = server.stop();
+    assert_eq!(completions as u64, non_empty_chunks + 1);
     backend.stop();
 }

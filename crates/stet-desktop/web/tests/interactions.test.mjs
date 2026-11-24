@@ -1442,3 +1442,56 @@ test("host stet://navigate before initial poll boot completes stays on Review an
   assert.equal(node("app-back").hidden, true);
   assert.equal(document.activeElement, node("review"));
 });
+
+test("streaming on Review skips off-screen renders and flushes on view switch or completion", () => {
+  const { api, node } = harness();
+  const streaming = readyReview({
+    job: 21,
+    revision: 1,
+    busy: true,
+    corrected: null,
+    eligible: false,
+    stream: "Drafting",
+    modelRequests: {
+      writing: [{ endpoint: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }] } }],
+      chat: [],
+    },
+  });
+  api.render(streaming);
+  assert.equal(node("review").children[0].children[0].textContent, "Drafting");
+  assert.equal(node("about-mount").dataset.built, undefined, "About mount is deferred while streaming on Review");
+  assert.equal(node("requests-writing").children.length, 0, "Request inspection is deferred while streaming on Review");
+
+  // Unchanged stream frame keeps the existing DOM node instead of rebuilding it.
+  const firstChild = node("review").children[0];
+  api.render(streaming);
+  assert.equal(node("review").children[0], firstChild);
+
+  // Navigating away from Review flushes deferred off-screen views immediately.
+  api.showView("settings", "models", { dispatch: false });
+  assert.equal(node("about-mount").dataset.built, "1");
+  assert.equal(node("requests-writing").children.length, 1);
+
+  // Returning to Review, another streaming update defers off-screen updates until completion.
+  api.showView("review", null, { dispatch: false });
+  api.render(readyReview({
+    job: 22,
+    revision: 1,
+    busy: true,
+    corrected: null,
+    eligible: false,
+    stream: "Second",
+    modelRequests: { writing: [], chat: [] },
+  }));
+  assert.equal(node("requests-writing").children.length, 1, "Off-screen request list stays untouched during streaming");
+
+  api.render(readyReview({
+    job: 22,
+    revision: 2,
+    busy: false,
+    corrected: "Second.",
+    eligible: true,
+    modelRequests: { writing: [], chat: [] },
+  }));
+  assert.match(node("requests-writing").children[0].textContent, /No request/);
+});

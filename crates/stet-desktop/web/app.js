@@ -115,6 +115,8 @@ function openShortcutEditor(row) {
 let strengthEditing = null;
 let templateEditing = null;
 let chatSubmitting = false;
+let offscreenStale = false;
+let lastStreamPreview = null;
 const signatures = {};
 
 function signature(key, value) {
@@ -243,6 +245,10 @@ function showView(view, page, options) {
   setText("app-view-label", VIEW_TITLES[target.view] || "Stet");
   setHidden("app-back", target.view === "review" || target.view === "welcome");
   setHidden("app-settings", target.view === "settings");
+  if (target.view !== "review" && offscreenStale && data) {
+    offscreenStale = false;
+    renderOffscreen(data);
+  }
   if (target.view === "review" && (!options || options.focus !== false)) focusReviewNeutral();
   if (dispatch && data) send("open_view", { view: activeViewId(target) }, { quiet: true });
 }
@@ -449,6 +455,7 @@ function renderReview(state) {
   documentNode.classList.toggle("is-evidence",
     model.documentKind === "rejected" || model.documentKind === "cancelled");
   if (model.documentKind === "diff") {
+    lastStreamPreview = null;
     const identity = String(state.job) + ":" + String(state.revision);
     const segments = reviewSegments(state);
     if (renderedRevision !== identity) {
@@ -491,10 +498,19 @@ function renderReview(state) {
     const pending = streamPendingTail(state);
     const waiting = stream === "" && pending === "";
     const held = waiting ? model.documentText : stream;
+    const jobId = Number(state.job || 0);
+    const revision = Number(state.revision || 0);
     // Provisional output carries no change ids and nothing to act on, so it is read
     // as plain text until the correction completes. Only the not-yet-regenerated
     // tail keeps a muted marker; there is no diff to key while text is still arriving.
-    if (signature("stream-preview", [state.job, state.revision, held, pending])) {
+    if (
+      !lastStreamPreview
+      || lastStreamPreview.job !== jobId
+      || lastStreamPreview.revision !== revision
+      || lastStreamPreview.held !== held
+      || lastStreamPreview.pending !== pending
+    ) {
+      lastStreamPreview = { job: jobId, revision, held, pending };
       const fragment = document.createDocumentFragment();
       if (held !== "") fragment.append(document.createTextNode(held));
       if (pending !== "") fragment.append(el("span", "pending-source", pending));
@@ -507,6 +523,7 @@ function renderReview(state) {
     // document: the compact banner above states the outcome, and this pane shows the
     // model's own words at reading size with one scrollbar, never a clipped strip.
     renderedRevision = null;
+    lastStreamPreview = null;
     if (signature("refusal-pane", [state.job, state.revision, model.documentKind, model.documentPreview])) {
       const fragment = document.createDocumentFragment();
       if (model.documentPreview !== "") {
@@ -520,6 +537,7 @@ function renderReview(state) {
     setHidden("diff-key", true);
   } else {
     renderedRevision = null;
+    lastStreamPreview = null;
     if (documentNode.textContent !== model.documentText) documentNode.textContent = model.documentText;
     setHidden("diff-key", true);
   }
@@ -1585,6 +1603,15 @@ function render(state) {
   if (currentView === "review" && currentJob !== 0 && currentJob !== previousJob) {
     focusReviewNeutral();
   }
+  if (booted && currentView === "review" && Boolean(state.busy) && state.corrected == null) {
+    offscreenStale = true;
+    return;
+  }
+  offscreenStale = false;
+  renderOffscreen(state);
+}
+
+function renderOffscreen(state) {
   renderHistory(state);
   renderSettings(state);
   renderChat(state);
@@ -1604,9 +1631,34 @@ function render(state) {
   }
 }
 
+function requestListKey(requests) {
+  if (!Array.isArray(requests)) return "none";
+  if (requests.length === 0) return "empty";
+  return requests.map(function (req) {
+    const msgs = req?.body?.messages;
+    const msgCount = Array.isArray(msgs) ? msgs.length : 0;
+    const lastMsg = msgCount > 0 ? msgs[msgCount - 1]?.content : "";
+    const lastLen = typeof lastMsg === "string" ? lastMsg.length : 0;
+    const hasResp = req?.response !== undefined ? 1 : 0;
+    const promptLen = typeof req?.rendered_prompt === "string" ? req.rendered_prompt.length : -1;
+    return [
+      req?.id ?? "",
+      req?.timestamp ?? "",
+      req?.endpoint ?? "",
+      msgCount,
+      lastLen,
+      hasResp,
+      promptLen,
+    ].join(":");
+  }).join("|");
+}
+
 function renderRequests(containerId, requests) {
   const container = byId(containerId);
-  if (!container || !signature(containerId, requests || null)) return;
+  if (!container) return;
+  const key = requestListKey(requests);
+  if (signatures[containerId] === key) return;
+  signatures[containerId] = key;
   container.replaceChildren();
   if (!Array.isArray(requests) || requests.length === 0) {
     container.append(el("p", "helper", "No request in this session. Requests appear here as they are sent and stay in memory until this review or conversation is cleared."));
