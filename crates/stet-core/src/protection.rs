@@ -264,7 +264,7 @@ impl ProtectedDocument {
         }
         if let Some(expected) = &self.syntax {
             let matches = if keep_syntax {
-                &syntax_signature(edited)? == expected
+                syntax_signature_matches(&self.original, edited, expected)?
             } else {
                 xml_signature(edited)? == xml_signature(&self.original)?
             };
@@ -275,9 +275,10 @@ impl ProtectedDocument {
         Ok(())
     }
 
-    /// Every marker must survive once, in order, and the text must come back with its own
-    /// line breaks: a model that merges or splits lines changes the document, so that is
-    /// refused rather than repaired. No fuzzy repair or semantic gate.
+    /// Every marker must survive once, in order, and document structure must stay intact:
+    /// blank-line density drift (`\n` vs `\n\n`) is normalized back to the original's exact
+    /// separators, and benign intra-paragraph / fused-list break insertions are admitted while
+    /// paragraph drops, merges, headings/bullets invention, and reply wrappers remain refused.
     pub fn reconstruct(&self, output: &str) -> Result<String, ProtectionError> {
         self.reconstruct_inner(output, true)
     }
@@ -318,17 +319,13 @@ impl ProtectedDocument {
         // restored verbatim instead of refused - while breaks the model *added* to the tail
         // are its own structure change and stay refused.
         if keep_layout {
-            let original_tail = &self.original[self.original.trim_end().len()..];
-            let result_tail = result.trim_end().len();
-            if line_breaks(&result[result_tail..]) > line_breaks(original_tail) {
-                return Err(ProtectionError::LayoutMismatch);
-            }
-            result.truncate(result_tail);
-            result.push_str(original_tail);
-            // The document-level boundary (a BOM and leading blank lines) is likewise exact
-            // original bytes, not editable content: a model that trimmed or echoed it is
-            // restored, while blank lines it added there stay refused.
-            let boundary = &self.original[..boundary_offset(&self.original)];
+            // The document-level boundary (a BOM and leading blank lines) is exact original
+            // bytes, not editable content: a model that trimmed or echoed it is restored,
+            // while blank lines it added there stay refused.
+            let boundary_end = boundary_offset(&self.original);
+            let boundary = &self.original[..boundary_end];
+            let original_tail_start = self.original.trim_end().len().max(boundary_end);
+            let original_tail = &self.original[original_tail_start..];
             let leading = result.len()
                 - result
                     .trim_start_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
@@ -336,22 +333,23 @@ impl ProtectedDocument {
             if line_breaks(&result[..leading]) > line_breaks(boundary) {
                 return Err(ProtectionError::LayoutMismatch);
             }
-            if !boundary.is_empty() {
-                // A body may echo the boundary's BOM without its blank lines; the BOM is not
-                // whitespace, so it is stripped explicitly before the boundary is prepended.
-                let body = result
-                    .strip_prefix(boundary)
-                    .unwrap_or(&result[leading..])
-                    .to_owned();
-                result = format!("{boundary}{body}");
-            }
-            if break_runs(&result) != break_runs(&self.original) {
+            let res_after_boundary = if !boundary.is_empty() {
+                result.strip_prefix(boundary).unwrap_or(&result[leading..])
+            } else {
+                result.as_str()
+            };
+            let res_body_end = res_after_boundary.trim_end().len();
+            if line_breaks(&res_after_boundary[res_body_end..]) > line_breaks(original_tail) {
                 return Err(ProtectionError::LayoutMismatch);
             }
+            let res_body = &res_after_boundary[..res_body_end];
+            let orig_body = &self.original[boundary_end..original_tail_start];
+            let reconciled_body = reconcile_body_breaks(orig_body, res_body, true)?;
+            result = format!("{boundary}{reconciled_body}{original_tail}");
         }
         if let Some(expected) = &self.syntax {
             let matches = if keep_layout {
-                &syntax_signature(&result)? == expected
+                syntax_signature_matches(&self.original, &result, expected)?
             } else {
                 xml_signature(&result)? == xml_signature(&self.original)?
             };
@@ -390,6 +388,312 @@ fn break_runs(text: &str) -> Vec<usize> {
     runs
 }
 
+/// Locate interior newline separator runs between non-whitespace content blocks.
+/// Each tuple is `(start_byte, end_byte, logical_break_count)` spanning from the first
+/// `\r`/`\n` to right after the last `\r`/`\n` of the run, leaving line indentation intact.
+fn separator_runs(body: &str) -> Vec<(usize, usize, usize)> {
+    let mut runs = Vec::new();
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = body[i..].chars().next().expect("valid utf-8");
+        if !ch.is_whitespace() && ch != '\u{feff}' {
+            break;
+        }
+        i += ch.len_utf8();
+    }
+    while i < bytes.len() {
+        while i < bytes.len() {
+            let ch = body[i..].chars().next().expect("valid utf-8");
+            if ch.is_whitespace() {
+                break;
+            }
+            i += ch.len_utf8();
+        }
+        let mut first_break: Option<usize> = None;
+        let mut last_break_end = 0;
+        let mut count = 0;
+        while i < bytes.len() {
+            let ch = body[i..].chars().next().expect("valid utf-8");
+            if !ch.is_whitespace() && ch != '\u{feff}' {
+                break;
+            }
+            if ch == '\r' {
+                if first_break.is_none() {
+                    first_break = Some(i);
+                }
+                i += if bytes.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                last_break_end = i;
+                count += 1;
+            } else if ch == '\n' {
+                if first_break.is_none() {
+                    first_break = Some(i);
+                }
+                i += 1;
+                last_break_end = i;
+                count += 1;
+            } else {
+                i += ch.len_utf8();
+            }
+        }
+        if i < bytes.len()
+            && let Some(start) = first_break
+        {
+            runs.push((start, last_break_end, count));
+        }
+    }
+    runs
+}
+
+fn dominant_newline(text: &str) -> &'static str {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            if bytes.get(i + 1) == Some(&b'\n') {
+                return "\r\n";
+            }
+            return "\r";
+        }
+        if bytes[i] == b'\n' {
+            return "\n";
+        }
+        i += 1;
+    }
+    "\n"
+}
+
+fn normalize_newlines_to(text: &str, nl: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    for ch in stet_v2_wire::logical_chars(text) {
+        if ch == '\n' {
+            out.push_str(nl);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn starts_with_ordered_list_marker(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let digit_len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digit_len == 0 || digit_len > 6 {
+        return false;
+    }
+    let rest = &trimmed[digit_len..];
+    matches!(rest.as_bytes().first(), Some(b'.' | b')'))
+        && rest[1..].chars().next().is_some_and(char::is_whitespace)
+}
+
+fn starts_with_colon_label(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let Some(colon) = trimmed.find(':') else {
+        return false;
+    };
+    if colon == 0 || colon > 32 {
+        return false;
+    }
+    let label = &trimmed[..colon];
+    label
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-'))
+        && label.chars().any(char::is_alphabetic)
+}
+
+fn is_clean_break_boundary(before: &str, after: &str) -> bool {
+    let before_trimmed = before
+        .trim_end()
+        .trim_end_matches(['"', '\'', '”', '’', ')', ']']);
+    let ends_clause = before_trimmed.chars().next_back().is_some_and(|ch| {
+        matches!(
+            ch,
+            '.' | '!' | '?' | ':' | ';' | '。' | '！' | '？' | '：' | '；'
+        )
+    });
+    ends_clause || starts_with_ordered_list_marker(after) || starts_with_colon_label(after)
+}
+
+fn mid_sentence_break_count(body: &str, runs: &[(usize, usize, usize)]) -> usize {
+    let mut count = 0;
+    for (idx, &(start, end, _)) in runs.iter().enumerate() {
+        let prev_start = if idx == 0 { 0 } else { runs[idx - 1].1 };
+        let next_end = runs.get(idx + 1).map_or(body.len(), |r| r.0);
+        if !is_clean_break_boundary(&body[prev_start..start], &body[end..next_end]) {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn markdown_block_prefix_count(text: &str) -> usize {
+    text.split('\n')
+        .filter(|raw_line| {
+            let line = raw_line.trim_end_matches('\r').trim_start();
+            let hashes = line.bytes().take_while(|&b| b == b'#').count();
+            let heading = (1..=6).contains(&hashes)
+                && matches!(line.as_bytes().get(hashes), Some(b' ' | b'\t'));
+            let bullet = line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ");
+            let quote = line == ">" || line.starts_with("> ");
+            let fence = line.starts_with("```") || line.starts_with("~~~");
+            heading || bullet || quote || fence
+        })
+        .count()
+}
+
+fn has_conversational_preamble_line(text: &str) -> bool {
+    let first = text
+        .split(['\r', '\n'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if first.is_empty() {
+        return false;
+    }
+    const PREFIXES: &[&str] = &[
+        "here is ",
+        "here's ",
+        "here are ",
+        "sure,",
+        "sure!",
+        "sure:",
+        "certainly,",
+        "certainly!",
+        "of course,",
+        "below is ",
+        "corrected:",
+        "corrected text:",
+        "corrected version:",
+        "edited:",
+        "edited text:",
+        "edited version:",
+        "revised:",
+        "revised text:",
+        "revised version:",
+        "polished version:",
+        "updated version:",
+        "i have corrected",
+        "i've corrected",
+        "i corrected",
+    ];
+    PREFIXES.iter().any(|prefix| first.starts_with(prefix))
+}
+
+fn is_benign_break_insertion(
+    orig_body: &str,
+    res_body: &str,
+    orig_runs: &[(usize, usize, usize)],
+    res_runs: &[(usize, usize, usize)],
+) -> bool {
+    let orig_blanks = orig_runs.iter().filter(|r| r.2 >= 2).count();
+    let res_blanks = res_runs.iter().filter(|r| r.2 >= 2).count();
+    if res_blanks > orig_blanks {
+        return false;
+    }
+    if markdown_block_prefix_count(res_body) > markdown_block_prefix_count(orig_body) {
+        return false;
+    }
+    if has_conversational_preamble_line(res_body) && !has_conversational_preamble_line(orig_body) {
+        return false;
+    }
+    if mid_sentence_break_count(res_body, res_runs) > mid_sentence_break_count(orig_body, orig_runs)
+    {
+        return false;
+    }
+    let orig_non_ws = orig_body.chars().filter(|c| !c.is_whitespace()).count();
+    let res_non_ws = res_body.chars().filter(|c| !c.is_whitespace()).count();
+    let max_runs = orig_runs.len() + (orig_non_ws / 40).max(6);
+    if res_runs.len() > max_runs {
+        return false;
+    }
+    if res_non_ws > orig_non_ws.saturating_mul(130) / 100 + 4 {
+        return false;
+    }
+    if orig_non_ws >= 20 && res_non_ws < orig_non_ws.saturating_mul(70) / 100 {
+        return false;
+    }
+    true
+}
+
+fn remap_separator_runs(
+    orig_body: &str,
+    res_body: &str,
+    orig_runs: &[(usize, usize, usize)],
+    res_runs: &[(usize, usize, usize)],
+) -> String {
+    let mut out = String::with_capacity(res_body.len() + 16);
+    let mut cursor = 0;
+    for (&(orig_start, orig_end, _), &(res_start, res_end, _)) in
+        orig_runs.iter().zip(res_runs.iter())
+    {
+        out.push_str(&res_body[cursor..res_start]);
+        out.push_str(&orig_body[orig_start..orig_end]);
+        cursor = res_end;
+    }
+    out.push_str(&res_body[cursor..]);
+    out
+}
+
+fn reconcile_body_breaks(
+    orig_body: &str,
+    res_body: &str,
+    keep_matching_break_runs: bool,
+) -> Result<String, ProtectionError> {
+    if keep_matching_break_runs && break_runs(res_body) == break_runs(orig_body) {
+        return Ok(res_body.to_owned());
+    }
+    let orig_runs = separator_runs(orig_body);
+    let res_runs = separator_runs(res_body);
+    if res_runs.len() == orig_runs.len() {
+        return Ok(remap_separator_runs(
+            orig_body, res_body, &orig_runs, &res_runs,
+        ));
+    }
+    if res_runs.len() < orig_runs.len() {
+        return Err(ProtectionError::LayoutMismatch);
+    }
+    if is_benign_break_insertion(orig_body, res_body, &orig_runs, &res_runs) {
+        let nl = dominant_newline(orig_body);
+        return Ok(normalize_newlines_to(res_body, nl));
+    }
+    Err(ProtectionError::LayoutMismatch)
+}
+
+/// Reconcile interior line breaks for one chunk before whole-document admission:
+/// normalizes blank-line density drift back to `source`'s exact separator bytes and permits
+/// benign fused-list / clause break insertions while preserving `source`'s line-ending style.
+pub fn reconcile_chunk_breaks(source: &str, output: &str) -> Option<String> {
+    let src_lead = source.len() - source.trim_start_matches(['\r', '\n']).len();
+    let src_tail_start = source.trim_end().len();
+    let out_lead = output.len() - output.trim_start_matches(['\r', '\n']).len();
+    let out_tail_start = output.trim_end().len();
+    if line_breaks(&output[..out_lead]) > line_breaks(&source[..src_lead]) {
+        return None;
+    }
+    let orig_body = &source[src_lead..src_tail_start.max(src_lead)];
+    let res_body = &output[out_lead..out_tail_start.max(out_lead)];
+    let reconciled = if break_runs(res_body) == break_runs(orig_body) {
+        if dominant_newline(orig_body) == "\r\n" {
+            normalize_newlines_to(res_body, "\r\n")
+        } else {
+            res_body.to_owned()
+        }
+    } else {
+        reconcile_body_breaks(orig_body, res_body, false).ok()?
+    };
+    Some(format!(
+        "{}{}{}",
+        &source[..src_lead],
+        reconciled,
+        &output[out_tail_start.max(out_lead)..]
+    ))
+}
+
 // Narrow V1 inline-hazard adaptation: text_utils.py _INLINE_HAZARD_RE.
 // Whole-link/code matching is conservative; a structured Notes parser is separate.
 // These can carry markup-significant characters, so the XML lexical view blanks them:
@@ -399,10 +703,10 @@ const MARKUP_HAZARDS: &str = concat!(
     r"|`[^`\n]*(?:`|\z)",
     r"|!?\[\[[^\]\n]*(?:\]\]|\z)",
     r"|!?\[[^\]\n]*\]\([^\)\n]*\)",
-    r"|\b(?:https?://|ftp://|ssh://|file:///|www\.)[^\s]+",
+    r#"|\b(?:https?://|ftp://|ssh://|file:///|www\.)[^\s"'<>]+"#,
     r"|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
     r"|&(?:#[0-9]+|#x[0-9A-Fa-f]+|[A-Za-z_:][A-Za-z0-9_:.-]*);",
-    r"|\b[A-Za-z]:[\\/][^\s]+",
+    r#"|\b[A-Za-z]:[\\/][^\s"'<>]+"#,
     r"|(?:\.{1,2}/|/)[\w.-]+(?:/[\w.-]+)+",
     r"|\b[\p{L}_][\p{L}\p{N}_]*(?:_[\p{L}\p{N}_]+)+\b"
 );
@@ -446,30 +750,54 @@ fn markdown_spans(source: &str) -> Result<Vec<Range<usize>>, ProtectionError> {
     }
     prose.sort_by_key(|range| (range.start, range.end));
     let mut spans = whole.clone();
+    // Exclude leading/trailing line breaks from non-prose syntax gaps so breaks before
+    // list markers (`\n1. `, `\n- `), quotes, or headings stay literal in the masked text
+    // rather than being swallowed into an opaque marker token.
+    let push_gap = |spans: &mut Vec<Range<usize>>, mut start: usize, mut end: usize| {
+        let bytes = source.as_bytes();
+        while start < end && matches!(bytes[start], b'\r' | b'\n') {
+            start += 1;
+        }
+        while end > start && matches!(bytes[end - 1], b'\r' | b'\n') {
+            end -= 1;
+        }
+        if start < end {
+            spans.push(start..end);
+        }
+    };
     let mut offset = 0;
     for range in prose {
         if range.start > offset {
-            spans.push(offset..range.start);
+            push_gap(&mut spans, offset, range.start);
         }
         offset = offset.max(range.end);
     }
     if offset < source.len() {
-        spans.push(offset..source.len());
+        push_gap(&mut spans, offset, source.len());
     }
-    // Parsed whole links are safe. A recognizable but unresolved fragment cannot be
-    // treated as ordinary prose without guessing its missing destination syntax.
+    // Parsed whole links/code and hazard spans are safe; blank them before checking for
+    // unresolved link openings so literal `[` inside inline code before a valid link
+    // cannot form a false-positive `UnsupportedSyntax` span.
     static LINK_OPEN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"!?\[[^\]\n]*\]\(").expect("static link opening"));
-    for opening in LINK_OPEN.find_iter(source) {
-        if !whole
-            .iter()
-            .any(|range| range.start <= opening.start() && range.end >= opening.end())
-            && !HAZARDS
-                .find_iter(source)
-                .any(|m| m.start() <= opening.start() && m.end() >= opening.end())
-        {
-            return Err(ProtectionError::UnsupportedSyntax);
+    let mut scan = source.as_bytes().to_vec();
+    for range in &whole {
+        for byte in &mut scan[range.clone()] {
+            if !matches!(*byte, b'\r' | b'\n') {
+                *byte = b' ';
+            }
         }
+    }
+    for matched in HAZARDS.find_iter(source) {
+        for byte in &mut scan[matched.range()] {
+            if !matches!(*byte, b'\r' | b'\n') {
+                *byte = b' ';
+            }
+        }
+    }
+    let scan = String::from_utf8(scan).expect("complete UTF-8 ranges replaced by ASCII");
+    if LINK_OPEN.is_match(&scan) {
+        return Err(ProtectionError::UnsupportedSyntax);
     }
     Ok(spans)
 }
@@ -503,15 +831,62 @@ fn xml_spans(original: &str) -> Result<Vec<Range<usize>>, ProtectionError> {
             offset = start + 1;
             continue;
         }
+        let preceded_by_expr = lexical[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, ')' | ']'));
+        let starts_tag_special = lexical[start + 1..]
+            .chars()
+            .next()
+            .is_some_and(|ch| matches!(ch, '/' | '!' | '?'));
+        let is_unspaced_prose_comparison = || {
+            if !preceded_by_expr || starts_tag_special {
+                return false;
+            }
+            let line_rest = lexical[start + 1..]
+                .split(['\r', '\n'])
+                .next()
+                .unwrap_or("");
+            !line_rest.contains(['\'', '"'])
+                && !line_rest
+                    .split_whitespace()
+                    .skip(1)
+                    .take(1)
+                    .any(|word| word.contains('='))
+        };
         let mut reader = Reader::from_str(&lexical[start..]);
         reader.config_mut().check_end_names = false;
         reader.config_mut().allow_unmatched_ends = true;
-        let event = reader
-            .read_event()
-            .map_err(|_| ProtectionError::UnsupportedSyntax)?;
+        let event = match reader.read_event() {
+            Ok(event) => event,
+            Err(_) if is_unspaced_prose_comparison() => {
+                offset = start + 1;
+                continue;
+            }
+            Err(_) => return Err(ProtectionError::UnsupportedSyntax),
+        };
         let end = start + reader.buffer_position() as usize;
         match event {
+            Event::Eof | Event::Text(_) if is_unspaced_prose_comparison() => {
+                offset = start + 1;
+                continue;
+            }
             Event::Eof | Event::Text(_) => return Err(ProtectionError::UnsupportedSyntax),
+            Event::Start(_)
+                if preceded_by_expr
+                    && !starts_tag_special
+                    && end > start + 2
+                    && original[start + 1..end - 1]
+                        .chars()
+                        .any(|ch| ch == ' ' || ch == '\t')
+                    && !original[start + 1..end - 1]
+                        .contains(['=', '\'', '"', '/', '\r', '\n']) =>
+            {
+                // Unspaced prose comparisons like `a<b and c>d` parse as a bare `Start`
+                // event in quick_xml's lazy attribute mode; keep them as ordinary prose.
+                offset = start + 1;
+                continue;
+            }
             Event::Start(_) | Event::Empty(_) | Event::End(_)
                 if original[start + 1..end].contains('<') =>
             {
@@ -539,7 +914,102 @@ fn syntax_signature(source: &str) -> Result<Vec<String>, ProtectionError> {
 }
 
 fn xml_signature(source: &str) -> Result<Vec<String>, ProtectionError> {
-    Ok(span_tokens(source, xml_spans(source)?))
+    let mut spans = xml_spans(source)?;
+    spans.extend(ENTITIES.find_iter(source).map(|m| m.range()));
+    spans.sort_by_key(|span| (span.start, span.end));
+    Ok(span_tokens(source, spans))
+}
+
+fn is_ordered_list_number_token(token: &str) -> bool {
+    !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn source_number_marker_budget(original: &str, digits: &str) -> usize {
+    let bytes = original.as_bytes();
+    let mut count = 0;
+    for (start, _) in original.match_indices(digits) {
+        let end = start + digits.len();
+        if bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            continue;
+        }
+        if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+            continue;
+        }
+        if start > 0 && bytes[start - 1].is_ascii_digit() {
+            // Allow fused list markers directly after a ratio like `10/102. ` or `9/102. `,
+            // while preventing ordinary multi-digit numbers like `12.` from granting budget to `2`.
+            let marker_punct = matches!(bytes.get(end), Some(b'.' | b')'));
+            let mut run_start = start;
+            while run_start > 0 && bytes[run_start - 1].is_ascii_digit() {
+                run_start -= 1;
+            }
+            let after_ratio = run_start > 0 && bytes[run_start - 1] == b'/';
+            if !(marker_punct && after_ratio) {
+                continue;
+            }
+        }
+        count += 1;
+    }
+    count
+}
+
+fn syntax_signature_matches(
+    original: &str,
+    candidate: &str,
+    expected: &[String],
+) -> Result<bool, ProtectionError> {
+    let actual = syntax_signature(candidate)?;
+    if actual == expected {
+        return Ok(true);
+    }
+    if xml_signature(candidate)? != xml_signature(original)? {
+        return Ok(false);
+    }
+    let expected_non_num: Vec<&str> = expected
+        .iter()
+        .map(String::as_str)
+        .filter(|tok| !is_ordered_list_number_token(tok))
+        .collect();
+    let actual_non_num: Vec<&str> = actual
+        .iter()
+        .map(String::as_str)
+        .filter(|tok| !is_ordered_list_number_token(tok))
+        .collect();
+    if actual_non_num != expected_non_num {
+        return Ok(false);
+    }
+    let expected_num: Vec<&str> = expected
+        .iter()
+        .map(String::as_str)
+        .filter(|tok| is_ordered_list_number_token(tok))
+        .collect();
+    let actual_num: Vec<&str> = actual
+        .iter()
+        .map(String::as_str)
+        .filter(|tok| is_ordered_list_number_token(tok))
+        .collect();
+    if actual_num.len() < expected_num.len() {
+        return Ok(false);
+    }
+    let mut exp_idx = 0;
+    for tok in &actual_num {
+        if exp_idx < expected_num.len() && *tok == expected_num[exp_idx] {
+            exp_idx += 1;
+        }
+    }
+    if exp_idx != expected_num.len() {
+        return Ok(false);
+    }
+    for tok in &actual_num {
+        let actual_count = actual_num.iter().filter(|other| *other == tok).count();
+        let expected_count = expected_num.iter().filter(|other| *other == tok).count();
+        if actual_count > expected_count
+            && actual_count > source_number_marker_budget(original, tok)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// A run of whitespace between or around prose carries no syntax, so it produces no token.
@@ -579,7 +1049,26 @@ fn signature_token(span: &str) -> String {
         let is_prose_punct = |c: char| {
             matches!(
                 c,
-                ',' | '.' | '!' | '?' | ';' | ':' | '\'' | '"' | '’' | '‘' | '”' | '“'
+                ',' | '.'
+                    | '!'
+                    | '?'
+                    | ';'
+                    | ':'
+                    | '\''
+                    | '"'
+                    | '’'
+                    | '‘'
+                    | '”'
+                    | '“'
+                    | '('
+                    | ')'
+                    | '—'
+                    | '–'
+                    | '…'
+                    | '«'
+                    | '»'
+                    | '¿'
+                    | '¡'
             )
         };
         let mut trimmed = token.as_str();
@@ -594,7 +1083,9 @@ fn signature_token(span: &str) -> String {
             }
         }
         while let Some(last) = trimmed.chars().next_back() {
-            if is_prose_punct(last) {
+            if is_prose_punct(last)
+                && !(last == ')' && (trimmed.starts_with('[') || trimmed.starts_with("![")))
+            {
                 trimmed = trimmed[..trimmed.len() - last.len_utf8()].trim_end();
             } else {
                 break;

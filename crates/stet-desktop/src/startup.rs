@@ -1,8 +1,9 @@
 //! Per-user Windows startup registration for Stet V2.
 //!
-//! The only registration this module can touch is
-//! `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\StetV2`. V1's `Stet` value is
-//! neither read nor written, and no other Run value is enumerated.
+//! This module touches only the V2 value name `StetV2` under
+//! `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and
+//! `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`.
+//! V1's `Stet` value is neither read nor written, and no other Run value is enumerated.
 //!
 //! # Integration rules
 //!
@@ -10,16 +11,22 @@
 //!   (including an imported `true`) must only display a request. Nothing in this
 //!   module reads settings or runs automatically, so no import or launch can
 //!   register startup; the parent calls [`apply`] only from an explicit user action.
+//! * Windows Task Manager and Settings -> Apps -> Startup can disable a `Run\StetV2`
+//!   entry via `StartupApproved\Run\StetV2` (`REG_BINARY` with bit 0 of byte 0 set).
+//!   Inspection checks both keys so a Windows-disabled entry is never reported as
+//!   effective, and an explicit enable resets `StartupApproved\Run\StetV2` to enabled
+//!   with snapshot, readback and rollback parity.
 //! * Resolve the command before mutating: use [`LaunchCommand::installed`] with the
 //!   current version's `stet-v2-update.exe` and the install root for a packaged
 //!   install, or [`LaunchCommand::development`] for a development executable. The
 //!   installed form runs `stet-v2-update launch <root> --start-in-tray`, following `<root>/current`,
 //!   so a later update does not need the Run value rewritten. The parent verifies
 //!   those files exist; this module performs no file-system access.
-//! * Use [`apply_and_save`] for an explicit toggle. It snapshots the Run value,
-//!   refuses foreign entries, verifies the write before saving the preference,
-//!   and restores its own write on failure only while the result still matches.
-//!   Unknown or concurrently changed values are preserved and reported.
+//! * Use [`apply_and_save`] for an explicit toggle. It snapshots the Run and
+//!   StartupApproved values, refuses foreign entries, verifies the write before
+//!   saving the preference, and restores its own writes on failure only while the
+//!   result still matches. Unknown or concurrently changed values are preserved and
+//!   reported.
 //! * [`apply`] refuses a value it did not expect. Enabling over a foreign `StetV2`
 //!   value requires passing that exact value as [`ExpectedCurrent::Exact`] after the
 //!   user confirms the conflict. Disabling never deletes a foreign value; it reports
@@ -37,6 +44,11 @@ use std::path::{Component, Path, PathBuf};
 
 /// Per-user Run key, relative to `HKEY_CURRENT_USER`.
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Per-user Windows Startup Apps approval key for Run entries, relative to `HKEY_CURRENT_USER`.
+pub const STARTUP_APPROVED_RUN_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+/// Canonical 12-byte enabled payload for `StartupApproved\Run\StetV2`.
+pub const STARTUP_APPROVED_ENABLED: [u8; 12] = [0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /// V2-only value name. V1 uses `Stet`; this module never uses that name.
 pub const VALUE_NAME: &str = "StetV2";
 /// The desktop host executable file name for standalone/development commands.
@@ -47,6 +59,8 @@ pub const UPDATER_FILE_NAME: &str = "stet-v2-update.exe";
 pub const START_IN_TRAY_ARG: &str = "--start-in-tray";
 /// Hard bound for the Run value in bytes of UTF-16 data, including the terminator.
 pub const MAX_VALUE_BYTES: u32 = 32 * 1024;
+/// Hard bound for the StartupApproved binary value in bytes.
+pub const MAX_APPROVAL_BYTES: u32 = 256;
 /// Hard bound for the Run command in UTF-16 code units (up to 1024 units).
 pub const MAX_COMMAND_UNITS: u32 = 1024;
 
@@ -292,12 +306,65 @@ pub enum RegistryEntry {
     InvalidString { detail: &'static str },
 }
 
+/// What a bounded read of `HKCU\...\Explorer\StartupApproved\Run\StetV2` found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalEntry {
+    /// The `StartupApproved\Run` key itself is absent (Windows allows startup).
+    KeyAbsent,
+    /// The key exists but the `StetV2` value does not (Windows allows startup).
+    ValueAbsent,
+    /// A `REG_BINARY` value, decoded verbatim.
+    Binary(Vec<u8>),
+    /// A value of another type. It is reported and never overwritten.
+    TypeMismatch { kind: u32 },
+}
+
+impl ApprovalEntry {
+    /// Windows disables a Run entry when `StartupApproved\Run\<name>` is a
+    /// `REG_BINARY` whose first byte has bit 0 set (odd: e.g. `0x03`, `0x05`, `0x07`).
+    pub fn is_disabled(&self) -> bool {
+        matches!(self, Self::Binary(bytes) if !bytes.is_empty() && (bytes[0] & 1) == 1)
+    }
+
+    /// Whether Windows allows the Run entry to execute at login.
+    pub fn is_approved(&self) -> bool {
+        match self {
+            Self::KeyAbsent | Self::ValueAbsent => true,
+            Self::Binary(bytes) => !bytes.is_empty() && (bytes[0] & 1) == 0,
+            Self::TypeMismatch { .. } => false,
+        }
+    }
+
+    /// Whether the approval value is empty or has a non-binary type and must not be overwritten.
+    pub fn is_corrupt_or_mismatched(&self) -> bool {
+        matches!(self, Self::TypeMismatch { .. })
+            || matches!(self, Self::Binary(bytes) if bytes.is_empty())
+    }
+}
+
 /// A registry adapter. Tests use an in-memory implementation; production uses
 /// [`SystemRegistry`].
 pub trait Registry {
     fn read(&self) -> Result<RegistryEntry, RegistryError>;
     fn write_string(&self, value: &str) -> Result<(), RegistryError>;
     fn delete_value(&self) -> Result<(), RegistryError>;
+
+    /// Read `HKCU\...\Explorer\StartupApproved\Run\StetV2`.
+    /// Default treats approval as absent (Windows default: approved) so fakes
+    /// that only model the `Run` value remain compatible.
+    fn read_approval(&self) -> Result<ApprovalEntry, RegistryError> {
+        Ok(ApprovalEntry::ValueAbsent)
+    }
+
+    /// Write `REG_BINARY` bytes to `HKCU\...\Explorer\StartupApproved\Run\StetV2`.
+    fn write_approval(&self, _bytes: &[u8]) -> Result<(), RegistryError> {
+        Ok(())
+    }
+
+    /// Delete `HKCU\...\Explorer\StartupApproved\Run\StetV2`.
+    fn delete_approval(&self) -> Result<(), RegistryError> {
+        Ok(())
+    }
 }
 
 /// A Windows registry failure, kept separate from a value-state conflict.
@@ -342,6 +409,7 @@ pub enum RegistrationState {
     KeyAbsent,
     Disabled,
     Enabled { command: String },
+    DisabledByWindows { command: String },
     Conflict { command: String },
     TypeMismatch { kind: u32 },
     InvalidValue { detail: &'static str },
@@ -359,10 +427,12 @@ impl RegistrationState {
         matches!(self, Self::KeyAbsent | Self::Disabled)
     }
 
-    /// The readable command, when one is present (including a conflicting one).
+    /// The readable command, when one is present (including a conflicting or Windows-disabled one).
     pub fn command(&self) -> Option<&str> {
         match self {
-            Self::Enabled { command } | Self::Conflict { command } => Some(command),
+            Self::Enabled { command }
+            | Self::DisabledByWindows { command }
+            | Self::Conflict { command } => Some(command),
             _ => None,
         }
     }
@@ -378,7 +448,7 @@ pub struct StartupInspection {
 }
 
 impl StartupInspection {
-    /// Whether the stored value matches the expected command.
+    /// Whether the stored value matches the expected command and is approved by Windows.
     pub fn effective(&self) -> bool {
         self.registration.effective()
     }
@@ -406,7 +476,16 @@ pub fn inspect(
     expected: &LaunchCommand,
 ) -> StartupInspection {
     let registration = match registry.read() {
-        Ok(entry) => state_for(&entry, expected),
+        Ok(entry) => {
+            if matches!(&entry, RegistryEntry::String(command) if expected.accepts(command)) {
+                match registry.read_approval() {
+                    Ok(approval) => state_for_with_approval(&entry, &approval, expected),
+                    Err(error) => RegistrationState::Unreadable { error },
+                }
+            } else {
+                state_for(&entry, expected)
+            }
+        }
         Err(error) => RegistrationState::Unreadable { error },
     };
     StartupInspection {
@@ -427,6 +506,32 @@ fn state_for(entry: &RegistryEntry, expected: &LaunchCommand) -> RegistrationSta
         },
         RegistryEntry::TypeMismatch { kind } => RegistrationState::TypeMismatch { kind: *kind },
         RegistryEntry::InvalidString { detail } => RegistrationState::InvalidValue { detail },
+    }
+}
+
+fn state_for_with_approval(
+    entry: &RegistryEntry,
+    approval: &ApprovalEntry,
+    expected: &LaunchCommand,
+) -> RegistrationState {
+    match state_for(entry, expected) {
+        RegistrationState::Enabled { command } => {
+            if approval.is_disabled() {
+                RegistrationState::DisabledByWindows { command }
+            } else if approval.is_approved() {
+                RegistrationState::Enabled { command }
+            } else {
+                match approval {
+                    ApprovalEntry::TypeMismatch { kind } => {
+                        RegistrationState::TypeMismatch { kind: *kind }
+                    }
+                    _ => RegistrationState::InvalidValue {
+                        detail: "StartupApproved value is empty",
+                    },
+                }
+            }
+        }
+        other => other,
     }
 }
 
@@ -472,6 +577,9 @@ pub struct ApplyOutcome {
 /// always refused, even with `Exact`; removing another writer's value is not an
 /// action this module exposes.
 ///
+/// Enabling also clears a disabled `StartupApproved\Run\StetV2` entry by writing
+/// [`STARTUP_APPROVED_ENABLED`] and reading it back.
+///
 /// The result is based on a fresh read after the write/delete, not on the request.
 pub fn apply(
     registry: &dyn Registry,
@@ -480,83 +588,138 @@ pub fn apply(
     expected_current: ExpectedCurrent,
 ) -> Result<ApplyOutcome, StartupError> {
     let before = registry.read().map_err(StartupError::Registry)?;
-    let before_state = state_for(&before, expected);
-    if !matches_expectation(&before, &expected_current) {
-        return Err(StartupError::Conflict {
-            expected: expected_current,
-            actual: before_state,
-        });
-    }
-
     let command = expected.render();
     match action {
-        StartupAction::Enable => match &before {
-            RegistryEntry::String(value) if value == command => {
-                return Ok(ApplyOutcome {
-                    changed: false,
-                    registration: RegistrationState::Enabled {
-                        command: value.clone(),
-                    },
+        StartupAction::Enable => {
+            let before_approval = registry.read_approval().map_err(StartupError::Registry)?;
+            let before_state = state_for_with_approval(&before, &before_approval, expected);
+            if !matches_expectation(&before, &expected_current) {
+                return Err(StartupError::Conflict {
+                    expected: expected_current,
+                    actual: before_state,
                 });
             }
-            RegistryEntry::String(_) | RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent => {
+            if before_approval.is_corrupt_or_mismatched() {
+                return Err(StartupError::Conflict {
+                    expected: expected_current,
+                    actual: before_state,
+                });
+            }
+            match &before {
+                RegistryEntry::String(value)
+                    if value == command && !before_approval.is_disabled() =>
+                {
+                    return Ok(ApplyOutcome {
+                        changed: false,
+                        registration: RegistrationState::Enabled {
+                            command: value.clone(),
+                        },
+                    });
+                }
+                RegistryEntry::String(_)
+                | RegistryEntry::KeyAbsent
+                | RegistryEntry::ValueAbsent => {}
+                RegistryEntry::TypeMismatch { .. } | RegistryEntry::InvalidString { .. } => {
+                    return Err(StartupError::Conflict {
+                        expected: expected_current,
+                        actual: before_state,
+                    });
+                }
+            }
+            let need_run_write =
+                !matches!(&before, RegistryEntry::String(value) if value == command);
+            let need_approval_write = before_approval.is_disabled();
+            if need_run_write {
                 registry
                     .write_string(command)
-                    .map_err(StartupError::Registry)?
+                    .map_err(StartupError::Registry)?;
             }
-            RegistryEntry::TypeMismatch { .. } | RegistryEntry::InvalidString { .. } => {
+            if need_approval_write
+                && let Err(error) = registry.write_approval(&STARTUP_APPROVED_ENABLED)
+            {
+                if need_run_write
+                    && matches!(registry.read(), Ok(RegistryEntry::String(value)) if value == command)
+                {
+                    let _ = restore(registry, &before);
+                }
+                return Err(StartupError::Registry(error));
+            }
+            let after = registry.read().map_err(StartupError::Registry)?;
+            let after_approval = registry.read_approval().map_err(StartupError::Registry)?;
+            let after_state = state_for_with_approval(&after, &after_approval, expected);
+            let run_ok = matches!(&after, RegistryEntry::String(value) if value == command);
+            let approval_ok = if need_approval_write {
+                matches!(&after_approval, ApprovalEntry::Binary(bytes) if bytes.as_slice() == STARTUP_APPROVED_ENABLED)
+            } else {
+                after_approval.is_approved()
+            };
+            if !run_ok || !approval_ok {
+                return Err(StartupError::ReadBackMismatch {
+                    expected: command.to_owned(),
+                    actual: after_state,
+                });
+            }
+            Ok(ApplyOutcome {
+                changed: true,
+                registration: after_state,
+            })
+        }
+        StartupAction::Disable => {
+            let before_state = state_for(&before, expected);
+            if !matches_expectation(&before, &expected_current) {
                 return Err(StartupError::Conflict {
                     expected: expected_current,
                     actual: before_state,
                 });
             }
-        },
-        StartupAction::Disable => match &before {
-            RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent => {
-                return Ok(ApplyOutcome {
-                    changed: false,
-                    registration: before_state,
+            match &before {
+                RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent => {
+                    return Ok(ApplyOutcome {
+                        changed: false,
+                        registration: before_state,
+                    });
+                }
+                RegistryEntry::String(value) if expected.accepts(value) => {
+                    registry.delete_value().map_err(StartupError::Registry)?;
+                }
+                RegistryEntry::String(value) => {
+                    return Err(StartupError::ForeignValueRefused {
+                        command: value.clone(),
+                    });
+                }
+                RegistryEntry::TypeMismatch { .. } | RegistryEntry::InvalidString { .. } => {
+                    return Err(StartupError::Conflict {
+                        expected: expected_current,
+                        actual: before_state,
+                    });
+                }
+            }
+            let after = registry.read().map_err(StartupError::Registry)?;
+            let after_state = state_for(&after, expected);
+            if !after_state.is_absent() {
+                return Err(StartupError::ReadBackMismatch {
+                    expected: command.to_owned(),
+                    actual: after_state,
                 });
             }
-            RegistryEntry::String(value) if expected.accepts(value) => {
-                registry.delete_value().map_err(StartupError::Registry)?;
-            }
-            RegistryEntry::String(value) => {
-                return Err(StartupError::ForeignValueRefused {
-                    command: value.clone(),
-                });
-            }
-            RegistryEntry::TypeMismatch { .. } | RegistryEntry::InvalidString { .. } => {
-                return Err(StartupError::Conflict {
-                    expected: expected_current,
-                    actual: before_state,
-                });
-            }
-        },
+            Ok(ApplyOutcome {
+                changed: true,
+                registration: after_state,
+            })
+        }
     }
-
-    let after = registry.read().map_err(StartupError::Registry)?;
-    let after_state = state_for(&after, expected);
-    let verified = match action {
-        StartupAction::Enable => matches!(&after, RegistryEntry::String(value) if value == command),
-        StartupAction::Disable => after_state.is_absent(),
-    };
-    if !verified {
-        return Err(StartupError::ReadBackMismatch {
-            expected: command.to_owned(),
-            actual: after_state,
-        });
-    }
-    Ok(ApplyOutcome {
-        changed: true,
-        registration: after_state,
-    })
 }
 
 /// Capture the value before a change so it can be restored if the settings write
 /// fails. The snapshot is just the current [`RegistryEntry`].
 pub fn snapshot(registry: &dyn Registry) -> Result<RegistryEntry, StartupError> {
     registry.read().map_err(StartupError::Registry)
+}
+
+/// Capture the `StartupApproved\Run\StetV2` value before an enable transaction
+/// so it can be restored if the settings write fails.
+pub fn snapshot_approval(registry: &dyn Registry) -> Result<ApprovalEntry, StartupError> {
+    registry.read_approval().map_err(StartupError::Registry)
 }
 
 /// Resolve from the running executable, never the working directory. A versioned
@@ -626,6 +789,30 @@ pub fn status(
     command: Result<&LaunchCommand, &str>,
     entry: Result<RegistryEntry, RegistryError>,
 ) -> serde_json::Value {
+    status_with_approval(requested, command, entry, Ok(ApprovalEntry::ValueAbsent))
+}
+
+/// Read-only projection that reads both `Run\StetV2` and `StartupApproved\Run\StetV2`.
+pub fn status_from_registry(
+    registry: &dyn Registry,
+    requested: Option<bool>,
+    command: Result<&LaunchCommand, &str>,
+) -> serde_json::Value {
+    status_with_approval(
+        requested,
+        command,
+        registry.read(),
+        registry.read_approval(),
+    )
+}
+
+/// Read-only projection combining `Run\StetV2` with `StartupApproved\Run\StetV2`.
+pub fn status_with_approval(
+    requested: Option<bool>,
+    command: Result<&LaunchCommand, &str>,
+    entry: Result<RegistryEntry, RegistryError>,
+    approval: Result<ApprovalEntry, RegistryError>,
+) -> serde_json::Value {
     use serde_json::json;
     let command = match command {
         Ok(command) => command,
@@ -644,20 +831,57 @@ pub fn status(
         Ok(RegistryEntry::String(value)) if command.accepts(&value) && command.install_root().is_some() && quoted_prefix(&value).and_then(|(path, _)| unquote(path)).is_none_or(|path| !Path::new(&path).is_file()) => (
             Some(false), "disabled", "The registered startup launcher is missing. Use this switch to register the current launcher.".into(), false, None
         ),
-        Ok(RegistryEntry::String(value)) if command.accepts(&value) => (
-            Some(true),
-            "enabled",
-            "Registered to start in the tray with Windows.".to_owned(),
-            false,
-            None,
-        ),
-        Ok(RegistryEntry::String(value)) if is_previous_stet_command(&value) => (
-            Some(false),
-            "stale",
-            format!("Windows startup points to a different Stet build ({value}). Use this switch to update startup to this build."),
-            true,
-            Some(value),
-        ),
+        Ok(RegistryEntry::String(value)) if command.accepts(&value) => match approval {
+            Ok(ref a) if a.is_disabled() => (
+                Some(false),
+                "windows_disabled",
+                "Disabled in Windows Startup Apps. Stet is registered, but Windows is blocking it from starting at sign-in. Toggle Start with Windows on to re-enable it.".to_owned(),
+                false,
+                None,
+            ),
+            Ok(ApprovalEntry::KeyAbsent | ApprovalEntry::ValueAbsent) => (
+                Some(true),
+                "enabled",
+                "Registered to start in the tray with Windows.".to_owned(),
+                false,
+                None,
+            ),
+            Ok(ApprovalEntry::Binary(ref bytes)) if !bytes.is_empty() => (
+                Some(true),
+                "enabled",
+                "Registered to start in the tray with Windows.".to_owned(),
+                false,
+                None,
+            ),
+            Ok(ApprovalEntry::TypeMismatch { .. } | ApprovalEntry::Binary(_)) => (
+                None,
+                "conflict",
+                "The Stet V2 Windows Startup Apps approval entry cannot be safely changed; it was preserved.".to_owned(),
+                false,
+                None,
+            ),
+            Err(error) => (
+                None,
+                "unreadable",
+                format!("Windows Startup Apps approval could not be checked: {error}."),
+                false,
+                None,
+            ),
+        },
+        Ok(RegistryEntry::String(value)) if is_previous_stet_command(&value) => {
+            let suffix = if matches!(&approval, Ok(a) if a.is_disabled()) {
+                " Windows Startup Apps also has Stet disabled; enabling will update and re-enable it."
+            } else {
+                ""
+            };
+            (
+                Some(false),
+                "stale",
+                format!("Windows startup points to a different Stet build ({value}). Use this switch to update startup to this build.{suffix}"),
+                true,
+                Some(value),
+            )
+        }
         Ok(RegistryEntry::String(value)) => (
             Some(false),
             "conflict",
@@ -700,18 +924,42 @@ pub fn status(
     view
 }
 
+fn entries_equivalent(expected: &RegistryEntry, actual: &RegistryEntry) -> bool {
+    match (expected, actual) {
+        (
+            RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent,
+            RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent,
+        ) => true,
+        (RegistryEntry::String(a), RegistryEntry::String(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn approvals_equivalent(expected: &ApprovalEntry, actual: &ApprovalEntry) -> bool {
+    match (expected, actual) {
+        (
+            ApprovalEntry::KeyAbsent | ApprovalEntry::ValueAbsent,
+            ApprovalEntry::KeyAbsent | ApprovalEntry::ValueAbsent,
+        ) => true,
+        (ApprovalEntry::Binary(a), ApprovalEntry::Binary(b)) => a == b,
+        _ => false,
+    }
+}
+
 fn run_startup_transaction(
     registry: &dyn Registry,
     command: &LaunchCommand,
     action: StartupAction,
     before: &RegistryEntry,
+    before_approval: Option<&ApprovalEntry>,
     expected: ExpectedCurrent,
     save: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     use std::cell::Cell;
     struct Tracked<'a> {
         registry: &'a dyn Registry,
-        wrote: Cell<bool>,
+        wrote_run: Cell<bool>,
+        wrote_approval: Cell<bool>,
     }
     impl Registry for Tracked<'_> {
         fn read(&self) -> Result<RegistryEntry, RegistryError> {
@@ -719,45 +967,88 @@ fn run_startup_transaction(
         }
         fn write_string(&self, value: &str) -> Result<(), RegistryError> {
             self.registry.write_string(value)?;
-            self.wrote.set(true);
+            self.wrote_run.set(true);
             Ok(())
         }
         fn delete_value(&self) -> Result<(), RegistryError> {
             self.registry.delete_value()?;
-            self.wrote.set(true);
+            self.wrote_run.set(true);
+            Ok(())
+        }
+        fn read_approval(&self) -> Result<ApprovalEntry, RegistryError> {
+            self.registry.read_approval()
+        }
+        fn write_approval(&self, bytes: &[u8]) -> Result<(), RegistryError> {
+            self.registry.write_approval(bytes)?;
+            self.wrote_approval.set(true);
+            Ok(())
+        }
+        fn delete_approval(&self) -> Result<(), RegistryError> {
+            self.registry.delete_approval()?;
+            self.wrote_approval.set(true);
             Ok(())
         }
     }
     let tracked = Tracked {
         registry,
-        wrote: Cell::new(false),
+        wrote_run: Cell::new(false),
+        wrote_approval: Cell::new(false),
     };
     let result = apply(&tracked, command, action, expected)
         .map_err(|e| e.to_string())
         .and_then(|_| save());
     if let Err(error) = result {
-        if !tracked.wrote.get() {
+        if !tracked.wrote_run.get() && !tracked.wrote_approval.get() {
             return Err(error);
         }
         // A newer/foreign edit must survive a failed transaction. Unknown state
         // is also preserved; the caller publishes a fresh inspection afterwards.
-        let after = registry
-            .read()
-            .map_err(|e| format!("{error} Rollback could not inspect the entry: {e}."))?;
-        let ours = match action {
-            StartupAction::Enable => {
-                matches!(&after, RegistryEntry::String(value) if value == command.render())
+        let mut concurrent = false;
+        if tracked.wrote_approval.get()
+            && let Some(prior_approval) = before_approval
+        {
+            let after_approval = registry.read_approval().map_err(|e| {
+                format!("{error} Rollback could not inspect the approval entry: {e}.")
+            })?;
+            if !approvals_equivalent(prior_approval, &after_approval) {
+                let ours_approval = matches!(
+                    &after_approval,
+                    ApprovalEntry::Binary(bytes) if bytes.as_slice() == STARTUP_APPROVED_ENABLED
+                );
+                if !ours_approval {
+                    concurrent = true;
+                } else {
+                    restore_approval(registry, prior_approval)
+                        .map_err(|e| format!("{error} Startup approval rollback failed: {e}."))?;
+                }
             }
-            StartupAction::Disable => {
-                matches!(after, RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent)
+        }
+        if tracked.wrote_run.get() {
+            let after = registry
+                .read()
+                .map_err(|e| format!("{error} Rollback could not inspect the entry: {e}."))?;
+            if !entries_equivalent(before, &after) {
+                let ours = match action {
+                    StartupAction::Enable => {
+                        matches!(&after, RegistryEntry::String(value) if value == command.render())
+                    }
+                    StartupAction::Disable => {
+                        matches!(after, RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent)
+                    }
+                };
+                if !ours {
+                    concurrent = true;
+                } else {
+                    restore(registry, before)
+                        .map_err(|e| format!("{error} Startup rollback failed: {e}."))?;
+                }
             }
-        };
-        if !ours {
+        }
+        if concurrent {
             return Err(format!(
                 "{error} The startup entry changed concurrently; rollback preserved it."
             ));
         }
-        restore(registry, before).map_err(|e| format!("{error} Startup rollback failed: {e}."))?;
         return Err(format!("{error} The previous startup entry was restored."));
     }
     Ok(())
@@ -772,6 +1063,11 @@ pub fn apply_and_save(
     save: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let before = snapshot(registry).map_err(|e| e.to_string())?;
+    let before_approval = if enabled {
+        Some(snapshot_approval(registry).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
     let expected = match &before {
         RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent => ExpectedCurrent::Absent,
         RegistryEntry::String(value) if command.accepts(value) => {
@@ -790,7 +1086,15 @@ pub fn apply_and_save(
     } else {
         StartupAction::Disable
     };
-    run_startup_transaction(registry, command, action, &before, expected, save)
+    run_startup_transaction(
+        registry,
+        command,
+        action,
+        &before,
+        before_approval.as_ref(),
+        expected,
+        save,
+    )
 }
 
 /// Replace an explicitly confirmed conflicting string entry with `command`, verifying
@@ -802,6 +1106,7 @@ pub fn replace_and_save(
     save: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let before = snapshot(registry).map_err(|e| e.to_string())?;
+    let before_approval = snapshot_approval(registry).map_err(|e| e.to_string())?;
     if !matches!(&before, RegistryEntry::String(value) if value == expected_existing) {
         return Err(
             "The Stet V2 startup entry changed before replacement; nothing was changed.".into(),
@@ -812,6 +1117,7 @@ pub fn replace_and_save(
         command,
         StartupAction::Enable,
         &before,
+        Some(&before_approval),
         ExpectedCurrent::Exact(expected_existing.to_owned()),
         save,
     )
@@ -843,16 +1149,38 @@ pub fn restore(registry: &dyn Registry, snapshot: &RegistryEntry) -> Result<(), 
         }
     }
     let actual = registry.read().map_err(StartupError::Registry)?;
-    let matches = match (snapshot, &actual) {
-        (
-            RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent,
-            RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent,
-        ) => true,
-        (RegistryEntry::String(expected), RegistryEntry::String(actual)) => expected == actual,
-        _ => false,
-    };
-    if !matches {
+    if !entries_equivalent(snapshot, &actual) {
         return Err(StartupError::RestoreMismatch {
+            expected: snapshot.clone(),
+            actual,
+        });
+    }
+    Ok(())
+}
+
+/// Restore a `StartupApproved\Run\StetV2` snapshot and read it back.
+pub fn restore_approval(
+    registry: &dyn Registry,
+    snapshot: &ApprovalEntry,
+) -> Result<(), StartupError> {
+    match snapshot {
+        ApprovalEntry::KeyAbsent | ApprovalEntry::ValueAbsent => {
+            registry.delete_approval().map_err(StartupError::Registry)?;
+        }
+        ApprovalEntry::Binary(bytes) if !bytes.is_empty() => {
+            registry
+                .write_approval(bytes)
+                .map_err(StartupError::Registry)?;
+        }
+        ApprovalEntry::Binary(_) | ApprovalEntry::TypeMismatch { .. } => {
+            return Err(StartupError::ApprovalNotRestorable {
+                entry: snapshot.clone(),
+            });
+        }
+    }
+    let actual = registry.read_approval().map_err(StartupError::Registry)?;
+    if !approvals_equivalent(snapshot, &actual) {
+        return Err(StartupError::ApprovalRestoreMismatch {
             expected: snapshot.clone(),
             actual,
         });
@@ -887,6 +1215,16 @@ pub(crate) fn bounded_value_size(size: u32) -> Result<(), RegistryError> {
     if size > MAX_VALUE_BYTES {
         Err(RegistryError::ValueTooLarge {
             limit: MAX_VALUE_BYTES,
+        })
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn bounded_approval_size(size: u32) -> Result<(), RegistryError> {
+    if size > MAX_APPROVAL_BYTES {
+        Err(RegistryError::ValueTooLarge {
+            limit: MAX_APPROVAL_BYTES,
         })
     } else {
         Ok(())
@@ -953,6 +1291,13 @@ pub enum StartupError {
     NotRestorable {
         entry: RegistryEntry,
     },
+    ApprovalRestoreMismatch {
+        expected: ApprovalEntry,
+        actual: ApprovalEntry,
+    },
+    ApprovalNotRestorable {
+        entry: ApprovalEntry,
+    },
 }
 
 impl fmt::Display for StartupError {
@@ -996,6 +1341,18 @@ impl fmt::Display for StartupError {
                     "this Run value state cannot be restored: {entry:?}"
                 )
             }
+            Self::ApprovalRestoreMismatch { expected, actual } => {
+                write!(
+                    formatter,
+                    "StartupApproved restore read back as {actual:?}, expected {expected:?}"
+                )
+            }
+            Self::ApprovalNotRestorable { entry } => {
+                write!(
+                    formatter,
+                    "this StartupApproved value state cannot be restored: {entry:?}"
+                )
+            }
         }
     }
 }
@@ -1016,7 +1373,8 @@ impl SystemRegistry {
 #[cfg(windows)]
 mod platform {
     use super::{
-        MAX_VALUE_BYTES, RUN_KEY, RegistryEntry, RegistryError, VALUE_NAME, bounded_value_size,
+        ApprovalEntry, MAX_APPROVAL_BYTES, MAX_VALUE_BYTES, RUN_KEY, RegistryEntry, RegistryError,
+        STARTUP_APPROVED_RUN_KEY, VALUE_NAME, bounded_approval_size, bounded_value_size,
         decode_registry_string,
     };
     use std::ptr;
@@ -1024,8 +1382,8 @@ mod platform {
         ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS,
     };
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegCreateKeyW,
-        RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_SZ, RegCloseKey,
+        RegCreateKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     };
 
     struct Key(HKEY);
@@ -1050,8 +1408,8 @@ mod platform {
         }
     }
 
-    fn open_key(access: u32) -> Result<Option<Key>, RegistryError> {
-        let subkey = wide(RUN_KEY);
+    fn open_key(subkey_name: &str, access: u32) -> Result<Option<Key>, RegistryError> {
+        let subkey = wide(subkey_name);
         let mut key: HKEY = ptr::null_mut();
         let status =
             unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, access, &mut key) };
@@ -1062,8 +1420,8 @@ mod platform {
         }
     }
 
-    fn create_key() -> Result<Key, RegistryError> {
-        let subkey = wide(RUN_KEY);
+    fn create_key(subkey_name: &str) -> Result<Key, RegistryError> {
+        let subkey = wide(subkey_name);
         let mut key: HKEY = ptr::null_mut();
         let status = unsafe { RegCreateKeyW(HKEY_CURRENT_USER, subkey.as_ptr(), &mut key) };
         if status == ERROR_SUCCESS {
@@ -1074,7 +1432,7 @@ mod platform {
     }
 
     pub(super) fn read() -> Result<RegistryEntry, RegistryError> {
-        let Some(key) = open_key(KEY_READ)? else {
+        let Some(key) = open_key(RUN_KEY, KEY_READ)? else {
             return Ok(RegistryEntry::KeyAbsent);
         };
         let name = wide(VALUE_NAME);
@@ -1160,9 +1518,9 @@ mod platform {
                 limit: MAX_VALUE_BYTES,
             });
         }
-        let key = match open_key(KEY_READ | KEY_SET_VALUE)? {
+        let key = match open_key(RUN_KEY, KEY_READ | KEY_SET_VALUE)? {
             Some(key) => key,
-            None => create_key()?,
+            None => create_key(RUN_KEY)?,
         };
         let name = wide(VALUE_NAME);
         let status = unsafe {
@@ -1183,7 +1541,126 @@ mod platform {
     }
 
     pub(super) fn delete_value() -> Result<(), RegistryError> {
-        let Some(key) = open_key(KEY_READ | KEY_SET_VALUE)? else {
+        let Some(key) = open_key(RUN_KEY, KEY_READ | KEY_SET_VALUE)? else {
+            return Ok(());
+        };
+        let name = wide(VALUE_NAME);
+        let status = unsafe { RegDeleteValueW(key.0, name.as_ptr()) };
+        if status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND {
+            Ok(())
+        } else {
+            Err(win_error("delete", status))
+        }
+    }
+
+    pub(super) fn read_approval() -> Result<ApprovalEntry, RegistryError> {
+        let Some(key) = open_key(STARTUP_APPROVED_RUN_KEY, KEY_READ)? else {
+            return Ok(ApprovalEntry::KeyAbsent);
+        };
+        let name = wide(VALUE_NAME);
+        let mut kind = 0u32;
+        let mut size = 0u32;
+        let status = unsafe {
+            RegQueryValueExW(
+                key.0,
+                name.as_ptr(),
+                ptr::null(),
+                &mut kind,
+                ptr::null_mut(),
+                &mut size,
+            )
+        };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(ApprovalEntry::ValueAbsent);
+        }
+        if status != ERROR_SUCCESS {
+            return Err(win_error("read", status));
+        }
+        if kind != REG_BINARY {
+            return Ok(ApprovalEntry::TypeMismatch { kind });
+        }
+        bounded_approval_size(size)?;
+        if size == 0 {
+            return Ok(ApprovalEntry::Binary(Vec::new()));
+        }
+
+        let mut data = vec![0u8; size as usize];
+        let mut read = size;
+        let mut status = unsafe {
+            RegQueryValueExW(
+                key.0,
+                name.as_ptr(),
+                ptr::null(),
+                &mut kind,
+                data.as_mut_ptr(),
+                &mut read,
+            )
+        };
+        if status == ERROR_MORE_DATA {
+            bounded_approval_size(read)?;
+            data.resize(read as usize, 0);
+            status = unsafe {
+                RegQueryValueExW(
+                    key.0,
+                    name.as_ptr(),
+                    ptr::null(),
+                    &mut kind,
+                    data.as_mut_ptr(),
+                    &mut read,
+                )
+            };
+        }
+        if status != ERROR_SUCCESS {
+            return Err(win_error("read", status));
+        }
+        if kind != REG_BINARY {
+            return Ok(ApprovalEntry::TypeMismatch { kind });
+        }
+        if read as usize > data.len() {
+            return Err(RegistryError::Windows {
+                operation: "read",
+                code: ERROR_MORE_DATA,
+            });
+        }
+        data.truncate(read as usize);
+        Ok(ApprovalEntry::Binary(data))
+    }
+
+    pub(super) fn write_approval(bytes: &[u8]) -> Result<(), RegistryError> {
+        if bytes.is_empty() {
+            return Err(RegistryError::InvalidArgument {
+                detail: "the StartupApproved value is empty",
+            });
+        }
+        if bytes.len() > MAX_APPROVAL_BYTES as usize {
+            return Err(RegistryError::ValueTooLarge {
+                limit: MAX_APPROVAL_BYTES,
+            });
+        }
+        let key = match open_key(STARTUP_APPROVED_RUN_KEY, KEY_READ | KEY_SET_VALUE)? {
+            Some(key) => key,
+            None => create_key(STARTUP_APPROVED_RUN_KEY)?,
+        };
+        let name = wide(VALUE_NAME);
+        let status = unsafe {
+            RegSetValueExW(
+                key.0,
+                name.as_ptr(),
+                0,
+                REG_BINARY,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+            )
+        };
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(win_error("write", status))
+        }
+    }
+
+    pub(super) fn delete_approval() -> Result<(), RegistryError> {
+        let Some(key) = open_key(STARTUP_APPROVED_RUN_KEY, KEY_READ | KEY_SET_VALUE)? else {
             return Ok(());
         };
         let name = wide(VALUE_NAME);
@@ -1209,6 +1686,18 @@ impl Registry for SystemRegistry {
     fn delete_value(&self) -> Result<(), RegistryError> {
         platform::delete_value()
     }
+
+    fn read_approval(&self) -> Result<ApprovalEntry, RegistryError> {
+        platform::read_approval()
+    }
+
+    fn write_approval(&self, bytes: &[u8]) -> Result<(), RegistryError> {
+        platform::write_approval(bytes)
+    }
+
+    fn delete_approval(&self) -> Result<(), RegistryError> {
+        platform::delete_approval()
+    }
 }
 
 #[cfg(not(windows))]
@@ -1223,5 +1712,323 @@ impl Registry for SystemRegistry {
 
     fn delete_value(&self) -> Result<(), RegistryError> {
         Err(RegistryError::UnsupportedPlatform)
+    }
+
+    fn read_approval(&self) -> Result<ApprovalEntry, RegistryError> {
+        Err(RegistryError::UnsupportedPlatform)
+    }
+
+    fn write_approval(&self, _bytes: &[u8]) -> Result<(), RegistryError> {
+        Err(RegistryError::UnsupportedPlatform)
+    }
+
+    fn delete_approval(&self) -> Result<(), RegistryError> {
+        Err(RegistryError::UnsupportedPlatform)
+    }
+}
+
+#[cfg(test)]
+mod approval_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    struct MockRegistry {
+        run: RefCell<RegistryEntry>,
+        approval: RefCell<ApprovalEntry>,
+        approval_read_error: Option<RegistryError>,
+        approval_write_error: Option<RegistryError>,
+        corrupt_approval_write: Option<Vec<u8>>,
+        run_writes: Cell<usize>,
+        run_deletes: Cell<usize>,
+        approval_writes: Cell<usize>,
+        approval_deletes: Cell<usize>,
+    }
+
+    impl MockRegistry {
+        fn new(run: RegistryEntry, approval: ApprovalEntry) -> Self {
+            Self {
+                run: RefCell::new(run),
+                approval: RefCell::new(approval),
+                approval_read_error: None,
+                approval_write_error: None,
+                corrupt_approval_write: None,
+                run_writes: Cell::new(0),
+                run_deletes: Cell::new(0),
+                approval_writes: Cell::new(0),
+                approval_deletes: Cell::new(0),
+            }
+        }
+
+        fn run(&self) -> RegistryEntry {
+            self.run.borrow().clone()
+        }
+
+        fn approval(&self) -> ApprovalEntry {
+            self.approval.borrow().clone()
+        }
+    }
+
+    impl Registry for MockRegistry {
+        fn read(&self) -> Result<RegistryEntry, RegistryError> {
+            Ok(self.run())
+        }
+
+        fn write_string(&self, value: &str) -> Result<(), RegistryError> {
+            self.run_writes.set(self.run_writes.get() + 1);
+            self.run.replace(RegistryEntry::String(value.to_owned()));
+            Ok(())
+        }
+
+        fn delete_value(&self) -> Result<(), RegistryError> {
+            self.run_deletes.set(self.run_deletes.get() + 1);
+            self.run.replace(RegistryEntry::ValueAbsent);
+            Ok(())
+        }
+
+        fn read_approval(&self) -> Result<ApprovalEntry, RegistryError> {
+            match &self.approval_read_error {
+                Some(error) => Err(error.clone()),
+                None => Ok(self.approval()),
+            }
+        }
+
+        fn write_approval(&self, bytes: &[u8]) -> Result<(), RegistryError> {
+            if let Some(error) = &self.approval_write_error {
+                return Err(error.clone());
+            }
+            self.approval_writes.set(self.approval_writes.get() + 1);
+            let stored = self
+                .corrupt_approval_write
+                .clone()
+                .unwrap_or_else(|| bytes.to_vec());
+            self.approval.replace(ApprovalEntry::Binary(stored));
+            Ok(())
+        }
+
+        fn delete_approval(&self) -> Result<(), RegistryError> {
+            self.approval_deletes.set(self.approval_deletes.get() + 1);
+            self.approval.replace(ApprovalEntry::ValueAbsent);
+            Ok(())
+        }
+    }
+
+    fn dev_command() -> LaunchCommand {
+        LaunchCommand::development(
+            r"D:\Stet\dist\build-e41a683-20261124T233301\stet-v2-desktop.exe",
+        )
+        .unwrap()
+    }
+
+    fn windows_disabled_bytes(first: u8) -> Vec<u8> {
+        vec![
+            first, 0, 0, 0, 0xCB, 0x91, 0xFD, 0xCF, 0x9B, 0x75, 0xDD, 0x01,
+        ]
+    }
+
+    #[test]
+    fn startup_approved_odd_first_byte_reports_windows_disabled() {
+        let command = dev_command();
+        for flag in [0x03u8, 0x05u8, 0x07u8] {
+            let registry = MockRegistry::new(
+                RegistryEntry::String(command.render().to_owned()),
+                ApprovalEntry::Binary(windows_disabled_bytes(flag)),
+            );
+            let inspected = inspect(&registry, Some(true), &command);
+            assert_eq!(
+                inspected.registration,
+                RegistrationState::DisabledByWindows {
+                    command: command.render().to_owned()
+                }
+            );
+            assert!(!inspected.effective());
+            assert!(inspected.needs_attention());
+
+            let view = status_from_registry(&registry, Some(true), Ok(&command));
+            assert_eq!(view["effective"], false);
+            assert_eq!(view["status"], "windows_disabled");
+            assert_eq!(view["canReplace"], false);
+            assert!(
+                view["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Windows Startup Apps")
+            );
+        }
+    }
+
+    #[test]
+    fn startup_approved_even_first_byte_or_absent_reports_enabled() {
+        let command = dev_command();
+        for approval in [
+            ApprovalEntry::KeyAbsent,
+            ApprovalEntry::ValueAbsent,
+            ApprovalEntry::Binary(STARTUP_APPROVED_ENABLED.to_vec()),
+            ApprovalEntry::Binary(vec![0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ] {
+            let registry =
+                MockRegistry::new(RegistryEntry::String(command.render().to_owned()), approval);
+            let inspected = inspect(&registry, Some(true), &command);
+            assert!(inspected.effective());
+            assert!(!inspected.needs_attention());
+            let view = status_from_registry(&registry, Some(true), Ok(&command));
+            assert_eq!(view["effective"], true);
+            assert_eq!(view["status"], "enabled");
+        }
+    }
+
+    #[test]
+    fn enable_resets_disabled_approval_even_when_run_value_already_matches() {
+        let command = dev_command();
+        let disabled = windows_disabled_bytes(0x03);
+        let registry = MockRegistry::new(
+            RegistryEntry::String(command.render().to_owned()),
+            ApprovalEntry::Binary(disabled),
+        );
+        let outcome = apply(
+            &registry,
+            &command,
+            StartupAction::Enable,
+            ExpectedCurrent::Exact(command.render().to_owned()),
+        )
+        .unwrap();
+        assert!(outcome.changed);
+        assert!(outcome.registration.effective());
+        assert_eq!(registry.run_writes.get(), 0);
+        assert_eq!(registry.approval_writes.get(), 1);
+        assert_eq!(
+            registry.approval(),
+            ApprovalEntry::Binary(STARTUP_APPROVED_ENABLED.to_vec())
+        );
+
+        let view = status_from_registry(&registry, Some(true), Ok(&command));
+        assert_eq!(view["effective"], true);
+        assert_eq!(view["status"], "enabled");
+    }
+
+    #[test]
+    fn enable_from_absent_run_with_disabled_approval_writes_both_and_rolls_back_both_on_save_failure()
+     {
+        let command = dev_command();
+        let disabled = windows_disabled_bytes(0x03);
+        let registry = MockRegistry::new(
+            RegistryEntry::ValueAbsent,
+            ApprovalEntry::Binary(disabled.clone()),
+        );
+        let error = apply_and_save(&registry, &command, true, || {
+            assert_eq!(
+                registry.run(),
+                RegistryEntry::String(command.render().to_owned())
+            );
+            assert_eq!(
+                registry.approval(),
+                ApprovalEntry::Binary(STARTUP_APPROVED_ENABLED.to_vec())
+            );
+            Err("settings save failed".into())
+        })
+        .unwrap_err();
+        assert!(error.contains("previous startup entry was restored"));
+        assert_eq!(registry.run(), RegistryEntry::ValueAbsent);
+        assert_eq!(registry.approval(), ApprovalEntry::Binary(disabled));
+    }
+
+    #[test]
+    fn enable_rolls_back_approval_only_when_run_was_already_present_and_save_fails() {
+        let command = dev_command();
+        let disabled = windows_disabled_bytes(0x03);
+        let registry = MockRegistry::new(
+            RegistryEntry::String(command.render().to_owned()),
+            ApprovalEntry::Binary(disabled.clone()),
+        );
+        let error =
+            apply_and_save(&registry, &command, true, || Err("save failed".into())).unwrap_err();
+        assert!(error.contains("previous startup entry was restored"));
+        assert_eq!(registry.run_writes.get(), 0);
+        assert_eq!(registry.run_deletes.get(), 0);
+        assert_eq!(
+            registry.run(),
+            RegistryEntry::String(command.render().to_owned())
+        );
+        assert_eq!(registry.approval(), ApprovalEntry::Binary(disabled));
+    }
+
+    #[test]
+    fn approval_write_failure_rolls_back_newly_written_run_entry() {
+        let command = dev_command();
+        let disabled = windows_disabled_bytes(0x03);
+        let registry = MockRegistry {
+            approval_write_error: Some(RegistryError::AccessDenied),
+            ..MockRegistry::new(
+                RegistryEntry::ValueAbsent,
+                ApprovalEntry::Binary(disabled.clone()),
+            )
+        };
+        let error =
+            apply_and_save(&registry, &command, true, || panic!("must not save")).unwrap_err();
+        assert!(error.contains("previous startup entry was restored"));
+        assert!(!error.contains("concurrently"));
+        assert_eq!(registry.run(), RegistryEntry::ValueAbsent);
+        assert_eq!(registry.approval(), ApprovalEntry::Binary(disabled));
+    }
+
+    #[test]
+    fn approval_readback_mismatch_and_concurrent_edit_are_preserved() {
+        let command = dev_command();
+        let disabled = windows_disabled_bytes(0x03);
+        let corrupted = windows_disabled_bytes(0x05);
+        let registry = MockRegistry {
+            corrupt_approval_write: Some(corrupted.clone()),
+            ..MockRegistry::new(
+                RegistryEntry::String(command.render().to_owned()),
+                ApprovalEntry::Binary(disabled.clone()),
+            )
+        };
+        let error =
+            apply_and_save(&registry, &command, true, || panic!("must not save")).unwrap_err();
+        assert!(error.contains("concurrently"));
+        assert_eq!(registry.approval(), ApprovalEntry::Binary(corrupted));
+
+        // Concurrent edit during save preserves the newer approval while rolling back Run.
+        let concurrent_approval = windows_disabled_bytes(0x07);
+        let registry =
+            MockRegistry::new(RegistryEntry::ValueAbsent, ApprovalEntry::Binary(disabled));
+        let error = apply_and_save(&registry, &command, true, || {
+            registry
+                .approval
+                .replace(ApprovalEntry::Binary(concurrent_approval.clone()));
+            Err("save failed".into())
+        })
+        .unwrap_err();
+        assert!(error.contains("concurrently"));
+        assert_eq!(registry.run(), RegistryEntry::ValueAbsent);
+        assert_eq!(
+            registry.approval(),
+            ApprovalEntry::Binary(concurrent_approval)
+        );
+    }
+
+    #[test]
+    fn approval_type_mismatch_and_read_error_are_reported_and_never_overwritten() {
+        let command = dev_command();
+        let registry = MockRegistry::new(
+            RegistryEntry::String(command.render().to_owned()),
+            ApprovalEntry::TypeMismatch { kind: 1 },
+        );
+        let view = status_from_registry(&registry, Some(true), Ok(&command));
+        assert!(view["effective"].is_null());
+        assert_eq!(view["status"], "conflict");
+        assert!(apply_and_save(&registry, &command, true, || panic!("must not save")).is_err());
+        assert_eq!(registry.approval_writes.get(), 0);
+
+        let unreadable = MockRegistry {
+            approval_read_error: Some(RegistryError::AccessDenied),
+            ..MockRegistry::new(
+                RegistryEntry::String(command.render().to_owned()),
+                ApprovalEntry::ValueAbsent,
+            )
+        };
+        let view = status_from_registry(&unreadable, Some(true), Ok(&command));
+        assert!(view["effective"].is_null());
+        assert_eq!(view["status"], "unreadable");
+        assert!(unreadable.approval_writes.get() == 0);
     }
 }

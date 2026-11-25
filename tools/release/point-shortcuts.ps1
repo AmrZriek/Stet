@@ -123,6 +123,24 @@ foreach ($path in $shortcutPaths) {
 $startupKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $startupEntry = Get-ItemProperty -LiteralPath $startupKey -Name StetV2 -ErrorAction SilentlyContinue
 $startupPrevious = if ($null -ne $startupEntry) { $startupEntry.StetV2 } else { $null }
+$startupApprovalKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+$startupApprovalWarning = $null
+if ($null -ne $startupPrevious) {
+  $approvalItem = Get-Item -LiteralPath $startupApprovalKey -ErrorAction SilentlyContinue
+  if ($null -ne $approvalItem -and ($approvalItem.GetValueNames() -contains 'StetV2')) {
+    $approvalKind = $approvalItem.GetValueKind('StetV2')
+    if ($approvalKind -ne [Microsoft.Win32.RegistryValueKind]::Binary) {
+      $startupApprovalWarning = 'StetV2 has an unfamiliar registry value type under StartupApproved\Run; Windows may not auto-start Stet.'
+    } else {
+      $rawApproval = $approvalItem.GetValue('StetV2')
+      if ($null -eq $rawApproval -or $rawApproval.Length -eq 0) {
+        $startupApprovalWarning = 'StetV2 has an empty StartupApproved\Run entry; Windows may not auto-start Stet.'
+      } elseif (([byte]$rawApproval[0] -band 1) -eq 1) {
+        $startupApprovalWarning = 'StetV2 is disabled in Windows Startup Apps (HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run\StetV2). Windows will not auto-start Stet at sign-in until re-enabled in Task Manager, Windows Settings > Apps > Startup, or Stet''s Start with Windows toggle.'
+      }
+    }
+  }
+}
 $startupNext = $null
 if ($null -ne $startupPrevious) {
   try {
@@ -138,6 +156,9 @@ if ($DryRun) {
   foreach ($path in $shortcutPaths) { "[dry run] would write $path" }
   if ($null -ne $startupNext -and $startupNext -cne $startupPrevious) {
     "[dry run] would retarget the existing StetV2 startup command to $startupNext"
+  }
+  if ($null -ne $startupApprovalWarning) {
+    Write-Warning $startupApprovalWarning
   }
   exit 0
 }
@@ -169,4 +190,7 @@ if ($null -ne $startupNext -and $startupNext -cne $startupPrevious) {
   $observed = (Get-ItemProperty -LiteralPath $startupKey -Name StetV2 -ErrorAction Stop).StetV2
   if ($observed -cne $startupNext) { Fail 'StetV2 startup readback did not match the selected build.' 2 }
   '[ok] the existing StetV2 startup entry now uses the same build'
+}
+if ($null -ne $startupApprovalWarning) {
+  Write-Warning $startupApprovalWarning
 }

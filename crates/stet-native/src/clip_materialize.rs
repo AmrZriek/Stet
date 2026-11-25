@@ -1025,12 +1025,10 @@ fn answer_request(out: &mut impl Write, line: &str) {
 /// this helper never guesses at it.
 fn helper_read_format(format: u32) -> Result<Vec<u8>, String> {
     unsafe {
-        use windows::Win32::Foundation::HGLOBAL;
-        use windows::Win32::System::DataExchange::{
-            CloseClipboard, GetClipboardData, OpenClipboard,
-        };
+        use windows::Win32::Foundation::{HGLOBAL, HWND};
+        use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData};
         use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-        OpenClipboard(None).map_err(|_| "OpenClipboard failed".to_string())?;
+        crate::clip::open_clipboard(HWND::default()).map_err(|err| err.describe())?;
         let result = (|| -> Result<Vec<u8>, String> {
             let handle =
                 GetClipboardData(format).map_err(|_| "format not available".to_string())?;

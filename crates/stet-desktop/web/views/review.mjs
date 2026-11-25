@@ -101,7 +101,9 @@ export function reviewModel(state, now) {
   var delivery = object(data.delivery);
   var clipboardBlockedReplace = delivery?.outcome === "refused(unsupported_clipboard_format)" && !delivery.undoCopyOriginal;
   var eligible = data.eligible === true;
-  var selectionVerifiable = data.captureInfo?.replaceable !== false;
+  var replaceable = data.captureInfo?.replaceable !== false;
+  var selectionVerified = data.captureInfo?.selectionVerified !== false
+    && data.captureInfo?.verificationMode !== "window_only";
   var copyOnlyReason = "Stet cannot verify the live selection. Copy the correction and paste it in your editor.";
   var editable = !busy && corrected !== null && data.workerAlive !== false && delivery?.outcome !== "verified" && data.taskChanged !== true;
   var undoAvailable = data.undoAvailable === true;
@@ -181,8 +183,10 @@ export function reviewModel(state, now) {
   else if (busy && (availability === "Loading" || modelState === "Loading" || isLoadPhase(phase))) {
     hint = "Loading the model, then correcting your selection. Keep the text selected; cancel is available.";
   } else if (busy) hint = (phase ? phase + "\u2026 " : "Working\u2026 ") + "The text shown now is provisional and cannot be copied or replaced.";
-  else if (job !== 0 && corrected !== null && !selectionVerifiable) hint = copyOnlyReason;
-  else if (job !== 0 && corrected !== null) hint = "Review the correction, then Replace selection. Select new text and press " + binding + " to start a fresh review.";
+  else if (job !== 0 && corrected !== null && !replaceable) hint = copyOnlyReason;
+  else if (job !== 0 && corrected !== null && !selectionVerified) {
+    hint = "Review the correction, then Replace selection. Stet cannot verify the paste in this editor, so check the result after replacing; Copy corrected remains available.";
+  } else if (job !== 0 && corrected !== null) hint = "Review the correction, then Replace selection. Select new text and press " + binding + " to start a fresh review.";
   else if (job !== 0 && availability !== "Ready") {
     hint = "The model is not ready" + (availabilityReason ? ": " + availabilityReason : "")
       + ". Copy the original if needed, then discard this review and load the model before capturing again.";
@@ -228,10 +232,10 @@ export function reviewModel(state, now) {
     actions: {
       edit: action(editable, busy ? busyReason : "No editable correction is available."),
       replace: action(
-        !busy && eligible && corrected !== null && selectionVerifiable,
+        !busy && eligible && corrected !== null && replaceable,
         busy ? busyReason : corrected === null
           ? (job === 0 ? "No correction yet to replace." : "No complete correction is available to replace.")
-          : !selectionVerifiable
+          : !replaceable
             ? copyOnlyReason
             : "This correction is not eligible for replacement.",
       ),

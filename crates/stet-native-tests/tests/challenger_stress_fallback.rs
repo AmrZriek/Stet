@@ -197,13 +197,17 @@ fn witnessed_fallback_refuses_when_fresh_selection_cannot_be_read() {
 }
 
 #[test]
-fn clipboard_only_capture_preserves_review_but_cannot_replace() {
+fn clipboard_only_capture_supports_bounded_window_only_replace_and_refuses_on_focus_loss() {
     let _guard = GATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fixture = Fixture::new(123, fixture_pid(), "hello world", "hello");
     let script = StandinScript {
         outcome: "unsupported".to_string(),
         ..Default::default()
     };
+
+    // 1. Live foreground window admits bounded WindowOnly replacement cleanly
+    //    (in simulated mode it reaches `refused(test_injection_disabled)`, proving
+    //    pre-injection admission passed without fabricating readback or undo).
     let mut session = session_with_clipboard(
         &fixture,
         &script,
@@ -213,10 +217,44 @@ fn clipboard_only_capture_preserves_review_but_cannot_replace() {
         .capture(1, 0x78)
         .expect("clipboard capture for review");
     assert_eq!(captured.original(), "hello");
-    assert_eq!(captured.provenance_summary()["replaceable"], false);
+    assert!(!captured.selection_proven());
+    let prov = captured.provenance_summary();
+    assert_eq!(prov["replaceable"], true);
+    assert_eq!(prov["selectionVerified"], false);
+    assert_eq!(prov["verificationMode"], "window_only");
     let delivery = session.replace(&mut captured, 1, "HELLO", &Default::default());
-    assert_eq!(delivery.outcome, "refused(selection_unverifiable)");
+    assert_eq!(delivery.outcome, "refused(test_injection_disabled)");
+    assert_ne!(delivery.outcome, "verified");
     assert_eq!(delivery.clipboard, "untouched");
     assert_eq!(delivery.inserted_events, 0);
     assert!(!delivery.undo_available);
+    let check = session.replacement_check();
+    assert_eq!(check["phase"], "fallback_non_uia");
+    assert_eq!(check["admitted_on_window_only"], true);
+    assert_eq!(check["selection_reread"], false);
+    assert_eq!(check["document_reread"], false);
+    assert_eq!(check["content_carried_from_capture"], true);
+
+    // 2. Focus loss before Replace refuses fail-closed without claiming admission.
+    let mut session = session_with_clipboard(
+        &fixture,
+        &script,
+        &["pre=old clipboard", "copy=hello", "inserted=4"],
+    );
+    let mut captured = session
+        .capture(2, 0x78)
+        .expect("clipboard capture before focus loss");
+    {
+        let mut win = fixture.window.lock().unwrap();
+        win.foreground = false;
+    }
+    let delivery = session.replace(&mut captured, 2, "HELLO", &Default::default());
+    assert_eq!(delivery.outcome, "refused(focus_lost)");
+    assert_eq!(delivery.clipboard, "untouched");
+    assert_eq!(delivery.inserted_events, 0);
+    assert!(!delivery.undo_available);
+    assert_eq!(
+        session.replacement_check()["admitted_on_window_only"],
+        false
+    );
 }

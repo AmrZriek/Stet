@@ -675,21 +675,26 @@ impl Snapshot {
         self.blobs.iter().map(|blob| blob.bytes.len()).sum()
     }
 
+    /// True when the snapshot skipped at least one representation that Windows
+    /// cannot reconstruct from the captured blobs (i.e. anything other than a
+    /// `CF_BITMAP` paired with a captured `CF_DIB`/`CF_DIBV5`).
+    pub fn has_skipped_unrestorable(&self) -> bool {
+        let has_dib = self
+            .blobs
+            .iter()
+            .any(|blob| matches!(blob.format, F_DIB | F_DIBV5));
+        self.synthesised
+            .iter()
+            .any(|(format, _)| !(*format == CF_BITMAP.0 as u32 && has_dib))
+    }
+
+    /// Best-effort snapshot preservation: all duplicable standard and
+    /// registered byte formats are retained in `blobs` and any un-duplicable
+    /// custom/private/unrendered formats remain recorded in `synthesised` so
+    /// temporary clipboard operations can proceed and mark partial restore
+    /// honestly instead of hard-refusing with `unsupported_clipboard_format`.
     pub(crate) fn require_restorable(&self) -> Result<(), ClipError> {
-        let has_content = self.blobs.iter().any(|blob| {
-            !matches!(
-                blob.name.as_str(),
-                EXCLUDE_MONITOR_NAME | INCLUDE_HISTORY_NAME | UPLOAD_CLOUD_NAME
-            ) && !is_probe_marker_name(&blob.name)
-        });
-        if self.synthesised.is_empty() || has_content {
-            return Ok(());
-        }
-        let (format, name) = &self.synthesised[0];
-        Err(ClipError::UnsupportedFormat {
-            format: *format,
-            name: name.clone(),
-        })
+        Ok(())
     }
 
     pub fn to_json(&self) -> crate::json::Json {
@@ -935,6 +940,27 @@ fn win32_error(context: &str) -> ClipError {
     ClipError::Win32(format!("{context}: OS error {}", code.0))
 }
 
+/// Progressive retry delays for transient `OpenClipboard` lock contention.
+/// 14 attempts (13 sleeps = 500 ms total): responds quickly on brief locks
+/// while staying well inside `MATERIALIZE_TIMEOUT_MS` (1000 ms).
+const OPEN_CLIPBOARD_BACKOFFS_MS: &[u64] = &[10, 15, 20, 25, 35, 45, 50, 50, 50, 50, 50, 50, 50];
+
+fn retry_open_clipboard<E>(
+    mut try_open: impl FnMut() -> Result<(), E>,
+    mut sleep: impl FnMut(Duration),
+) -> Result<(), E> {
+    let mut backoffs = OPEN_CLIPBOARD_BACKOFFS_MS.iter().copied();
+    loop {
+        match try_open() {
+            Ok(()) => return Ok(()),
+            Err(err) => match backoffs.next() {
+                Some(ms) => sleep(Duration::from_millis(ms)),
+                None => return Err(err),
+            },
+        }
+    }
+}
+
 /// Open the clipboard, waiting out the contention that is normal on a live
 /// desktop. `OpenClipboard` fails while *any* other process holds the clipboard
 /// open, and the documented practice is a bounded retry rather than a failure;
@@ -942,18 +968,12 @@ fn win32_error(context: &str) -> ClipError {
 ///
 /// An invalid `HWND` opens the clipboard ownerless, which is what the
 /// materialization helper does: it may not name a window.
-fn open_clipboard(hwnd: HWND) -> Result<(), ClipError> {
-    const ATTEMPTS: u32 = 12;
-    const BACKOFF: Duration = Duration::from_millis(25);
+pub(crate) fn open_clipboard(hwnd: HWND) -> Result<(), ClipError> {
     let opener = if hwnd.is_invalid() { None } else { Some(hwnd) };
-    for attempt in 1..=ATTEMPTS {
-        match unsafe { OpenClipboard(opener) } {
-            Ok(()) => return Ok(()),
-            Err(_) if attempt < ATTEMPTS => std::thread::sleep(BACKOFF),
-            Err(_) => return Err(win32_error("OpenClipboard")),
-        }
-    }
-    Err(win32_error("OpenClipboard"))
+    retry_open_clipboard(
+        || unsafe { OpenClipboard(opener) }.map_err(|_| win32_error("OpenClipboard")),
+        std::thread::sleep,
+    )
 }
 
 /// Current clipboard sequence number (no clipboard ownership needed).
@@ -1349,10 +1369,11 @@ fn assemble_snapshot(
                 });
             }
             Ok(None) => {
-                // The system would not hand over a handle for this
-                // representation (a delayed format that did not render,
-                // or no data): never guess at it.
-                return Err(ClipError::UnsupportedFormat { format, name });
+                // An enumerated format whose handle could not be retrieved or
+                // was not rendered is recorded as seen-and-skipped rather than
+                // aborting the rest of the snapshot.
+                synthesised.push((format, name));
+                continue;
             }
             Err(err) => return Err(err),
         }
@@ -2129,6 +2150,9 @@ pub struct PasteResult {
     pub receipt: bool,
     /// What the guarded restore did (§7).
     pub restore: RestoreDecision,
+    /// True when the prior clipboard contained un-duplicable or unrendered
+    /// formats that were recorded as seen-and-skipped rather than restored.
+    pub partial_restore: bool,
 }
 
 /// One clipboard paste, from the strict snapshot to the guarded restore.
@@ -2623,8 +2647,10 @@ unsafe fn settle(hwnd: HWND, shared: &PasteShared) -> Result<PasteResult, ClipEr
             return Ok(PasteResult {
                 receipt,
                 restore: RestoreDecision::DeferUnobserved,
+                partial_restore: false,
             });
         };
+        let partial_restore = snapshot.has_skipped_unrestorable();
         let guard = RestoreGuard::Publication {
             marker_format: shared.identity.marker_format,
             nonce: shared.identity.nonce,
@@ -2633,7 +2659,11 @@ unsafe fn settle(hwnd: HWND, shared: &PasteShared) -> Result<PasteResult, ClipEr
         };
         if defer {
             let restore = defer_publication(hwnd, shared, snapshot, &guard)?;
-            return Ok(PasteResult { receipt, restore });
+            return Ok(PasteResult {
+                receipt,
+                restore,
+                partial_restore,
+            });
         }
         let prepared = shared_lock(&shared.restore_handles).take();
         let Some(prepared) = prepared else {
@@ -2662,7 +2692,11 @@ unsafe fn settle(hwnd: HWND, shared: &PasteShared) -> Result<PasteResult, ClipEr
                 ));
             }
         };
-        Ok(PasteResult { receipt, restore })
+        Ok(PasteResult {
+            receipt,
+            restore,
+            partial_restore,
+        })
     }
 }
 
@@ -3632,42 +3666,41 @@ mod tests {
     }
 
     #[test]
-    fn temporary_clipboard_mutation_requires_every_format_to_be_restorable() {
+    fn temporary_clipboard_mutation_preserves_best_effort_and_marks_partial_snapshots() {
         let mut prior = Snapshot::empty(1);
         assert!(prior.require_restorable().is_ok());
+        assert!(!prior.has_skipped_unrestorable());
 
-        // Unsupported-only -> Err
+        // Unsupported-only -> allowed best-effort, marked partial
         prior.synthesised.push((0xC123, "Private".into()));
-        assert!(matches!(
-            prior.require_restorable(),
-            Err(ClipError::UnsupportedFormat { format: 0xC123, .. })
-        ));
+        assert!(prior.require_restorable().is_ok());
+        assert!(prior.has_skipped_unrestorable());
 
-        // Privacy-marker-only + unsupported -> Err
+        // Privacy-marker-only + unsupported -> allowed best-effort, marked partial
         prior.blobs.push(FormatBlob {
             format: 0xC001,
             name: EXCLUDE_MONITOR_NAME.into(),
             bytes: vec![1, 0, 0, 0],
         });
-        assert!(matches!(
-            prior.require_restorable(),
-            Err(ClipError::UnsupportedFormat { format: 0xC123, .. })
-        ));
+        assert!(prior.require_restorable().is_ok());
+        assert!(prior.has_skipped_unrestorable());
 
-        // CF_BITMAP with no DIB/content -> Err
+        // CF_BITMAP with no DIB -> allowed best-effort, marked partial
         prior.blobs.clear();
         prior.synthesised = vec![(CF_BITMAP.0 as u32, "Bitmap".into())];
-        assert!(prior.require_restorable().is_err());
+        assert!(prior.require_restorable().is_ok());
+        assert!(prior.has_skipped_unrestorable());
 
-        // CF_DIB + CF_BITMAP -> Ok
+        // CF_DIB + CF_BITMAP -> Windows reconstructs CF_BITMAP, so NOT partial
         prior.blobs.push(FormatBlob {
             format: F_DIB,
             name: "CF_DIB".into(),
             bytes: dib(0, 48),
         });
         assert!(prior.require_restorable().is_ok());
+        assert!(!prior.has_skipped_unrestorable());
 
-        // CF_UNICODETEXT + DataObject / Ole Private Data / custom 0xC123 -> Ok
+        // CF_UNICODETEXT + DataObject / Ole Private Data / custom 0xC123 -> Ok + marked partial
         prior.blobs = vec![FormatBlob {
             format: F_UNICODETEXT,
             name: "CF_UNICODETEXT".into(),
@@ -3679,6 +3712,7 @@ mod tests {
             (0xC123, "Private".into()),
         ];
         assert!(prior.require_restorable().is_ok());
+        assert!(prior.has_skipped_unrestorable());
 
         for name in [
             "vscode-editor-data",
@@ -3703,11 +3737,54 @@ mod tests {
     }
 
     #[test]
+    fn open_clipboard_retries_transient_contention_with_bounded_backoff() {
+        let mut attempts = 0usize;
+        let mut sleeps = Vec::new();
+        let ok: Result<(), &str> = retry_open_clipboard(
+            || {
+                attempts += 1;
+                Ok(())
+            },
+            |d| sleeps.push(d.as_millis() as u64),
+        );
+        assert_eq!(ok, Ok(()));
+        assert_eq!(attempts, 1);
+        assert!(sleeps.is_empty());
+
+        let mut attempts = 0usize;
+        let mut sleeps = Vec::new();
+        let recovered = retry_open_clipboard(
+            || {
+                attempts += 1;
+                if attempts < 4 { Err("busy") } else { Ok(()) }
+            },
+            |d| sleeps.push(d.as_millis() as u64),
+        );
+        assert_eq!(recovered, Ok(()));
+        assert_eq!(attempts, 4);
+        assert_eq!(sleeps, OPEN_CLIPBOARD_BACKOFFS_MS[..3]);
+
+        let mut attempts = 0usize;
+        let mut sleeps = Vec::new();
+        let exhausted = retry_open_clipboard(
+            || {
+                attempts += 1;
+                Err(attempts)
+            },
+            |d| sleeps.push(d.as_millis() as u64),
+        );
+        assert_eq!(exhausted, Err(OPEN_CLIPBOARD_BACKOFFS_MS.len() + 1));
+        assert_eq!(sleeps, OPEN_CLIPBOARD_BACKOFFS_MS);
+        let total_ms: u64 = sleeps.iter().sum();
+        assert!(total_ms <= 600, "backoff budget too large: {total_ms}ms");
+    }
+
+    #[test]
     fn a_delayed_format_is_never_silently_absent_from_the_snapshot() {
-        // Enumerated but not handed over: a delayed promise nobody rendered.
-        // That is a refusal naming the format, not a snapshot that quietly
-        // omits a representation the clipboard actually held.
-        let err = assemble_snapshot(
+        // Enumerated but not handed over (NULL handle / unrendered): recorded as
+        // seen-and-skipped in `synthesised` while readable formats are preserved
+        // in `blobs` rather than aborting the whole snapshot.
+        let (blobs, synthesised) = assemble_snapshot(
             &[F_UNICODETEXT, HTML_ID],
             HTML_ID,
             RTF_ID,
@@ -3727,14 +3804,10 @@ mod tests {
                 })
             },
         )
-        .unwrap_err();
-        assert_eq!(
-            err,
-            ClipError::UnsupportedFormat {
-                format: HTML_ID,
-                name: HTML_FORMAT_NAME.to_string(),
-            }
-        );
+        .expect("unrendered auxiliary format must be recorded and skipped");
+        assert_eq!(blobs.len(), 1);
+        assert_eq!(blobs[0].format, F_UNICODETEXT);
+        assert_eq!(synthesised, vec![(HTML_ID, HTML_FORMAT_NAME.to_string())]);
         // A render that outlives the materialization budget keeps its own
         // typed refusal and is propagated, never swallowed into absence.
         let err = assemble_snapshot(
@@ -4196,7 +4269,7 @@ pub mod test_support {
         verify_deferred_station()?;
         let unsupported =
             register_format("StetIsolatedUnsupportedFormat").map_err(|error| error.to_string())?;
-        let prior = publish_with(move |_identity| {
+        let _prior = publish_with(move |_identity| {
             Ok(vec![Prepared::new(
                 unsupported,
                 "StetIsolatedUnsupportedFormat".into(),
@@ -4204,14 +4277,16 @@ pub mod test_support {
             )?])
         })
         .map_err(|error| error.to_string())?;
-        if !matches!(
-            PasteSession::begin("synthetic correction"),
-            Err(ClipError::UnsupportedFormat { format, .. }) if format == unsupported
-        ) || snap()?.seq != prior.sequence()
-        {
-            return Err("unsupported clipboard format did not refuse without mutation".into());
+        let mut partial_paste = PasteSession::begin("synthetic correction").map_err(|error| {
+            format!("best-effort paste should not refuse unsupported-only clipboard: {error}")
+        })?;
+        let partial_settled = partial_paste.finish().map_err(|error| error.to_string())?;
+        if !partial_settled.partial_restore {
+            return Err("unsupported-only clipboard restore was not marked partial".into());
         }
-        println!("PASS: unsupported clipboard format blocked paste before mutation");
+        println!(
+            "PASS: unsupported-only clipboard allowed best-effort paste and marked partial restore"
+        );
         let roundtrip_formats = [
             "Chromium Web Custom MIME Data Format",
             "Chromium internal source RFH token",

@@ -13,13 +13,13 @@ Pure logic engine for text protection, Markdown/prose parsing, syntax signature 
 ## Admission Invariants & Relaxations
 
 To ensure high correction admission rates without sacrificing document safety:
-1. **Paragraph Blank-Line Normalization (`break_runs`)**:
-   Consecutive runs of blank lines greater than 2 are clamped to 2 (`count.min(2)`). This accommodates language models that normalize multiple empty lines (e.g., reducing `\n\n\n` to `\n\n`) between paragraphs, preventing spurious `LayoutMismatch` errors while strictly enforcing that:
-   - Paragraph deletions (dropping a paragraph) remain refused.
-   - Paragraph merging (collapsing paragraph separation to a single newline or space) remains refused.
-   - Single line breaks and multiline structure within paragraphs remain preserved.
-2. **Prose Punctuation Delimiter Trimming (`signature_token`)**:
-   Leading and trailing prose punctuation marks (`,`, `.`, `!`, `?`, `;`, `:`, `'`, `"`, `’`, `‘`, `”`, `“`) are trimmed from non-HTML/entity Markdown delimiter signature tokens, while preserving a leading `!` when followed by `[` (`![`) so Markdown image syntax (`![alt](url)`, `![alt][ref]`) is never conflated with link syntax (`[alt](url)`, `[alt][ref]`). This ensures that punctuation corrections adjacent to Markdown tags (e.g. converting `*word*,` to `*word,*` or adjusting quotation marks) do not corrupt the syntax signature or cause false `SyntaxMismatch` rejections while still refusing link-to-image and image-to-link mutations.
+1. **Line-Break Reconciliation & Paragraph Safety (`reconcile_body_breaks`, `break_runs`)**:
+   Blank-line density drift between matching separator runs (e.g., `\n` <-> `\n\n` or 3+ blank lines) is normalized back to the original document's exact separator bytes instead of being rejected as `LayoutMismatch`. Benign intra-paragraph or fused-list break insertions are admitted preserving the original CRLF/LF line-ending style when all protected markers remain intact and length bounds hold, and `markdown_spans` keeps leading `\n` before list/quote/heading markers literal. Strict refusals remain for:
+   - Paragraph deletions (dropping a paragraph or producing fewer separator runs than the original).
+   - Paragraph collapses (merging distinct blocks into one unbroken line).
+   - Restructuring hallucinations (adding blank-line splits, Markdown block prefixes, or conversational preambles).
+2. **Syntax & Prose Punctuation Verification (`signature_token`, `syntax_signature_matches`)**:
+   Leading and trailing prose punctuation marks (`,`, `.`, `!`, `?`, `;`, `:`, `'`, `"`, `’`, `‘`, `”`, `“`, `(`, `)`, `—`, `–`, `…`) are trimmed from non-HTML/entity Markdown delimiter signature tokens while preserving leading `![` image prefixes so links and images stay distinct. `xml_spans` / `xml_signature` admit unspaced prose comparisons (`a<b`) while checking real XML/HTML tags and entities, and `syntax_signature_matches` admits newly exposed ordered-list numbers already within source occurrence budget while refusing invented list numbers, unauthorized `~bold~` delimiter injection, and link-vs-image mutations.
 
 ## Test Suites & Adversarial Verification
 
@@ -27,6 +27,6 @@ To ensure high correction admission rates without sacrificing document safety:
 - **Permanent Challenger Stress Suite (`crates/stet-core/tests/challenger_stress.rs`)**:
   Adversarial stress regression suite testing:
   - Paragraph deletion rejection (dropping first, middle, or last paragraph, including leading-paragraph drops).
-  - Paragraph collapse rejection (merging to single newline or space).
-  - Extreme newline count normalization (10+ blank lines normalized down to 2 or 3 admitted; collapsing to 1 refused).
-  - Markdown delimiter signature resilience across bold, italic, backtick code spans, and links with adjacent punctuation adjustments, plus rejection of unauthorized `~bold~` delimiter injection (`SyntaxMismatch`) and link-vs-image (`[...]` vs `![...]`) marker mutations.
+  - Paragraph collapse rejection (fewer separator runs / merging blocks into an unbroken line) and restructuring/preamble refusal.
+  - Blank-line density reconciliation (`\n` <-> `\n\n` and 10+ blank lines restored to original separator bytes), fused-list break admission, and BOM + trailing-whitespace reconstruction safety.
+  - Markdown/XML delimiter signature resilience across bold, italic, backtick code spans, links, prose comparisons (`a<b`), and adjacent punctuation adjustments, plus rejection of unauthorized `~bold~` delimiter injection (`SyntaxMismatch`), invented list markers, and link-vs-image (`[...]` vs `![...]`) marker mutations.

@@ -1035,33 +1035,50 @@ async fn overflow_splits_standalone_cr_lines_and_preserves_logical_breaks() {
 }
 
 #[tokio::test]
-async fn overflow_never_trims_away_added_chunk_line_breaks() {
+async fn overflow_normalizes_trailing_chunk_newline_drift_and_rejects_dropped_lines() {
     let original = "I recieved teh package yesterday.\n".repeat(500);
     let mut job = job(1, &original);
     let server = Server::start(2000, Tokens::Quarter, adds_blank_line, None, None);
-    let mut backend = backend(server.address());
+    let mut first_backend = backend(server.address());
     let identity = job.identity();
+    first_backend
+        .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+        .await
+        .expect("trailing chunk newline drift should normalize back to original separator");
+    let corrected = job.corrected().unwrap();
+    assert_eq!(corrected, original);
+    assert_eq!(first_backend.state(), BackendState::Ready);
+    let (_, completions) = server.stop();
+    assert!(completions > 1);
+    first_backend.stop();
+
+    // Dropping lines inside a chunk must still fail immediately with LayoutMismatch.
+    let mut drop_job = crate::context_tests::job(2, &original);
+    let drop_server = Server::start(
+        2000,
+        Tokens::Quarter,
+        |text| text.replace('\n', " "),
+        None,
+        None,
+    );
+    let mut drop_backend = backend(drop_server.address());
+    let drop_id = drop_job.identity();
     assert_eq!(
-        backend
-            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| true)
+        drop_backend
+            .correct_cancelable(&mut drop_job, drop_id, CancellationToken::new(), |_| true)
             .await
             .map(|_| ()),
         Err(EngineError::Admission(CorrectionError::Protection(
             stet_v2_core::protection::ProtectionError::LayoutMismatch,
         )))
     );
-    assert_eq!(job.corrected(), None);
+    assert_eq!(drop_job.corrected(), None);
+    let (_, drop_completions) = drop_server.stop();
     assert_eq!(
-        job.take_replacement(identity),
-        Err(CorrectionError::NotComplete)
+        drop_completions, 1,
+        "dropped-line first chunk must stop the transaction"
     );
-    assert_eq!(backend.state(), BackendState::Ready);
-    let (_, completions) = server.stop();
-    assert_eq!(
-        completions, 1,
-        "invalid first chunk must stop the transaction"
-    );
-    backend.stop();
+    drop_backend.stop();
 }
 
 #[tokio::test]

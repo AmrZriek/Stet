@@ -44,12 +44,11 @@ fn startup_command() -> Result<startup::LaunchCommand, String> {
 }
 
 fn startup_status(host: &Host) -> Value {
-    use startup::Registry;
     let command = startup_command();
-    startup::status(
+    startup::status_from_registry(
+        &startup::SystemRegistry,
         host.settings.boolean("general.startup_requested"),
         command.as_ref().map_err(String::as_str),
-        startup::SystemRegistry.read(),
     )
 }
 
@@ -1929,17 +1928,19 @@ fn inspect_snapshot(app: tauri::AppHandle, state: &Arc<Mutex<Shared>>) -> Result
         Some((
             startup_command(),
             startup::SystemRegistry.read(),
+            startup::SystemRegistry.read_approval(),
             stet_v2_native::clipboard_recovery_available(),
         ))
     };
     let mut shared = state.lock().map_err(|_| "Application state unavailable")?;
     expire_undo(&mut shared.view);
-    if let Some((command, registration, clipboard_recovery)) = os_checks {
+    if let Some((command, registration, approval, clipboard_recovery)) = os_checks {
         if let Some(host) = shared.host.as_mut() {
-            host.startup = startup::status(
+            host.startup = startup::status_with_approval(
                 host.settings.boolean("general.startup_requested"),
                 command.as_ref().map_err(String::as_str),
                 registration,
+                approval,
             );
             let startup = host.startup.clone();
             let download = host.download.view();
@@ -2565,12 +2566,70 @@ struct PreparedLoadCapture {
     target: CapturedTarget,
     document: ProtectedDocument,
     options: stet_v2_core::correction::Options,
+    job_id: u64,
     task_id: String,
     strength_id: String,
     template_id: Option<String>,
     capture_info: Value,
     silent: bool,
     binding: String,
+}
+
+struct LoadCaptureOutcome {
+    native: Option<NativeSession>,
+    result: Result<PreparedLoadCapture, String>,
+    silent: bool,
+    binding: String,
+}
+
+fn run_load_capture_blocking(
+    mut native: Option<NativeSession>,
+    shared: Arc<Mutex<Shared>>,
+    cancel: CancellationToken,
+    req: Request,
+    capture_job: u64,
+    prep_silent: bool,
+    binding: String,
+) -> LoadCaptureOutcome {
+    if native.is_none() && !cancel.is_cancelled() {
+        native = start_native_session(&shared);
+    }
+    let result = (|| {
+        let selection = {
+            let state = shared.lock().map_err(|_| "Application state unavailable")?;
+            let host = state.host.as_ref().ok_or("Settings unavailable")?;
+            host.run_selection(req.args["taskId"].as_str())?
+        };
+        let session = native
+            .as_mut()
+            .ok_or("Native helper unavailable. Press the shortcut again to retry.")?;
+        let (target, document, options) = capture_and_protect(
+            session,
+            &shared,
+            capture_job,
+            &req.args,
+            &selection,
+            &cancel,
+        )?;
+        Ok::<_, String>(PreparedLoadCapture {
+            capture_info: target.provenance_summary(),
+            target,
+            document,
+            options,
+            job_id: capture_job,
+            task_id: selection.task_id,
+            strength_id: selection.strength_id,
+            template_id: selection.template_id,
+            silent: prep_silent,
+            binding: binding.clone(),
+        })
+    })();
+    LoadCaptureOutcome {
+        native,
+        result,
+        silent: prep_silent,
+        binding,
+    }
 }
 
 fn reset_capture_delivery_view(view: &mut Value) {
@@ -3211,6 +3270,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         &mut chat_idle,
                         review.is_some(),
                     );
+                    if backend.is_none() {
+                        backend_key = None;
+                    }
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -3492,71 +3554,159 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         hardware,
                         cancel.clone(),
                     ));
+                    let mut superseded_prepared = false;
+                    let mut capture_task: Option<tokio::task::JoinHandle<LoadCaptureOutcome>> =
+                        None;
                     let load_res = runtime.block_on(async {
                         loop {
+                            if capture_task.is_none()
+                                && let Some(req) = shared
+                                    .lock()
+                                    .ok()
+                                    .and_then(|mut s| s.pending_capture.take())
+                            {
+                                // The latest press owns the preparation, even if it refuses.
+                                if preparation.take().is_some() {
+                                    superseded_prepared = true;
+                                }
+                                panel_capture_refusal_shown = false;
+                                let prep_silent = req.args["mode"].as_str() == Some("silent");
+                                let binding = req.args["binding"]
+                                    .as_str()
+                                    .unwrap_or("the silent shortcut")
+                                    .to_owned();
+                                if !prep_silent {
+                                    set(&shared, |view| {
+                                        view["windowDismissed"] = false.into();
+                                        view["lastFailure"] = Value::Null;
+                                    });
+                                    select_review_for_capture(&app, &shared, &req.name);
+                                }
+                                next_job += 1;
+                                let capture_job = next_job;
+                                let task_native = native.take();
+                                let task_shared = Arc::clone(&shared);
+                                let task_cancel = cancel.clone();
+                                capture_task = Some(tokio::task::spawn_blocking(move || {
+                                    run_load_capture_blocking(
+                                        task_native,
+                                        task_shared,
+                                        task_cancel,
+                                        req,
+                                        capture_job,
+                                        prep_silent,
+                                        binding,
+                                    )
+                                }));
+                            }
                             tokio::select! {
                                 res = &mut load_future => {
-                                    return res;
-                                }
-                                _ = notify.notified() => {
-                                    let pending = shared.lock().ok().and_then(|mut s| s.pending_capture.take());
-                                    if let Some(req) = pending {
-                                        // The latest press owns the preparation, even if it refuses.
-                                        preparation = None;
-                                        panel_capture_refusal_shown = false;
-                                        let prep_silent = req.args["mode"].as_str() == Some("silent");
-                                        let binding = req.args["binding"]
-                                            .as_str()
-                                            .unwrap_or("the silent shortcut")
-                                            .to_owned();
-                                        if !prep_silent {
-                                            set(&shared, |view| {
-                                                view["windowDismissed"] = false.into();
-                                                view["lastFailure"] = Value::Null;
-                                            });
-                                            select_review_for_capture(&app, &shared, &req.name);
-                                        }
-                                        if native.is_none() && !cancel.is_cancelled() {
-                                            native = start_native_session(&shared);
-                                        }
-                                        let prepared = (|| {
-                                            let selection = {
-                                                let state = shared.lock().map_err(|_| "Application state unavailable")?;
-                                                let host = state.host.as_ref().ok_or("Settings unavailable")?;
-                                                host.run_selection(req.args["taskId"].as_str())?
-                                            };
-                                            let session = native.as_mut().ok_or("Native helper unavailable. Press the shortcut again to retry.")?;
-                                            next_job += 1;
-                                            let (target, document, options) = capture_and_protect(
-                                                session, &shared, next_job, &req.args, &selection, &cancel,
-                                            )?;
-                                            Ok::<_, String>(PreparedLoadCapture {
-                                                capture_info: target.provenance_summary(),
-                                                target,
-                                                document,
-                                                options,
-                                                task_id: selection.task_id,
-                                                strength_id: selection.strength_id,
-                                                template_id: selection.template_id,
-                                                silent: prep_silent,
-                                                binding: binding.clone(),
-                                            })
-                                        })();
-                                        match prepared {
-                                            Ok(prepared) => {
-                                                if prep_silent {
-                                                    show_silent_status(&app, "Loading model…", osd::OsdKind::Loading);
+                                    if let Some(task) = capture_task.take() {
+                                        match task.await {
+                                            Ok(outcome) => {
+                                                native = outcome.native;
+                                                let superseded = shared
+                                                    .lock()
+                                                    .is_ok_and(|s| s.pending_capture.is_some());
+                                                match outcome.result {
+                                                    Ok(prepared) => {
+                                                        if res.is_err() || !superseded {
+                                                            preparation = Some(prepared);
+                                                            superseded_prepared = false;
+                                                        } else {
+                                                            superseded_prepared = true;
+                                                        }
+                                                    }
+                                                    Err(error)
+                                                        if res.is_ok()
+                                                            && !superseded
+                                                            && !cancel.is_cancelled() =>
+                                                    {
+                                                        panel_capture_refusal_shown = !outcome.silent;
+                                                        show_load_capture_refusal(
+                                                            &app,
+                                                            &shared,
+                                                            &error,
+                                                            outcome.silent,
+                                                            &outcome.binding,
+                                                        );
+                                                    }
+                                                    Err(_) => {}
                                                 }
-                                                preparation = Some(prepared);
                                             }
-                                            Err(error) if !cancel.is_cancelled() => {
-                                                panel_capture_refusal_shown = !prep_silent;
-                                                show_load_capture_refusal(&app, &shared, &error, prep_silent, &binding);
+                                            Err(_) if res.is_ok() && !cancel.is_cancelled() => {
+                                                let error = "Capture failed unexpectedly. Press the shortcut again to retry.";
+                                                panel_capture_refusal_shown = true;
+                                                show_load_capture_refusal(
+                                                    &app,
+                                                    &shared,
+                                                    error,
+                                                    false,
+                                                    "the silent shortcut",
+                                                );
                                             }
                                             Err(_) => {}
                                         }
                                     }
+                                    return res;
                                 }
+                                joined = async {
+                                    capture_task
+                                        .as_mut()
+                                        .expect("capture_task guarded by is_some")
+                                        .await
+                                }, if capture_task.is_some() => {
+                                    capture_task = None;
+                                    match joined {
+                                        Ok(outcome) => {
+                                            native = outcome.native;
+                                            let superseded = shared
+                                                .lock()
+                                                .is_ok_and(|s| s.pending_capture.is_some());
+                                            if !superseded {
+                                                match outcome.result {
+                                                    Ok(prepared) => {
+                                                        if outcome.silent {
+                                                            show_silent_status(
+                                                                &app,
+                                                                "Loading model…",
+                                                                osd::OsdKind::Loading,
+                                                            );
+                                                        }
+                                                        preparation = Some(prepared);
+                                                        superseded_prepared = false;
+                                                    }
+                                                    Err(error) if !cancel.is_cancelled() => {
+                                                        panel_capture_refusal_shown = !outcome.silent;
+                                                        show_load_capture_refusal(
+                                                            &app,
+                                                            &shared,
+                                                            &error,
+                                                            outcome.silent,
+                                                            &outcome.binding,
+                                                        );
+                                                    }
+                                                    Err(_) => {}
+                                                }
+                                            } else if outcome.result.is_ok() {
+                                                superseded_prepared = true;
+                                            }
+                                        }
+                                        Err(_) if !cancel.is_cancelled() => {
+                                            let error = "Capture failed unexpectedly. Press the shortcut again to retry.";
+                                            panel_capture_refusal_shown = true;
+                                            show_load_capture_refusal(
+                                                &app,
+                                                &shared,
+                                                error,
+                                                false,
+                                                "the silent shortcut",
+                                            );
+                                        }
+                                        Err(_) => {}
+                                    }
+                                }
+                                _ = notify.notified(), if capture_task.is_none() => {}
                             }
                         }
                     });
@@ -3568,7 +3718,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     let loaded = match load_res {
                         Ok(loaded) => loaded,
                         Err(error) => {
-                            if preparation.is_some() {
+                            if preparation.is_some() || superseded_prepared {
                                 discard_review(
                                     &shared,
                                     &mut native,
@@ -3590,6 +3740,17 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             return Err(format!("Model load failed: {}", engine_reason(&error)));
                         }
                     };
+                    if preparation.is_none() && superseded_prepared {
+                        discard_review(
+                            &shared,
+                            &mut native,
+                            &mut job,
+                            &mut captured,
+                            &mut review,
+                            &mut attempted,
+                            &mut last_history,
+                        );
+                    }
                     backend = Some(loaded);
                     backend_key = Some(key);
                     model_load_attempted = false;
@@ -3599,20 +3760,19 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Model ready. Select text in your editor and press your review shortcut.",
                     );
                     if panel_capture_refusal_shown {
-                        set(&shared, |view| {
-                            view["status"] = view["lastFailure"]["reason"].clone()
-                        });
+                        set(&shared, restore_panel_capture_refusal_status);
                     }
                     if let Some(prep) = preparation {
                         let original = prep.target.original().to_owned();
                         let capture_info = prep.capture_info;
+                        let prep_job = prep.job_id;
                         let task_id = prep.task_id;
                         let strength_id = prep.strength_id;
                         let template_id = prep.template_id;
                         let prep_silent = prep.silent;
                         job = Some(CorrectionJob::with_options(
                             Identity {
-                                job: next_job,
+                                job: prep_job,
                                 model: model_epoch,
                                 config: model_epoch,
                             },
@@ -3625,7 +3785,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         set(&shared, |view| {
                             apply_prepared_load_capture_view(
                                 view,
-                                next_job,
+                                prep_job,
                                 &original,
                                 capture_info,
                                 &task_id,
@@ -3648,7 +3808,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             host_sampling(&shared, "writing"),
                             cancel.clone(),
                         )?;
-                        remember_history(&shared, &job, &task_id, next_job, &mut last_history);
+                        remember_history(&shared, &job, &task_id, prep_job, &mut last_history);
                     }
                 }
                 "load_on_capture" => {
@@ -3790,6 +3950,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     );
                 }
                 "model_unload" => {
+                    backend_key = None;
                     if let Some(mut old) = backend.take() {
                         old.stop();
                     }
@@ -4066,7 +4227,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         set(&shared, |view| view["routineLogError"] = error.into());
                     }
                     set(&shared, |view| {
-                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original, "checks": checks});
+                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original, "partialClipboardRestore":delivery.partial_clipboard_restore, "checks": checks});
                         view["undoAvailable"] = delivery.undo_available.into();
                         view["undoCopyOriginal"] = delivery.undo_copy_original.into();
                         view["status"] =
@@ -4090,7 +4251,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     let target = captured.as_mut().ok_or("No native target authority")?;
                     let delivery = session.undo(target, &native_cancel);
                     set(&shared, |view| {
-                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original});
+                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original, "partialClipboardRestore":delivery.partial_clipboard_restore});
                         view["undoAvailable"] = delivery.undo_available.into();
                         view["undoCopyOriginal"] = delivery.undo_copy_original.into();
                         view["status"] = undo_reason(&delivery.outcome).into();
@@ -4253,8 +4414,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         if success {
             let complete = job.as_ref().is_some_and(|job| job.corrected().is_some());
             set(&shared, |view| {
-                settle_proof(view, complete, attempted);
-                view["lastFailure"] = Value::Null;
+                settle_success(view, complete, attempted, panel_capture_refusal_shown);
             });
         } else {
             set(&shared, |view| view["busy"] = false.into());
@@ -4700,6 +4860,24 @@ fn settle_proof(view: &mut Value, complete: bool, attempted: bool) {
         view["cancelled"] = false.into();
     }
     view["eligible"] = (complete && !attempted && view["taskChanged"] != true).into();
+}
+
+fn restore_panel_capture_refusal_status(view: &mut Value) {
+    view["status"] = view["lastFailure"]["reason"].clone();
+}
+
+/// Settles a successful worker operation while preserving a panel capture refusal
+/// recorded during a `"load"` so the Review refusal banner and status stay visible.
+fn settle_success(
+    view: &mut Value,
+    complete: bool,
+    attempted: bool,
+    panel_capture_refusal_shown: bool,
+) {
+    settle_proof(view, complete, attempted);
+    if !panel_capture_refusal_shown {
+        view["lastFailure"] = Value::Null;
+    }
 }
 
 /// What one global-hotkey press becomes. The silent binding keeps its cancellation gesture
@@ -7313,6 +7491,90 @@ mod operation_tests {
         settle_proof(&mut cancelled, false, false);
         assert_eq!(cancelled["cancelled"], true);
         assert_eq!(cancelled["eligible"], false);
+    }
+
+    #[test]
+    fn load_success_preserves_panel_capture_refusal_banner_and_status() {
+        let refusal = "No text selected. Highlight text in your editor and press F9 again.";
+        let mut view = json!({
+            "job": 0,
+            "busy": true,
+            "eligible": false,
+            "cancelled": false,
+            "availability": "Ready",
+            "status": "Model ready. Select text in your editor and press your review shortcut.",
+            "lastFailure": {"operation": "capture", "reason": refusal}
+        });
+        restore_panel_capture_refusal_status(&mut view);
+        settle_success(&mut view, false, false, true);
+        assert_eq!(view["busy"], false);
+        assert_eq!(view["eligible"], false);
+        assert_eq!(view["lastFailure"]["operation"], "capture");
+        assert_eq!(view["lastFailure"]["reason"], refusal);
+        assert_eq!(view["status"], refusal);
+
+        let mut ordinary = json!({
+            "job": 0,
+            "busy": true,
+            "eligible": false,
+            "cancelled": false,
+            "status": "Model ready.",
+            "lastFailure": {"operation": "load", "reason": "older error"}
+        });
+        settle_success(&mut ordinary, false, false, false);
+        assert_eq!(ordinary["busy"], false);
+        assert_eq!(ordinary["lastFailure"], Value::Null);
+    }
+
+    #[test]
+    fn replace_allows_bounded_window_only_fallback_and_still_blocks_non_replaceable_targets() {
+        let (window_only, receiver) = fixture(json!({
+            "job": 4,
+            "revision": 2,
+            "operation": 1,
+            "busy": false,
+            "eligible": true,
+            "corrected": "Fixed.",
+            "captureInfo": {
+                "method": "clipboard_capture",
+                "replaceable": true,
+                "selectionVerified": false,
+                "verificationMode": "window_only"
+            }
+        }));
+        enqueue(
+            &window_only,
+            Request {
+                name: "replace".into(),
+                job: 4,
+                args: json!({"revision": 2}),
+            },
+        )
+        .expect("bounded WindowOnly capture must permit replace");
+        assert_eq!(receiver.try_recv().unwrap().name, "replace");
+
+        let (blocked, _) = fixture(json!({
+            "job": 4,
+            "revision": 2,
+            "operation": 1,
+            "busy": false,
+            "eligible": true,
+            "corrected": "Fixed.",
+            "captureInfo": {
+                "method": "clipboard_capture",
+                "replaceable": false
+            }
+        }));
+        let error = enqueue(
+            &blocked,
+            Request {
+                name: "replace".into(),
+                job: 4,
+                args: json!({"revision": 2}),
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("Copy the correction"));
     }
 
     #[test]

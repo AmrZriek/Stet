@@ -657,7 +657,7 @@ export function generalModel(state) {
       ? formatCount(count) + " of " + formatCount(cap) + " stored locally (8 MiB limit)"
       : "Recording is off; " + formatCount(count) + " of " + formatCount(cap) + " retained locally.",
     welcomeSettable: isSettable(state, "general.show_welcome"),
-    startupSettable: isSettable(state, "general.startup_requested") && ["enabled", "disabled", "stale"].includes(startup.status),
+    startupSettable: isSettable(state, "general.startup_requested") && ["enabled", "disabled", "stale", "windows_disabled"].includes(startup.status),
     startupCanReplace: isSettable(state, "general.startup_requested") && startup.status === "conflict" && startup.canReplace === true && typeof startup.registered === "string" && startup.registered.length > 0,
     startupRegistered: typeof startup.registered === "string" ? startup.registered : null,
   };

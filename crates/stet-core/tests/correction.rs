@@ -212,11 +212,11 @@ fn line_breaks_are_literal_and_the_structure_must_survive() {
     .unwrap();
     assert_eq!(
         atoms.masked(),
-        "See teh guide at __STET_0_0__ for this.__STET_0_1__ stays put.\n"
+        "See teh guide at __STET_0_0__ for this.\n\n__STET_0_1__ stays put.\n"
     );
     assert_eq!(
         atoms
-            .reconstruct("See the guide at __STET_0_0__ for this. __STET_0_1__ stays put.\n")
+            .reconstruct("See the guide at __STET_0_0__ for this. \n\n__STET_0_1__ stays put.\n")
             .unwrap(),
         "See the guide at https://example.test/a for this. \n\n`my_variable` stays put.\n"
     );
@@ -541,19 +541,26 @@ fn retry_requires_new_job_same_configuration_and_retains_review_once() {
 
 #[test]
 fn logical_breaks_and_paragraph_separator_order_are_preserved() {
+    // Extra CR/CRLF density drift between existing blocks restores the original separator.
     let doc = full_correction("first line.\nsecond line.", &[]).unwrap();
     assert_eq!(
         doc.reconstruct("first line.\r\r\nsecond line."),
-        Err(ProtectionError::LayoutMismatch)
+        Ok("first line.\nsecond line.".into())
     );
     let doc = full_correction("first line.\rsecond line.", &[]).unwrap();
     assert_eq!(
         doc.reconstruct("first line.\nsecond line.").unwrap(),
         "first line.\nsecond line."
     );
+    // Swapped blank-line density restores the original separator order instead of rejecting.
     let doc = full_correction("one.\n\ntwo.\nthree.", &[]).unwrap();
     assert_eq!(
         doc.reconstruct("one.\ntwo.\n\nthree."),
+        Ok("one.\n\ntwo.\nthree.".into())
+    );
+    // Dropping a separator (merging lines into one) still triggers LayoutMismatch.
+    assert_eq!(
+        doc.reconstruct("one. two.\nthree."),
         Err(ProtectionError::LayoutMismatch)
     );
 }
@@ -640,5 +647,70 @@ fn output_length_integrity_rejects_catastrophic_truncation_and_hallucination_blo
     assert_eq!(
         custom_empty.complete(id(), "   ", "stop", false),
         Err(CorrectionError::Protection(ProtectionError::EmptyOutput))
+    );
+}
+
+#[test]
+fn chunk_length_integrity_relaxes_short_and_flexible_chunks_while_blocking_bloat() {
+    use stet_v2_core::correction::check_chunk_length_integrity;
+
+    // Short FullCorrection chunk (150 chars) condensed slightly stays admitted at chunk level.
+    let short_full = "word ".repeat(30); // 150 chars
+    assert_eq!(
+        check_chunk_length_integrity(
+            &short_full,
+            &"word ".repeat(14),
+            Some(Task::FullCorrection),
+            false,
+            false
+        ),
+        Ok(())
+    );
+    // Heavy Dictation filler cleanup on a single chunk (~20% of 240 chars) stays admitted.
+    let dictation_chunk = "um uh like basically you know ".repeat(8); // 240 chars
+    assert_eq!(
+        check_chunk_length_integrity(
+            &dictation_chunk,
+            "We should meet on Wednesday at three.",
+            Some(Task::Dictation),
+            false,
+            false
+        ),
+        Ok(())
+    );
+    // Rewrite tightening on a 220-char chunk (~22%) stays admitted.
+    let rewrite_chunk = "very wordy phrasing ".repeat(11); // 220 chars
+    assert_eq!(
+        check_chunk_length_integrity(
+            &rewrite_chunk,
+            "Concise summary of the core point in one line.",
+            Some(Task::Rewrite),
+            false,
+            false
+        ),
+        Ok(())
+    );
+    // Catastrophic chunk truncation on a long FullCorrection chunk (>=200 chars, <35%) still fails.
+    let long_chunk = "This sentence has meaningful content. ".repeat(8); // 304 chars
+    assert_eq!(
+        check_chunk_length_integrity(
+            &long_chunk,
+            "Meaningful content.",
+            Some(Task::FullCorrection),
+            false,
+            false
+        ),
+        Err(CorrectionError::OutputLengthAnomaly)
+    );
+    // Entry #108 prompt-leak bloat on a short label ("Elias:" -> 170 chars) still fails.
+    assert_eq!(
+        check_chunk_length_integrity(
+            "Elias:",
+            "Elias: This is an example of proper formatting. Ensure each line starts with a capital letter and ends with punctuation unless a protected token already ends the sentence.",
+            Some(Task::FullCorrection),
+            false,
+            false
+        ),
+        Err(CorrectionError::OutputLengthAnomaly)
     );
 }

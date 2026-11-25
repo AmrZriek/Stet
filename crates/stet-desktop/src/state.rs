@@ -223,10 +223,10 @@ impl Host {
             self.settings
                 .set("general.startup_requested", json!(enabled))
         });
-        self.startup = crate::startup::status(
+        self.startup = crate::startup::status_from_registry(
+            registry,
             self.settings.boolean("general.startup_requested"),
             Ok(command),
-            registry.read(),
         );
         if result.is_ok() {
             self.pending_notice = Some(
@@ -250,10 +250,10 @@ impl Host {
         let result = crate::startup::replace_and_save(registry, command, expected_existing, || {
             self.settings.set("general.startup_requested", json!(true))
         });
-        self.startup = crate::startup::status(
+        self.startup = crate::startup::status_from_registry(
+            registry,
             self.settings.boolean("general.startup_requested"),
             Ok(command),
-            registry.read(),
         );
         if result.is_ok() {
             self.pending_notice =

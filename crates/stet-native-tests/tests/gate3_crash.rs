@@ -49,12 +49,12 @@ fn hung_sidecar_exhausts_the_real_request_and_restart_budgets() {
         if last.contains("hung_broker") {
             break;
         }
-        assert!(last.contains("exceeded its 1000 ms budget"), "{last}");
+        assert!(last.contains("exceeded its 2500 ms budget"), "{last}");
     }
     assert!(
         last.contains("hung_broker"),
         "circuit breaker did not trip: {last}"
     );
-    assert!(started.elapsed() >= std::time::Duration::from_millis(1000));
-    assert!(started.elapsed() < std::time::Duration::from_secs(15));
+    assert!(started.elapsed() >= std::time::Duration::from_millis(2500));
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }

@@ -32,21 +32,21 @@ the actual window visibility after using X.
 
 The preceding audit reconciled 74 capture failures across 659 logged events. Current source behavior is summarized below; synthetic tests do not establish compatibility with every Windows editor. Fresh verification and build identities belong to [the dated evidence](docs/evidence/verification-2026-11-13.md).
 
-1. **Correction Admission & Formatting (`stet-core`)**:
-   - `break_runs` clamps runs of consecutive blank lines greater than 2 to 2 (`count.min(2)`), tolerating paragraph blank-line normalization from language models without triggering `LayoutMismatch` (while still rejecting paragraph drops, including leading-paragraph drops).
-   - `signature_token` trims leading and trailing prose punctuation marks from non-HTML/entity Markdown delimiter tokens while preserving `![` image prefixes so links (`[alt](url)`, `[alt][ref]`) and images (`![alt](url)`, `![alt][ref]`) stay distinct, allowing punctuation corrections adjacent to formatting tags without triggering `SyntaxMismatch` and refusing unauthorized `~bold~` delimiter injection.
+1. **Correction Admission & Formatting (`stet-core`, `stet-engine`)**:
+   - `reconcile_body_breaks` / `reconcile_chunk_breaks` normalize blank-line density drift (`\n` <-> `\n\n` with matching block count, plus `break_runs` clamping runs > 2) back to the original's exact separator bytes, and permit benign fused-list / clause break insertions preserving CRLF/LF (while still refusing paragraph drops, paragraph collapses, restructuring hallucinations, and conversational preamble wrappers). `markdown_spans()` keeps `\n` before list/quote/heading markers literal so line boundaries stay intact, and `WireText::restore` / `Preview` preserve literal source breaks before multiline protected atoms.
+   - `signature_token` trims leading and trailing prose punctuation marks (including `()`, `—`, `–`, `…`) from non-HTML/entity Markdown delimiter tokens while preserving `![` image prefixes; `syntax_signature_matches` + `xml_signature` admit unspaced prose comparisons (`a<b`) and newly exposed ordered-list numbers already within source occurrence budget while refusing invented list numbers, XML/entity mutations, link-vs-image changes, and unauthorized `~bold~` delimiter injection.
 
-2. **Native Selection & Fallback (`stet-native`)**:
+2. **Native Selection & Fallback (`stet-native`, `stet-uia`)**:
    - Double-read verification uses a 4-check loop (`MAX_VERIFY_CHECKS = 4`) with progressive backoff (25ms, 40ms, 55ms, ~120ms total) to accommodate DOM/UIA focus latency in Electron and VS Code.
    - `SidecarClient::read_range` and `outcome_for_error_code` preserve explicit sidecar refusal outcomes (`E_ELEVATED_TARGET`/`E_ELEVATED`, `Protected`, `Unsupported`, etc.) even when `frame.ok == true`, mapping un-errored non-`Selected` outcomes to canonical `E_*` codes recognized by `outcome_for_error_code` rather than unmapped `OUTCOME_*` labels. For `0..0` post-paste full-document readback (`range.start == range.end`), `read_range` permits `CaptureOutcome::Empty` (`E_EMPTY_SELECTION`) when `frame.data.is_some()` so readback verification and undo minting work while keeping non-empty range refusals strict.
-   - Clipboard-only captures support review and Copy. Replace requires an independent live selection and full-document read. A fallback capture with a complete UIA witness uses the same witness again for replacement.
-   - Global shortcuts carry the foreground window, process, and native focus from the hotkey pump. Deferred requests keep that target binding and report waiting until a capture has actually succeeded.
+   - Clipboard captures with a complete UIA witness verify live selection and full-document readback (`selectionVerified: true`, `verificationMode: "uia_readback"`). Clipboard-only captures without a UIA witness still support bounded `WindowOnly` fallback Replace (`replaceable: true`, `selectionVerified: false`, `verificationMode: "window_only"`), re-verifying top-level HWND, PID + `pid_start_time`, foreground ownership, and optional focused UIA runtime identity/non-terminal status; post-paste settles honestly as `uncertain(verify_unavailable)` with `undo_available: false` (never claiming `verified` or minting undo).
+   - Global shortcuts carry `(foreground_hwnd, foreground_pid, focus_hwnd)` from the hotkey pump; `capture_from` verifies `(foreground_hwnd, foreground_pid)` so Chromium/WebView2 child `focus_hwnd` flicker does not abort capture. Cold-load sidecar capture uses a 2500 ms budget with one bounded retry on `SidecarError::Timeout` when target stability holds (1000 ms on `observe` revalidation).
 
 3. **Desktop Lifecycle, Shutdown & Telemetry (`stet-desktop`)**:
    - Launching a second instance on `LeaseError::Busy` signals the active instance's profile-scoped Win32 auto-reset activation event (`Local\StetV2.Activate.<volume-serial>.<file-id>` via `AllowSetForegroundWindow(ASFW_ANY)` + `SetEvent`) and exits with code 0 instead of displaying a modal error dialog; the active instance's `ActivationListener` clears `view["windowDismissed"]`, records `single_instance_activated`, and brings forward the existing window (calling `unminimize()` only when `is_minimized()` is true).
    - Clean shutdown: `WindowEvent::CloseRequested` checks `GetSystemMetrics(SM_SHUTTINGDOWN) != 0` and bypasses `prevent_close()`, ensuring clean window destruction and preventing Tao line 371 `Destroyed` panics.
    - Deep content-free telemetry & panic logs: `RuntimeEvents` records sanitized panic locations (`process_panic`, stripping `Users\<account>` and user profile prefixes before `src` matching via `sanitize_panic_location`), hotkey lifecycle (`hotkey_startup`, `hotkey_reconfigure`, `hotkey_status_changed`), capture lifecycle (`capture_completed`, `capture_refused`, `capture_protection_refused`, `capture_retry_mismatch`), startup warnings (`startup_warning`), and `single_instance_activated` in `logs/events.jsonl`; `parse_refusal` bounds refusal codes to `<= 64` chars, and panics write only the sanitized panic location and a static redacted-payload notice (`panic recorded (payload redacted)`) to stderr and `logs/panic.log`.
-   - Autostart path ceiling: `MAX_COMMAND_UNITS` is expanded to 1024 UTF-16 code units in `startup.rs`.
+   - Autostart registration & Windows Startup Apps approval (`startup.rs`, `tools/release/point-shortcuts.ps1`): `MAX_COMMAND_UNITS` is 1024 UTF-16 code units; status checks both `HKCU\...\Run\StetV2` and `HKCU\...\Explorer\StartupApproved\Run\StetV2` (reporting odd byte 0 as `effective: false, status: "windows_disabled"`), explicit enable resets `StartupApproved\Run\StetV2` to `[0x02, 0..]` with snapshot/readback/rollback parity, and `point-shortcuts.ps1` warns if `StartupApproved\Run\StetV2` is disabled.
 
 4. **Global Shortcuts (`stet-desktop`)**:
    - Win32 error 1409 hotkey collisions use a bounded 5-attempt retry timer with exponential backoff (`[2000, 4000, 8000, 16000, 30000]` ms) before terminating the timer; Shortcut Recorder commands preserve `retry_attempts` and active timer backoff.
@@ -55,10 +55,9 @@ The preceding audit reconciled 74 capture failures across 659 logged events. Cur
 
 The follow-up to the independent audit makes recording opt-in for new history
 journals and makes journal consent authoritative on restart. Diagnostics preview
-and export scrub credential fields even in older stored lines. Temporary clipboard
-operations require restorable formats, and clipboard capture refuses known terminal
-processes and ambiguous terminal hosts. A capture queued during model loading keeps
-its original foreground target and can report a refusal while loading continues.
+and export scrub credential fields even in older stored lines. A capture queued
+during model loading keeps its original foreground target and reports any
+refusal on Review even after model loading completes.
 The update feed check preserves locally staged and restart-required states.
 Verification on Windows passed 1,127 workspace tests (20 ignored), 269 web
 tests, strict Clippy and the standalone native check. The release build
@@ -252,10 +251,11 @@ across two views and still arrives as one chunk. Invariants and tests:
 
 - **Clipboard preservation (`crates/stet-native/src/clip.rs`, `crates/stet-desktop/src/main.rs`)**:
   - `REGISTERED_BYTE_FORMATS` expands the safe HGLOBAL registered byte format allowlist (Chromium metadata, `vscode-editor-data`, `PNG`/`image/png`/`JFIF`/`GIF`, `text/html`/`text/plain`, `UniformResourceLocator`/`W`, Shell/DropEffect/`FileName`/`W`, Mozilla URL/clipdata, `Clipboard Viewer Ignore`) while keeping OLE proxies (`DataObject`, `Ole Private Data`) as `FormatClass::Unsupported` so `GetClipboardData` never fetches them.
-  - `Snapshot::require_restorable` skips auxiliary OLE/synthesized/private formats whenever at least one non-marker content blob was captured, and refuses only private-only / un-duplicable-only clipboards (`refused(unsupported_clipboard_format)`).
+  - `Snapshot::require_restorable` uses best-effort preservation (preserving standard + allowlisted registered/Chromium formats and newer-copy protection while skipping non-allowlisted/unrendered formats with `partial_clipboard_restore` / `clipboard_partial_restore` reporting instead of refusing capture or Replace with `unsupported_clipboard_format`), paired with progressive `OpenClipboard` retry/backoff.
   - Clipboard-blocked replacement keeps the proof eligible (`!attempted`) in `main.rs` and updates the user-facing refusal message.
-- **Runtime-bound control signature matching (`crates/stet-native/src/token.rs`, `transaction.rs`)**:
+- **Runtime-bound control signature & terminal rules (`crates/stet-native/src/token.rs`, `transaction.rs`, `crates/stet-uia/src/{outcomes,uia}.rs`)**:
   - When a target is bound by `element_runtime_id`, `class_name` may change dynamically in Chromium/WebView2 controls while `element_runtime_id`, `control_type`, and `automation_id` remain invariant.
+  - Dedicated terminal images remain blocked at process level; VS Code hosts (`code.exe`, `code - insiders.exe`, `vscodium.exe`) are discriminated via focused UIA terminal surface checks (`xterm*` / `workbench.panel.terminal`) so code editors are allowed while embedded terminals remain refused.
 
 ## 2026-11-24: streaming performance & transient backend recovery (`stet-desktop`, `web/`)
 
@@ -264,6 +264,13 @@ across two views and still arrives as one chunk. Invariants and tests:
   - `load_on_capture` checks `backend_matches` (executable, model, context, hardware `LaunchRequest` via `ChatBackendKey`) and `recover_if_healthy()` before stopping/reloading `llama-server`, skipping the 5.3 GB reload when the existing process is healthy and matches the active config.
 - **Streaming & polling overhead (`crates/stet-desktop/src/main.rs`, `web/app.js`, `web/tests/interactions.test.mjs`)**:
   - `correct()` coalesces `preview.render(...)`, `shared.view["stream"]` / `streamSequence` updates, and `stet://stream` emission into one 32ms `flush_stream` window (forcing flush on `reset`).
-  - `inspect_snapshot` skips `startup_command()`, `startup::SystemRegistry.read()`, and `clipboard_recovery_available()` while `is_streaming_view` is true, preserving cached view fields and still computing `streamSegments`.
-  - `app.js` replaces `JSON.stringify` stream-preview and `modelRequests` signatures with lightweight field/summary comparisons (`lastStreamPreview`, `requestListKey`), defers off-screen view renders (`renderOffscreen`) while actively streaming on Review, and flushes immediately on view switch (`showView`) or completion.
+  - `inspect_snapshot` skips `startup_command()`, `startup::SystemRegistry.read()` / `read_approval()`, and `clipboard_recovery_available()` while `is_streaming_view` is true, preserving cached view fields and still computing `streamSegments`.
+  - `app.js` replaces `JSON.stringify` stream-preview and `modelRequests` signatures with lightweight field/summary comparisons (`lastStreamPreview`, `requestListKey`), defers off-screen view renders (`renderOffscreen`) only while actively streaming a correction (`Number(state.job || 0) !== 0`), and flushes immediately on view switch (`showView`) or completion.
   - Added `interactions.test.mjs` coverage (`streaming on Review skips off-screen renders and flushes on view switch or completion`); `node --test crates/stet-desktop/web/tests/*.test.mjs` passes 271/271 tests.
+
+## 2026-11-25: StartupApproved autostart, cold-load capture, and guard tuning
+
+- **Autostart (`startup.rs`, `state.rs`, `tray.rs`, `main.rs`, `web/views/settings.mjs`, `tools/release/point-shortcuts.ps1`)**: Inspects `HKCU\...\Explorer\StartupApproved\Run\StetV2` alongside `Run\StetV2`; odd byte 0 surfaces `effective: false, status: "windows_disabled"` instead of falsely reporting enabled, explicit enable resets `StartupApproved\Run\StetV2` to `[0x02, 0..]` with readback/rollback parity, and `point-shortcuts.ps1` warns if disabled.
+- **Cold-load capture & settlement (`main.rs`, `web/app.js`, `web/views/review.mjs`)**: Offloads blocking capture inside `"load"`'s `tokio::select!` via `spawn_blocking`, preserves `view["lastFailure"]` on `"load"` settlement when `panel_capture_refusal_shown` is true, clears `backend_key` on `model_unload`, and restricts `offscreenStale` deferral in `app.js` to active correction jobs (`job !== 0`).
+- **Edit & native guards (`stet-core`, `stet-engine`, `stet-native`, `stet-uia`)**: Reconciles blank-line density drift and benign fused-list breaks, preserves literal source breaks before multiline protected atoms in `WireText` and streaming `Preview`, clamps BOM + trailing-whitespace reconstruction bounds, restores bounded `WindowOnly` fallback Replace and best-effort clipboard snapshot preservation with `OpenClipboard` retry, discriminates VS Code terminals via focused UIA, loosens `capture_from` origin check to `(foreground_hwnd, foreground_pid)`, and raises capture sidecar budget to 2500 ms with one bounded retry on timeout.
+- **Verification**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` (`1,168` passed, `0` failed, `20` ignored), `node --test crates/stet-desktop/web/tests/*.test.mjs` (`271` passed), and `tools/release/test-startup-target.ps1` all exit 0.

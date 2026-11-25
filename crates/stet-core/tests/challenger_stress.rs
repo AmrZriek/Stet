@@ -64,12 +64,12 @@ fn break_runs_rejects_replacing_middle_paragraph_with_blank_lines() {
 }
 
 #[test]
-fn break_runs_rejects_merging_paragraphs_into_single_line_break() {
+fn break_runs_normalizes_paragraph_density_drift_back_to_original() {
     let source = "First paragraph.\n\nSecond paragraph.";
     let document = full_correction(source, &[]).unwrap();
-    // Model collapses paragraph separation (2 newlines) into a soft break (1 newline)
+    // Model collapses paragraph separation (2 newlines) into 1 newline: restore original \n\n.
     let reply = "First paragraph.\nSecond paragraph.";
-    refused_layout(&document, reply);
+    assert_eq!(document.reconstruct(reply), Ok(source.to_string()));
 }
 
 #[test]
@@ -117,19 +117,19 @@ fn extreme_newline_counts_10_plus_reduced_to_3_is_admitted() {
 }
 
 #[test]
-fn extreme_newline_counts_10_plus_collapsed_to_1_is_refused() {
-    let source = "Paragraph one.\n\n\n\n\n\n\n\n\n\nParagraph two."; // 10 newlines (clamped to 2)
+fn extreme_newline_counts_10_plus_collapsed_to_1_restores_original_separator() {
+    let source = "Paragraph one.\n\n\n\n\n\n\n\n\n\nParagraph two."; // 10 newlines
     let document = full_correction(source, &[]).unwrap();
-    let reply = "Paragraph one.\nParagraph two."; // 1 newline (clamped to 1) -> 1 != 2
-    refused_layout(&document, reply);
+    let reply = "Paragraph one.\nParagraph two."; // 1 newline -> remapped back to original run
+    assert_eq!(document.reconstruct(reply), Ok(source.to_string()));
 }
 
 #[test]
-fn single_newline_split_into_paragraph_is_refused() {
+fn single_newline_expanded_to_blank_line_normalizes_back_to_single_newline() {
     let source = "Line one.\nLine two."; // 1 newline
     let document = full_correction(source, &[]).unwrap();
-    let reply = "Line one.\n\nLine two."; // 2 newlines
-    refused_layout(&document, reply);
+    let reply = "Line one.\n\nLine two."; // 2 newlines (L1/L135/L164 line-skip pattern)
+    assert_eq!(document.reconstruct(reply), Ok(source.to_string()));
 }
 
 #[test]
@@ -416,4 +416,197 @@ fn break_runs_rejects_dropping_leading_paragraph_when_boundary_is_empty_or_bom_o
     let bom_doc = full_correction("\u{feff}First\n\n\nSecond", &[]).unwrap();
     refused_layout(&bom_doc, "\u{feff}\n\nSecond");
     refused_layout(&bom_doc, "\n\nSecond");
+}
+
+// ---------------------------------------------------------------------------
+// Group 5: Real-log regressions (L164, L190, C-1/C-2/C-7) & negative guards
+// ---------------------------------------------------------------------------
+
+#[test]
+fn l164_single_newline_list_expanded_to_blank_lines_normalizes_to_original() {
+    let source = concat!(
+        "I guess you can continue inline.\n",
+        "as for the feature recommendations, yeah it needs a startup welcome menu.\n",
+        "2. presetnter mode is a good idwea, go ahead\n",
+        "3. same for 3.\n",
+        "4. yeah thats good too\n",
+        "5. good idea too\n",
+        "6. yeah that would be nice"
+    );
+    let doc = full_correction(source, &[]).unwrap();
+    // Model turned every single \n into \n\n (the exact L164 "line skip" rejection).
+    let model_reply = doc
+        .masked()
+        .replace('\n', "\n\n")
+        .replace("as for", "As for")
+        .replace("presetnter", "presenter")
+        .replace("idwea", "idea")
+        .replace("thats", "that's");
+    let reconstructed = doc.reconstruct(&model_reply).unwrap();
+    assert_eq!(
+        reconstructed,
+        concat!(
+            "I guess you can continue inline.\n",
+            "As for the feature recommendations, yeah it needs a startup welcome menu.\n",
+            "2. presenter mode is a good idea, go ahead\n",
+            "3. same for 3.\n",
+            "4. yeah that's good too\n",
+            "5. good idea too\n",
+            "6. yeah that would be nice"
+        )
+    );
+}
+
+#[test]
+fn l190_fused_numbered_list_keeps_literal_newline_and_admits_split_items() {
+    let source = concat!(
+        "Praneel:\n",
+        "1. 10/102. Very nice looking ppt, good presentation, good data and contents3. could speak a bit louder4. Are the online movements and the free Palestine movements helping or hurting the public's perception?\u{a0}\n\n",
+        "Omar:1. 9/102. Good content,\u{a0}identified the key requirement of the presentation3. Most of it was read off of his phone instead of being presented live4. Why do you think Muslim incidents are reported more negatively than any other race?"
+    );
+    let doc = full_correction(source, &[]).unwrap();
+    // The leading newline before `1. ` must NOT be swallowed into the protected atom.
+    assert!(
+        doc.masked().starts_with("Praneel:\n__STET_"),
+        "expected literal newline before list marker, got: {:?}",
+        doc.masked()
+    );
+    for (_, atom) in doc.protected() {
+        assert!(
+            !atom.starts_with('\n') && !atom.starts_with('\r'),
+            "list/gap atom swallowed leading newline: {atom:?}"
+        );
+    }
+    let reply = doc
+        .masked()
+        .replace(
+            "contents3. could speak a bit louder4. Are",
+            "contents.\n3. Could you speak a bit louder?\n4. Are",
+        )
+        .replace(
+            "Omar:1. 9/102. Good content,\u{a0}identified the key requirement of the presentation3. Most",
+            "Omar:\n1. 9/10\n2. Good content,\u{a0}identified the key requirement of the presentation.\n3. Most",
+        )
+        .replace("live4. Why", "live.\n4. Why");
+    let admitted = doc.reconstruct(&reply).unwrap();
+    assert!(admitted.contains("contents.\n3. Could you speak a bit louder?\n4. Are"));
+    assert!(admitted.contains("Omar:\n1. 9/10\n2. Good content"));
+    assert!(admitted.contains("live.\n4. Why"));
+
+    // Single-speaker fused list with unique `1. ` atom also validates manual review edits cleanly.
+    let single_source = "Praneel:\n1. 10/102. Very nice looking ppt, good data and contents3. could speak louder4. Great Q&A";
+    let single_doc = full_correction(single_source, &[]).unwrap();
+    let single_reply = single_doc.masked().replace(
+        "contents3. could speak louder4. Great Q&A",
+        "contents.\n3. Could speak louder.\n4. Great Q&A.",
+    );
+    let single_admitted = single_doc.reconstruct(&single_reply).unwrap();
+    single_doc
+        .validate_edit(&single_admitted, &single_admitted.replace("ppt", "PPT"))
+        .unwrap();
+}
+
+#[test]
+fn audit_c1_c2_c7_and_prose_punctuation_false_positives_are_admitted() {
+    // C-7: unspaced prose comparisons like `a<b` and `a<b and c>d`.
+    for source in [
+        "Verify teh condition a<b before continuing.",
+        "If x<y and z>w then teh loop stops.",
+        "Check f(x)<y for teh threshold.",
+    ] {
+        let doc = full_correction(source, &[]).unwrap_or_else(|e| panic!("{source:?}: {e:?}"));
+        assert_eq!(
+            doc.reconstruct(&doc.masked().replace("teh", "the")),
+            Ok(source.replace("teh", "the")),
+            "{source:?}"
+        );
+    }
+
+    // C-1: URL inside quoted HTML attribute must not swallow `">` and cause UnsupportedSyntax.
+    let html = r#"<a href="https://example.com/docs">teh link</a>"#;
+    let html_doc = full_correction(html, &[]).unwrap();
+    assert!(
+        !html_doc.masked().contains("https://example.com/docs"),
+        "URL attribute must stay inside protected tag atom"
+    );
+    assert_eq!(
+        html_doc.reconstruct(&html_doc.masked().replace("teh", "the")),
+        Ok(r#"<a href="https://example.com/docs">the link</a>"#.into())
+    );
+
+    // C-2: literal `[` inside inline code before a valid Markdown link must not fail.
+    let code_link = "Use `[` and [teh Docs](https://example.com) for teh guide.";
+    let cl_doc = full_correction(code_link, &[]).unwrap();
+    assert_eq!(
+        cl_doc.reconstruct(&cl_doc.masked().replace("for teh guide", "for the guide")),
+        Ok("Use `[` and [teh Docs](https://example.com) for the guide.".into())
+    );
+
+    // Prose parentheses/dashes adjacent to emphasis and line-leading year punctuation.
+    let paren = "check ( *word* ) — teh test";
+    let paren_doc = full_correction(paren, &[]).unwrap();
+    let paren_reply = paren_doc
+        .masked()
+        .replace("( ", "(")
+        .replace(" )", ")")
+        .replace("teh", "the");
+    assert_eq!(
+        paren_doc.reconstruct(&paren_reply),
+        Ok("check (*word*) — the test".into())
+    );
+
+    let year = "He arrived in\n1999 that was great";
+    let year_doc = full_correction(year, &[]).unwrap();
+    assert_eq!(
+        year_doc.reconstruct("He arrived in\n1999. That was great."),
+        Ok("He arrived in\n1999. That was great.".into())
+    );
+}
+
+#[test]
+fn negative_guards_still_refuse_hallucinations_collapse_and_marker_tampering() {
+    // L158 style heading + bullet + bold restructuring hallucination on plain prose.
+    let l158_src = "There's a little issue with Stet now. If you are in settings and press F9, it opens in the wrong menu. Also the edges are yellow.";
+    let l158_doc = full_correction(l158_src, &[]).unwrap();
+    let l158_hallucination = "# Issues with Stet\n\nThere are two issues:\n\n1. **Wrong menu**: Opens in the last menu.\n\n2. **Yellow edges**: Window edges are yellow.";
+    refused_layout(&l158_doc, l158_hallucination);
+
+    // Conversational reply preamble wrapper.
+    let prose_doc = full_correction("teh quick brown fox jumps over the lazy dog.", &[]).unwrap();
+    refused_layout(
+        &prose_doc,
+        "Sure, here is the corrected text:\nThe quick brown fox jumps over the lazy dog.",
+    );
+
+    // Multi-paragraph collapse into a single blob.
+    let multi = full_correction("Para one.\n\nPara two.\n\nPara three.", &[]).unwrap();
+    refused_layout(&multi, "Para one. Para two. Para three.");
+
+    // Inventing numbered list markers that did not exist in the original.
+    let plain = full_correction("First sentence. Second sentence.", &[]).unwrap();
+    refused_syntax(&plain, "1. First sentence.\n2. Second sentence.");
+
+    // Marker tampering (URL, code span, protected term, XML tag) stays strict MarkerMismatch.
+    let guarded = full_correction(
+        "Check https://ex.test `code_x` Amr <p>teh</p>",
+        &["Amr".into()],
+    )
+    .unwrap();
+    for (marker, _) in guarded.protected() {
+        assert_eq!(
+            guarded.reconstruct(&guarded.masked().replacen(marker, "TAMPERED", 1)),
+            Err(ProtectionError::MarkerMismatch)
+        );
+    }
+}
+
+#[test]
+fn bom_with_trailing_whitespace_does_not_panic_in_reconstruct() {
+    for source in ["\u{feff}\n\n", "\u{feff}\r\n", "\u{feff}   "] {
+        let doc = full_correction(source, &[]).unwrap();
+        assert_eq!(doc.reconstruct(source), Ok(source.into()));
+        assert_eq!(doc.reconstruct("\u{feff}"), Ok(source.into()));
+    }
+    let bom_blanks = full_correction("\u{feff}\n\n", &[]).unwrap();
+    refused_layout(&bom_blanks, "\u{feff}\n\n\n");
 }

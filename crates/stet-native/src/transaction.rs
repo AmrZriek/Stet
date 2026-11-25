@@ -72,6 +72,12 @@ impl CapturedTarget {
         self.token.capture_method
     }
 
+    /// Whether UIA proved the live selection and complete document at capture.
+    /// `false` denotes a bounded `WindowOnly` clipboard capture.
+    pub fn selection_proven(&self) -> bool {
+        self.selection_proven
+    }
+
     /// Non-content provenance summary for UI diagnostics (how and from what
     /// control signature the selection was captured).
     pub fn provenance_summary(&self) -> serde_json::Value {
@@ -79,7 +85,9 @@ impl CapturedTarget {
             "method": self.token.capture_method.code(),
             "controlType": self.token.control_signature.control_type,
             "className": self.token.control_signature.class_name,
-            "replaceable": self.selection_proven,
+            "replaceable": true,
+            "selectionVerified": self.selection_proven,
+            "verificationMode": if self.selection_proven { "uia_readback" } else { "window_only" },
             "selectionUnits": self.token.selection_range.len_units(),
         })
     }
@@ -96,6 +104,9 @@ pub struct Delivery {
     pub undo_available: bool,
     /// Undo could not run: the original must be recovered by copying it.
     pub undo_copy_original: bool,
+    /// True when the prior clipboard contained un-duplicable/unrendered formats
+    /// that were recorded as seen-and-skipped during best-effort restore.
+    pub partial_clipboard_restore: bool,
 }
 
 impl Delivery {
@@ -559,7 +570,9 @@ impl NativeSession {
         self.capture_from(job, trigger, None)
     }
 
-    /// Bind shortcut capture to the window and native focus observed by the hotkey pump.
+    /// Bind shortcut capture to the top-level foreground window and process
+    /// observed by the hotkey pump. Child `focus_hwnd` may flicker in Chromium
+    /// and WebView2 hosts and is intentionally excluded from the origin match.
     pub fn capture_from(
         &mut self,
         job: u64,
@@ -568,13 +581,7 @@ impl NativeSession {
     ) -> Result<CapturedTarget, String> {
         let check_origin = || {
             if let Some(expected) = origin
-                && !crate::focus::poll_focus().is_some_and(|focus| {
-                    (
-                        focus.foreground_hwnd,
-                        focus.foreground_pid,
-                        focus.focus_hwnd,
-                    ) == expected
-                })
+                && !crate::focus::poll_focus().is_some_and(|focus| origin_matches(expected, focus))
             {
                 return Err("refused(shortcut_target_changed)".into());
             }
@@ -616,12 +623,32 @@ impl NativeSession {
             return Err("refused(target_lost)".into());
         }
         let mut checks = 0;
+        let mut timeout_retried = false;
         let capture = loop {
             checks += 1;
-            let reply = self
-                .sidecar
-                .capture(hwnd.0 as usize as u64, pid, 1000)
-                .map_err(|e| e.to_string())?;
+            let reply =
+                match self
+                    .sidecar
+                    .capture(hwnd.0 as usize as u64, pid, CAPTURE_SIDECAR_BUDGET_MS)
+                {
+                    Ok(reply) => reply,
+                    Err(error)
+                        if should_retry_capture_timeout(
+                            &error,
+                            timeout_retried,
+                            self.platform.foreground() == hwnd,
+                            self.platform.process_start(pid) == Some(start),
+                            self.epochs.focus() == focus_epoch,
+                            self.epochs.input() == input_epoch,
+                        ) =>
+                    {
+                        check_origin()?;
+                        timeout_retried = true;
+                        checks -= 1;
+                        continue;
+                    }
+                    Err(e) => return Err(e.to_string()),
+                };
             if reply.outcome == CaptureOutcome::Unsupported {
                 return self.capture_via_clipboard(
                     job,
@@ -714,6 +741,9 @@ impl NativeSession {
         if !self.platform.simulated() && is_terminal_process(pid).ok_or("refused(target_lost)")? {
             return Err("refused(terminal)".into());
         }
+        if is_terminal_diagnostic(reply.diagnostic.as_ref()) {
+            return Err("refused(terminal)".into());
+        }
         let snapshot = self.capture_clipboard.snapshot().and_then(|snapshot| {
             snapshot.require_restorable()?;
             Ok(snapshot)
@@ -804,7 +834,9 @@ impl NativeSession {
                 return Err("refused(unsupported_clipboard_format)".into());
             }
         };
-        let witness = self.sidecar.witness(hwnd.0 as usize as u64, pid, 1000);
+        let witness = self
+            .sidecar
+            .witness(hwnd.0 as usize as u64, pid, CAPTURE_SIDECAR_BUDGET_MS);
         self.settle_capture_restore(&pre, copy_seq);
         // The snapshot's own sequence must be the one this copy produced;
         // an external copy in between makes attribution ambiguous.
@@ -848,6 +880,10 @@ impl NativeSession {
             if let Some(data) = &witness.data {
                 if data.is_password {
                     return Err("refused(protected)".into());
+                }
+                let sig = data.control_signature();
+                if is_terminal_element(&sig.class_name, &sig.automation_id) {
+                    return Err("refused(terminal)".into());
                 }
                 if data.window_pid != pid {
                     return Err("refused(target_mismatch)".into());
@@ -946,7 +982,7 @@ impl NativeSession {
 
     fn observe(&mut self, captured: &CapturedTarget) -> Result<LiveObservation, String> {
         if !captured.selection_proven {
-            return Err("refused(selection_unverifiable)".into());
+            return self.observe_window_only(captured);
         }
         let t = &captured.token;
         let reply = if t.capture_method.is_fallback() {
@@ -977,6 +1013,95 @@ impl NativeSession {
         self.refresh(t, captured.trigger, &mut o);
         self.replacement_check = target_check(t, &o);
         Ok(o)
+    }
+
+    /// Bounded target revalidation for a clipboard capture whose control
+    /// could not prove a live UIA selection or complete document.
+    ///
+    /// Verifies window liveness, process lifetime, foreground ownership, and —
+    /// when UIA control identity existed at capture — re-checks focused runtime
+    /// identity while allowing DOM class-name drift within the same element.
+    fn observe_window_only(
+        &mut self,
+        captured: &CapturedTarget,
+    ) -> Result<LiveObservation, String> {
+        let t = &captured.token;
+        let mut observation = LiveObservation::unknown();
+        observation.selection_range = Some(t.selection_range);
+        observation.live_document_sha256 = Some(crate::sha256::hex_digest_str(&captured.document));
+        observation.focused_control = Some(t.control_signature.clone());
+        observation.element_runtime_id = Some(t.element_runtime_id.clone());
+        observation.live_text = Some(t.original_text.clone());
+        self.refresh(t, captured.trigger, &mut observation);
+
+        let process_lifetime_matches = observation.pid_start_time == Some(t.pid_start_time);
+        let foreground_window_matches = observation.foreground_hwnd == t.hwnd;
+        let foreground_process_matches = observation.foreground_pid == t.pid;
+
+        let record_check =
+            |this: &mut Self, focused_identity: Option<(bool, bool)>, admitted: bool| {
+                let mut check = serde_json::json!({
+                    "phase": "fallback_non_uia",
+                    "window_exists": observation.window_exists,
+                    "process_alive": observation.process_alive,
+                    "process_lifetime_matches": process_lifetime_matches,
+                    "foreground_window_matches": foreground_window_matches,
+                    "foreground_process_matches": foreground_process_matches,
+                    "selection_reread": false,
+                    "document_reread": false,
+                    "content_carried_from_capture": true,
+                    "admitted_on_window_only": admitted,
+                });
+                if let Some((runtime_ok, signature_ok)) = focused_identity {
+                    check["focused_runtime_identity_matches"] = runtime_ok.into();
+                    check["focused_control_signature_matches"] = signature_ok.into();
+                }
+                this.replacement_check = check;
+            };
+
+        if !observation.window_exists || !observation.process_alive || !process_lifetime_matches {
+            record_check(self, None, false);
+            return Ok(observation);
+        }
+        if !foreground_window_matches || !foreground_process_matches {
+            record_check(self, None, false);
+            return Ok(observation);
+        }
+
+        let had_uia_identity =
+            t.control_signature != crate::token::ControlSignature::new("NonUia", "Window", "");
+        let mut focused_identity = None;
+        if had_uia_identity {
+            let Some(identity) = self.sidecar.focused_signature(t.hwnd, t.pid, 1000) else {
+                record_check(self, Some((false, false)), false);
+                return Err("refused(target_mismatch)".into());
+            };
+            if is_terminal_element(
+                &identity.signature.class_name,
+                &identity.signature.automation_id,
+            ) {
+                record_check(self, Some((false, false)), false);
+                return Err("refused(terminal)".into());
+            }
+            let runtime_ok = identity.element_runtime_id == t.element_runtime_id;
+            let sig_ok = if runtime_ok {
+                identity
+                    .signature
+                    .matches_same_runtime_element(&t.control_signature)
+            } else {
+                identity.signature == t.control_signature
+            };
+            focused_identity = Some((runtime_ok, sig_ok));
+            if !runtime_ok || !sig_ok {
+                record_check(self, focused_identity, false);
+                return Err("refused(target_mismatch)".into());
+            }
+            observation.focused_control = Some(identity.signature);
+            observation.element_runtime_id = Some(identity.element_runtime_id);
+        }
+
+        record_check(self, focused_identity, true);
+        Ok(observation)
     }
 
     pub fn replacement_check(&self) -> serde_json::Value {
@@ -1012,12 +1137,10 @@ impl NativeSession {
             receipt: false,
             undo_available: false,
             undo_copy_original: false,
+            partial_clipboard_restore: false,
         };
         if captured.consumed || captured.job != job {
             return stopped("refused(stale_job)");
-        }
-        if !captured.selection_proven {
-            return stopped("refused(selection_unverifiable)");
         }
         captured.consumed = true;
         if cancel.is_cancelled() {
@@ -1147,14 +1270,20 @@ impl NativeSession {
         // A restore failure does not erase independently observed native delivery.
         let settlement = paste.finish();
         let mut delivery = match settlement {
-            Ok(s) => Delivery {
-                outcome: "attempted".into(),
-                clipboard: clipboard_verdict(s.restore),
-                inserted_events: inserted,
-                receipt: s.receipt,
-                undo_available: false,
-                undo_copy_original: false,
-            },
+            Ok(s) => {
+                if s.partial_restore && self.replacement_check.is_object() {
+                    self.replacement_check["clipboard_partial_restore"] = serde_json::json!(true);
+                }
+                Delivery {
+                    outcome: "attempted".into(),
+                    clipboard: clipboard_verdict(s.restore),
+                    inserted_events: inserted,
+                    receipt: s.receipt,
+                    undo_available: false,
+                    undo_copy_original: false,
+                    partial_clipboard_restore: s.partial_restore,
+                }
+            }
             Err(e) => Delivery {
                 outcome: "attempted".into(),
                 clipboard: format!("failed({})", e.code()),
@@ -1162,10 +1291,17 @@ impl NativeSession {
                 receipt: paste.receipt_observed(),
                 undo_available: false,
                 undo_copy_original: false,
+                partial_clipboard_restore: false,
             },
         };
         if let Some(resolution) = accounting {
             delivery.outcome = resolution.code();
+            return delivery;
+        }
+        if !captured.selection_proven {
+            // A WindowOnly fallback control cannot be read back over UIA:
+            // report unverified delivery honestly and never mint an undo grant.
+            delivery.outcome = readback_outcome(delivery.receipt, false, false).into();
             return delivery;
         }
         // Start the bounded verification budget after clipboard settlement.
@@ -1251,6 +1387,7 @@ impl NativeSession {
             receipt: false,
             undo_available: false,
             undo_copy_original: true,
+            partial_clipboard_restore: false,
         };
         let Some(mut grant) = self.undo.take() else {
             return stopped("refused(undo_not_minted)");
@@ -1381,6 +1518,61 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+const CAPTURE_SIDECAR_BUDGET_MS: u64 = 2_500;
+
+fn origin_matches(expected: (u64, u32, u64), observed: crate::focus::FocusSnapshot) -> bool {
+    (observed.foreground_hwnd, observed.foreground_pid) == (expected.0, expected.1)
+}
+
+fn should_retry_capture_timeout(
+    error: &crate::sidecar::SidecarError,
+    already_retried: bool,
+    foreground_matches: bool,
+    process_matches: bool,
+    focus_unchanged: bool,
+    input_unchanged: bool,
+) -> bool {
+    !already_retried
+        && matches!(error, crate::sidecar::SidecarError::Timeout { .. })
+        && foreground_matches
+        && process_matches
+        && focus_unchanged
+        && input_unchanged
+}
+
+/// Focused UIA element markers that identify an embedded terminal control
+/// inside a shared host window (such as VS Code's integrated xterm.js panel)
+/// without matching code editors in the same window.
+fn is_terminal_element(class_name: &str, automation_id: &str) -> bool {
+    let class = class_name.to_ascii_lowercase();
+    let auto_id = automation_id.to_ascii_lowercase();
+    class.contains("xterm")
+        || class.contains("terminal-input")
+        || class.contains("terminal-wrapper")
+        || class.contains("terminal-outer-container")
+        || class.contains("integrated-terminal")
+        || auto_id.contains("workbench.panel.terminal")
+        || auto_id.contains("workbench.view.terminal")
+        || auto_id.contains("terminal.integrated")
+        || auto_id.contains("xterm")
+}
+
+fn is_terminal_diagnostic(diagnostic: Option<&crate::json::Json>) -> bool {
+    let Some(diagnostic) = diagnostic else {
+        return false;
+    };
+    let focused = diagnostic.get("focused_element").unwrap_or(diagnostic);
+    let class_name = focused
+        .get("class_name")
+        .and_then(crate::json::Json::as_str)
+        .unwrap_or("");
+    let automation_id = focused
+        .get("automation_id")
+        .and_then(crate::json::Json::as_str)
+        .unwrap_or("");
+    is_terminal_element(class_name, automation_id)
+}
+
 fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize) -> Delivery {
     match paste.finish() {
         Ok(s) => Delivery {
@@ -1390,6 +1582,7 @@ fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize)
             receipt: s.receipt,
             undo_available: false,
             undo_copy_original: false,
+            partial_clipboard_restore: s.partial_restore,
         },
         Err(e) => Delivery {
             outcome: outcome.into(),
@@ -1398,6 +1591,7 @@ fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize)
             receipt: paste.receipt_observed(),
             undo_available: false,
             undo_copy_original: false,
+            partial_clipboard_restore: false,
         },
     }
 }
@@ -1422,7 +1616,9 @@ fn is_terminal_process(pid: u32) -> Option<bool> {
 
 fn terminal_image(path: &str) -> bool {
     let name = path.rsplit(['\\', '/']).next().unwrap_or_default();
-    // Code can host a terminal under the same window class as its editor.
+    // Dedicated terminal emulators are refused at process level before Ctrl+C.
+    // Shared editor/terminal hosts such as VS Code rely on focused UIA element
+    // inspection (`is_terminal_element`) so code editors remain usable.
     matches!(
         name.to_ascii_lowercase().as_str(),
         "windowsterminal.exe"
@@ -1436,9 +1632,6 @@ fn terminal_image(path: &str) -> bool {
             | "alacritty.exe"
             | "tabby.exe"
             | "hyper.exe"
-            | "code.exe"
-            | "code - insiders.exe"
-            | "vscodium.exe"
     )
 }
 
@@ -1515,9 +1708,175 @@ mod tests {
     #[test]
     fn copy_fallback_refuses_terminal_images_without_matching_similar_names() {
         assert!(super::terminal_image(r"C:\Tools\WezTerm\WEZTERM-GUI.EXE"));
-        assert!(super::terminal_image("C:/Tools/Code/Code.exe"));
+        assert!(super::terminal_image(
+            r"C:\Program Files\WindowsApps\WindowsTerminal.exe"
+        ));
+        assert!(super::terminal_image(r"C:\Windows\System32\conhost.exe"));
+        assert!(!super::terminal_image("C:/Tools/Code/Code.exe"));
+        assert!(!super::terminal_image("C:/Tools/Code/Code - Insiders.exe"));
+        assert!(!super::terminal_image("C:/Tools/VSCodium/VSCodium.exe"));
         assert!(!super::terminal_image("C:/Tools/Code/CodeEditor.exe"));
         assert!(!super::terminal_image("C:/Tools/putty/notepad.exe"));
+    }
+
+    #[test]
+    fn copy_fallback_refuses_focused_terminal_elements_but_allows_code_editors() {
+        let xterm_diag = crate::json::Json::object(vec![(
+            "focused_element",
+            crate::json::Json::object(vec![
+                (
+                    "class_name",
+                    crate::json::Json::string("xterm-helper-textarea"),
+                ),
+                ("automation_id", crate::json::Json::string("")),
+            ]),
+        )]);
+        assert!(super::is_terminal_diagnostic(Some(&xterm_diag)));
+
+        let panel_diag = crate::json::Json::object(vec![
+            ("class_name", crate::json::Json::string("")),
+            (
+                "automation_id",
+                crate::json::Json::string("workbench.panel.terminal"),
+            ),
+        ]);
+        assert!(super::is_terminal_diagnostic(Some(&panel_diag)));
+
+        let monaco_diag = crate::json::Json::object(vec![(
+            "focused_element",
+            crate::json::Json::object(vec![
+                (
+                    "class_name",
+                    crate::json::Json::string("inputarea monaco-mouse-cursor-text"),
+                ),
+                (
+                    "automation_id",
+                    crate::json::Json::string("workbench.parts.editor"),
+                ),
+            ]),
+        )]);
+        assert!(!super::is_terminal_diagnostic(Some(&monaco_diag)));
+        assert!(!super::is_terminal_diagnostic(None));
+    }
+
+    #[test]
+    fn origin_matches_ignores_child_focus_hwnd_flicker() {
+        let origin = (0x1000, 4242, 0x2001);
+        assert!(super::origin_matches(
+            origin,
+            crate::focus::FocusSnapshot {
+                foreground_hwnd: 0x1000,
+                foreground_pid: 4242,
+                focus_hwnd: 0x2001,
+                focus_class: String::new(),
+            }
+        ));
+        assert!(super::origin_matches(
+            origin,
+            crate::focus::FocusSnapshot {
+                foreground_hwnd: 0x1000,
+                foreground_pid: 4242,
+                focus_hwnd: 0x9999,
+                focus_class: String::new(),
+            }
+        ));
+        assert!(!super::origin_matches(
+            origin,
+            crate::focus::FocusSnapshot {
+                foreground_hwnd: 0x1001,
+                foreground_pid: 4242,
+                focus_hwnd: 0x2001,
+                focus_class: String::new(),
+            }
+        ));
+        assert!(!super::origin_matches(
+            origin,
+            crate::focus::FocusSnapshot {
+                foreground_hwnd: 0x1000,
+                foreground_pid: 9999,
+                focus_hwnd: 0x2001,
+                focus_class: String::new(),
+            }
+        ));
+    }
+
+    #[test]
+    fn capture_timeout_retries_once_only_when_target_stays_stable() {
+        assert_eq!(super::CAPTURE_SIDECAR_BUDGET_MS, 2_500);
+        let timeout = crate::sidecar::SidecarError::Timeout {
+            op: "capture".into(),
+            budget_ms: super::CAPTURE_SIDECAR_BUDGET_MS,
+        };
+        assert!(super::should_retry_capture_timeout(
+            &timeout, false, true, true, true, true
+        ));
+        assert!(!super::should_retry_capture_timeout(
+            &timeout, true, true, true, true, true
+        ));
+        assert!(!super::should_retry_capture_timeout(
+            &timeout, false, false, true, true, true
+        ));
+        assert!(!super::should_retry_capture_timeout(
+            &timeout, false, true, false, true, true
+        ));
+        assert!(!super::should_retry_capture_timeout(
+            &timeout, false, true, true, false, true
+        ));
+        assert!(!super::should_retry_capture_timeout(
+            &timeout, false, true, true, true, false
+        ));
+        let hung = crate::sidecar::SidecarError::HungBroker { restarts: 3 };
+        assert!(!super::should_retry_capture_timeout(
+            &hung, false, true, true, true, true
+        ));
+        let io_err = crate::sidecar::SidecarError::Io("broken pipe".into());
+        assert!(!super::should_retry_capture_timeout(
+            &io_err, false, true, true, true, true
+        ));
+    }
+
+    #[test]
+    fn window_only_provenance_is_replaceable_and_marks_unverified_mode() {
+        let make = |method: CaptureMethod, proven: bool| CapturedTarget {
+            job: 7,
+            document: "hello".into(),
+            trigger: 0x78,
+            consumed: false,
+            selection_proven: proven,
+            token: TargetToken::new(
+                42,
+                100,
+                123,
+                vec![123],
+                crate::token::ControlSignature::new("NonUia", "Window", ""),
+                crate::token::SelectionRange::new(0, 5),
+                "hello",
+                "hello",
+                method,
+                0,
+                0,
+                0,
+            ),
+        };
+        let window_only = make(CaptureMethod::ClipboardCapture, false);
+        assert!(!window_only.selection_proven());
+        let summary = window_only.provenance_summary();
+        assert_eq!(summary["replaceable"], serde_json::json!(true));
+        assert_eq!(summary["selectionVerified"], serde_json::json!(false));
+        assert_eq!(
+            summary["verificationMode"],
+            serde_json::json!("window_only")
+        );
+
+        let uia = make(CaptureMethod::Uia, true);
+        assert!(uia.selection_proven());
+        let summary = uia.provenance_summary();
+        assert_eq!(summary["replaceable"], serde_json::json!(true));
+        assert_eq!(summary["selectionVerified"], serde_json::json!(true));
+        assert_eq!(
+            summary["verificationMode"],
+            serde_json::json!("uia_readback")
+        );
     }
 
     use super::*;

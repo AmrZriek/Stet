@@ -251,7 +251,7 @@ fn model_from_view(view: &Value) -> TrayModel {
         startup_checked: startup_checked(view),
         startup_enabled: matches!(
             view["startup"]["status"].as_str(),
-            Some("enabled" | "disabled" | "stale")
+            Some("enabled" | "disabled" | "stale" | "windows_disabled")
         ),
     }
 }
@@ -830,10 +830,14 @@ mod tests {
     #[test]
     fn startup_toggle_is_available_only_after_a_usable_registration_check() {
         let mut view = full_view();
-        for status in ["enabled", "disabled", "stale"] {
+        for status in ["enabled", "disabled", "stale", "windows_disabled"] {
             view["startup"] = json!({"status":status});
             assert!(model_from_view(&view).startup_enabled);
         }
+        view["startup"] = json!({"effective": false, "status": "windows_disabled"});
+        let blocked = model_from_view(&view);
+        assert!(blocked.startup_enabled);
+        assert!(!blocked.startup_checked);
         for status in ["unreadable", "conflict", "unavailable", "unchecked"] {
             view["startup"] = json!({"status":status});
             assert!(!model_from_view(&view).startup_enabled);

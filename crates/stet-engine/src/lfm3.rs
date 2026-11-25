@@ -267,7 +267,8 @@ struct WireText<'a> {
     text: String,
     prefix: &'a str,
     suffix: &'a str,
-    aliases: Vec<(String, &'a str, String)>,
+    // (alias, original_marker, wire_separators, source_sep_tail)
+    aliases: Vec<(String, &'a str, String, &'a str)>,
     alias_prefix: String,
 }
 
@@ -277,7 +278,7 @@ impl<'a> WireText<'a> {
             text.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
         }
         let mut rest = self.text.as_str();
-        for (alias, _, _) in &self.aliases {
+        for (alias, _, _, _) in &self.aliases {
             let (before, after) = rest.split_once(alias).expect("known wire alias");
             if !trim_invisible(before).is_empty() {
                 return true;
@@ -330,10 +331,18 @@ impl<'a> WireText<'a> {
             let separators = "\n".repeat(chunk::boundaries(atom).len());
             text.replace_range(at..at + marker.len(), &format!("{separators}{alias}"));
             let original_at = source.find(marker).expect("known source marker");
+            let source_sep_tail = if separators.is_empty() {
+                ""
+            } else {
+                let before_source = &source[..original_at];
+                let kept = strip_trailing_wire_breaks(before_source).len();
+                &before_source[kept..]
+            };
             aliases.push((
                 alias,
                 &source[original_at..original_at + marker.len()],
                 separators,
+                source_sep_tail,
             ));
         }
         Self {
@@ -349,15 +358,18 @@ impl<'a> WireText<'a> {
         let mut result = String::new();
         result.push_str(self.prefix);
         let mut rest = output;
-        for (alias, marker, separators) in &self.aliases {
+        for (alias, marker, separators, source_sep_tail) in &self.aliases {
             let (before, after) = rest.split_once(alias).ok_or_else(protocol)?;
-            let before = before
-                .strip_suffix(separators.as_str())
-                .ok_or_else(protocol)?;
+            let before = if separators.is_empty() {
+                before
+            } else {
+                strip_trailing_wire_breaks(before)
+            };
             if before.contains(&self.alias_prefix) {
                 return Err(protocol());
             }
             result.push_str(before);
+            result.push_str(source_sep_tail);
             result.push_str(marker);
             rest = after;
         }
@@ -368,6 +380,24 @@ impl<'a> WireText<'a> {
         result.push_str(self.suffix);
         Ok(result)
     }
+}
+
+/// Strip wire-injected newline separators immediately before a protected alias, tolerating
+/// extra blank lines, trailing spaces after a break, or a dropped break so marker order
+/// remains authoritative without false `ProtocolFailure` rejections.
+fn strip_trailing_wire_breaks(before: &str) -> &str {
+    let mut end = before.len();
+    while end > 0 {
+        let trimmed_h = before[..end].trim_end_matches([' ', '\t']);
+        if let Some(without_lf) = trimmed_h.strip_suffix('\n') {
+            end = without_lf.strip_suffix('\r').unwrap_or(without_lf).len();
+        } else if let Some(without_cr) = trimmed_h.strip_suffix('\r') {
+            end = without_cr.len();
+        } else {
+            break;
+        }
+    }
+    &before[..end]
 }
 
 fn decode_words(raw: &str, words: &BTreeSet<String>) -> Result<Value, EngineError> {
@@ -466,25 +496,28 @@ fn normalize_breaks(text: &str) -> (String, Vec<&str>) {
     (out, breaks)
 }
 
-fn restore_breaks(output: &str, breaks: &[&str]) -> Option<String> {
+fn restore_breaks(source: &str, output: &str, breaks: &[&str]) -> Option<String> {
     if breaks.is_empty() {
-        return (!output.contains(['\r', '\n'])).then(|| output.to_owned());
+        if !output.contains(['\r', '\n']) {
+            return Some(output.to_owned());
+        }
+        return stet_v2_core::protection::reconcile_chunk_breaks(source, output);
     }
     let (normalized, out_breaks) = normalize_breaks(output);
-    if out_breaks.len() != breaks.len() {
-        return None;
-    }
-    let mut restored = String::with_capacity(output.len() + breaks.len());
-    let mut break_idx = 0;
-    for ch in normalized.chars() {
-        if ch == '\n' {
-            restored.push_str(breaks[break_idx]);
-            break_idx += 1;
-        } else {
-            restored.push(ch);
+    if out_breaks.len() == breaks.len() {
+        let mut restored = String::with_capacity(output.len() + breaks.len());
+        let mut break_idx = 0;
+        for ch in normalized.chars() {
+            if ch == '\n' {
+                restored.push_str(breaks[break_idx]);
+                break_idx += 1;
+            } else {
+                restored.push(ch);
+            }
         }
+        return Some(restored);
     }
-    Some(restored)
+    stet_v2_core::protection::reconcile_chunk_breaks(source, output)
 }
 
 /// Streaming preview position for one chunk: how much of the decoded field and how many
@@ -674,7 +707,9 @@ impl Preview {
         let mut out = String::new();
         loop {
             let rest = self.decoded.get(self.cursor.consumed..)?;
-            let Some((alias, marker, separators)) = wire.aliases.get(self.cursor.alias) else {
+            let Some((alias, marker, separators, source_sep_tail)) =
+                wire.aliases.get(self.cursor.alias)
+            else {
                 let safe = stable_prefix(rest, &wire.alias_prefix);
                 out.push_str(&rest[..safe]);
                 self.cursor.consumed += safe;
@@ -686,8 +721,13 @@ impl Preview {
                 self.cursor.consumed += safe;
                 return Some(out);
             };
-            let before = rest[..at].strip_suffix(separators.as_str())?;
+            let before = if separators.is_empty() {
+                &rest[..at]
+            } else {
+                strip_trailing_wire_breaks(&rest[..at])
+            };
             out.push_str(before);
+            out.push_str(source_sep_tail);
             out.push_str(marker);
             self.cursor.consumed += at + alias.len();
             self.cursor.alias += 1;
@@ -706,11 +746,12 @@ fn stable_prefix(rest: &str, tag: &str) -> usize {
     rest.len()
 }
 
-/// The bytes before an alias that is still expected: a partial alias label, a run that may
-/// still become its separator, and a partial alias-label prefix all stay undisclosed.
+/// The bytes before an alias that is still expected: a partial alias label, a partial
+/// alias-label prefix, and (when wire separators will be stripped before the alias) any
+/// trailing wire-break run all stay undisclosed so streaming preview matches final restore.
 fn stable_prefix_before_alias(rest: &str, alias: &str, separators: &str, tag: &str) -> usize {
     let mut hold = 0;
-    for tail in [alias, separators, tag] {
+    for tail in [alias, tag] {
         for keep in (1..tail.len()).rev() {
             if rest.len() >= keep && rest.ends_with(&tail[..keep]) {
                 hold = hold.max(keep);
@@ -718,7 +759,12 @@ fn stable_prefix_before_alias(rest: &str, alias: &str, separators: &str, tag: &s
             }
         }
     }
-    rest.len() - hold
+    let without_tag = &rest[..rest.len() - hold];
+    if separators.is_empty() {
+        without_tag.len()
+    } else {
+        strip_trailing_wire_breaks(without_tag).len()
+    }
 }
 
 /// Byte offset in `raw` immediately after the opening quote of `field`'s string value.
@@ -1418,7 +1464,7 @@ impl OwnedBackend {
                     .await?;
                 let decoded = decode_review(&output)?;
                 let restored = wire.restore(&decoded)?;
-                let corrected = restore_breaks(&restored, &breaks).ok_or({
+                let corrected = restore_breaks(content, &restored, &breaks).ok_or({
                     EngineError::Admission(CorrectionError::Protection(
                         stet_v2_core::protection::ProtectionError::LayoutMismatch,
                     ))
@@ -1426,7 +1472,7 @@ impl OwnedBackend {
                 if has_prompt_or_identity_leak(content, &corrected) {
                     return Err(protocol());
                 }
-                stet_v2_core::correction::check_output_length_integrity(
+                stet_v2_core::correction::check_chunk_length_integrity(
                     content,
                     &corrected,
                     builtin,
@@ -1725,7 +1771,7 @@ mod tests {
         let wire = WireText::new(&wire_content, markers);
         let reply = format!("{}  ", wire.text.replace("recieved", "received"));
         let json = json!({"corrected":reply}).to_string();
-        let restored = restore_breaks(&wire.restore(&reply).unwrap(), &breaks).unwrap();
+        let restored = restore_breaks(source, &wire.restore(&reply).unwrap(), &breaks).unwrap();
         let admitted = restored.trim_end().to_owned();
         let mut frames: Vec<String> = Vec::new();
         let mut preview = Preview::new("corrected");
@@ -1970,7 +2016,12 @@ mod tests {
         assert_eq!(chunks.len(), 1);
         let (wire, breaks) = normalize_breaks(&text[chunks[0].content.clone()]);
         assert_eq!(wire, "  teh line\nkeeps break.\n\nSecond para.");
-        let restored = restore_breaks("  the line\nkeeps break.\n\nSecond para.", &breaks).unwrap();
+        let restored = restore_breaks(
+            &text[chunks[0].content.clone()],
+            "  the line\nkeeps break.\n\nSecond para.",
+            &breaks,
+        )
+        .unwrap();
         assert_eq!(
             format!("{restored}{}", chunks[0].trailing),
             "  the line\nkeeps break.\r\n\r\nSecond para.  \r\n"
@@ -1995,9 +2046,32 @@ mod tests {
             wire.restore(&wire.text.replace("bild", "build")).unwrap(),
             source.replace("bild", "build")
         );
-        assert!(
+        // Surrounding newline/whitespace drift before a protected alias restores cleanly
+        // as long as all markers appear once in exact order.
+        assert_eq!(
             wire.restore(&wire.text.replace("\n[PROTECTED0]", "[PROTECTED0]"))
+                .unwrap(),
+            source
+        );
+        assert_eq!(
+            wire.restore(&wire.text.replace("\n[PROTECTED0]", "\n\n  [PROTECTED0]"))
+                .unwrap(),
+            source
+        );
+        // Missing, duplicated, or reordered markers still fail with ProtocolFailure.
+        assert!(
+            wire.restore(&wire.text.replace("[PROTECTED0]", ""))
                 .is_err()
+        );
+        assert!(
+            wire.restore(
+                &wire
+                    .text
+                    .replace("[PROTECTED0]", "[TMP]")
+                    .replace("[PROTECTED1]", "[PROTECTED0]")
+                    .replace("[TMP]", "[PROTECTED1]")
+            )
+            .is_err()
         );
     }
 
@@ -2139,10 +2213,14 @@ mod tests {
         let multi_wire = WireText::new(&multi_wire_text, &markers);
         let reply = multi_wire.text.replace("teh", "the");
         let multi_json = json!({"corrected": reply}).to_string();
-        let multi_admitted = restore_breaks(&multi_wire.restore(&reply).unwrap(), &multi_breaks)
-            .unwrap()
-            .trim_end()
-            .to_owned();
+        let multi_admitted = restore_breaks(
+            doc.masked(),
+            &multi_wire.restore(&reply).unwrap(),
+            &multi_breaks,
+        )
+        .unwrap()
+        .trim_end()
+        .to_owned();
         assert_streamed_field(
             "corrected",
             &multi_json,
@@ -2172,8 +2250,114 @@ mod tests {
         let (wire, breaks) = normalize_breaks(source);
         assert_eq!(wire, "Alpha\nDimash: hello\nBeta");
         assert_eq!(breaks, vec!["\r\n", "\n"]);
-        let restored = restore_breaks(&wire, &breaks).unwrap();
+        let restored = restore_breaks(source, &wire, &breaks).unwrap();
         assert_eq!(restored, "Alpha\r\nDimash: hello\nBeta");
+    }
+
+    #[test]
+    fn restore_breaks_normalizes_line_skip_and_admits_l190_fused_list_breaks() {
+        // L164 pattern: single \n expanded to \n\n normalizes back to exact source separators.
+        let l164_src = "First line.\r\nSecond line.\r\nThird line.";
+        let (_, l164_breaks) = normalize_breaks(l164_src);
+        assert_eq!(
+            restore_breaks(
+                l164_src,
+                "First line.\n\nSecond line.\n\nThird line.",
+                &l164_breaks
+            ),
+            Some("First line.\r\nSecond line.\r\nThird line.".to_owned())
+        );
+
+        // L190 pattern: Praneel:\n1. 10/102...3...4... keeps \n outside the protected list atom
+        // and admits benign break insertions before 3. and 4.
+        let l190_orig = "Praneel:\n1. 10/102. Very nice looking ppt, good presentation, good data and contents3. could speak a bit louder4. Are the online movements and the free Palestine movements helping or hurting the public's perception?";
+        let doc = stet_v2_core::protection::full_correction(l190_orig, &[]).unwrap();
+        assert!(
+            doc.masked().contains('\n'),
+            "newline before `1. ` must stay literal in masked source: {:?}",
+            doc.masked()
+        );
+        let markers: Vec<(String, String)> = doc
+            .protected()
+            .map(|(m, a)| (m.to_owned(), a.to_owned()))
+            .collect();
+        let (wire_src, l190_breaks) = normalize_breaks(doc.masked());
+        let wire = WireText::new(&wire_src, &markers);
+        let model_reply = "Praneel:\n[PROTECTED0]10/102. Very nice looking ppt, good presentation, good data and contents.\n3. Could you speak a bit louder?\n4. Are the online movements and the free Palestine movements helping or hurting the public's perception?";
+        let unaliased = wire.restore(model_reply).unwrap();
+        let restored = restore_breaks(doc.masked(), &unaliased, &l190_breaks).unwrap();
+        let final_text = doc.reconstruct(&restored).unwrap();
+        assert_eq!(
+            final_text,
+            "Praneel:\n1. 10/102. Very nice looking ppt, good presentation, good data and contents.\n3. Could you speak a bit louder?\n4. Are the online movements and the free Palestine movements helping or hurting the public's perception?"
+        );
+
+        // Negative cases: paragraph collapse and heading/bullet hallucination still fail.
+        assert_eq!(
+            restore_breaks(
+                "First paragraph.\n\nSecond paragraph.",
+                "First paragraph. Second paragraph.",
+                &["\n", "\n"],
+            ),
+            None
+        );
+        assert_eq!(
+            restore_breaks(
+                "There's an issue with Stet. Please fix it.",
+                "# Issues\n\n- There's an issue with Stet.\n- Please fix it.",
+                &[],
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn fenced_code_block_after_newlines_survives_wire_restore_and_streaming_preview() {
+        let cases = [
+            (
+                "Intro teh text.\n```\nlet x = 1;\n```\nOutro teh text.",
+                "Intro the text.\n```\nlet x = 1;\n```\nOutro the text.",
+            ),
+            (
+                "Intro teh text.\n\n```\nlet x = 1;\n```\n\nOutro teh text.",
+                "Intro the text.\n\n```\nlet x = 1;\n```\n\nOutro the text.",
+            ),
+            (
+                "Intro teh text.\r\n\r\n```\r\nlet x = 1;\r\n```\r\n\r\nOutro teh text.",
+                "Intro the text.\r\n\r\n```\r\nlet x = 1;\r\n```\r\n\r\nOutro the text.",
+            ),
+        ];
+        for (source, expected) in cases {
+            let doc = stet_v2_core::protection::full_correction(source, &[]).unwrap();
+            let markers: Vec<(String, String)> = doc
+                .protected()
+                .map(|(m, a)| (m.to_owned(), a.to_owned()))
+                .collect();
+            let (wire_src, breaks) = normalize_breaks(doc.masked());
+            let wire = WireText::new(&wire_src, &markers);
+            let verbatim_reply = wire.text.replace("teh", "the");
+            let collapsed_reply = verbatim_reply
+                .replace("\n\n\n\n[PROTECTED0]", "\n\n[PROTECTED0]")
+                .replace("\n\n\n[PROTECTED0]", "\n[PROTECTED0]");
+            for reply in [verbatim_reply, collapsed_reply] {
+                let unaliased = wire.restore(&reply).unwrap();
+                let restored = restore_breaks(doc.masked(), &unaliased, &breaks).unwrap();
+                assert_eq!(doc.reconstruct(&restored).unwrap(), expected);
+
+                // Streaming preview 1 byte at a time must match final restored masked text exactly.
+                let raw_json = json!({"corrected": reply}).to_string();
+                let mut preview = Preview::new("corrected");
+                let mut streamed = String::new();
+                for byte in raw_json.as_bytes() {
+                    let delta = std::str::from_utf8(std::slice::from_ref(byte)).unwrap();
+                    assert!(preview.push(&wire, &breaks, delta, &mut |frame| {
+                        streamed.push_str(frame);
+                        true
+                    }));
+                }
+                assert_eq!(streamed, restored, "preview diverged for {source:?}");
+            }
+        }
     }
 
     #[test]

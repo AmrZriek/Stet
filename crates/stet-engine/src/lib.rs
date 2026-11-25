@@ -1593,17 +1593,22 @@ impl OwnedBackend {
                     stet_v2_core::protection::ProtectionError::MarkerMismatch,
                 )));
             }
-            // Restore the known separator only after checking that trimming the model's
-            // tail would not hide newly added line breaks.
-            let content = if job.structured_notes() {
-                output.text.trim_end()
+            // Normalize trailing whitespace/newline drift and reconcile interior chunk
+            // breaks so dropped lines fail immediately instead of wasting later chunks.
+            let edited = if job.structured_notes() {
+                output.text.trim_end().to_owned()
             } else {
-                chunk::restore_trailing(&output.text, &planned.trailing)?
+                let trimmed = chunk::restore_trailing(&output.text, &planned.trailing)?;
+                stet_v2_core::protection::reconcile_chunk_breaks(content, trimmed).ok_or(
+                    EngineError::Admission(CorrectionError::Protection(
+                        stet_v2_core::protection::ProtectionError::LayoutMismatch,
+                    )),
+                )?
             };
             if !planned.trailing.is_empty() && !display(&planned.trailing) {
                 return Err(EngineError::Cancelled);
             }
-            assembled.push_str(content);
+            assembled.push_str(&edited);
             assembled.push_str(&planned.trailing);
             chunk_reports.push(chunk_report);
         }

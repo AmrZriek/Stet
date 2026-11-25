@@ -1603,7 +1603,7 @@ function render(state) {
   if (currentView === "review" && currentJob !== 0 && currentJob !== previousJob) {
     focusReviewNeutral();
   }
-  if (booted && currentView === "review" && Boolean(state.busy) && state.corrected == null) {
+  if (booted && currentView === "review" && Boolean(state.busy) && state.corrected == null && Number(state.job || 0) !== 0) {
     offscreenStale = true;
     return;
   }

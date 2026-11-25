@@ -1110,6 +1110,15 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
             )),
         );
     }
+    if outcomes::is_terminal_element(&identity.class_name, &identity.automation_id) {
+        return Answer::captured(
+            Outcome::Terminal,
+            jobj(with_detail(
+                data,
+                "focused UIA element is a terminal surface; refused before any Ctrl+C is sent",
+            )),
+        );
+    }
     if args.deadline.expired() {
         return timeout_answer(args.hwnd, args.pid, &args.deadline, "before_text_pattern");
     }
@@ -1540,6 +1549,15 @@ pub fn read_range(automation: &IUIAutomation, args: &ReadRangeArgs) -> Answer {
             jobj(with_detail(
                 data,
                 "UIA reports a protected field (IsPassword)",
+            )),
+        );
+    }
+    if outcomes::is_terminal_element(&identity.class_name, &identity.automation_id) {
+        return Answer::captured(
+            Outcome::Terminal,
+            jobj(with_detail(
+                data,
+                "focused UIA element is a terminal surface; refused before any Ctrl+C is sent",
             )),
         );
     }

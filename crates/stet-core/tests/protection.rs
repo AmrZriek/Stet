@@ -434,11 +434,13 @@ fn plain_text_indentation_and_soft_breaks_are_not_syntax() {
     ] {
         assert_exact(source);
     }
-    // Adding a line break is still a structure change and stays refused.
-    refused_layout(
-        &document,
-        "The first line\n\nand the second line stays here.",
+    // Blank-line density drift (\n -> \n\n) normalizes back to the original's exact single break.
+    assert_eq!(
+        document.reconstruct("The first line\n\nand the second line stays here."),
+        Ok("The first line\nand the second line stays here.".into())
     );
+    // Merging lines into a single line is still a structure change and stays refused.
+    refused_layout(&document, "The first line and the second line stays here.");
 }
 
 #[test]
@@ -526,13 +528,20 @@ fn merged_split_and_added_line_breaks_are_refused() {
     );
     for reply in [
         good.replace(".\nThe", ". The"),
-        good.replace("line.\n", "line.\n\n"),
         good.replace("first line.", "first\nline."),
         format!("{good}\n"),
-        good.replace("\n\n", "\n"),
     ] {
         refused_layout(&document, &reply);
     }
+    // Blank-line density drift (\n <-> \n\n) normalizes back to the original's exact breaks.
+    assert_eq!(
+        document.reconstruct(&good.replace("line.\n", "line.\n\n")),
+        Ok(source.replace("teh first", "the first"))
+    );
+    assert_eq!(
+        document.reconstruct(&good.replace("\n\n", "\n")),
+        Ok(source.replace("teh first", "the first"))
+    );
 }
 
 #[test]
@@ -612,10 +621,15 @@ fn paragraph_blank_line_normalization_is_admitted() {
     let normalized = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.";
     assert_eq!(document.reconstruct(normalized), Ok(normalized.into()));
 
-    // Collapsing a paragraph break to a single newline is still a layout change and refused.
+    // Single-newline density drift restores the original's exact paragraph breaks.
+    assert_eq!(
+        document.reconstruct("First paragraph.\nSecond paragraph.\n\nThird paragraph."),
+        Ok(source.into())
+    );
+    // Collapsing paragraphs into spaces (dropping a break) is still refused.
     refused_layout(
         &document,
-        "First paragraph.\nSecond paragraph.\n\nThird paragraph.",
+        "First paragraph. Second paragraph.\n\nThird paragraph.",
     );
 }
 

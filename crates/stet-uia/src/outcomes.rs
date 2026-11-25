@@ -59,6 +59,23 @@ pub fn is_terminal_window_class(class_name: &str) -> bool {
     TERMINAL_WINDOW_CLASSES.contains(&class_name)
 }
 
+/// Focused UIA element markers that identify an embedded terminal control
+/// inside a shared host window (such as VS Code's integrated xterm.js panel)
+/// without matching code editors in the same window.
+pub fn is_terminal_element(class_name: &str, automation_id: &str) -> bool {
+    let class = class_name.to_ascii_lowercase();
+    let auto_id = automation_id.to_ascii_lowercase();
+    class.contains("xterm")
+        || class.contains("terminal-input")
+        || class.contains("terminal-wrapper")
+        || class.contains("terminal-outer-container")
+        || class.contains("integrated-terminal")
+        || auto_id.contains("workbench.panel.terminal")
+        || auto_id.contains("workbench.view.terminal")
+        || auto_id.contains("terminal.integrated")
+        || auto_id.contains("xterm")
+}
+
 /// UIA control-type ids and their documented programmatic names (MSDN "UI Automation
 /// Control Types"). Ids are listed numerically because the pinned `windows` crate
 /// exports them as separate `UIA_*ControlTypeId` constants; the table is the probe's
@@ -441,6 +458,27 @@ mod tests {
         assert!(!is_terminal_window_class("Notepad"));
         assert!(!is_terminal_window_class("consolewindowclass"));
         assert!(!is_terminal_window_class(""));
+    }
+
+    #[test]
+    fn terminal_elements_catch_embedded_terminals_without_blocking_editors() {
+        assert!(is_terminal_element("xterm-helper-textarea", ""));
+        assert!(is_terminal_element("xterm-screen", ""));
+        assert!(is_terminal_element("terminal-wrapper", ""));
+        assert!(is_terminal_element("Terminal-Input", ""));
+        assert!(is_terminal_element("", "workbench.panel.terminal"));
+        assert!(is_terminal_element("", "workbench.view.terminal"));
+        assert!(is_terminal_element("", "terminal.integrated.1"));
+        assert!(!is_terminal_element(
+            "inputarea monaco-mouse-cursor-text",
+            ""
+        ));
+        assert!(!is_terminal_element(
+            "monaco-editor",
+            "workbench.parts.editor"
+        ));
+        assert!(!is_terminal_element("Edit", "editor-main"));
+        assert!(!is_terminal_element("", ""));
     }
 
     #[test]

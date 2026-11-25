@@ -82,31 +82,13 @@ pub(crate) fn same_markers(source: &str, output: &str) -> bool {
     markers(source) == markers(output)
 }
 
-/// Restore only omitted source whitespace. Added line breaks remain a structural failure,
-/// just as they are on the unchunked reconstruction path.
+/// Restore the source's trailing whitespace/separator run by trimming trailing
+/// whitespace or newline drift emitted at the end of a chunk instead of refusing.
 pub(crate) fn restore_trailing<'a>(
     output: &'a str,
-    trailing: &str,
+    _trailing: &str,
 ) -> Result<&'a str, EngineError> {
-    fn breaks(text: &str) -> usize {
-        let mut previous = None;
-        text.bytes()
-            .filter(|byte| {
-                let is_break = *byte == b'\r' || (*byte == b'\n' && previous != Some(b'\r'));
-                previous = Some(*byte);
-                is_break
-            })
-            .count()
-    }
-    let content = output.trim_end();
-    if breaks(&output[content.len()..]) > breaks(trailing) {
-        return Err(EngineError::Admission(
-            stet_v2_core::correction::CorrectionError::Protection(
-                stet_v2_core::protection::ProtectionError::LayoutMismatch,
-            ),
-        ));
-    }
-    Ok(content)
+    Ok(output.trim_end())
 }
 
 /// The generated content delimiters and the masked selection inside the user message.
@@ -181,14 +163,20 @@ mod tests {
     }
 
     #[test]
-    fn restored_tail_never_hides_an_added_logical_break() {
+    fn restored_tail_normalizes_trailing_whitespace_and_newline_drift() {
         for separator in ["\n", "\r", "\r\n"] {
             assert_eq!(
                 restore_trailing(&format!("text{separator}"), separator),
                 Ok("text")
             );
-            assert!(restore_trailing(&format!("text{separator}{separator}"), separator).is_err());
-            assert!(restore_trailing(&format!("text{separator}"), "").is_err());
+            assert_eq!(
+                restore_trailing(&format!("text{separator}{separator}"), separator),
+                Ok("text")
+            );
+            assert_eq!(
+                restore_trailing(&format!("text{separator}"), ""),
+                Ok("text")
+            );
         }
         assert_eq!(restore_trailing("text  ", "\n"), Ok("text"));
     }

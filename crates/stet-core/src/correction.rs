@@ -432,6 +432,55 @@ pub fn check_output_length_integrity(
     Ok(())
 }
 
+/// Relaxed per-chunk length guard for chunked adapters. Whole-document admission still
+/// enforces `check_output_length_integrity` on the complete unmasked original and output,
+/// so short chunks, Dictation filler cleanup, and Rewrite tightening do not false-positive
+/// while runaway prompt leaks and catastrophic chunk drops are still caught early.
+pub fn check_chunk_length_integrity(
+    original: &str,
+    restored: &str,
+    builtin: Option<Task>,
+    has_additional: bool,
+    structured_notes: bool,
+) -> Result<(), CorrectionError> {
+    if structured_notes {
+        return Ok(());
+    }
+    let orig_chars = original.trim().chars().count();
+    let out_chars = restored.trim().chars().count();
+    if orig_chars > 0 && out_chars == 0 {
+        return Err(CorrectionError::OutputLengthAnomaly);
+    }
+    if has_additional || builtin.is_none() {
+        return Ok(());
+    }
+    let strict_inplace = matches!(
+        builtin,
+        Some(Task::FullCorrection | Task::Spelling | Task::ExistingNotes)
+    );
+    if strict_inplace {
+        if orig_chars >= 200 && out_chars.saturating_mul(100) < orig_chars.saturating_mul(35) {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+        let max_chars = if orig_chars <= 60 {
+            orig_chars.saturating_mul(4).saturating_add(80)
+        } else {
+            orig_chars.saturating_mul(3).saturating_add(80)
+        };
+        if out_chars > max_chars {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+    } else {
+        if orig_chars >= 280 && out_chars.saturating_mul(100) < orig_chars.saturating_mul(15) {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+        if out_chars > orig_chars.saturating_mul(5).saturating_add(240) {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+    }
+    Ok(())
+}
+
 /// One captured original, one complete proof, one attempted replacement.
 /// Native target verification remains an additional mandatory adapter gate.
 pub struct CorrectionJob {
