@@ -110,11 +110,12 @@ pub struct Delivery {
 }
 
 impl Delivery {
-    /// Replace stopped during clipboard preflight, before publication or injection.
-    pub fn blocked_by_clipboard_format(&self) -> bool {
-        self.outcome == "refused(unsupported_clipboard_format)"
-            && self.clipboard == "untouched"
-            && self.inserted_events == 0
+    /// Replace ended without inserting a single input event into the target,
+    /// so the document was not edited and the proof stays replaceable. Every
+    /// clipboard refusal — preflight, snapshot, publication rollback — lands
+    /// here: the clipboard may have been snapshotted, but nothing was pasted.
+    pub fn inserted_nothing(&self) -> bool {
+        self.inserted_events == 0
     }
 }
 

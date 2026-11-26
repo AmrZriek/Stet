@@ -537,6 +537,10 @@ pub enum ClipError {
         name: String,
         detail: String,
     },
+    /// A deferred publication still owns the clipboard and its prior snapshot
+    /// is retained. Restoring or keeping it is the owner's explicit choice,
+    /// and another publication would destroy that choice.
+    RecoveryPending,
     Win32(String),
     NotLive,
 }
@@ -555,6 +559,7 @@ impl ClipError {
             ClipError::HelperProtocol(_) => "helper_protocol",
             ClipError::HelperCleanup(_) => "helper_cleanup_failed",
             ClipError::MalformedRepresentation { .. } => "malformed_representation",
+            ClipError::RecoveryPending => "clipboard_recovery_pending",
             ClipError::Win32(_) => "clipboard_error",
             ClipError::NotLive => "not_live",
         }
@@ -605,6 +610,9 @@ impl ClipError {
                 format!(
                     "clipboard format {format} ({name}) is not a valid representation: {detail}"
                 )
+            }
+            ClipError::RecoveryPending => {
+                "the prior clipboard is still recoverable; choose Restore prior clipboard or Keep current clipboard before copying or replacing again".to_string()
             }
             ClipError::Win32(detail) => format!("clipboard Win32 failure: {detail}"),
             ClipError::NotLive => "clipboard mutation requires --live".to_string(),
@@ -837,11 +845,45 @@ fn restore_failure(
     error
 }
 
+/// True when a retained snapshot can no longer be restored to the live
+/// clipboard: a newer copy took the sequence, a foreign owner holds it, or the
+/// publication's marker is gone. The guarded restore would answer
+/// `SkipNewerCopy`, so refusing a new publication protects nothing.
+///
+/// A snapshot with no guard (its own restoration failed) is never released
+/// here: without a lineage to compare, only the owner's explicit restore/keep
+/// choice may discard it.
+fn retained_recovery_is_stale(saved: &RetainedRecovery) -> bool {
+    let Some(guard) = saved.guard else {
+        return false;
+    };
+    let (current_seq, marker_present, owner) = observe_guard(&guard);
+    retained_guard_is_stale(&guard, current_seq, marker_present, owner)
+}
+
+/// The pure part of [`retained_recovery_is_stale`]: a retained lineage is
+/// stale exactly when the guarded restore would answer `SkipNewerCopy`.
+fn retained_guard_is_stale(
+    guard: &RestoreGuard,
+    current_seq: u32,
+    marker_present: bool,
+    owner: OwnerClaim,
+) -> bool {
+    decide_guard(guard, current_seq, marker_present, owner) == RestoreDecision::SkipNewerCopy
+}
+
 fn preflight_text(text: &str) -> Result<(), ClipError> {
-    if shared_lock(&RETAINED_RECOVERY).is_some() {
-        return Err(ClipError::Win32(
-            "an unresolved clipboard recovery snapshot is retained; take it before another publication".to_string()
-        ));
+    {
+        let mut saved = shared_lock(&RETAINED_RECOVERY);
+        // A deferred publication whose lineage is gone must not block every
+        // later copy and replacement forever: the snapshot it retained can no
+        // longer be written back, and the user's newer clipboard wins.
+        if saved.as_ref().is_some_and(retained_recovery_is_stale) {
+            saved.take();
+        }
+        if saved.is_some() {
+            return Err(ClipError::RecoveryPending);
+        }
     }
     if text.contains('\0') {
         return Err(ClipError::Win32(
@@ -3453,6 +3495,102 @@ mod tests {
         retained.restoration_failed(&original);
         assert_eq!(retained.guard, None);
         assert!(Arc::ptr_eq(&retained.snapshot, &original));
+    }
+
+    #[test]
+    fn a_retained_publication_is_released_only_after_a_newer_copy_wins() {
+        let guard = RestoreGuard::Publication {
+            marker_format: 13,
+            nonce: [1; 16],
+            expected_seq: 8,
+            owner: 42,
+        };
+        // The publication is still restorable: a new publication would destroy
+        // the owner's chance to take the prior clipboard back.
+        assert!(!super::retained_guard_is_stale(
+            &guard,
+            8,
+            true,
+            OwnerClaim::ThisSession
+        ));
+        // A destroyed owner with the same sequence and marker is still ours.
+        assert!(!super::retained_guard_is_stale(
+            &guard,
+            8,
+            true,
+            OwnerClaim::Unclaimed
+        ));
+        // An unobservable marker on the unchanged sequence stays deferred: the
+        // snapshot is not released on ambiguity.
+        assert!(!super::retained_guard_is_stale(
+            &guard,
+            8,
+            false,
+            OwnerClaim::Unclaimed
+        ));
+        // A newer copy, a foreign owner or a changed sequence means the guarded
+        // restore can only skip; refusing a new publication would protect
+        // nothing and would deadlock every later copy and replace.
+        assert!(super::retained_guard_is_stale(
+            &guard,
+            9,
+            true,
+            OwnerClaim::ThisSession
+        ));
+        assert!(super::retained_guard_is_stale(
+            &guard,
+            8,
+            true,
+            OwnerClaim::Foreign
+        ));
+
+        let capture = RestoreGuard::Capture { seq: 8 };
+        assert!(!super::retained_guard_is_stale(
+            &capture,
+            8,
+            false,
+            OwnerClaim::Unclaimed
+        ));
+        assert!(super::retained_guard_is_stale(
+            &capture,
+            9,
+            false,
+            OwnerClaim::Unclaimed
+        ));
+    }
+
+    #[test]
+    fn a_failed_restoration_is_never_released_as_stale() {
+        // Its own rollback already failed, so no lineage can prove the clipboard
+        // moved on; only the owner's explicit restore/keep choice may release it.
+        let retained = RetainedRecovery {
+            snapshot: Arc::new(Snapshot::empty(7)),
+            guard: None,
+        };
+        assert!(!super::retained_recovery_is_stale(&retained));
+    }
+
+    #[test]
+    fn preflight_releases_a_stale_retained_snapshot_and_allows_publication() {
+        // A guard whose sequence cannot match the live clipboard while the test
+        // runs: the guarded restore can only answer SkipNewerCopy, so the snapshot
+        // must be released instead of refusing every later publication.
+        let live_seq = sequence_now();
+        *shared_lock(&RETAINED_RECOVERY) = Some(RetainedRecovery {
+            snapshot: Arc::new(Snapshot::empty(live_seq)),
+            guard: Some(RestoreGuard::Publication {
+                marker_format: 0xC0DE,
+                nonce: [9; 16],
+                expected_seq: live_seq ^ 0xFFFF,
+                owner: 0,
+            }),
+        });
+        assert!(super::retained_recovery_available());
+        assert!(
+            super::preflight_text("synthetic text").is_ok(),
+            "a snapshot that can no longer be restored must not block publication"
+        );
+        assert!(!super::retained_recovery_available());
     }
 
     #[test]

@@ -74,15 +74,29 @@ impl RuntimeEvents {
 
     /// Keep delivery diagnostics useful without retaining text, window ids, or app names.
     pub fn record_delivery(&self, outcome: &str, checks: &serde_json::Value) -> Result<(), String> {
+        // `uncertain(...)` is a real verdict, not an unknown one. Flatten the
+        // parenthesis form into the flat reason vocabulary so the recorded
+        // code keeps which uncertainty it was (no receipt, mismatch,
+        // unavailable) instead of collapsing every one into `unknown_delivery`.
         let code = outcome
             .strip_prefix("refused(")
             .and_then(|s| s.strip_suffix(')'))
             .unwrap_or(outcome);
-        let code = if !code.is_empty()
-            && code.len() <= 64
-            && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        let flat: String = code
+            .chars()
+            .map(|character| match character {
+                '(' | ')' | '.' | '-' => '_',
+                other => other,
+            })
+            .collect();
+        let flat = flat.trim_matches('_');
+        let code = if !flat.is_empty()
+            && flat.len() <= 64
+            && flat
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         {
-            code
+            flat
         } else {
             "unknown_delivery"
         };
@@ -507,6 +521,14 @@ mod admission_code_tests {
         assert_eq!(row["reason"], "unsupported_clipboard_format");
         assert_eq!(row["counts"]["clipboard_format_id"], 49152);
         assert!(!text.contains("private app format"));
+        // A parenthesized uncertainty keeps its own code in the log instead of
+        // collapsing every unverified delivery into `unknown_delivery`.
+        events
+            .record_delivery("uncertain(no_receipt)", &serde_json::json!({}))
+            .unwrap();
+        let text = std::fs::read_to_string(root.join("logs/events.jsonl")).unwrap();
+        let row: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(row["reason"], "uncertain_no_receipt");
     }
 
     #[test]

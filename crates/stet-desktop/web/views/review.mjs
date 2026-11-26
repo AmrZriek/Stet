@@ -100,6 +100,9 @@ export function reviewModel(state, now) {
   var original = textOr(data.original);
   var delivery = object(data.delivery);
   var clipboardBlockedReplace = delivery?.outcome === "refused(unsupported_clipboard_format)" && !delivery.undoCopyOriginal;
+  // A refusal that inserted no input event never edited the target: Replace is still
+  // the right action, and Retry would only ask for a reselection it does not need.
+  var deliveredNothing = delivery?.events !== undefined && Number(delivery.events) === 0;
   var eligible = data.eligible === true;
   var replaceable = data.captureInfo?.replaceable !== false;
   var selectionVerified = data.captureInfo?.selectionVerified !== false
@@ -248,7 +251,7 @@ export function reviewModel(state, now) {
         busy ? busyReason : "No captured original to copy.",
       ),
       retry: (function () {
-        var visible = delivery !== null && delivery.outcome !== "verified" && corrected !== null && !clipboardBlockedReplace;
+        var visible = delivery !== null && delivery.outcome !== "verified" && corrected !== null && !clipboardBlockedReplace && !deliveredNothing;
         return action(!busy && visible, busy ? busyReason : "No failed delivery to retry.", visible);
       })(),
       undo: (function () {

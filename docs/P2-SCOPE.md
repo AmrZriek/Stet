@@ -185,6 +185,13 @@ publication marker; otherwise `restore_skipped(newer_copy)` — the newer copy a
 prior snapshot stays in RAM only, briefly. Clipboard read-back verifies **publication only**, never
 paste consumption: an unobserved consumption is reported `restore_deferred`, never guessed.
 
+A deferred publication retains the prior snapshot for explicit recovery (`clipboard_restore` /
+`clipboard_keep`). Before a new publication the retained snapshot is re-checked against its
+publication lineage: a newer copy, a foreign owner or a changed sequence proves the guarded restore
+can only skip, so the snapshot is released and the publication proceeds. A still-restorable
+snapshot, or one whose own restoration failed (no guard), still refuses the new publication with
+`refused(clipboard_recovery_pending)` until the owner chooses.
+
 ## 8. Threading / event loops (brief §11; L31, L32, L53, L54)
 
 | Thread/process | Owns |

@@ -95,6 +95,19 @@ test("a clipboard-blocked replacement keeps Replace and Copy available", () => {
   assert.equal(model.actions.undo.visible, false);
 });
 
+test("a replacement refused before any input keeps Replace and hides Retry", () => {
+  const model = reviewModel({ ...complete, delivery: {
+    outcome: "refused(clipboard_recovery_pending)", clipboard: "untouched", events: 0,
+  } });
+  assert.match(model.delivery, /prior clipboard is still recoverable/);
+  assert.equal(model.actions.replace.available, true);
+  assert.equal(model.actions.retry.visible, false, "nothing reached the target, so Replace is the retry");
+  const partial = reviewModel({ ...complete, delivery: {
+    outcome: "uncertain(no_receipt)", clipboard: "deferred_unobserved", events: 2,
+  } });
+  assert.equal(partial.actions.retry.visible, true, "a chord that reached the target still offers Retry");
+});
+
 test("undo is exposed only while the host reports a live undo token", () => {
   const noToken = reviewModel({ ...complete, delivery: { outcome: "verified", clipboard: false }, undoAvailable: false });
   assert.equal(noToken.actions.undo.visible, false);

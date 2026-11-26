@@ -51,6 +51,25 @@ The preceding audit reconciled 74 capture failures across 659 logged events. Cur
 4. **Global Shortcuts (`stet-desktop`)**:
    - Win32 error 1409 hotkey collisions use a bounded 5-attempt retry timer with exponential backoff (`[2000, 4000, 8000, 16000, 30000]` ms) before terminating the timer; Shortcut Recorder commands preserve `retry_attempts` and active timer backoff.
 
+## Clipboard recovery deadlock and failed-replace eligibility (2026-11-26)
+
+A deferred paste leaves the corrected text on the clipboard and retains the prior clipboard for
+explicit restore/keep. The 2026-11-26 evidence showed that a retained snapshot which could no
+longer be restored — a newer copy had taken the sequence — kept refusing every later copy and
+replacement with `clipboard_error`, so Review could not paste or copy at all. Publication preflight
+now re-checks the retained publication lineage first: a newer copy, a foreign owner or a changed
+sequence releases the snapshot and the publication proceeds. A snapshot that can still be restored,
+and one whose own restoration failed (no lineage to compare), still refuse with
+`refused(clipboard_recovery_pending)` until the owner chooses in Review.
+
+A replacement that inserted no input event (`Delivery::inserted_nothing`, `inserted_events == 0`)
+did not edit the target. It no longer consumes the proof or marks `attempted`, so Replace stays
+available after a clipboard preflight, snapshot or publication refusal instead of reporting "This
+correction is not eligible for replacement." Retry is hidden for those refusals because Replace
+already re-validates the target. Delivery events record the real verdict
+(`uncertain_no_receipt`, `uncertain_readback_mismatch`) instead of collapsing every parenthesized
+outcome into `unknown_delivery`.
+
 ## Release audit repairs (2026-11-22)
 
 The follow-up to the independent audit makes recording opt-in for new history

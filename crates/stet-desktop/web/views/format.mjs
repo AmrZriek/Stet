@@ -87,6 +87,7 @@ export function deliveryProse(outcome, clipboard, operation) {
   if (verdict === "verified") line = action + " verified.";
   else if (verdict === "failed") line = action + " attempted; the result could not be verified.";
   else if (verdict === "refused(unsupported_clipboard_format)") line = action + " stopped because Stet could not preserve a clipboard format.";
+  else if (verdict === "refused(clipboard_recovery_pending)") line = action + " refused: a prior clipboard is still recoverable.";
   else if (verdict.indexOf("refused(target_mismatch)") === 0) line = action + " refused: the selection changed.";
   else if (verdict.indexOf("refused(unsupported)") === 0) line = action + " refused: the editor selection could not be read again.";
   else if (verdict.indexOf("refused(") === 0) line = action + " refused before any text was inserted.";

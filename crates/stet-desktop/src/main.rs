@@ -1056,6 +1056,8 @@ fn binding_instruction(view: &Value, text: &str) -> String {
 fn delivery_reason(outcome: &str) -> &'static str {
     if outcome == "refused(unsupported_clipboard_format)" {
         "The clipboard holds a private format Stet cannot preserve. Copy plain text first and try Replace selection again, or choose Copy corrected."
+    } else if outcome == "refused(clipboard_recovery_pending)" {
+        "Replacement was refused before any paste. An earlier clipboard is still recoverable: choose Restore prior clipboard or Keep current clipboard in Review, then try again."
     } else if outcome.starts_with("refused(target_mismatch)") {
         "Stet could not verify the original text control. Nothing was replaced. Choose Retry replacement, then reselect the original in your editor and press F9."
     } else if outcome.starts_with("refused(unsupported)") {
@@ -4210,7 +4212,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     let session = native.as_mut().ok_or("Native helper unavailable")?;
                     let target = captured.as_mut().ok_or("No native target authority")?;
                     let delivery = session.replace(target, identity.job, text, &native_cancel);
-                    attempted = !delivery.blocked_by_clipboard_format();
+                    // A refusal that inserted no input event did not edit the target: the
+                    // correction is still replaceable, and the failed attempt must not
+                    // consume it. Only a chord that reached the target is "attempted".
+                    attempted = !delivery.inserted_nothing();
                     if attempted {
                         proof
                             .take_replacement(identity)
