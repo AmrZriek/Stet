@@ -427,6 +427,14 @@ export function samplingNote(state, scope) {
   return sentence("No request sent yet" + (note ? " \u2014 " + note : ""));
 }
 
+// A model buffer size is reported by the backend in MiB with two decimals. One
+// unit for the settings prose, never a raw byte count.
+function modelBytesLabel(bytes) {
+  if (typeof bytes !== "number" || !(bytes > 0)) return "";
+  var mib = bytes / 1048576;
+  return mib >= 1024 ? (mib / 1024).toFixed(1) + " GiB" : Math.round(mib) + " MiB";
+}
+
 // Device is shared by correction and chat; GPU layers/flash stay per-model leaves. The three
 // states are deliberately distinct: saved request, resolved launch flags, and backend report.
 export function backendDeviceModel(state) {
@@ -459,6 +467,12 @@ export function backendDeviceModel(state) {
     if (observed.layers_on_gpu !== null && observed.layers_on_gpu !== undefined) {
       facts.push(String(observed.layers_on_gpu) + (observed.total_layers !== null && observed.total_layers !== undefined ? "/" + String(observed.total_layers) : "") + " layers on GPU");
     }
+    // A layer count alone hides a hybrid launch: MoE expert tensors can stay in
+    // system memory while every layer counts as offloaded. Report the split.
+    var gpuBytes = modelBytesLabel(observed.gpu_model_bytes);
+    if (gpuBytes) facts.push(gpuBytes + " in device memory");
+    var cpuBytes = modelBytesLabel(observed.cpu_model_bytes);
+    if (cpuBytes) facts.push(cpuBytes + " in system memory");
     if (typeof observed.device === "string") facts.push("device " + observed.device);
     else if (observed.mixed === true && Array.isArray(observed.devices) && observed.devices.length > 0) {
       facts.push("mixed devices " + observed.devices.join(", "));

@@ -70,6 +70,20 @@ already re-validates the target. Delivery events record the real verdict
 (`uncertain_no_receipt`, `uncertain_readback_mismatch`) instead of collapsing every parenthesized
 outcome into `unknown_delivery`.
 
+## Hybrid offload reporting and post-paste surface (2026-11-26)
+
+A 6 GiB laptop GPU cannot hold Ling 3.0 tiny's 5.34 GB MoE file: `--fit on` keeps the dense layers
+on CUDA0 and leaves the expert tensors in system memory. The backend still prints
+`offloaded 25/25 layers to GPU`, so a layer count alone reported a CPU-bound launch as fully on
+GPU. The startup telemetry now also sums the `CPU_Mapped` and `CUDA<n>` model-buffer lines, and
+Settings · Models reports device and system-memory model bytes beside the layer count. That state
+was also observed to disappear between sessions (a healthy server with no CUDA context and
+~1.5 GiB VRAM used), after which every correction ran at CPU speed until the app was restarted.
+
+The post-paste Review no longer repeats "Replace unavailable" once a delivery has settled (the
+footer line states the outcome), and the template chips wrap inside the strip instead of
+overflowing past the frozen window width.
+
 ## Release audit repairs (2026-11-22)
 
 The follow-up to the independent audit makes recording opt-in for new history

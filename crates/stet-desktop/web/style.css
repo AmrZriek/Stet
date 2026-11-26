@@ -122,6 +122,10 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .review-toolbar{display:flex;align-items:center;gap:9px;padding:7px 14px;border-bottom:1px solid var(--rule-soft);flex:none}
 .review-toolbar .field{width:200px}
 .template-strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 14px;border-bottom:1px solid var(--rule-soft);flex:none}
+/* The chips are appended without whitespace, so the span must be the wrap
+   container itself: as one inline flex item its content could not break and
+   overflowed the strip at the frozen window width. */
+#template-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;max-width:100%}
 .strip-label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;margin-right:2px}
 .template-chip{border:1px solid var(--rule);background:var(--panel);color:var(--sub);padding:3px 8px;font-size:11px}
 .template-chip:hover,.template-chip.selected{border-color:var(--bone);color:var(--ink)}

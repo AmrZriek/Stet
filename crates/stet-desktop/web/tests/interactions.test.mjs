@@ -431,6 +431,20 @@ test("a refused correction keeps its output labelled and cannot be copied or rep
   assert.equal(node("action-reason").hidden, true, "the banner already explains why nothing can be applied");
 });
 
+test("a settled delivery does not repeat Replace-unavailable", () => {
+  const { api, node } = harness();
+  const state = inspect({ job: 3, busy: false, eligible: false, corrected: "Hello there.",
+    delivery: { outcome: "uncertain(verify_unavailable)", clipboard: "deferred_unobserved", events: 4 },
+    availability: "Ready", modelState: "Ready", availabilityReason: null });
+  api.setState(state);
+  api.renderReview(state);
+  assert.equal(node("action-reason").hidden, true, "the delivery line already explains the state");
+  const ineligible = inspect({ ...state, delivery: null });
+  api.setState(ineligible);
+  api.renderReview(ineligible);
+  assert.equal(node("action-reason").hidden, false, "an ineligible proof without a delivery still explains itself");
+});
+
 test("a refused capture with no correction states its reason on Review", () => {
   const { api, node } = harness();
   // The press selects Review before it knows whether the selection can be captured, so a

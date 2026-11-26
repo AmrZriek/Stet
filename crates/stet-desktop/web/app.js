@@ -428,8 +428,9 @@ function renderReview(state) {
   const reason = byId("action-reason");
   if (reason) {
     // The refusal banner already explains why nothing can be applied; a second
-    // "Replace unavailable" line under it is noise, not information.
-    const showReason = Number(state.job) !== 0 && !model.actions.replace.available && !model.refusal;
+    // "Replace unavailable" line under it is noise, not information. A settled
+    // delivery explains itself in the footer, so it suppresses the line too.
+    const showReason = Number(state.job) !== 0 && !model.actions.replace.available && !model.refusal && !state.delivery;
     reason.hidden = !showReason;
     reason.textContent = showReason ? "Replace unavailable: " + model.actions.replace.reason : "";
   }

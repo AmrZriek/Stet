@@ -21,6 +21,11 @@ pub struct HardwareObservation {
     pub devices: Vec<String>,
     pub flash_attention: Option<FlashAttention>,
     pub flash_note: Option<&'static str>,
+    /// Model bytes the backend placed in system memory (its `CPU_Mapped` buffers).
+    /// A non-zero sum means the launch is hybrid even when every layer is "on GPU".
+    pub cpu_model_bytes: Option<u64>,
+    /// Model bytes the backend placed in device buffers (its `CUDA<n>` model buffer).
+    pub gpu_model_bytes: Option<u64>,
     /// Reports from stdout and stderr disagreed, or a bounded set overflowed.
     pub ambiguous: bool,
 }
@@ -31,6 +36,8 @@ impl HardwareObservation {
             || self.total_layers.is_some()
             || !self.devices.is_empty()
             || self.flash_attention.is_some()
+            || self.cpu_model_bytes.is_some()
+            || self.gpu_model_bytes.is_some()
             || self.ambiguous
     }
 
@@ -51,6 +58,8 @@ impl HardwareObservation {
             "mixed": self.ambiguous || self.devices.len() > 1,
             "flash_attention": self.flash_attention.map(FlashAttention::as_flag),
             "flash_note": self.flash_note,
+            "cpu_model_bytes": self.cpu_model_bytes,
+            "gpu_model_bytes": self.gpu_model_bytes,
         })
     }
 
@@ -91,6 +100,21 @@ impl HardwareObservation {
             (None, Some(b)) => merged.flash_attention = Some(b),
             (None, None) => {}
         }
+        // A model buffer sum is a whole-launch total; when both streams carried
+        // buffer lines they describe the same load, so the larger total is the
+        // coherent one, never the sum of two copies.
+        merged.cpu_model_bytes = match (left.cpu_model_bytes, right.cpu_model_bytes) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        merged.gpu_model_bytes = match (left.gpu_model_bytes, right.gpu_model_bytes) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
         match (left.flash_note, right.flash_note) {
             (Some(a), Some(b)) if a == b => merged.flash_note = Some(a),
             (Some(_), Some(_)) => merged.ambiguous = true,
@@ -196,6 +220,21 @@ pub(crate) fn parse_hardware_line(line: &str, observation: &mut HardwareObservat
     else {
         return;
     };
+    let rest = rest.trim_start();
+
+    if let Some((place, bytes)) = model_buffer_size(rest) {
+        match place {
+            BufferPlace::Cpu => {
+                observation.cpu_model_bytes =
+                    Some(observation.cpu_model_bytes.unwrap_or(0) + bytes);
+            }
+            BufferPlace::Device => {
+                observation.gpu_model_bytes =
+                    Some(observation.gpu_model_bytes.unwrap_or(0) + bytes);
+            }
+        }
+        return;
+    }
 
     if let Some((on_gpu, total)) = offloaded_layers(rest) {
         observation.layers_on_gpu = Some(on_gpu);
@@ -220,6 +259,44 @@ pub(crate) fn parse_hardware_line(line: &str, observation: &mut HardwareObservat
         observation.flash_attention = Some(FlashAttention::Off);
         observation.flash_note = Some("backend reported Flash Attention unsupported");
     }
+}
+
+/// Where a `load_tensors:` model-buffer line put its bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BufferPlace {
+    Cpu,
+    Device,
+}
+
+/// Parse one `load_tensors:` model-buffer size line. The backend reports the
+/// MoE/expert tensors it keeps in system memory this way even when every layer
+/// counts as "offloaded", which is exactly the hybrid case a layer count hides.
+fn model_buffer_size(rest: &str) -> Option<(BufferPlace, u64)> {
+    let (head, tail) = rest.split_once(" model buffer size =")?;
+    let place = if head == "CPU_Mapped" {
+        BufferPlace::Cpu
+    } else if let Some(index) = head.strip_prefix("CUDA")
+        && !index.is_empty()
+        && index.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        BufferPlace::Device
+    } else {
+        return None;
+    };
+    let value = tail.trim();
+    let (number, unit) = value.split_once(' ')?;
+    let number: f64 = number.parse().ok()?;
+    let multiplier: u64 = match unit.trim() {
+        "B" => 1,
+        "KiB" => 1024,
+        "MiB" => 1024 * 1024,
+        "GiB" => 1024 * 1024 * 1024,
+        _ => return None,
+    };
+    if !number.is_finite() || number < 0.0 {
+        return None;
+    }
+    Some((place, (number * multiplier as f64) as u64))
 }
 
 fn offloaded_layers(rest: &str) -> Option<(u32, u32)> {
@@ -359,6 +436,38 @@ mod tests {
         let empty = LineFilter::default().observation().report();
         assert_eq!(empty["status"], "unknown");
         assert!(empty["layers_on_gpu"].is_null());
+    }
+
+    #[test]
+    fn model_buffer_sizes_disclose_hybrid_offload() {
+        let observation = observe(&[
+            "load_tensors:   CPU_Mapped model buffer size =   188.88 MiB",
+            "load_tensors:   CPU_Mapped model buffer size =    54.00 MiB",
+            "load_tensors:        CUDA0 model buffer size =  3884.82 MiB",
+            "load_tensors: offloaded 25/25 layers to GPU",
+        ]);
+        assert_eq!(observation.layers_on_gpu, Some(25));
+        let cpu = observation.cpu_model_bytes.expect("cpu buffers summed");
+        assert!((cpu as f64 / 1_048_576.0 - 242.88).abs() < 0.01, "{cpu}");
+        let gpu = observation.gpu_model_bytes.expect("device buffer read");
+        assert!((gpu as f64 / 1_048_576.0 - 3884.82).abs() < 0.01, "{gpu}");
+        let report = observation.report();
+        assert_eq!(report["cpu_model_bytes"], cpu);
+        assert_eq!(report["gpu_model_bytes"], gpu);
+        assert_eq!(report["status"], "observed");
+    }
+
+    #[test]
+    fn unrelated_buffer_lines_and_bad_units_are_ignored() {
+        let observation = observe(&[
+            "load_tensors:   CPU_Mapped buffer size = 54.00 MiB",
+            "load_tensors:   CPU_Mapped model buffer size = big MiB",
+            "load_tensors:   CPU_Mapped model buffer size = 54.00 XB",
+            "load_tensors:   CPU7 model buffer size = 54.00 MiB",
+        ]);
+        assert!(observation.cpu_model_bytes.is_none());
+        assert!(observation.gpu_model_bytes.is_none());
+        assert!(!observation.is_observed());
     }
 
     #[test]

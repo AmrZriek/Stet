@@ -385,6 +385,16 @@ test("backend device separates saved request, launch flags and backend report", 
   }));
   assert.match(mixed.observedText, /mixed devices CUDA0, CPU/);
 
+  const hybrid = backendDeviceModel(inspect({
+    hardware: { observed: {
+      status: "observed", layers_on_gpu: 25, total_layers: 25, device: "CUDA0",
+      gpu_model_bytes: 4073283584, cpu_model_bytes: 1073741824,
+    } },
+  }));
+  assert.match(hybrid.observedText, /25\/25 layers on GPU/);
+  assert.match(hybrid.observedText, /3\.8 GiB in device memory/);
+  assert.match(hybrid.observedText, /1\.0 GiB in system memory/);
+
   const unavailable = backendDeviceModel(inspect({
     settings: { backend: { device: "cuda" } },
     hardware: { launched: null, observed: null, error: "CUDA was requested, but no usable device was reported." },
