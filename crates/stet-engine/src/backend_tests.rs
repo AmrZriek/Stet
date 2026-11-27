@@ -1497,12 +1497,14 @@ async fn recover_if_healthy_transitions_to_exited_when_child_exited() {
     let mut backend = ready_backend(&fixture);
     backend.stop();
     backend.process = Some(process);
-    backend.state = BackendState::Error(EngineError::Http);
-    assert!(!backend.recover_if_healthy().await);
-    assert!(matches!(
-        backend.state(),
-        BackendState::Error(EngineError::Exited(_))
-    ));
+    for state in [BackendState::Ready, BackendState::Error(EngineError::Http)] {
+        backend.state = state;
+        assert!(!backend.recover_if_healthy().await);
+        assert!(matches!(
+            backend.state(),
+            BackendState::Error(EngineError::Exited(_))
+        ));
+    }
     assert_eq!(fixture.requests(), 0);
 }
 

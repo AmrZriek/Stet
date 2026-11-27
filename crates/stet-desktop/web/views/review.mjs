@@ -140,7 +140,7 @@ export function reviewModel(state, now) {
     documentKind = "empty";
     documentText = "No correction yet.";
     documentLabel = "Selected text";
-  } else if (busy) {
+  } else if (busy && !isLoadPhase(phase)) {
     documentKind = "streaming";
     documentText = textOr(data.stream, "Waiting for the model\u2026");
     documentLabel = "Model output \u2014 provisional, not accepted";
@@ -173,8 +173,11 @@ export function reviewModel(state, now) {
     } else {
       refusal = {
         kind: "refused",
-        reason: failure || (rejected && typeof rejected.reason === "string" && rejected.reason !== "" ? rejected.reason : "")
-          || "The model's output was not accepted. Nothing was applied and your original is unchanged.",
+        reason: !failure && availability === "Ready" && rejected
+          && ["server_exited", "http", "protocol", "backend_status"].includes(rejected.code)
+          ? "The previous request stopped. The model is ready to rerun your original."
+          : failure || (rejected && typeof rejected.reason === "string" && rejected.reason !== "" ? rejected.reason : "")
+            || "The model's output was not accepted. Nothing was applied and your original is unchanged.",
       };
     }
   }
@@ -184,15 +187,16 @@ export function reviewModel(state, now) {
   else if (data.retryArmed === true) hint = "Reselect the original text in your editor, then press " + binding + " to retry.";
   else if (delivery && delivery.outcome === "verified") hint = (data.operationName === "undo" ? "Undo" : "Replacement") + " verified. Select new text in your editor and press " + binding + ".";
   else if (busy && (availability === "Loading" || modelState === "Loading" || isLoadPhase(phase))) {
-    hint = "Loading the model, then correcting your selection. Keep the text selected; cancel is available.";
+    hint = data.operationName === "load_on_capture"
+      ? "Loading the model, then correcting your selection. Keep the text selected; cancel is available."
+      : "Loading the model. Cancel is available.";
   } else if (busy) hint = (phase ? phase + "\u2026 " : "Working\u2026 ") + "The text shown now is provisional and cannot be copied or replaced.";
   else if (job !== 0 && corrected !== null && !replaceable) hint = copyOnlyReason;
   else if (job !== 0 && corrected !== null && !selectionVerified) {
     hint = "Review the correction, then Replace selection. Stet cannot verify the paste in this editor, so check the result after replacing; Copy corrected remains available.";
   } else if (job !== 0 && corrected !== null) hint = "Review the correction, then Replace selection. Select new text and press " + binding + " to start a fresh review.";
   else if (job !== 0 && availability !== "Ready") {
-    hint = "The model is not ready" + (availabilityReason ? ": " + availabilityReason : "")
-      + ". Copy the original if needed, then discard this review and load the model before capturing again.";
+    hint = "Load the model in Settings, then rerun your retained original.";
   } else if (job !== 0) hint = "Nothing was applied. Rerun from original, or discard to capture new text.";
   else hint = availability === "Ready" ? "Select text in an editor, then press " + binding + "." : "Choose a local server and a GGUF model, then press Load model.";
 
@@ -259,7 +263,8 @@ export function reviewModel(state, now) {
         return action(!busy && visible, busy ? busyReason : "No live undo token; Copy original is the recovery path.", visible);
       })(),
       rerun: action(!busy && job !== 0 && delivery === null && availability === "Ready", busy ? busyReason : availability !== "Ready"
-        ? "Copy the original if needed, then discard this review and load the model before capturing again."
+        ? corrected === null ? "Load the model in Settings, then rerun your retained original."
+          : "Copy the original if needed, then discard this review before loading a model."
         : "No active review to rerun."),
       correctEachLine: (function () {
         var visible = rejected !== null && rejected.code === "admission_layout_mismatch" && /[\r\n]/.test(original);

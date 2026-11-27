@@ -657,12 +657,18 @@ fn a_retained_proof_does_not_freeze_the_model_file_selection() {
         host.settings.correction_path().as_deref(),
         Some(model_text.as_str())
     );
-    // Launch preferences still belong to a settled proof.
+    host.action(
+        &mut view,
+        "hardware_set",
+        &json!({"key": "gpu_layers", "value": 5}),
+    )
+    .expect("a refused review can choose hardware for its recovery load");
+    view["corrected"] = json!("An admitted correction");
     assert!(
         host.action(
             &mut view,
             "hardware_set",
-            &json!({"key": "gpu_layers", "value": 5})
+            &json!({"key": "gpu_layers", "value": 6})
         )
         .is_err()
     );

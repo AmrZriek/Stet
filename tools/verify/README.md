@@ -70,6 +70,12 @@ The smoke also tests the X after a native, nonactivating reveal, as used for a c
 failure. Use `-StatusOnly -Executable <path>` to run that regression through Windows UI
 Automation without a model or CDP. These checks cover window lifecycle.
 
+Use `-ModelRecovery` with `-Executable`, `-Server`, and `-Model` to test model controls
+through Windows UI Automation on the same private desktop. This mode verifies that
+Load is disabled while Ready, the app records an owned server exit, and Load brings
+up a fresh process after the failure. It terminates only the backend it verifies as
+a child of the private test instance. The mode needs no browser debugger or clipboard.
+
 Real model correction checks are separate:
 
 ```powershell

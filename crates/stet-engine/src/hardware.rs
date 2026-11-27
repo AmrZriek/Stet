@@ -317,8 +317,12 @@ pub(crate) async fn probe_backend_async(
 /// list count. `(none)` is the valid CPU state; unknown, malformed or control-bearing output
 /// never grants CUDA capability.
 pub fn parse_cuda_device(text: &str) -> Option<String> {
+    parse_cuda_devices(text)?.into_iter().next()
+}
+
+fn parse_cuda_devices(text: &str) -> Option<Vec<String>> {
     let mut in_list = false;
-    let mut found = None;
+    let mut found = Vec::new();
     let mut none = false;
     let mut malformed = false;
     for line in text.lines() {
@@ -340,18 +344,59 @@ pub fn parse_cuda_device(text: &str) -> Option<String> {
         }
         let id = line.split_once(':').map_or(line, |(id, _)| id).trim();
         if valid_cuda_id(id) {
-            if found.is_none() {
-                found = Some(id.to_owned());
-            }
+            found.push(id.to_owned());
         } else if id.starts_with("CUDA") || line.contains("CUDA") {
             malformed = true;
         }
     }
-    if !in_list || malformed || none {
-        None
+    if in_list && !malformed && none == found.is_empty() {
+        Some(found)
     } else {
-        found
+        None
     }
+}
+
+#[cfg(test)]
+#[test]
+fn live_recheck_distinguishes_a_missing_device_from_an_inconclusive_probe() {
+    assert_eq!(
+        parse_cuda_devices("Available devices:\n  (none)\n"),
+        Some(vec![])
+    );
+    assert_eq!(
+        parse_cuda_devices("Available devices:\n  CUDA0: Card A\n  CUDA2: Card B\n"),
+        Some(vec!["CUDA0".into(), "CUDA2".into()]),
+    );
+    for output in [
+        "probe hung",
+        "Available devices:\n",
+        "Available devices:\n  CUDA?: Card",
+    ] {
+        assert_eq!(parse_cuda_devices(output), None);
+    }
+}
+
+#[cfg(windows)]
+pub(crate) async fn cuda_devices_missing(
+    executable: &Path,
+    launcher: BackendLauncher,
+    expected: &[String],
+) -> bool {
+    let mut args = vec!["--list-devices".to_owned()];
+    if launcher == BackendLauncher::UnifiedServe {
+        args.insert(0, "serve".to_owned());
+    }
+    let Ok(child) = OwnedProcess::spawn_probe(executable, &args) else {
+        return false;
+    };
+    let Ok(list) = run_probe_async(child, Instant::now() + PROBE_BUDGET).await else {
+        return false;
+    };
+    list.exit_code == Some(0)
+        && !list.timed_out
+        && !list.truncated
+        && parse_cuda_devices(&list.stdout_lossy())
+            .is_some_and(|present| expected.iter().any(|device| !present.contains(device)))
 }
 
 fn valid_cuda_id(id: &str) -> bool {

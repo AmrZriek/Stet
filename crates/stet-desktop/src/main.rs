@@ -156,7 +156,10 @@ struct Shared {
     undo_clear_requested: bool,
     pending_capture: Option<Request>,
     capture_notify: Arc<tokio::sync::Notify>,
+    edit_completion: Option<EditCompletion>,
 }
+
+type EditCompletion = tokio::sync::oneshot::Sender<Result<(), String>>;
 
 /// Marks the operation worker as dead when its thread ends, including by panic. Without this a
 /// worker that ended leaves "busy" latched forever, and every later trigger is either refused or
@@ -175,7 +178,12 @@ impl Drop for WorkerGuard {
         let Some(shared) = self.0.take() else {
             return;
         };
-        if let Ok(mut state) = shared.lock() {
+        let mut lock = shared.lock();
+        if let Err(poisoned) = &mut lock {
+            poisoned.get_mut().edit_completion = None;
+        }
+        if let Ok(mut state) = lock {
+            state.edit_completion = None;
             if let Some(host) = state.host.as_mut() {
                 let _ = host.events.record(
                     "worker_stopped",
@@ -294,6 +302,7 @@ impl Controller {
             return Err(WORKER_STOPPED.into());
         };
         let (sender, receiver) = mpsc::channel();
+        shared.edit_completion = None;
         *self
             .worker
             .sender
@@ -443,7 +452,7 @@ fn operation_code(name: &str) -> &'static str {
         "choose_model" | "choose_server" => "file_picker",
         "download_start" => "download",
         "chat_send" => "chat",
-        "edit" | "keep_all" => "review_edit",
+        "edit" | "save_edit" | "keep_all" => "review_edit",
         "discard" => "discard",
         _ => "other_operation",
     }
@@ -466,7 +475,7 @@ fn operation_phase(name: &str) -> &'static str {
         "download_start" => "Downloading",
         "choose_server" | "choose_model" => "Choosing a file",
         "chat_send" => "Asking the model",
-        "edit" | "keep_all" => "Updating review",
+        "edit" | "save_edit" | "keep_all" => "Updating review",
         "clipboard_restore" => "Restoring clipboard",
         "clipboard_keep" => "Keeping clipboard",
         "shutdown" => "Closing Stet",
@@ -702,7 +711,7 @@ fn engine_reason(error: &EngineError) -> String {
         EngineError::Http => "The request to the local server failed or timed out. Load the model again before retrying.".into(),
         EngineError::BackendStatus { endpoint, status } => format!("The local server rejected {endpoint} (HTTP {status}). This server build may not support that request."),
         EngineError::UnsupportedHardware => "The selected local server does not report the launch options Stet needs. Choose a server build that supports them.".into(),
-        EngineError::DeviceUnavailable => "No usable CUDA device was reported by the local server.".into(),
+        EngineError::DeviceUnavailable => "The local server has no usable CUDA device. Load again when the device is available, or choose Auto or CPU in Models.".into(),
         EngineError::HardwareConflict => "CUDA cannot be combined with 0 GPU layers, so this saved combination cannot be launched.".into(),
         EngineError::Cancelled => "The operation was cancelled before any replacement. Your original is retained; rerun from the original if you still want the correction.".into(),
     }
@@ -1339,15 +1348,27 @@ fn revise_review(
 }
 
 fn enqueue(controller: &Controller, request: Request) -> Result<(), String> {
+    enqueue_request(controller, request, None)
+}
+
+fn enqueue_request(
+    controller: &Controller,
+    request: Request,
+    edit_completion: Option<EditCompletion>,
+) -> Result<(), String> {
     let action = operation_code(&request.name);
-    let result = enqueue_checked(controller, request);
+    let result = enqueue_checked(controller, request, edit_completion);
     if let Err(error) = &result {
         record_action_refusal(&controller.shared, "request_refused", action, error);
     }
     result
 }
 
-fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), String> {
+fn enqueue_checked(
+    controller: &Controller,
+    mut request: Request,
+    edit_completion: Option<EditCompletion>,
+) -> Result<(), String> {
     let mut shared = controller
         .shared
         .lock()
@@ -1402,6 +1423,9 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
     if shared.view["busy"].as_bool() == Some(true) {
         return Err("Busy. The next selection is not queued.".into());
     }
+    if edit_completion.is_some() && shared.edit_completion.is_some() {
+        return Err("An edit is still waiting for the worker.".into());
+    }
     if shared.host.as_ref().is_some_and(|host| host.chat.busy) {
         return Err("Chat is running. Wait for it to finish or cancel it before starting another operation.".into());
     }
@@ -1420,7 +1444,7 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
     }
     if matches!(
         request.name.as_str(),
-        "edit" | "keep_all" | "replace" | "undo"
+        "edit" | "save_edit" | "keep_all" | "replace" | "undo"
     ) && request.args["revision"] != shared.view["revision"]
     {
         return Err("The proof changed. Review the current result before acting.".into());
@@ -1429,14 +1453,16 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
         return Err("Stet cannot verify the live selection. Copy the correction and paste it in your editor.".into());
     }
     if (request.name == "replace" && shared.view["eligible"] != true)
-        || (matches!(request.name.as_str(), "edit" | "keep_all")
+        || (matches!(request.name.as_str(), "edit" | "save_edit" | "keep_all")
             && (!shared.view["corrected"].is_string()
                 || shared.view["delivery"]["outcome"] == "verified"))
     {
         return Err("No eligible correction. Rerun from the original to recover.".into());
     }
-    if matches!(request.name.as_str(), "edit" | "keep_all" | "replace")
-        && shared.view["taskChanged"] == true
+    if matches!(
+        request.name.as_str(),
+        "edit" | "save_edit" | "keep_all" | "replace"
+    ) && shared.view["taskChanged"] == true
     {
         return Err(
             "The task selection changed after this capture. Rerun from the captured original before replacing text."
@@ -1446,13 +1472,10 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
     if request.name == "undo" && shared.view["undoAvailable"] != true {
         return Err("No live undo. Copy original remains available for recovery.".into());
     }
-    // Choosing a file only stores a path for the next load; it never starts, replaces or
-    // invalidates the correction process or the retained proof. A refused correction is exactly
-    // when the owner needs another model, so the picker must not require a discarded review.
-    if matches!(
-        request.name.as_str(),
-        "load" | "model_restart" | "download_start"
-    ) && shared.view["job"].as_u64().unwrap_or(0) != 0
+    // Model recovery can keep an incomplete review. An admitted proof still guards model changes.
+    if (matches!(request.name.as_str(), "load" | "model_restart")
+        && models::has_admitted_review(&shared.view))
+        || (request.name == "download_start" && shared.view["job"].as_u64().unwrap_or(0) != 0)
     {
         return Err("Discard the current review before changing the model.".into());
     }
@@ -1495,6 +1518,9 @@ fn enqueue_checked(controller: &Controller, mut request: Request) -> Result<(), 
         shared.view["busy"] = false.into();
         clear_active_operation_fields(&mut shared.view);
         return Err(error);
+    }
+    if edit_completion.is_some() {
+        shared.edit_completion = edit_completion;
     }
     if !silent {
         shared.view["windowDismissed"] = false.into();
@@ -1675,6 +1701,34 @@ fn idle_tick(
     release_idle_chat(shared, backend.as_ref(), chat_backend, chat_clock);
 }
 
+fn recheck_backend_devices(
+    shared: &Arc<Mutex<Shared>>,
+    runtime: &tokio::runtime::Runtime,
+    mut backend: Option<&mut OwnedBackend>,
+    chat_backend: Option<&mut (ChatBackendKey, OwnedBackend)>,
+) {
+    if !hardware::take_device_change() {
+        return;
+    }
+    if let Some(backend) = backend.as_deref_mut() {
+        runtime.block_on(backend.recheck_cuda_device());
+        observe_backend_state(shared, backend.state());
+    }
+    if let Some((_, chat_process)) = chat_backend
+        && runtime.block_on(chat_process.recheck_cuda_device())
+    {
+        note_chat_ready(shared, None);
+        publish(shared, backend.as_deref());
+        record_event(
+            shared,
+            "chat_backend_failed",
+            RoutineOutcome::Failed,
+            Some("device_unavailable"),
+            Duration::ZERO,
+        );
+    }
+}
+
 fn release_idle_correction(
     shared: &Arc<Mutex<Shared>>,
     backend: &mut Option<OwnedBackend>,
@@ -1804,7 +1858,11 @@ fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
             .unwrap_or((None, None, true)),
         Err(_) => return,
     };
-    let (name, error) = match backend.map(OwnedBackend::state) {
+    let observed = backend.map(OwnedBackend::state);
+    if let Some(state) = &observed {
+        observe_backend_state(shared, state.clone());
+    }
+    let (name, error) = match observed {
         None => ("Unloaded", None),
         Some(BackendState::Ready) => ("Ready", None),
         Some(BackendState::Loading) => ("Loading", None),
@@ -1832,10 +1890,10 @@ fn publish(shared: &Arc<Mutex<Shared>>, backend: Option<&OwnedBackend>) {
                     }));
             }
             match backend {
-                Some(backend) => {
+                Some(backend) if availability == "Ready" => {
                     host.note_hardware(backend.launch_report(), backend.hardware_observation());
                 }
-                None => {
+                _ => {
                     host.hardware_launched = None;
                     host.hardware_observed = None;
                     // Releasing the correction process invalidates its own measurement. A
@@ -2231,6 +2289,21 @@ fn action(
         return Err("Unknown action".into());
     }
     enqueue(&state, Request { name, job, args })
+}
+
+#[tauri::command]
+async fn save_edit(state: State<'_, Controller>, job: u64, args: Value) -> Result<(), String> {
+    let (completion, settled) = tokio::sync::oneshot::channel();
+    enqueue_request(
+        &state,
+        Request {
+            name: "save_edit".into(),
+            job,
+            args,
+        },
+        Some(completion),
+    )?;
+    settled.await.map_err(|_| WORKER_STOPPED.to_owned())?
 }
 
 #[tauri::command]
@@ -3264,6 +3337,12 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     if let Some(backend) = backend.as_ref() {
                         observe_backend_state(&shared, backend.state());
                     }
+                    recheck_backend_devices(
+                        &shared,
+                        &runtime,
+                        backend.as_mut(),
+                        chat_backend.as_mut(),
+                    );
                     idle_tick(
                         &shared,
                         &mut backend,
@@ -3284,6 +3363,15 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             guard.disarm();
             break;
         }
+        recheck_backend_devices(&shared, &runtime, backend.as_mut(), chat_backend.as_mut());
+        let edit_completion = if request.name == "save_edit" {
+            shared
+                .lock()
+                .ok()
+                .and_then(|mut state| state.edit_completion.take())
+        } else {
+            None
+        };
         if request.name == "capture"
             && !backend
                 .as_ref()
@@ -3505,9 +3593,6 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     }
                 }
                 "load" => {
-                    if job.is_some() {
-                        return Err("Discard the current proof before changing the model".into());
-                    }
                     let (server, model) = {
                         let state = shared.lock().map_err(|_| "Application state unavailable")?;
                         let host = state.host.as_ref().ok_or("Settings unavailable")?;
@@ -3520,6 +3605,29 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         return Err(
                             "Selected server or model is missing. Choose existing files.".into(),
                         );
+                    }
+                    let context = settings_context(&shared)?;
+                    let hardware = settings_hardware(&shared, false)?;
+                    let key = ChatBackendKey {
+                        server: server.clone(),
+                        model: model.clone(),
+                        context,
+                        request: hardware,
+                    };
+                    if backend
+                        .as_ref()
+                        .is_some_and(|backend| backend.state() == BackendState::Ready)
+                    {
+                        if !backend_matches(backend.as_ref(), backend_key.as_ref(), &key) {
+                            return Err("The model is already loaded. Unload it before loading a different configuration.".into());
+                        }
+                        return Ok(());
+                    }
+                    if job
+                        .as_ref()
+                        .is_some_and(|proof| proof.corrected().is_some())
+                    {
+                        return Err("Discard the current proof before changing the model".into());
                     }
                     model_load_attempted = true;
                     backend_key = None;
@@ -3537,14 +3645,6 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         Err(_) => return Err("Application state unavailable".into()),
                     };
                     let mut preparation: Option<PreparedLoadCapture> = None;
-                    let context = settings_context(&shared)?;
-                    let hardware = settings_hardware(&shared, false)?;
-                    let key = ChatBackendKey {
-                        server: server.clone(),
-                        model: model.clone(),
-                        context,
-                        request: hardware,
-                    };
                     let mut load_future = std::pin::pin!(OwnedBackend::start_cancelable_request(
                         BackendConfig {
                             executable: server,
@@ -3759,7 +3859,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     model_phase(
                         &shared,
                         "Ready",
-                        "Model ready. Select text in your editor and press your review shortcut.",
+                        if job.is_some() {
+                            "Model ready. Rerun to correct the retained selection."
+                        } else {
+                            "Model ready. Select text in your editor and press your review shortcut."
+                        },
                     );
                     if panel_capture_refusal_shown {
                         set(&shared, restore_panel_capture_refusal_status);
@@ -3969,7 +4073,10 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     );
                 }
                 "model_restart" => {
-                    if job.is_some() {
+                    if job
+                        .as_ref()
+                        .is_some_and(|proof| proof.corrected().is_some())
+                    {
                         return Err("Discard the current proof before changing the model".into());
                     }
                     let (server, model) = {
@@ -4036,7 +4143,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     model_phase(
                         &shared,
                         "Ready",
-                        "Model ready. Select text and press your review shortcut.",
+                        if job.is_some() {
+                            "Model ready. Rerun to correct the retained selection."
+                        } else {
+                            "Model ready. Select text and press your review shortcut."
+                        },
                     );
                 }
                 "capture" => {
@@ -4121,7 +4232,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         .as_ref()
                         .is_none_or(|backend| backend.state() != BackendState::Ready)
                     {
-                        return Err("Copy the original if needed, then discard this review and load the model before capturing again.".into());
+                        return Err(if review.is_some() {
+                            "Copy the original if needed, then discard this review and load the model before capturing again."
+                        } else {
+                            "Load the model in Settings, then rerun the retained selection."
+                        }.into());
                     }
                     next_job += 1;
                     job =
@@ -4158,8 +4273,17 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         &mut last_history,
                     );
                 }
-                "edit" | "keep_all" => {
+                "edit" | "save_edit" | "keep_all" => {
                     let proof = job.as_mut().ok_or("No completed correction")?;
+                    if request.job != proof.identity().job
+                        || !shared
+                            .lock()
+                            .is_ok_and(|state| request.args["revision"] == state.view["revision"])
+                    {
+                        return Err(
+                            "The proof changed. Review the current result before acting.".into(),
+                        );
+                    }
                     let id = if operation == "keep_all" || request.args["whole"] == true {
                         None
                     } else {
@@ -4376,7 +4500,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             Some(operation_code(&operation)),
             operation_started.elapsed(),
         );
-        if let Err(error) = result {
+        if let Err(error) = &result {
             let model_operation = matches!(
                 operation.as_str(),
                 "load" | "load_on_capture" | "model_restart"
@@ -4384,7 +4508,12 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
             // Freeze settlement before publishing the phase: a late Cancel must not erase
             // an engine error that has already been reported as terminal.
             let cancelled_model_load = model_operation && cancel.is_cancelled();
-            if model_operation {
+            if model_operation
+                && !(operation == "load"
+                    && backend
+                        .as_ref()
+                        .is_some_and(|b| b.state() == BackendState::Ready))
+            {
                 if cancelled_model_load {
                     model_phase(
                         &shared,
@@ -4392,13 +4521,13 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         "Model loading cancelled. Load the model to try again.",
                     );
                 } else {
-                    model_phase(&shared, "Error", &error);
+                    model_phase(&shared, "Error", error);
                 }
             }
             let error = if silent {
-                silent_reason(error, &silent_label)
+                silent_reason(error.clone(), &silent_label)
             } else {
-                error
+                error.clone()
             };
             if let Some(proof) = &job {
                 proof_view(&shared, proof, &review, false);
@@ -4522,6 +4651,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         // cleared here: a notice shown above keeps its own timer, which is what made a
         // delivered silent copy readable instead of vanishing with the worker's tidy-up.
         let _ = osd::hide_transient(&app);
+        if let Some(completion) = edit_completion {
+            let _ = completion.send(result);
+        }
     }
     if let Some(mut backend) = backend {
         backend.stop();
@@ -5153,6 +5285,23 @@ fn correct(
         }
     });
     let ttff_ms = first_display_ms.get().unwrap_or(0);
+    let mut recovered = false;
+    let result = result.map_err(|error| {
+        if !matches!(backend.state(), BackendState::Error(_)) {
+            return error;
+        }
+        recovered = runtime.block_on(backend.recover_if_healthy());
+        let observed = backend.state();
+        let error = match (error, &observed) {
+            (
+                EngineError::Http | EngineError::Protocol | EngineError::BackendStatus { .. },
+                BackendState::Error(EngineError::Exited(code)),
+            ) => EngineError::Exited(*code),
+            (error, _) => error,
+        };
+        observe_backend_state(shared, observed);
+        error
+    });
     let preview_frames = display_frames.get();
     let fallback_resets = reset_count.get();
     let noop_chunks = backend
@@ -5179,11 +5328,6 @@ fn correct(
         result.as_ref().map_err(engine_reason),
     );
     result.map_err(|error| {
-        let recovered = matches!(backend.state(), BackendState::Error(_))
-            && runtime.block_on(backend.recover_if_healthy());
-        if recovered {
-            observe_backend_state(shared, backend.state());
-        }
         let reason =
             reported_engine_reason_with_recovery(shared, "correction_failed", &error, recovered);
         // A refusal the owner cannot explain reads as the app failing. The length of the
@@ -5402,6 +5546,7 @@ fn main() {
         undo_clear_requested: false,
         pending_capture: None,
         capture_notify: Arc::new(tokio::sync::Notify::new()),
+        edit_completion: None,
     }));
     let (sender, receiver) = mpsc::channel();
     let running = Arc::new(AtomicBool::new(true));
@@ -5423,6 +5568,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             inspect,
             action,
+            save_edit,
             shortcut_recording,
             clipboard_copy,
             set_diagnostics,
@@ -5446,6 +5592,15 @@ fn main() {
             // Closing the window is "keep running in the tray", not "destroy the only window".
             // Without this, a tray Open finds no `main` webview and silently does nothing.
             if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+                if hardware::watch_device_changes(&window).is_err() {
+                    record_event(
+                        &app.state::<Controller>().shared,
+                        "startup_warning",
+                        RoutineOutcome::Failed,
+                        Some("device_notifications_unavailable"),
+                        Duration::ZERO,
+                    );
+                }
                 let window_for_event = window.clone();
                 window.on_window_event(move |event| {
                     if matches!(
@@ -5869,6 +6024,7 @@ mod download_tests {
                     undo_clear_requested: false,
                     pending_capture: None,
                     capture_notify: Arc::new(tokio::sync::Notify::new()),
+                    edit_completion: None,
                 })),
                 sender,
             ),
@@ -7125,6 +7281,7 @@ mod operation_tests {
                     undo_clear_requested: false,
                     pending_capture: None,
                     capture_notify: Arc::new(tokio::sync::Notify::new()),
+                    edit_completion: None,
                 })),
                 sender,
             ),
@@ -7207,7 +7364,8 @@ mod operation_tests {
         // still needs the proof settled.
         for name in ["load", "model_restart", "download_start"] {
             let (controller, receiver) = fixture(json!({
-                "job":7,"revision":9,"operation":3,"busy":false,"eligible":true
+                "job":7,"revision":9,"operation":3,"busy":false,"eligible":true,
+                "corrected":"An admitted correction"
             }));
             assert!(
                 enqueue(
@@ -7247,6 +7405,53 @@ mod operation_tests {
             );
             assert_eq!(receiver.try_recv().unwrap().name, name);
         }
+    }
+
+    #[test]
+    fn a_failed_review_allows_loading_without_discarding_the_original() {
+        let (controller, receiver) = fixture(json!({
+            "job":7,"revision":9,"operation":3,"busy":false,"eligible":false,
+            "availability":"Error","modelState":"Error","original":"Retained selection",
+            "corrected":null
+        }));
+        enqueue(
+            &controller,
+            Request {
+                name: "load".into(),
+                job: 7,
+                args: Value::Null,
+            },
+        )
+        .unwrap();
+        assert_eq!(receiver.try_recv().unwrap().name, "load");
+        assert_eq!(
+            controller.shared.lock().unwrap().view["original"],
+            "Retained selection"
+        );
+    }
+
+    #[test]
+    fn a_queued_editor_save_reports_worker_loss_without_acknowledging_success() {
+        let (controller, receiver) = fixture(json!({
+            "job":7, "revision":9, "operation":3, "busy":false, "corrected":"Prior correction"
+        }));
+        let (completion, mut settled) = tokio::sync::oneshot::channel();
+        let request = Request {
+            name: "save_edit".into(),
+            job: 7,
+            args: json!({"revision":9,"whole":true,"text":"Draft"}),
+        };
+        enqueue_request(&controller, request, Some(completion)).unwrap();
+        assert_eq!(receiver.try_recv().unwrap().name, "save_edit");
+        assert!(matches!(
+            settled.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        drop(WorkerGuard(Some(controller.shared.clone())));
+        assert!(matches!(
+            settled.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
     }
 
     #[test]
@@ -8083,6 +8288,7 @@ mod silent_tests {
                     undo_clear_requested: false,
                     pending_capture: None,
                     capture_notify: Arc::new(tokio::sync::Notify::new()),
+                    edit_completion: None,
                 })),
                 sender,
             ),
@@ -8107,6 +8313,7 @@ mod silent_tests {
             undo_clear_requested: false,
             pending_capture: None,
             capture_notify: Arc::new(tokio::sync::Notify::new()),
+            edit_completion: None,
         }))
     }
 
@@ -8550,6 +8757,7 @@ mod silent_tests {
             undo_clear_requested: false,
             pending_capture: None,
             capture_notify: Arc::new(tokio::sync::Notify::new()),
+            edit_completion: None,
         }));
         mark_history_copied(&shared, &Some("job-1".to_owned()));
         let state = shared.lock().unwrap();
@@ -8610,6 +8818,7 @@ mod silent_tests {
             undo_clear_requested: false,
             pending_capture: None,
             capture_notify: Arc::new(tokio::sync::Notify::new()),
+            edit_completion: None,
         };
         let mut req = Request {
             name: "capture".into(),
@@ -8657,6 +8866,7 @@ mod silent_tests {
             undo_clear_requested: false,
             pending_capture: None,
             capture_notify: Arc::new(tokio::sync::Notify::new()),
+            edit_completion: None,
         };
         let mut req = Request {
             name: "capture".into(),
@@ -8694,6 +8904,7 @@ mod silent_tests {
             undo_clear_requested: false,
             pending_capture: None,
             capture_notify: Arc::new(tokio::sync::Notify::new()),
+            edit_completion: None,
         }));
         {
             let mut state = shared.lock().unwrap();

@@ -906,7 +906,7 @@ impl Host {
         }
         let device_change = name == "hardware_set" && args["key"] == "device";
         if device_change {
-            if view["busy"] == true || self.chat.busy || view["job"].as_u64().unwrap_or(0) != 0 {
+            if view["busy"] == true || self.chat.busy || models::has_admitted_review(view) {
                 return Err(
                     "Wait for the current operation to finish before changing the backend device."
                         .into(),
@@ -923,13 +923,12 @@ impl Host {
                     Some("Ready" | "Loading" | "Stopping")
                 ))
         {
-            // A retained proof does not own the selected file: the new path applies to the
-            // next load, and loading stays refused until that proof is discarded.
+            // A selected path applies to the next launch without changing the retained review.
             return Err("Unload the model before changing the backend configuration.".into());
         } else if name == "hardware_set"
             && (view["busy"] == true
                 || self.chat.busy
-                || view["job"].as_u64().unwrap_or(0) != 0
+                || models::has_admitted_review(view)
                 || view["availability"] == "Ready")
         {
             return Err("Discard the current proof and unload the model before changing the backend configuration.".into());

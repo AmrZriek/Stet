@@ -338,6 +338,7 @@ pickers. Additive commands, only if an action cannot carry the data:
 
 | command | purpose |
 |---|---|
+| `save_edit` | submits `{job,args}` with the open editor's revision through the existing edit guards and waits for that worker operation to settle. The dialog keeps its draft open and displays any refusal. |
 | `choose_update_archive` | native file picker for an update archive |
 | `export_diagnostics` | opens its own native save dialog (rfd); exported text follows persisted `diagnostics.redact_text` (default true); no path is accepted from the webview |
 | `open_logs` | opens the logs directory in Explorer (no deletion) |
@@ -347,6 +348,17 @@ pickers. Additive commands, only if an action cannot carry the data:
 `clipboard_copy` accepts `source:"chat"` for the last complete answer. It needs no job or
 revision match and is not blocked by a running operation, because a finished answer is not
 provisional evidence. Provisional streamed text is never copyable.
+
+An incomplete review retains its original when loading or restarting a model. After a
+successful load, Rerun uses that original. An admitted correction still guards model
+changes. Load is disabled once a backend is Ready. Repeating Load for the same running
+configuration keeps that process, and Restart explicitly starts a fresh one. The Models
+page identifies the configured choice as selected and reserves “in use” for a Ready model.
+
+Windows resume and device changes prompt a bounded check for CUDA devices the backend
+used at launch. A confirmed missing device retires that process and publishes an actionable
+model error. An inconclusive probe preserves the process. A process exit during a correction
+is recorded as a server exit when the owned child's exit is available.
 
 ## 6. Events
 

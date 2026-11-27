@@ -1099,11 +1099,57 @@ impl OwnedBackend {
         }
         self.state.clone()
     }
+    /// Recheck devices used by a live launch after a desktop power or device notification.
+    pub async fn recheck_cuda_device(&mut self) -> bool {
+        if self.state() != BackendState::Ready {
+            return false;
+        }
+        let Some(process) = &self.process else {
+            return false;
+        };
+        let mut devices = process.hardware_observation().devices;
+        devices.retain(|device| device.starts_with("CUDA"));
+        if devices.is_empty()
+            && let Some(launch) = process.launch_report()
+            && let Some(device) = launch["device"].as_str().filter(|d| d.starts_with("CUDA"))
+        {
+            devices.push(device.to_owned());
+        }
+        if devices.is_empty() {
+            return false;
+        }
+        let launcher = if self.arguments.first().is_some_and(|arg| arg == "serve") {
+            BackendLauncher::UnifiedServe
+        } else {
+            BackendLauncher::Direct
+        };
+        if hardware::cuda_devices_missing(&self.config.executable, launcher, &devices).await {
+            self.stop();
+            self.state = BackendState::Error(EngineError::DeviceUnavailable);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn child_still_running(&mut self) -> bool {
+        let Some(process) = self.process.as_ref() else {
+            return false;
+        };
+        let error = match process.exit_code() {
+            Ok(None) => return true,
+            Ok(Some(code)) => EngineError::Exited(code),
+            Err(error) => error,
+        };
+        self.state = BackendState::Error(error);
+        false
+    }
+
     /// Recover from a transient transport/protocol/status error back to `Ready` when the owned
     /// child is still alive and responds 2xx to an authenticated `/health` probe.
     pub async fn recover_if_healthy(&mut self) -> bool {
         if self.state == BackendState::Ready {
-            return true;
+            return self.child_still_running();
         }
         if !matches!(
             self.state,
@@ -1113,12 +1159,7 @@ impl OwnedBackend {
         ) {
             return false;
         }
-        if let Some(code) = self
-            .process
-            .as_ref()
-            .and_then(|process| process.exit_code().ok().flatten())
-        {
-            self.state = BackendState::Error(EngineError::Exited(code));
+        if !self.child_still_running() {
             return false;
         }
         let Ok(client) = backend_client(self.config.request_budget) else {
@@ -1136,6 +1177,7 @@ impl OwnedBackend {
         .await;
         if let Ok(Ok(response)) = health
             && response.status().is_success()
+            && self.child_still_running()
         {
             self.state = BackendState::Ready;
             true

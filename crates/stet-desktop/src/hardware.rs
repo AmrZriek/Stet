@@ -1,7 +1,58 @@
 //! Resolve saved launch requests without mistaking import provenance for a runtime measurement.
 use crate::settings_store::SettingsDocument;
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use stet_v2_engine::{BackendDevice, FlashAttention, LaunchHardware, LaunchRequest};
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+    UI::{
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::{
+            DBT_DEVNODES_CHANGED, PBT_APMRESUMEAUTOMATIC, WM_DEVICECHANGE, WM_NCDESTROY,
+            WM_POWERBROADCAST,
+        },
+    },
+};
+
+static DEVICE_CHANGE: AtomicBool = AtomicBool::new(false);
+
+fn needs_recheck(message: u32, event: WPARAM) -> bool {
+    (message == WM_POWERBROADCAST && event == PBT_APMRESUMEAUTOMATIC as WPARAM)
+        || (message == WM_DEVICECHANGE && event == DBT_DEVNODES_CHANGED as WPARAM)
+}
+
+unsafe extern "system" fn device_notifications(
+    window: HWND,
+    message: u32,
+    event: WPARAM,
+    data: LPARAM,
+    subclass: usize,
+    _: usize,
+) -> LRESULT {
+    if needs_recheck(message, event) {
+        DEVICE_CHANGE.store(true, Ordering::Relaxed);
+    }
+    // The window thread owns this callback. Forward every message to the existing chain.
+    unsafe {
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(device_notifications), subclass);
+        }
+        DefSubclassProc(window, message, event, data)
+    }
+}
+
+pub fn watch_device_changes(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let handle = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
+    // Tauri setup runs on the window's thread. The callback has no borrowed data.
+    if unsafe { SetWindowSubclass(handle, Some(device_notifications), 1, 0) } == 0 {
+        return Err("Windows device change notifications could not be attached.".into());
+    }
+    Ok(())
+}
+
+pub fn take_device_change() -> bool {
+    DEVICE_CHANGE.swap(false, Ordering::Relaxed)
+}
 
 fn gpu(value: &Value) -> Result<Option<u32>, String> {
     let imported = value.get("v1_value");
@@ -72,6 +123,21 @@ pub fn requested(
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn resume_and_device_topology_changes_request_a_backend_check() {
+        assert!(needs_recheck(
+            WM_POWERBROADCAST,
+            PBT_APMRESUMEAUTOMATIC as WPARAM
+        ));
+        assert!(needs_recheck(
+            WM_DEVICECHANGE,
+            DBT_DEVNODES_CHANGED as WPARAM
+        ));
+        assert!(!needs_recheck(WM_POWERBROADCAST, 0));
+        assert!(!needs_recheck(WM_NCDESTROY, DBT_DEVNODES_CHANGED as WPARAM));
+    }
+
     #[test]
     fn imported_policy_is_resolved_without_changing_explicit_v2_requests() {
         assert_eq!(gpu(&json!({"v1_value":999,"effective":"auto"})), Ok(None));

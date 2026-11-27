@@ -102,8 +102,11 @@ fn load_enabled(view: &Value) -> bool {
         && non_empty(view["model"].as_str()).is_some()
         && !busy(view)
         && !chat_busy(view)
-        && view["job"].as_u64().unwrap_or(0) == 0
-        && !matches!(availability(view), Some("Loading" | "Stopping"))
+        && !crate::models::has_admitted_review(view)
+        && !matches!(
+            availability(view),
+            Some("Ready" | "Loading" | "Stopping" | "Missing")
+        )
 }
 
 /// Unload is meaningful only when the owned backend is actually loaded (Ready); a missing,
@@ -697,15 +700,18 @@ mod tests {
 
     #[test]
     fn load_requires_both_paths_and_unload_requires_a_loaded_model() {
-        assert!(model_from_view(&full_view()).load_enabled);
+        let mut unloaded = full_view();
+        unloaded["availability"] = json!("Unloaded");
+        assert!(model_from_view(&unloaded).load_enabled);
+        assert!(!model_from_view(&full_view()).load_enabled);
         for key in ["server", "model"] {
-            let mut view = full_view();
+            let mut view = unloaded.clone();
             view[key] = Value::Null;
             assert!(
                 !model_from_view(&view).load_enabled,
                 "a missing {key} disables Load"
             );
-            let mut view = full_view();
+            let mut view = unloaded.clone();
             view[key] = json!("");
             assert!(
                 !model_from_view(&view).load_enabled,
@@ -714,16 +720,23 @@ mod tests {
         }
         assert!(!model_from_view(&json!({})).load_enabled);
 
-        // Loading is a model operation: an open proof, a running operation or a model already
-        // coming up must not start a second one.
+        // An admitted proof blocks model changes. A failed review preserves its original.
+        let mut failed = unloaded.clone();
+        failed["job"] = json!(3);
+        failed["corrected"] = Value::Null;
+        failed["availability"] = json!("Error");
+        assert!(model_from_view(&failed).load_enabled);
         for patch in [
-            json!({"job": 3}),
+            json!({"job": 3, "corrected": "An admitted correction"}),
             json!({"busy": true}),
             json!({"chat": {"busy": true}}),
             json!({"availability": "Loading", "modelState": "Loading"}),
             json!({"availability": "Stopping", "modelState": "Stopping"}),
         ] {
-            let view = patched(patch.clone());
+            let mut view = unloaded.clone();
+            view.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
             assert!(
                 !model_from_view(&view).load_enabled,
                 "Load must be disabled for {patch}"

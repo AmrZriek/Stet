@@ -46,8 +46,9 @@ function harness(invoke = async () => {}) {
         close(value) { this.open = false; if (value !== undefined) this.returnValue = value; return this.fire("close"); },
         click() {
           let prevented = false;
-          handlers.get("click")?.({ preventDefault() { prevented = true; } });
+          const result = handlers.get("click")?.({ preventDefault() { prevented = true; } });
           if (!prevented && id === "save") node("editor").close("save");
+          return result;
         },
         append(...values) { this.children.push(...values); },
         replaceChildren(...values) { this.children = values; },
@@ -241,9 +242,31 @@ test("the document editor sends a whole correction tied to the current revision"
   api.setState(inspect({job: 4, revision: 9, corrected: "the text", eligible: true}));
   api.click["edit-correction"]();
   node("replacement").value = "the revised text";
-  await node("editor").close("save");
-  assert.equal(calls[0].payload.name, "edit");
+  await node("save").click();
+  assert.equal(calls[0].name, "save_edit");
   assert.deepEqual({...calls[0].payload.args}, {id: null, whole: true, text: "the revised text", revision: 9});
+  assert.equal(node("editor").open, false);
+});
+
+test("a refused Save keeps the draft editable through worker settlement", async () => {
+  let rejectSave;
+  const { api, node, calls } = harness(() => new Promise((_, reject) => { rejectSave = reject; }));
+  api.setState(inspect({job: 4, revision: 9, corrected: "The prior correction", eligible: true}));
+  api.click["edit-correction"]();
+  node("replacement").value = "Keep this draft";
+  const saving = node("save").click();
+  assert.equal(node("editor").open, true);
+  assert.equal(node("save").disabled, true);
+  let cancelPrevented = false;
+  await node("editor").fire("cancel", { preventDefault() { cancelPrevented = true; } });
+  assert.equal(cancelPrevented, true);
+  assert.equal(calls.length, 1);
+  rejectSave(new Error("The edit changed protected text."));
+  await saving;
+  assert.equal(node("editor").open, true);
+  assert.equal(node("replacement").value, "Keep this draft");
+  assert.equal(node("save").disabled, false);
+  assert.equal(node("editor-error").textContent, "The edit changed protected text.");
 });
 
 test("built-in edits and reset keep the actual default separate from the draft", async () => {
@@ -724,7 +747,7 @@ test("edit submission keeps the job identity from when the editor opened", async
   api.setState(inspect({ job: 7, revision: 4 }));
   api.openEditor({ id: 1, text: "old replacement" });
   api.setState(inspect({ job: 8, revision: 4 }));
-  await node("editor").close("save");
+  await node("save").click();
   assert.equal(calls[0].payload.job, 7);
 });
 
@@ -1024,14 +1047,15 @@ test("unloading releases the model-file controls even while a refused review is 
     assert.equal(node("action:" + action).disabled, false, action + " must work after Unload");
     assert.equal(node("action:" + action).title, "", action + " has no refusal to explain");
   }
-  // Loading is the model operation: it still needs the retained proof settled.
-  assert.equal(node("action:load").disabled, true, "Load still needs the review discarded");
+  assert.equal(node("action:load").disabled, false, "Load can recover the refused review");
 
-  // Launch preferences are not a file choice; they stay tied to a settled proof.
   const gpu = node("hardware-fields").children
     .map((label) => label.children[1])
     .find((input) => input.dataset.hardwareKey === "gpu_layers");
-  assert.equal(gpu.disabled, true, "hardware stays locked while the proof is open");
+  assert.equal(gpu.disabled, false, "an ineligible review can choose launch settings");
+  api.renderSettings({ ...unloaded, corrected: "An admitted correction" });
+  assert.equal(node("action:load").disabled, true, "an admitted review still owns its model settings");
+  assert.equal(gpu.disabled, true, "an admitted review locks hardware");
 });
 
 test("GPU layers shows Auto when empty; refusal reasons lead with their concise text", () => {

@@ -605,6 +605,10 @@ export function lifecycleModel(state, scope) {
   };
 }
 
+export function hasAdmittedReview(state) {
+  return Number(state?.job || 0) !== 0 && typeof state?.corrected === "string";
+}
+
 export function modelControlState(state) {
   var paths = modelPaths(state);
   var ready = availabilityModel(state).level === "ok";
@@ -614,9 +618,10 @@ export function modelControlState(state) {
     var unavailable = { enabled: false, reason: "Wait for the current operation to finish or cancel it." };
     return { load: unavailable, unload: unavailable, restart: unavailable };
   }
-  var reviewing = Number(state?.job || 0) !== 0;
+  var reviewing = hasAdmittedReview(state);
   return {
-    load: reviewing ? { enabled: false, reason: "Close the open review before loading another model." } : usable
+    load: ready ? { enabled: false, reason: "The model is already loaded." }
+      : reviewing ? { enabled: false, reason: "Close the open review before loading another model." } : usable
       ? { enabled: true, reason: "" }
       : { enabled: false, reason: SETUP_SENTENCE },
     unload: ready

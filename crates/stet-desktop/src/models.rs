@@ -352,6 +352,10 @@ pub fn surfaces(settings: &SettingsDocument) -> Value {
     json!({"tasks": tasks, "strengths": strengths, "templates": templates})
 }
 
+pub fn has_admitted_review(view: &Value) -> bool {
+    view["job"].as_u64().unwrap_or(0) != 0 && view["corrected"].is_string()
+}
+
 /// Availability is canonical (contract §14 G1); modelState is only a derived alias.
 pub fn derive_availability(
     server: Option<&str>,

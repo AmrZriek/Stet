@@ -131,7 +131,18 @@ test("a cancelled proof with an unloaded model offers an executable recovery seq
   assert.equal(cancelled.actions.rerun.available, false);
   assert.equal(cancelled.actions.copyOriginal.available, true);
   assert.equal(cancelled.actions.discard.available, true);
-  assert.match(cancelled.hint, /discard.*load/i);
+  assert.match(cancelled.hint, /load.*rerun.*retained original/i);
+});
+
+test("loading a model for a failed review keeps the recovery tied to its original", () => {
+  const failed = inspect({ job: 5, original: "Captured text", corrected: null,
+    availability: "Error", rejected: { job: 5, code: "server_exited", reason: "Load the model again before retrying.", text: "" } });
+  const loading = reviewModel({ ...failed, busy: true, availability: "Loading", operationPhase: "Loading model", operationName: "load" });
+  assert.match(loading.hint, /^Loading the model\. Cancel/);
+  assert.notEqual(loading.documentKind, "streaming");
+  const recovered = reviewModel({ ...failed, availability: "Ready", modelState: "Ready" });
+  assert.equal(recovered.actions.rerun.available, true);
+  assert.match(recovered.refusal.reason, /ready to rerun your original/);
 });
 
 test("streaming, incomplete and empty proofs are rendered honestly", () => {

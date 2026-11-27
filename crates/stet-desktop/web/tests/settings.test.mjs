@@ -70,10 +70,22 @@ test("model controls are disabled with a reason that matches the state", () => {
     },
   }));
   assert.deepEqual(loaded, {
-    load: { enabled: true, reason: "" },
+    load: { enabled: false, reason: "The model is already loaded." },
     unload: { enabled: true, reason: "" },
     restart: { enabled: true, reason: "" },
   });
+});
+
+test("a failed correction can load a model while keeping its original", () => {
+  const failed = inspect({
+    availability: "Error", job: 5, original: "Retained selection", corrected: null,
+    settings: {
+      backend: { executable: { path: "C:/llama/llama-server.exe", unavailable: false } },
+      models: { correction: { path: "C:/models/model.gguf", unavailable: false } },
+    },
+  });
+  assert.equal(modelControlState(failed).load.enabled, true);
+  assert.equal(modelControlState({ ...failed, corrected: "An admitted correction" }).load.enabled, false);
 });
 
 test("availability is displayed with the host's reason in words", () => {

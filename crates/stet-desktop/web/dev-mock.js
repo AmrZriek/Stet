@@ -411,6 +411,13 @@
     payload = payload || {};
     mock.log.push({ command: command, payload: deepClone(payload), at: Date.now() });
     if (command === "inspect") return deepClone(state);
+    if (command === "save_edit") {
+      if (payload.job !== state.job || payload.args?.revision !== state.revision) {
+        throw new Error("The proof changed. Review the current result before acting.");
+      }
+      handlers.edit(payload.args);
+      return null;
+    }
     if (command === "action") {
       var handler = handlers[payload.name];
       if (!handler) throw new Error("Mock host does not implement action " + payload.name);

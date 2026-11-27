@@ -8,7 +8,7 @@ import { historyModel } from "./views/history.mjs";
 import {
   availabilityModel, modelFileName, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
-  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, MODEL_CONTROL_ACTIONS, readonlyRows,
+  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, hasAdmittedReview, MODEL_CONTROL_ACTIONS, readonlyRows,
   isSettable, generalModel, chatSettingsModel, lifecycleModel, IDLE_SECONDS_RANGE, updateModel, downloadModel, downloadSize, modelNotices,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
@@ -295,11 +295,13 @@ function askConfirm(title, text, acceptLabel, onAccept, onCancel) {
 /* ------------------------------------------------------------ the editor */
 
 function openEditor(segment) {
+  if (byId("editor").open) return;
   editorContext = {
     id: segment.id,
     job: data.job,
     revision: data.revision,
     returnFocus: document.activeElement,
+    saving: false,
   };
   byId("replacement").value = segment.text;
   setText("editor-title", segment.id === null ? "Edit correction" : "Edit replacement");
@@ -1072,7 +1074,7 @@ function renderSettings(state) {
   if (activeSelect) {
     const current = paths.model;
     const rows = [];
-    if (current !== "") rows.push({ path: current, name: modelFileName(current), unavailable: paths.modelUnavailable, current: true });
+    if (current !== "") rows.push({ path: current, name: modelFileName(current), unavailable: paths.modelUnavailable, current: true, loaded: availability.level === "ok" });
     for (const recent of paths.recents) {
       if (recent.path === current || recent.path === "") continue;
       rows.push({ path: recent.path, name: modelFileName(recent.path), unavailable: recent.unavailable, current: false });
@@ -1083,7 +1085,8 @@ function renderSettings(state) {
       // is only selected when there is nothing to show.
       activeSelect.append(new Option(rows.length ? "Choose a model\u2026" : "No models yet \u2014 choose a GGUF file", "", rows.length === 0, rows.length === 0));
       for (const row of rows) {
-        const option = new Option(row.name + (row.current ? " \u00b7 in use" : "") + (row.unavailable ? " \u00b7 missing" : ""), row.path);
+        const label = row.loaded ? " \u00b7 in use" : row.current ? " \u00b7 selected" : "";
+        const option = new Option(row.name + label + (row.unavailable ? " \u00b7 missing" : ""), row.path);
         option.title = row.path;
         option.selected = row.current;
         option.disabled = row.unavailable || row.current;
@@ -1098,15 +1101,12 @@ function renderSettings(state) {
   setText("backend-preference", paths.preference.text);
   buildHardware();
   buildHardware("chat-hardware-fields");
-  // Choosing a file only stores the next load's path, so it needs the model stopped and the
-  // worker idle. An open review does not own that path: the load does, and that stays refused
-  // until the proof is discarded. Keeping one lock for both made a refused correction freeze
-  // every model choice even after Unload.
+  // A selected file applies to the next launch. An admitted correction locks launch settings.
   const pathsLocked = state.busy === true || state.chat?.busy === true || ["Ready", "Loading", "Stopping"].includes(state.availability);
   const pathsLockReason = state.busy === true || state.chat?.busy === true
     ? "Wait for the current operation to finish."
     : pathsLocked ? "Unload the model before changing files." : "";
-  const hardwareLocked = pathsLocked || Number(state.job) !== 0;
+  const hardwareLocked = pathsLocked || hasAdmittedReview(state);
   for (const id of ["model-server", "model-path", "model-active-select"]) {
     const field = byId(id);
     if (field) field.disabled = pathsLocked || (id === "model-active-select" && activeSelect && activeSelect.children.length <= 1);
@@ -1796,7 +1796,7 @@ async function applyToCurrentProof(args) {
     return accepted;
   }
   const accepted = await send("rerun", args);
-  if (accepted) notice("Reran the current correction with the selected " + (args && args.templateId ? "template" : "strength") + ".");
+  if (accepted) notice("Rerunning with the selected " + (args && args.templateId ? "template" : "strength") + ".");
   else renderReviewControls(data);
   focusReviewNeutral();
   return accepted;
@@ -2330,24 +2330,58 @@ byId("original-toggle").addEventListener("click", function () {
   toggle.textContent = panel.hidden ? "Captured original" : "Hide captured original";
 });
 
-byId("editor").addEventListener("close", function () {
-  const dialog = byId("editor");
-  if (dialog.returnValue === "save" && editorContext) {
-    const text = byId("replacement").value;
-    send("edit", { id: editorContext.id, whole: editorContext.id === null, text: text, revision: editorContext.revision }, { quiet: false, snapshot: editorContext });
-  } else if (editorContext && editorContext.returnFocus && editorContext.returnFocus.isConnected) {
-    editorContext.returnFocus.focus();
-  }
-  editorContext = null;
+byId("editor").addEventListener("cancel", function (event) {
+  if (editorContext?.saving) event.preventDefault();
 });
 
-byId("save").addEventListener("click", function (event) {
-  const text = byId("replacement").value;
+byId("editor").addEventListener("close", function () {
+  const returnFocus = editorContext?.returnFocus;
+  editorContext = null;
+  if (returnFocus?.isConnected && returnFocus.getClientRects().length) returnFocus.focus();
+  else focusReviewNeutral();
+});
+
+byId("save").addEventListener("click", async function (event) {
+  event.preventDefault();
+  const context = editorContext;
+  if (!context || context.saving) return;
+  const dialog = byId("editor");
+  const replacement = byId("replacement");
+  const errorLine = byId("editor-error");
+  const text = replacement.value;
   if (!text.trim()) {
-    event.preventDefault();
-    byId("editor-error").hidden = false;
-    byId("replacement").focus();
+    errorLine.textContent = "Replacement cannot be empty. Keep the original instead.";
+    errorLine.hidden = false;
+    replacement.focus();
+    return;
   }
+  context.saving = true;
+  byId("save").disabled = true;
+  byId("editor-cancel").disabled = true;
+  replacement.readOnly = true;
+  dialog.setAttribute("aria-busy", "true");
+  errorLine.hidden = true;
+  let saved = false;
+  try {
+    if (!invokeNative) throw new Error("The native review editor is unavailable.");
+    const { job, args } = actionRequest("edit", context, {
+      id: context.id, whole: context.id === null, text: text, revision: context.revision,
+    });
+    await invokeNative("save_edit", { job, args });
+    saved = true;
+  } catch (error) {
+    errorLine.textContent = messageOf(error);
+    errorLine.hidden = false;
+  } finally {
+    context.saving = false;
+    byId("save").disabled = false;
+    byId("editor-cancel").disabled = false;
+    replacement.readOnly = false;
+    dialog.removeAttribute("aria-busy");
+  }
+  if (saved) dialog.close("save");
+  else replacement.focus();
+  void poll();
 });
 
 byId("replacement").addEventListener("keydown", function (event) {

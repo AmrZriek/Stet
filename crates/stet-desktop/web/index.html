@@ -217,7 +217,7 @@
           <p class="error-line" id="model-operation-failure" role="alert" hidden></p>
           <button class="btn compact danger" type="button" id="model-operation-cancel" data-action="cancel" hidden>Cancel model operation</button>
           <h3>Model in use</h3>
-          <div class="setting-row"><label class="label" for="model-active-select">Active model</label><div><select class="field" id="model-active-select"></select><p class="helper" id="model-active-note"></p></div></div>
+          <div class="setting-row"><label class="label" for="model-active-select">Selected model</label><div><select class="field" id="model-active-select"></select><p class="helper" id="model-active-note"></p></div></div>
           <div class="setting-row"><label class="label" for="model-path">GGUF model</label><div><div class="field-row"><input class="field" id="model-path" spellcheck="false" placeholder="Select a local GGUF"><button class="btn compact" type="button" data-action="choose-model">Browse…</button></div><p class="helper" id="model-path-state"></p></div></div>
           <div class="setting-row"><label class="label" for="model-server">Local server</label><div><div class="field-row"><input class="field" id="model-server" spellcheck="false" placeholder="Select llama-server.exe"><button class="btn compact" type="button" data-action="choose-server">Browse…</button></div><p class="helper" id="model-server-state"></p></div></div>
           <div class="btn-row"><button class="btn compact" type="button" data-action="paths-save">Save paths</button><button class="btn compact" type="button" data-action="load">Load model</button><button class="btn compact" type="button" data-action="model-unload">Unload</button><button class="btn compact" type="button" data-action="model-restart">Restart local server</button><button class="btn compact" type="button" id="model-keep-loaded-btn" data-action="toggle-keep-loaded" aria-pressed="false">Keep loaded: Off</button></div>
@@ -364,7 +364,7 @@
     <label class="label" for="replacement">Replacement text</label>
     <textarea class="field" id="replacement" dir="auto" spellcheck="false"></textarea>
     <p class="error-line" id="editor-error" role="alert" hidden>Replacement cannot be empty. Keep the original instead.</p>
-    <div class="dialog-actions"><button value="cancel">Cancel</button><button id="save" value="save" class="primary">Save</button></div>
+    <div class="dialog-actions"><button id="editor-cancel" value="cancel">Cancel</button><button id="save" value="save" class="primary">Save</button></div>
   </form>
 </dialog>
 
