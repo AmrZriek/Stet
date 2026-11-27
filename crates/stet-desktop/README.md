@@ -1,8 +1,9 @@
-# Package 3 application host
+# Stet desktop application host
 
 The single 40 px app bar uses `web/stet-lockup.svg`: the framed-caret mark and constructed STET caps at 22 px tall, both in the main text colour `#f0f1f3`, separated by the ordinary border rule `#383e46`. `web/stet-mark.svg` is the same mark alone. The reference mark is [logo.svg](../../logo.svg), and the warm palette follows the approved [Proof Workbench draft](../../docs/design/ui-draft-proof-workbench.html). The Windows executable uses `icons/stet.ico` at 16, 24, 32, 48, 64, 128 and 256 px. Build a fresh candidate before evaluating the rendered app.
 
-This is the Full Correction application composition under qualification. The Tauri/WebView2 shell remains a candidate until its required desktop gates pass; the Iced probe is preserved. It uses the approved Proof Workbench appearance and contains no fixture correction seeds or native test commands.
+Stet runs on Tauri/WebView2 and uses the approved Proof Workbench appearance.
+The [UI contract](UI-CONTRACT.md) owns interactions and the native bridge.
 
 Build the **complete root workspace** with `cargo build --release --workspace --locked`, publish it with `tools/release/publish-build.ps1`, then launch the build `dist/current.json` names. Keep `stet-v2-uia.exe`, `stet-v2-clipboard.exe` and `stet-v2-update.exe` beside the desktop executable. Selecting a local server executable and GGUF is explicit; no V1 profile is discovered or imported. Debug profile data resolves from the running executable's workspace to `.runtime/p3-desktop`; release profile data uses `%LOCALAPPDATA%/Stet/V2`. Settings use a schema check, staged replacement and previous readable settings recovery. Verification overrides require `STET_VERIFY=1`.
 
@@ -19,13 +20,20 @@ With saved server/model paths and an unloaded model, F9 captures the selection o
 - **Global Shortcut Collision Backoff**: Win32 error 1409 hotkey collisions (`hotkeys.rs`) use a bounded 5-attempt retry timer with exponential backoff (`[2000, 4000, 8000, 16000, 30000]` ms) before terminating the timer, avoiding indefinite polling loops while allowing external apps to release contested keys. Opening or closing the Shortcut Recorder leaves `retry_attempts` and the active backoff timer intact.
 - **Transient Status Cards**: A panel shortcut pressed while an operation runs raises the window and reports the busy state in a self-dismissing `Info` card, never a sticky `Loading` card: the operation can settle between the pump's snapshot and the card, leaving a sticky one with no replacement. Every settle also clears a loading card the worker owns (`osd::hide_transient`), so no progress card outlives its operation.
 
-Cancel works from the UI and F10 where registration succeeds. Cancelling inference stops only the owned model process. Reload and rerun creates a new model/job identity from the retained original. Busy triggers are refused rather than queued. A changed review revision cannot authorize an old context-menu edit or Replace. A delayed Cancel must match both the job and operation generation. Protected-byte edits that fail validation clear eligibility and offer rerun from original.
+Cancel works from the UI and F10 where registration succeeds. Cancelling
+inference stops only the owned model process. Model loss recovery, repeated
+Load and edit settlement are defined in the [UI contract](UI-CONTRACT.md#5-commands-outside-action).
+A changed review revision cannot authorize an old context-menu edit or Replace.
+A delayed Cancel must match both the job and operation generation.
 
 Component reuse: Tauri 2.11.5 and tauri-build 2.6.3; `similar` 3.2.0 Unicode diff, `rfd` 0.17.2 native file selection, Microsoft `windows-sys` 0.61.2 bindings, and the accepted P0 hotkey pump adapted to official bindings and F10. Guarded clipboard publication and readback are owned by `stet-native`. Rust core/engine/native/wire modules own job/protection/completion/target/settlement policy. Model text is inserted using DOM `textContent`, never executable HTML. The V1 `reference.ico` is retained for provenance; the executable no longer selects it.
 
 Adversarial lifecycle, lease concurrency, startup path, and hotkey backoff regressions are permanently maintained in `crates/stet-desktop/tests/adversarial_challenge.rs`.
 
-Verification is in [the current journey record](../../docs/evidence/p3-journey-2026-10-03.md). New source is not a passed desktop gate. Single-display/English-input hardware cannot prove mixed-DPI or real IME behavior.
+Use the [private desktop smoke](../../tools/verify/README.md#private-desktop-regression)
+to check model recovery and native window behavior on an identified build.
+[Current status](../../docs/STATUS.md) links the dated evidence and open
+hardware, editor and input checks.
 
 ## Current model setup and verification
 
@@ -33,6 +41,6 @@ Ling 3.0 tiny is the first-run catalog recommendation. Other catalog models
 (including LFM3 1.7B for lower VRAM) remain selectable; imported paths and saved
 sampling values are preserved. Recommendation and preset application are separate
 actions. The catalog's backend pin is b12359.
-See the [prompt contract](../../docs/contracts/PROMPT-ENGINEERING-REVIEW.md) and
-[2026-11-13 verification](../../docs/evidence/verification-2026-11-13.md) for the
-expanded LFM3 route, current checks and acceptance limits.
+See the [prompt contract](../../docs/contracts/PROMPT-ENGINEERING-REVIEW.md)
+and [November 13 LFM3 verification](../../docs/evidence/verification-2026-11-13.md)
+for the expanded LFM3 route and evaluation scope.

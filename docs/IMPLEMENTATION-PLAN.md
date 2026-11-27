@@ -6,7 +6,9 @@ Revised 2026-10-02. This is the current execution plan for every package. [DECIS
 
 Deliver a maintainable Windows-first Stet with an owned local correction backend, selectable inline review or the approved silent mode, and one safely authorized replacement or explicit recovery. Rust owns native integration and application policy. UI language/framework is an engineering choice. Preserve V1 and user data; Mac release remains a later hardware gate.
 
-Phases 0–2 are closed at demonstrated probe scope; Phase 3 implementation is under qualification. [STATUS](STATUS.md) owns acceptance, limitations and evidence.
+Phases 0–2 closed at demonstrated probe scope. The delivery packages below
+define what to verify. Current progress, artifact-specific evidence and open
+checks live in [STATUS](STATUS.md) and [TODO](TODO.md).
 
 The [P2 checkpoint](P2-CORRECTNESS-CHECKPOINT.md) preserves detailed historical repair evidence. Its current closure section supersedes the older compaction pause and remaining-manual-matrix gate. Resume from STATUS and the next applicable product task.
 

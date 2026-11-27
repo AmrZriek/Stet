@@ -1,7 +1,7 @@
 # dist/ — the runnable build
 
-This directory holds the one build you should run. Nothing else in the repository is a
-current runnable release.
+This directory holds locally staged builds. `current.json` selects the build for
+the next local launch.
 
 ## Run it
 
@@ -15,6 +15,11 @@ dist\build-<sha>-<stamp>\stet-v2-desktop.exe
 
 The desktop requires three helper executables beside it and does not search for them
 elsewhere, so launch it from inside its own build directory.
+
+If Stet is already open on the same profile, a new launch can activate the
+running instance. Read the process path before attributing a result to the
+newly staged build. Save any draft you need before quitting the old instance
+and launching the selected build.
 
 | File | Role |
 |---|---|
@@ -71,10 +76,12 @@ startup commands are preserved; running this script does not enable startup or l
 |---|---|---|
 | Production | `%LOCALAPPDATA%/Stet/V2` | default |
 | Verification | a scratch directory you own | `STET_VERIFY=1` **and** `STET_DATA_ROOT=<dir>` |
-| Development | `.runtime/profiles/p3-desktop` | development builds only |
+| Development | `.runtime/p3-desktop` | debug executable inside the workspace |
 
 Do not point a verification run at the production profile, and never run a verification
 root without `STET_VERIFY=1`. `STET_DATA_ROOT` only takes effect together with that flag.
+The [desktop profile resolver](../crates/stet-desktop/src/settings_store.rs) owns
+runtime path selection.
 
 ## The rule: a build directory is never rebuilt in place
 
@@ -103,13 +110,15 @@ behind, and `current.json` stays the one pointer to read.
 
 ## Retention
 
-Only the current build is kept. Once a new build is published and its re-hashed manifest
-verifies, the superseded `build-*` directories are removed, so `current.json` always names
-the single runnable build in this directory. `release-<version>/` holds the installer and is
-a separate artifact; it is not pruned with the builds.
+The [staging script](../tools/release/publish-build.ps1) advances `current.json`
+and leaves earlier `build-*` directories in place. Keep any directory still
+used by a running process or referenced by evidence you need. Installer
+artifacts live under `release-<version>/`.
 
 ## Verification state
 
-`MANIFEST.json` records `verified` exactly as the publisher set it; nothing is inferred.
-"Tray startup only" is not physical UI acceptance. A build published from a dirty tree
-records `source.dirty` and `source.dirty_paths` and cannot be attributed to a clean commit.
+`MANIFEST.json` records the verification text supplied at staging and the hashes
+of the exact executable and helpers. Match the artifact and exercise the target
+workflow before making a new acceptance claim. For a dirty build, check
+`source.dirty_paths` to distinguish tracked inputs from untracked workspace
+files. [Dated verification records](../docs/DOCUMENT-MAP.md#4-active-evidence--docsevidence).

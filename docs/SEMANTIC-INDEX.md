@@ -1,62 +1,29 @@
 # Semantic index — find the document you need instead of reading the workspace
 
-Added 2026-10-11. Navigation aid only: it owns no requirement, decision, gate, plan or
-evidence, and where it disagrees with a document it points at, that document wins.
+Updated 2026-11-27. Use the indexes to locate material, then read the matching
+source or owning document in the checkout. The [document map](DOCUMENT-MAP.md)
+records which generation governs.
 
-**2026-11-02 availability:** the canonical `stet` corpus is queryable again. The 2026-10-27
-blocker — vectors without a recorded `embedding_model_sha256` — was resolved by rebuilding the
-canonical database with the current model fingerprint, so the audit scratch copy described
-below is no longer the only searchable index and should not be preferred over the registry.
-Two practical rules learned since:
+## Choose the lookup
 
-- The rebuild needs the embedding endpoint; it does **not** start by itself in every
-  environment. Start `E:\AI\eg2-index\serve_embed.bat` (llama-server, CPU,
-  `http://127.0.0.1:8099`) first, otherwise `build_corpora.py` exits with
-  `no embedding server at http://127.0.0.1:8099`.
-- After substantive edits, rebuild before trusting a hit; a stale hit against a file you just
-  changed is a defect in the index, not evidence about the code.
+| Question | Tool |
+| --- | --- |
+| What calls or depends on a symbol? | Codebase Memory project `D-Projects-Software-Stet`. Use `search_graph` and `trace_path`. |
+| Where is a behavior implemented or documented? | `egindex.search` with `index="stet"`. Use `task="code"` for source or `task="search"` for prose. |
+| Where is an exact filename, error or key? | Search the checkout with `rg`. |
+| Which local build was actually tested? | Start with [STATUS](STATUS.md) and its dated evidence, then compare the live executable and artifact manifest. |
 
-The 2026-10-27 audit index is retained only as a historical measurement:
-
-```powershell
-E:\AI\eg2-index\.venv\Scripts\python.exe -B E:\AI\eg2-index\egindex.py search --db D:\Projects\Software\Stet\.runtime\scratch\audit-2026-10-27\stet-audit.sqlite --query "your question" --task code
-```
-
-To refresh the audit copy with the registered exclusions:
-
-```powershell
-E:\AI\eg2-index\.venv\Scripts\python.exe -B E:\AI\eg2-index\egindex.py build --root D:\Projects\Software\Stet --db D:\Projects\Software\Stet\.runtime\scratch\audit-2026-10-27\stet-audit.sqlite --exclude archive --exclude target --exclude .runtime --exclude .semantic-index --exclude dist --task code --prune
-```
-
-Current state, 2026-11-02: the canonical corpus registry is
-`E:\AI\Harness\tools\semantic_corpora.py`; its `stet` entry points at
-`D:/Projects/Software/Stet` and `E:\AI\eg2-index\indexes\stet.sqlite` — the same
-database the OpenCode/OMP MCP registries and `semsearch -c stet` read.
-`.semantic-index\rebuild.cmd` and `search.cmd` delegate to those canonical tools.
-The build excludes `archive`, `target`, `.runtime`, `.semantic-index` and `dist`;
-`spikes/` and `docs/evidence/` are eligible. Measured on 2026-11-02: an incremental rebuild
-after a documentation-and-frontend edit re-indexed 38 changed files into 1,171 chunks in
-12.3 minutes on the CPU embedder, leaving **587 files / 6,809 chunks** in the canonical
-database. Treat that as the working scale: minutes per handful of changed documents, so
-run it as a background task and do not block a reply on it. The October 11 historical
-build remains at `E:\AI\eg2-index\indexes\stet-v2.sqlite` (179 files / 2,439 chunks) and
-is not a second queryable corpus. The project-local `.semantic-index\stet-v2.sqlite` is
-an empty ignored placeholder. Raw output belongs under the excluded `.runtime/` tree.
-Source documents remain unchanged on disk.
-
-The 2026-10-11 census counted 185 Markdown files and 23,256 files including probe
-output. Those counts and the corpus statistics below are historical measurements,
-not current coverage. The [document map](DOCUMENT-MAP.md) remains the navigation
-catalogue; [workspace cleanup](evidence/workspace-consolidation-2026-10-24.md)
-records retired artifacts.
-The semantic index answers "where is X handled / what does phase 5 require" with the
-handful of chunks that actually match, so a session can read two files instead of thirty.
+The Codebase Memory session project follows this checkout when its watcher is
+active. Check `index_status` and use `check_index_coverage` for the changed paths.
+If the project remains stale, re-index `D:/Projects/Software/Stet` with
+`index_repository` and `persistence: false`. Codebase Memory stores its graph
+outside the checkout.
 
 ## Use it
 
-The embedding endpoint must be running (local, no network). Harnesses auto-start it in
-most environments; when `build_corpora.py` reports
-`no embedding server at http://127.0.0.1:8099`, start it once:
+The semantic query and rebuild use the local embedding endpoint. Reuse a
+compatible endpoint if it is already running. If the builder reports
+`no embedding server at http://127.0.0.1:8099`, start the local embedder:
 
 ```bat
 E:\AI\eg2-index\serve_embed.bat      REM serves http://127.0.0.1:8099
@@ -77,8 +44,8 @@ The tracked wrappers delegate to the same corpus:
 .semantic-index\search.cmd "where is the clipboard privacy suppression flag written" --task code
 ```
 
-Output: path, line span, score and a snippet. `--task search` for documents,
-`--task code` for source. `--json` is for tool calls. One query costs ~0.5 s.
+The result includes a path, line span, score and snippet. `--json` produces
+machine-readable output.
 
 Agents with MCP support can call the same index as a tool ("`egindex mcp`" in
 `E:\AI\eg2-index`, tools `search` and `stats`) instead of shelling out.
@@ -89,8 +56,9 @@ Rebuild after substantive edits with the canonical registry command:
 E:\AI\eg2-index\.venv\Scripts\python.exe -B E:\AI\Harness\tools\build_corpora.py stet
 ```
 
-or `.semantic-index\rebuild.cmd`. Check `corpus_hint.py` or `egindex.stats` for the
-finished count and build time; a partial build must not be presented as complete.
+or `.semantic-index\rebuild.cmd`. Wait for the rebuild to finish, then check
+`egindex.stats(index="stet")` and sample an edited file with a search. A stale
+result should be checked against the checkout.
 
 ## What is indexed
 
@@ -100,9 +68,12 @@ finished count and build time; a partial build must not be presented as complete
 | Historical corpus, 2026-10-11 | 179 files / 2,439 chunks; retained at `E:\AI\eg2-index\indexes\stet-v2.sqlite` |
 | Current build includes | Source, docs, tools, fixtures, `spikes/` and `docs/evidence/`, subject to the registry excludes |
 | Current build excludes | `archive/`, `target/`, `.runtime/`, `.semantic-index/`, `dist/` |
-| Scale | 587 files / 6,809 chunks measured 2026-11-02; an incremental rebuild costs minutes, not hours |
 | Model | EmbeddingGemma 2 (768-d, local, Apache 2.0) via llama.cpp |
-| Rebuild | `build_corpora.py stet` — incremental; unchanged files are skipped, minutes per handful of changed documents |
+| Rebuild | Incremental through the shared registry. Check `egindex.stats` for live counts and build time. |
+
+The October 27 audit copy and the October 11 `stet-v2.sqlite` are historical
+measurements. Query and rebuild the canonical registry entry `stet`. Keep raw
+logs and local evidence under `.runtime/` and working plans under `.planning/`.
 
 Two hygiene rules earn their keep, measured on 2026-10-11: the pre-edit snapshots were
 byte-identical twins of current documents that outranked them (dropping them and the

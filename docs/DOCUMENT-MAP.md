@@ -1,27 +1,25 @@
 # Document map — every Markdown file in this workspace
 
-Updated 2026-10-24. Navigation only. This file says what each document is, where it
-lives and when to open it. It owns no requirement, decision, gate, plan or evidence.
-Where it disagrees with a document it links, that document wins.
+Updated 2026-11-27. This map routes readers to the documents that own
+requirements, decisions, gates, plans and evidence.
 
-Start implementation at [README](README.md). This map answers "what is that file and
-do I need it", not "what should I do next".
+Start implementation at the [engineering guide](README.md). The latest staged
+build and verification are linked from [STATUS](STATUS.md).
 
-[Desktop regressions, 2026-11-08](evidence/desktop-regressions-2026-11-08.md) owns the current
-close-during-load reproduction and repair, cold-load change, native delivery logging gap,
-exact-output LFM3/Qwen/Ling checks, and the remaining unverified Replace target.
+[Desktop regressions, 2026-11-08](evidence/desktop-regressions-2026-11-08.md) records
+the close-during-load and cold-load repairs, delivery logging and model fixtures
+tested in that session.
 
-The [2026-11-02 handoff](HANDOFF-2026-11-02-ENTER-ACCEPT.md) is the current continuation: the
-Enter report read from the live log, the arriving-window fix, what was verified on the product
-surface, and the publish and Codex checks still open.
+The [2026-11-02 handoff](HANDOFF-2026-11-02-ENTER-ACCEPT.md) records the Enter
+report from the live log, the arriving-window fix and verification from that run.
 
 The [2026-11-01 handoff](HANDOFF-2026-11-01-MODEL-LOAD-AND-PREVIEW.md) owns the status card's
 mixed-DPI size, the streaming preview's centring, the answer-instead-of-correction refusals, the
 settled model-load diagnosis and the open catalog decision.
 
-The [public-release handoff](HANDOFF-2026-10-26-PUBLIC-RELEASE.md) records the
-remaining release and owner checks. The older [owner follow-up handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md)
-is a historical checkpoint; consult [STATUS](STATUS.md) for newer work and evidence.
+The [October 26 public-release handoff](HANDOFF-2026-10-26-PUBLIC-RELEASE.md) and
+[October 25 owner handoff](HANDOFF-2026-10-25-OWNER-FOLLOWUPS.md) record the
+qualification state at those checkpoints.
 
 The 2026-10-24 workspace consolidation moved the active implementation from
 `Stet v2` to `D:/Projects/Software/Stet`. The [workspace archive](../archive/README.md)
@@ -79,8 +77,10 @@ Everything here is current. Nothing here is superseded.
 
 | File | What it is | Open it when |
 |---|---|---|
-| [../README.md](../README.md) | Repository front door: state, next step, build and test commands | First. Then `docs/README.md` |
-| [../dist/README.md](../dist/README.md) | **The one runnable build.** Published build layout, the three required helper executables, profile paths and the never-rebuild-in-place rule | Launching or testing Stet |
+| [../README.md](../README.md) | Product overview, setup and build commands | Getting started with Stet |
+| [../AGENTS.md](../AGENTS.md) | Repository entry points for agents | Resuming work in the checkout |
+| [../context.md](../context.md) | System architecture and dated engineering notes | Tracing behavior across components |
+| [../dist/README.md](../dist/README.md) | Selected local build, executable identity, helpers, profiles and retention | Launching or testing Stet |
 | [../archive/README.md](../archive/README.md) | Workspace archive layout: V1 source/profile reference, superseded V2 handoffs/reviews and migration records | Locating retained pre-consolidation material |
 
 ### docs/ — procedure, state and plan
@@ -101,7 +101,7 @@ Everything here is current. Nothing here is superseded.
 | [P2-CORRECTNESS-CHECKPOINT.md](P2-CORRECTNESS-CHECKPOINT.md) | Package 2 saved evidence checkpoint; execution-only | Needing a specific prior P2 result |
 | [CODEX-COMPUTER-USE-HANDOFF.md](CODEX-COMPUTER-USE-HANDOFF.md) | Owner-requested GPT-6 Luna GUI-testing assignment, 2026-10-01, **complete at its stated scope** | Reading its report or dispatch receipt only. Do not rerun |
 | [DOCUMENT-MAP.md](DOCUMENT-MAP.md) | This file | Locating any document |
-| [SEMANTIC-INDEX.md](SEMANTIC-INDEX.md) | Shared semantic corpus over code and documents; query/rebuild commands, document precedence and duplicate findings | Asking a question rather than looking for a named file |
+| [SEMANTIC-INDEX.md](SEMANTIC-INDEX.md) | Shared semantic corpus and code graph, query and refresh commands, and document precedence | Finding the owner of a concept or tracing a symbol |
 
 ### docs/contracts — approved baseline with dated additions
 
@@ -124,6 +124,8 @@ task list or permission.
 
 | File | What it records |
 |---|---|
+| [evidence/stet-desktop-reliability-2026-11-27.md](evidence/stet-desktop-reliability-2026-11-27.md) | Runtime incident, why the suite stayed green, recovery repairs, exact build verification and open native checks |
+| [evidence/audit-2026-11-22-independent-review.md](evidence/audit-2026-11-22-independent-review.md) and [remediation plan](evidence/audit-2026-11-22-remediation-plan.md) | Adjudicated findings and tested acceptance criteria from the prior audit |
 | [evidence/review-2026-09-28.md](evidence/review-2026-09-28.md) | Owner-level documentation review and handoff revision |
 | [evidence/planning-review-2026-09-30.md](evidence/planning-review-2026-09-30.md) | Architecture/reuse planning revision; documentation evidence only |
 | [evidence/p2-live-run-2026-09-29.md](evidence/p2-live-run-2026-09-29.md) | First live native probe run, 2026-09-29 |

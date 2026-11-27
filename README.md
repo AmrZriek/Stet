@@ -41,6 +41,8 @@ Stet is useful for messages, emails, drafts, dictated text and Markdown notes. I
 3. Choose **CPU** or a compatible **NVIDIA CUDA** server, then select **Load model**. The CUDA download includes the separate runtime it requires. No paid inference account or API key is needed for local correction.
 4. Select text in a compatible application and press **F9**. Inspect the result in Review, then copy it or choose **Replace selection**.
 
+If the model stops during a correction, choose **Load model** in **Settings → Models**. Once it is ready, return to Review and choose **Rerun** to use the retained original. If an edit is refused, the dialog keeps your draft and shows the reason.
+
 | Default shortcut | Action |
 | --- | --- |
 | **F9** | Full Correction in Review. |
@@ -79,7 +81,7 @@ Stet protects supported Markdown/XML syntax, code, URLs, identifiers and your pr
 - **Long selections take longer.** Supported passages can be split into chunks. Context limits, indivisible spans, changed protected content, incomplete output or incompatible layout can cause a refusal. Refused output is not eligible for replacement.
 - **Delivery depends on the target.** Switching windows, moving the selection or editing the document can invalidate the capture. Verification and undo depend on the application and current target state; do not assume a refused operation changed nothing unless the reported outcome says so.
 
-For a problem report, include the Stet version, Windows version, target application, mode, model and displayed error. Prefer a short synthetic example over private writing. The [verification notes](docs/evidence/verification-2026-11-13.md) distinguish automated checks from remaining manual acceptance.
+For a problem report, include the Stet version, Windows version, target application, mode, model and displayed error. Prefer a short synthetic example over private writing. The [engineering status](docs/STATUS.md) links the latest verified build and remaining manual checks.
 
 ## Build from source
 
@@ -92,6 +94,8 @@ node --test crates/stet-desktop/web/tests/*.test.mjs
 ```
 
 Keep `stet-v2-uia.exe`, `stet-v2-clipboard.exe` and `stet-v2-update.exe` beside `stet-v2-desktop.exe`. Models and inference servers are acquired separately. See the [desktop development notes](crates/stet-desktop/README.md), [packaging guide](tools/packaging/README.md), [native integration notes](crates/stet-native/README.md) and [project context](context.md).
+
+For local build identity, test scope and repository navigation, start with the [engineering guide](docs/README.md).
 
 ## Earlier Stet
 

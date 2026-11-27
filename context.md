@@ -2,6 +2,10 @@
 
 Stet is a Windows desktop application for local text correction and refinement. Model quality, latency and application compatibility depend on the selected model, hardware and target.
 
+For the staged build, the latest native verification and open acceptance, start at
+[current status](docs/STATUS.md). For repository and retrieval entry points, see the
+[engineering guide](docs/README.md).
+
 ## System Architecture
 
 The application is decomposed into focused Rust crates:
@@ -103,9 +107,12 @@ failed preference save. The Windows packaging release mode signs staged
 executables before manifest generation, verifies the Ed25519 manifest signature,
 then signs and verifies the installer. See the [packaging guide](tools/packaging/README.md).
 
-## Verification and current local artifact
+## November 15 verification
 
-Local build: `dist/build-cc5a762-20261115T152631/` (dirty-source manifest published prior to doc/git commit; shortcuts and `StetV2` startup retargeted locally via `point-shortcuts.ps1`). The [dated verification record](docs/evidence/verification-2026-11-13.md) remains the baseline release verification reference. Automated gates after the 2026-11-15 edits pass: `1,102` workspace Rust tests (`20` gated/fixture ignored), `260` web tests, `52` Python evaluation tests, strict Clippy (`-D warnings`), and `cargo fmt --all --check`; real LFM3-1.7B-Q8_0 suites pass `9/9` default and `24/24` LFM3 edit regressions. Multi-day live desktop testing (`F9 -> Enter`, rare verbatim greedy outputs, and clean-machine/signing release steps) remains open prior to public release.
+Build `build-cc5a762-20261115T152631` staged the November 15 changes. Its run
+passed 1,102 workspace Rust tests with 20 ignored, 260 web tests, 52 Python
+evaluation tests, strict Clippy and formatting. The real LFM3-1.7B-Q8_0 suites
+passed 9/9 default and 24/24 edit cases. [November 13 baseline verification](docs/evidence/verification-2026-11-13.md).
 
 ## Model and prompt state
 

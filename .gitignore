@@ -14,6 +14,9 @@ __pycache__/
 /.runtime/
 /crates/stet-desktop/gen/
 
+# Working plans, checkpoints and temporary findings stay local.
+/.planning/
+
 # Probe run output. Every run writes its own evidence directory, and the
 # committed record of a run is its report under docs/evidence, not the raw
 # output. Anchored so docs/evidence/ (the reports) stays tracked.

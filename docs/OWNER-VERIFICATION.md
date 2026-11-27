@@ -1,7 +1,35 @@
 # Owner verification — remaining manual checks
 
+## Current desktop checks
+
+Use the staged executable from the [November 27 evidence](evidence/stet-desktop-reliability-2026-11-27.md)
+and confirm the live process is running that executable. Save any original or
+draft you need before exiting a previous session. Record the executable hash and
+test editor, model and backend with each observation.
+
+1. **Resume with a CUDA model loaded.** On the affected hardware, observe the
+   next sleep/wake with a disposable review. Compare Windows device events with
+   the app state and `events.jsonl`. If the in-use GPU disappears, Stet should
+   expose model recovery and retain the incomplete review. After the device is
+   available, Load should reach Ready and Rerun should reuse the original. A
+   wake where the GPU stays present only exercises the healthy-resume path.
+2. **Replace and Undo in a real editor.** Use disposable text in a browser or
+   WebView2 editor. Capture with F9, wait for a complete correction, save a manual
+   edit and Replace. Compare the target document and the reported delivery and
+   clipboard status. If the app verifies delivery and enables Undo, invoke it
+   and read back the restored document.
+3. **Refused Save through WebView2.** In an isolated review, reproduce an edit
+   refusal and confirm the actual error is visible and the exact draft stays
+   editable. Verify that a subsequent successful Save closes the dialog.
+
+The recorded native server-exit smoke covers process loss and reload with a
+synthetic profile. The supported test paths and their limits are described in
+the [smoke guide](../tools/verify/README.md#private-desktop-regression).
+
+## Earlier acceptance inventory
+
 2026-10-25 review: this is a historical inventory of acceptance requirements,
-not a current count of untested features. The [current UI and journey review](evidence/ui-review-2026-10-25.md)
+not a current count of untested features. The [October UI and journey review](evidence/ui-review-2026-10-25.md)
 records sampled live observations and remaining gaps. Old test totals and retired
 screenshot sets below do not qualify the current binary. Startup and update steps
 that describe earlier implementation stages must be reconciled with the installed
@@ -47,13 +75,12 @@ carried into §15 and §16 below; TODO keeps the record of how they were written
 
 ## 1. How to run this batch
 
-### 1.1 Use the build the Lead names
+### 1.1 Identify the build under test
 
-The build identity is recorded on the `docs/STATUS.md` build line, and **that line is final for this push**: it
-names the artifact the evidence was captured on. Confirm you are testing that exact binary before you start; a
-pass against a different binary does not count. Rebuilding the binary changes its hash (Tauri re-embeds a resource
-timestamp), so hash it once and leave it alone after the capture. This document deliberately does not repeat the
-hash; read it from STATUS.
+Find the selected local build in `dist/current.json` and compare its hash with the
+dated evidence linked from [STATUS](STATUS.md). Capture the live process path
+and hash before testing. A rebuild can change the hash because Tauri re-embeds a
+resource timestamp. Keep the artifact used for a run with its evidence.
 
 The final screenshot set was captured against that same binary: `.runtime\verify\views\manifest.json`
 lists 21 images from a single executable hash, with the native tray set (`.runtime\verify\tray\`) as its
@@ -67,11 +94,9 @@ $exe = Join-Path 'D:\Projects\Software\Stet\dist' ((Get-Content 'D:\Projects\Sof
 (Get-Item $exe).Length
 ```
 
-Record the two values next to your results — they are the identity of the build you actually tested. **The
-identity that counts is the build line in `docs/STATUS.md`; read it there and use it here. This section
-deliberately carries no hash of its own, because a copy in a document goes stale the moment the binary is
-rebuilt.** If STATUS names no build line for this push, stop and ask the Lead before testing: a run against an
-unidentified binary cannot be recorded as evidence.
+Record the path, hash and size next to your results. If the live process uses a
+different file from `dist/current.json`, use its actual path and identify the build
+by its own manifest.
 
 Quit any other Stet instance first, including a V1 installation, so the global hotkeys belong to the
 build under test. This product no longer reads or imports a V1 profile; nothing in this batch

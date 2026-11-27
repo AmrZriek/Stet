@@ -1,6 +1,20 @@
 # Stet V2 task list
 
-Updated 2026-11-08. Follow [STATUS](STATUS.md).
+Updated 2026-11-27. Follow [STATUS](STATUS.md).
+
+## Current desktop follow-up
+
+- [ ] Verify sleep/wake recovery on the affected GPU and a fresh editor
+      Capture → Edit → Replace → Undo using the recorded November 27 executable.
+- [ ] Exercise a refused Save through the real WebView2 bridge and confirm the
+      draft stays editable. The headless Chromium check covered this with a
+      synthetic bridge.
+
+Use the [current owner checks](OWNER-VERIFICATION.md#current-desktop-checks) and
+record observations against the [verified build](evidence/stet-desktop-reliability-2026-11-27.md).
+
+## Earlier checkpoints
+
 - **2026-11-08:** close/load repairs and automated private-desktop regression are implemented.
   LFM3 stays selected; its three basic built-in modes now pass 9/9 original and 24/24 additional
   exact synthetic cases through the real engine using a template-specific structured protocol.

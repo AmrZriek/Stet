@@ -4,8 +4,8 @@ Local semantic search over the Stet workspace (code + docs), using **EmbeddingGe
 through the toolkit at `E:\AI\eg2-index`. The corpus is registered once in the harness
 registry and shared by the MCP servers, `semsearch`, and the wrappers here.
 
-**Start with [`../docs/SEMANTIC-INDEX.md`](../docs/SEMANTIC-INDEX.md)** — usage,
-document precedence rules and the duplicate findings live there.
+The [retrieval guide](../docs/SEMANTIC-INDEX.md) covers Codebase Memory, semantic
+search, refresh verification and document precedence.
 
 ## Canonical locations
 
@@ -14,7 +14,7 @@ document precedence rules and the duplicate findings live there.
 | Registry entry (`stet`) | `E:\AI\Harness\tools\semantic_corpora.py` |
 | Workspace root | `D:/Projects/Software/Stet` |
 | Database | `E:\AI\eg2-index\indexes\stet.sqlite` |
-| Embedding endpoint | `http://127.0.0.1:8099` (harnesses auto-start it) |
+| Embedding endpoint | `http://127.0.0.1:8099` |
 
 ## Contents
 
@@ -62,9 +62,8 @@ tool calls. Agents with MCP support can call the same corpus as the `stet` index
 - The registry excludes `archive`, `target`, `.runtime`, `.semantic-index` and `dist`;
   `spikes/` and `docs/evidence/` are intentionally eligible under the canonical entry.
 - `build_corpora.py` passes `--prune`, so deleted or renamed files are dropped.
-- Rebuild is incremental (size + mtime gate), so a docs-only edit re-embeds seconds of
-  work. The first full build is large (thousands of chunks) and the CPU embedder takes
-  hours; run it as a background task.
+- Rebuild is incremental. Check `egindex.stats(index="stet")` and a search for
+  one of the edited topics when it finishes.
 - The database and JSON reports are local, regenerable products, not source. The
   registry, wrappers and this README are tracked.
 - Index internals, server flags and the model install: `E:\AI\eg2-index\README.md`,

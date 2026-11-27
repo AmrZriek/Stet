@@ -1,5 +1,23 @@
 # Stet V2 status
 
+## 2026-11-27 desktop reliability
+
+**Staged local build** `build-33e2e7c-20261127T153246` from `33e2e7c`.
+Read `dist/current.json` and its manifest to identify the selected build.
+Check the live process path before testing because the previous session was
+left open at handoff. [Local build guide](../dist/README.md).
+
+Review now explains how to recover from model loss, Ready disables Load, and
+Save waits for the worker to settle. The exact executable passed an isolated
+native CUDA server-exit/reload and close smoke. The audit records the Windows
+crash chronology, automated results and the artifact digest.
+[November 27 reliability evidence](evidence/stet-desktop-reliability-2026-11-27.md).
+
+Physical GPU loss on wake, a fresh editor Replace/Undo and native Save refusal
+settlement remain open on this build. [Current owner checks](OWNER-VERIFICATION.md#current-desktop-checks).
+
+## Earlier checkpoints
+
 **2026-11-19 — November 18 sweep disposition.**
 The native clipboard helper reports clipboard STA launch and channel failures as errors. The workspace reduces debug information in development and test builds, removes unused UIA dependencies and native Win32 features, and updates the Windows dialog dependency. The explicit Copy command still uses the existing synchronous path. The proposed async implementation remains deferred until overlapping Copy requests preserve the order of user actions.
 
@@ -290,10 +308,9 @@ The owner's Codex `target_mismatch` report is separate and untouched.
 See [evidence](evidence/enter-accept-2026-11-02.md); contract §8 Review bullet.
 
 **2026-11-01 owner request pass: title-bar close, shortcuts, model identity, logging defaults.**
-The running build was four days stale (`c7fea05`); the tree is now published as
-`dist/build-703bd0f-...` (dirty tree: the inherited CRLF copy of `base-v1-full.txt`,
-recorded in MANIFEST.json). Superseded `build-*` directories were removed after this build
-was published and verified, so `current.json` names the only runnable build in `dist/`.
+The running build was four days stale (`c7fea05`). The November 1 run staged
+`dist/build-703bd0f-...` with the inherited CRLF copy of `base-v1-full.txt`
+recorded as dirty in its manifest. That run removed superseded build directories.
 
 The title-bar × now goes through a host `window_command` instead of the optional webview
 window API, so it always has an effect: hide to the tray, and quit outright when no tray

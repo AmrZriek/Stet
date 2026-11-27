@@ -1,24 +1,28 @@
 # Start here — Stet V2
 
-Updated 2026-10-24. This is the only implementation entry point. An assignment to review/tidy documentation ends with that work; it does not start application implementation. When assigned implementation, carry the approved rewrite through the ordered packages to a verified Windows release candidate and concrete release proposal.
+Updated 2026-11-27. This guide routes Stet engineering work to the owning
+documents. Work within the current assignment and use the package plan for
+implementation scope and exits.
 
 Looking for a specific file? The [document map](DOCUMENT-MAP.md) catalogues every
 Markdown file in the workspace — active, evidence, code-level, archived and
 local-only — with what it is and when to open it.
 
-The [semantic index](SEMANTIC-INDEX.md) documents the shared `stet` corpus, its
-query/rebuild commands and document precedence. The corpus is registered in
-`E:\AI\Harness\tools\semantic_corpora.py` and stored at
-`E:\AI\eg2-index\indexes\stet.sqlite`; rebuild it after substantive edits.
+The [retrieval guide](SEMANTIC-INDEX.md) covers the shared `stet` corpus,
+Codebase Memory, refresh commands and document precedence.
 The snapshots in `docs/archive/` remain hash-locked provenance and must not be edited.
 
 ## Resume the current work
 
-Read [STATUS](STATUS.md) and [TODO](TODO.md). Then open only the matching [implementation-plan](IMPLEMENTATION-PLAN.md) section and [reuse strategy](REUSE-STRATEGY.md). Inspect actual source and preserve concurrent changes.
+Read [STATUS](STATUS.md) for the staged build and latest evidence, then
+[TODO](TODO.md) for open work. Select the matching [implementation plan](IMPLEMENTATION-PLAN.md)
+section and [reuse strategy](REUSE-STRATEGY.md) for changes to a delivery package.
+Inspect actual source and preserve concurrent changes.
 
 Phases 0–2 closed under the 2026-10-02 owner amendment after useful library substitutions and a practical text/clipboard check. Earlier remaining-manual-matrix instructions are historical. Keep known limitations visible in production work without restarting the probe campaign.
 
-Computer use uses owned fixtures with one desktop owner at a time. An owner instruction from 2026-10-10 assigns computer use and trivial tasks to GPT-6 Luna for token efficiency; diagnosis and acceptance stay with the coordinator. Detailed P2 repair documents and old handoffs are investigation references, not a required startup reading list.
+Run desktop tests with owned fixtures and one desktop owner at a time. Read
+detailed P2 repairs and earlier handoffs when investigating those changes.
 
 The implementation root is `D:/Projects/Software/Stet/`, consolidated from the former
 `Stet v2` workspace on 2026-10-24. V1 source and retained profile files are read-only
@@ -83,10 +87,10 @@ removed, promoted, archived or renamed, or a link target moves. It stays navigat
 Byte-identical snapshots and pre-edit copies are hash-locked in the archive manifests: never
 edit one to repair a link. Record the defect in the map and give the current location there.
 
-The committed record of a run is its report under `docs/evidence/`. The former root
-`evidence/` and obsolete runtime/spike artifacts were retired during workspace cleanup.
-Historical reports retain the paths they observed; those paths do not promise a live
-artifact. New local output belongs under `.runtime/scratch/<task>/`.
+Use `docs/evidence/` for portable run reports, `.runtime/` for raw local output, and
+`.planning/` for local task checkpoints. The former root `evidence/` and obsolete
+runtime/spike artifacts were retired during workspace cleanup. Historical reports
+retain the paths they observed at the time of the run.
 
 ## Completion and external prerequisites
 
