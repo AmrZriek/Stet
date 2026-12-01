@@ -668,11 +668,44 @@ async fn lfm3_spelling_runs_both_views_without_applying_context_only_grammar_edi
         .filter(|r| r["endpoint"] == "/v1/chat/completions")
         .collect();
     assert_eq!(completions.len(), 2);
+    let confirmation: Value = serde_json::from_str(
+        completions[1]["body"]["messages"][1]["content"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(confirmation["words"], json!({"comming": null}));
+    assert_eq!(confirmation["quotation"], "They was comming.");
     for request in completions {
         assert!(request["body"].get("repeat_penalty").is_none());
     }
     drop(requests);
     assert_eq!(server.stop().1, 2);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn lfm3_spelling_skips_confirmation_when_no_independent_word_changes() {
+    let server = Server::start(8192, Tokens::Quarter, structured_words, None, None);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let source = "They was early.";
+    let mut job = CorrectionJob::with_task(
+        Identity {
+            job: 1,
+            model: 1,
+            config: 1,
+        },
+        stet_v2_core::protection::full_correction(source, &[]).unwrap(),
+        stet_v2_core::correction::Task::Spelling,
+    );
+    let id = job.identity();
+    backend
+        .correct_cancelable(&mut job, id, CancellationToken::new(), |_| true)
+        .await
+        .unwrap();
+    assert_eq!(job.corrected(), Some(source));
+    assert_eq!(server.stop().1, 1);
     backend.stop();
 }
 

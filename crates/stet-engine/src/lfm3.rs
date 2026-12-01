@@ -415,30 +415,24 @@ fn decode_words(raw: &str, words: &BTreeSet<String>) -> Result<Value, EngineErro
     Ok(value)
 }
 
-pub fn spelling(source: &str, independent: &str, contextual: &str) -> Result<String, EngineError> {
-    let words = words(source);
-    let independent = decode_words(independent, &words)?;
-    let contextual = decode_words(contextual, &words)?;
+fn is_spelling_change(original: &str, candidate: &str) -> bool {
+    candidate.to_lowercase() != original.to_lowercase()
+        && (!candidate.eq_ignore_ascii_case("null")
+            || original.to_ascii_lowercase().starts_with("nul"))
+        && same_spelling_script(original, candidate)
+}
+
+fn spelling(source: &str, independent: &Value, contextual: &Value) -> String {
     let mut result = source.to_owned();
     for span in spelling_word_spans(source).into_iter().rev() {
         let original = &source[span.clone()];
-        let first = independent[original].as_str().ok_or_else(protocol)?;
-        let second = contextual[original].as_str().ok_or_else(protocol)?;
-        // A context-only change can be a grammar edit (seen->saw, cat->cats). Both
-        // dictionary and contextual requests must identify the word as misspelled.
-        // Also ignore literal "null" echoes of the input JSON null placeholder unless the
-        // source word itself starts with "nul" (e.g. a typo like "nul" -> "null").
-        let is_placeholder_null = |candidate: &str| {
-            candidate.eq_ignore_ascii_case("null")
-                && !original.to_ascii_lowercase().starts_with("nul")
+        let (Some(first), Some(second)) = (
+            independent[original].as_str(),
+            contextual[original].as_str(),
+        ) else {
+            continue;
         };
-        if first.to_lowercase() == original.to_lowercase()
-            || second.to_lowercase() == original.to_lowercase()
-            || is_placeholder_null(first)
-            || is_placeholder_null(second)
-            || !same_spelling_script(original, first)
-            || !same_spelling_script(original, second)
-        {
+        if !is_spelling_change(original, first) || !is_spelling_change(original, second) {
             continue;
         }
         // Context confirms that an edit is needed; use the independent spelling
@@ -460,7 +454,7 @@ pub fn spelling(source: &str, independent: &str, contextual: &str) -> Result<Str
         };
         result.replace_range(span, &replacement);
     }
-    Ok(result)
+    result
 }
 
 /// Normalize CRLF/CR breaks to LF and strip stray U+FEFF BOM code points before sending
@@ -1385,17 +1379,16 @@ impl OwnedBackend {
         let wire = WireText::new(&wire_content, markers);
         match route {
             Route::Spelling => {
-                let words = words(content);
+                let mut words = words(content);
                 if words.is_empty() {
                     return Ok((content.to_owned(), None));
                 }
-                let input: serde_json::Map<String, Value> =
-                    words.iter().map(|w| (w.clone(), Value::Null)).collect();
-                let scaffold: serde_json::Map<String, Value> =
-                    words.iter().map(|w| (w.clone(), json!(w))).collect();
-                let format = words_format(&words);
-                let mut outputs = Vec::new();
+                let mut independent = None;
                 for context in [false, true] {
+                    let input: serde_json::Map<String, Value> =
+                        words.iter().map(|w| (w.clone(), Value::Null)).collect();
+                    let scaffold: serde_json::Map<String, Value> =
+                        words.iter().map(|w| (w.clone(), json!(w))).collect();
                     let system = words_system(context, additional);
                     let user = if context {
                         json!({"quotation": wire.text, "words": &input})
@@ -1405,7 +1398,7 @@ impl OwnedBackend {
                     .to_string();
                     let (output, report) = self
                         .lfm3_completion(
-                            (&system, &user, content, format.clone()),
+                            (&system, &user, content, words_format(&words)),
                             capacity,
                             &json!(scaffold).to_string(),
                             (prefix, retried, reset),
@@ -1415,11 +1408,22 @@ impl OwnedBackend {
                         .await?;
                     reports.push(report);
                     self.last_run = Some(json!({"adapter":ID,"chunk_reports":reports}));
-                    outputs.push(output);
+                    let decoded = decode_words(&output, &words)?;
+                    if let Some(first) = independent {
+                        return Ok((spelling(content, &first, &decoded), None));
+                    }
+                    // A context-only change could be grammar. Confirm only viable independent edits.
+                    words.retain(|word| {
+                        decoded[word]
+                            .as_str()
+                            .is_some_and(|candidate| is_spelling_change(word, candidate))
+                    });
+                    if words.is_empty() {
+                        break;
+                    }
+                    independent = Some(decoded);
                 }
-                // The spelling answer is a word map merged across two views, so there is no
-                // text to show until both have finished.
-                spelling(content, &outputs[0], &outputs[1]).map(|text| (text, None))
+                Ok((content.to_owned(), None))
             }
             Route::Notes { builtin } => {
                 if !wire.has_editable_text() {
@@ -1974,14 +1978,14 @@ mod tests {
     #[test]
     fn spelling_requires_both_views_and_preserves_grammar_case_and_markers() {
         let source = "They was comming __STET_0_0__ and seen cat.";
-        let first = r#"{"They":"they","was":"was","comming":"coming","and":"and","seen":"seen","cat":"cat"}"#;
-        let second = r#"{"They":"They","was":"were","comming":"coming","and":"and","seen":"saw","cat":"cats"}"#;
+        let first = json!({"They":"they","was":"was","comming":"coming","and":"and","seen":"seen","cat":"cat"});
+        let second = json!({"was":"were","comming":"coming","seen":"saw","cat":"cats"});
         assert_eq!(
-            spelling(source, first, second).unwrap(),
+            spelling(source, &first, &second),
             "They was coming __STET_0_0__ and seen cat."
         );
         assert_eq!(
-            spelling("TEH", r#"{"TEH":"the"}"#, r#"{"TEH":"tea"}"#).unwrap(),
+            spelling("TEH", &json!({"TEH":"the"}), &json!({"TEH":"tea"})),
             "THE"
         );
     }
@@ -2005,8 +2009,9 @@ mod tests {
         assert!(decode_notes(r#"{"notes":"- ok","extra":1}"#).is_err());
         assert!(decode_notes(r#"{"corrected":"- ok"}"#).is_err());
         assert_eq!(decode_notes(r#"{"notes":"- ok"}"#).unwrap(), "- ok");
-        assert!(spelling("word", r#"{"word":""}"#, r#"{"word":"word"}"#).is_err());
-        assert!(spelling("word", r#"{"word":"\",\n"}"#, r#"{"word":"word"}"#).is_err());
+        let expected = words("word");
+        assert!(decode_words(r#"{"word":""}"#, &expected).is_err());
+        assert!(decode_words(r#"{"word":"\",\n"}"#, &expected).is_err());
     }
 
     #[test]
@@ -2090,11 +2095,8 @@ mod tests {
             "word",
             "Wait, need to correct the word"
         ));
-        let raw = r#"{"Привет":"Hello","بالعالم":"Bilalam"}"#;
-        assert_eq!(
-            spelling("Привет بالعالم", raw, raw).unwrap(),
-            "Привет بالعالم"
-        );
+        let raw = json!({"Привет":"Hello","بالعالم":"Bilalam"});
+        assert_eq!(spelling("Привет بالعالم", &raw, &raw), "Привет بالعالم");
     }
 
     #[test]
@@ -2437,15 +2439,12 @@ mod tests {
     #[test]
     fn spelling_ignores_literal_null_placeholder_echoes() {
         let source = "applied isd unclear";
-        let first = r#"{"applied":"null","isd":"null","unclear":"null"}"#;
-        let second = r#"{"applied":"applied","isd":"is","unclear":"unclear"}"#;
-        assert_eq!(
-            spelling(source, first, second).unwrap(),
-            "applied isd unclear"
-        );
+        let first = json!({"applied":"null","isd":"null","unclear":"null"});
+        let second = json!({"isd":"is"});
+        assert_eq!(spelling(source, &first, &second), "applied isd unclear");
         // A real typo for "null" still corrects when both views agree.
         assert_eq!(
-            spelling("nul", r#"{"nul":"null"}"#, r#"{"nul":"null"}"#).unwrap(),
+            spelling("nul", &json!({"nul":"null"}), &json!({"nul":"null"})),
             "null"
         );
     }

@@ -742,10 +742,12 @@ the remaining release gates.
   rows. Inspection adds `taskName`, `taskKind`, `taskAvailable` and `taskReason`.
   Missing, ambiguous, disabled, empty and unsupported rows refuse before capture.
 - Silent corrections report through the V1-style non-activating on-screen status
-  window. It has no clipboard/edit/Undo authority. Failure to create/render it
-  falls back to the visible main status path. DOM acknowledgment is not physical
-  display/focus acceptance. It holds one apparent size on every display (see the
-  2026-11-01 amendment), positioned from the physical work area under the pointer.
+  window, with the label, dot and message centered as a group. A changed, admitted
+  result is copied. An unchanged result reports “No changes found.” and releases
+  the proof without writing to the clipboard. Failure to create or render the status
+  window falls back to the visible main status path. DOM acknowledgment is not physical
+  display/focus acceptance. The card keeps its logical size and is positioned at the
+  bottom center of the physical work area under the pointer.
 - GPU layers accepts `null` for Auto or an unsigned 32-bit number; flash attention
   accepts `"auto"`, `true` (On), or `false` (Off). Dedicated hardware actions require
   an unloaded backend and no active proof or chat operation. Stored V1 sentinel

@@ -1120,7 +1120,7 @@ fn publish_clipboard_text(text: &str) -> Result<usize, String> {
 /// Silent mode's verification gate. It copies only the same complete, eligible, uncancelled
 /// proof that Review would let the owner copy explicitly; silent mode never replaces text, so
 /// "verified" here is the admission/eligibility verdict, never a paste receipt.
-fn silent_admitted_text(view: &Value) -> Result<String, String> {
+fn silent_admitted_text(view: &Value) -> Result<Option<String>, String> {
     if view["cancelled"] == true {
         return Err("the capture was cancelled".into());
     }
@@ -1134,11 +1134,14 @@ fn silent_admitted_text(view: &Value) -> Result<String, String> {
         return Err("the correction did not pass the result gates".into());
     }
     match view["corrected"].as_str() {
-        Some(text) if !text.is_empty() => Ok(text.to_owned()),
-        Some(_) => Err("the admitted correction is empty".into()),
+        Some(text) if text.is_empty() => Err("the admitted correction is empty".into()),
+        Some(text) if view["original"].as_str() == Some(text) => Ok(None),
+        Some(text) => Ok(Some(text.to_owned())),
         None => Err("no complete correction is available".into()),
     }
 }
+
+const SILENT_NO_CHANGES: &str = "No changes found.";
 
 fn silent_copied_notice(characters: usize) -> String {
     format!(
@@ -1192,7 +1195,7 @@ fn silent_reason(error: String, binding: &str) -> String {
     format!("Silent mode: {error}")
 }
 
-/// A copied silent proof is finished: release it exactly like Discard so the retained-proof
+/// A delivered or unchanged silent proof is finished: release it like Discard so the retained-proof
 /// gate does not block the next silent press. It never minted undo authority (the capture
 /// cleared any previous grant and silent mode never calls replace), and this does not consume
 /// one either.
@@ -1225,8 +1228,8 @@ fn mark_history_copied(shared: &Arc<Mutex<Shared>>, id: &Option<String>) {
 }
 
 /// Silent mode's entire behaviour once its capture settled. Returns the notice to surface.
-/// A verified correction is copied exactly once through `copy` and its proof released;
-/// anything else copies nothing and leaves the review state untouched.
+/// A verified change is copied once. A verified no-op settles without touching the clipboard.
+/// Both release the proof; a failed correction or copy keeps its recovery state.
 fn silent_finish(
     shared: &Arc<Mutex<Shared>>,
     success: bool,
@@ -1278,13 +1281,17 @@ fn silent_finish_with(
             return notice;
         }
     };
-    match copy(&text) {
+    match text.as_deref().map(copy).transpose() {
         Ok(characters) => {
             *job = None;
             *captured = None;
             *review = None;
-            mark_history_copied(shared, last_history);
-            let notice = silent_copied_notice(characters);
+            let notice = if let Some(characters) = characters {
+                mark_history_copied(shared, last_history);
+                silent_copied_notice(characters)
+            } else {
+                SILENT_NO_CHANGES.to_owned()
+            };
             set(shared, |view| release_silent_proof(view, &notice));
             notice
         }
@@ -4633,7 +4640,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 });
             }
         } else if let Some(notice) = &silent_notice {
-            let kind = if cancel.is_cancelled() {
+            let kind = if cancel.is_cancelled() || notice == SILENT_NO_CHANGES {
                 osd::OsdKind::Info
             } else if success && job.is_none() {
                 osd::OsdKind::Success
@@ -8546,6 +8553,28 @@ mod silent_tests {
         assert_eq!(view["eligible"], false);
         assert_eq!(view["status"].as_str(), Some(notice.as_str()));
         assert!(job.is_none() && captured.is_none() && review.is_none());
+    }
+
+    #[test]
+    fn an_unchanged_silent_result_leaves_the_clipboard_alone_and_releases_the_proof() {
+        let mut view = verified_view();
+        view["corrected"] = view["original"].clone();
+        let shared = shared(view);
+        let (mut job, mut captured, mut review) = (None, None, None);
+        let notice = silent_finish_with(
+            &shared,
+            true,
+            &mut job,
+            &mut captured,
+            &mut review,
+            &None,
+            |_| panic!("unchanged text must not write to the clipboard"),
+        );
+        assert_eq!(silent_osd_summary(&notice), SILENT_NO_CHANGES);
+        let view = &shared.lock().unwrap().view;
+        assert_eq!(view["job"], 0);
+        assert_eq!(view["eligible"], false);
+        assert_eq!(view["status"], SILENT_NO_CHANGES);
     }
 
     #[test]

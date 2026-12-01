@@ -1,5 +1,22 @@
 # Stet V2 status
 
+## 2026-12-01 — Silent correction
+
+The live CUDA-backed desktop (`target/release`, PID 32704) took 5.4 seconds
+for Spelling and 1.5 seconds for Full Correction on the same 181-character
+selection. The profile assigned these tasks to F10 and Shift+F10 respectively.
+Spelling now sends only independently flagged words for contextual confirmation.
+On the same Ling model, a synthetic 173-character selection gave the same
+corrected text with 145 completion tokens instead of 253.
+
+The Windows release candidate in `.runtime/silent-release-9477e820/release`
+passed the private native close smoke. Its desktop SHA-256 is
+`f93d134105eed7edf2e1314c057d88937099f11a4fa306a006b0462dc398c0f6`.
+The workspace passed 1,224 Rust tests with 20 ignored, 288 web tests and 13
+exact Ling cases. The Chromium OSD probe measured centered short and clipped
+messages. The candidate was built from the current working tree. The active
+production process and `dist/current.json` still select earlier binaries.
+
 ## 2026-11-27 desktop reliability
 
 **Staged local build** `build-33e2e7c-20261127T153246` from `33e2e7c`.
