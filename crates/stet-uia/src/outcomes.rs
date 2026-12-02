@@ -51,6 +51,8 @@ pub const TERMINAL_WINDOW_CLASSES: &[&str] = &[
     "mintty",
     "PuTTY",
     "VirtualConsoleClass",
+    "org.wezfurlong.wezterm",
+    "com.mitchellh.ghostty",
 ];
 
 /// Win32 window class names are compared exactly: they are byte strings, not
@@ -69,11 +71,14 @@ pub fn is_terminal_element(class_name: &str, automation_id: &str) -> bool {
         || class.contains("terminal-input")
         || class.contains("terminal-wrapper")
         || class.contains("terminal-outer-container")
+        || class.contains("terminal-canvas")
         || class.contains("integrated-terminal")
+        || class.contains("jediterm")
         || auto_id.contains("workbench.panel.terminal")
         || auto_id.contains("workbench.view.terminal")
         || auto_id.contains("terminal.integrated")
         || auto_id.contains("xterm")
+        || auto_id.contains("jediterm")
 }
 
 /// UIA control-type ids and their documented programmatic names (MSDN "UI Automation
@@ -454,6 +459,8 @@ mod tests {
         assert!(is_terminal_window_class("CASCADIA_HOSTING_WINDOW_CLASS"));
         assert!(is_terminal_window_class("mintty"));
         assert!(is_terminal_window_class("PuTTY"));
+        assert!(is_terminal_window_class("org.wezfurlong.wezterm"));
+        assert!(is_terminal_window_class("com.mitchellh.ghostty"));
         assert!(!is_terminal_window_class("Chrome_WidgetWin_1"));
         assert!(!is_terminal_window_class("Notepad"));
         assert!(!is_terminal_window_class("consolewindowclass"));
@@ -466,9 +473,12 @@ mod tests {
         assert!(is_terminal_element("xterm-screen", ""));
         assert!(is_terminal_element("terminal-wrapper", ""));
         assert!(is_terminal_element("Terminal-Input", ""));
+        assert!(is_terminal_element("terminal-canvas", ""));
+        assert!(is_terminal_element("JediTermPanel", ""));
         assert!(is_terminal_element("", "workbench.panel.terminal"));
         assert!(is_terminal_element("", "workbench.view.terminal"));
         assert!(is_terminal_element("", "terminal.integrated.1"));
+        assert!(is_terminal_element("", "jediterm.session"));
         assert!(!is_terminal_element(
             "inputarea monaco-mouse-cursor-text",
             ""

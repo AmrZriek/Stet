@@ -27,6 +27,7 @@ fn a_refused_commit_consumes_authority_and_never_replays() {
     assert_eq!(first.outcome, "refused(test_injection_disabled)");
     assert_eq!(first.inserted_events, 0);
     assert_eq!(first.clipboard, "untouched");
+    assert!(first.proof_consumed);
     assert!(!first.undo_available);
     // The original is retained for the whole proof.
     assert_eq!(captured.original(), "hello");
@@ -37,6 +38,7 @@ fn a_refused_commit_consumes_authority_and_never_replays() {
     assert_eq!(replay.outcome, "refused(stale_job)");
     assert_eq!(replay.inserted_events, 0);
     assert_eq!(replay.clipboard, "untouched");
+    assert!(replay.proof_consumed);
 }
 
 #[test]
@@ -50,6 +52,7 @@ fn authority_is_consumed_even_when_the_target_is_lost() {
     assert_eq!(lost.outcome, "refused(target_lost)");
     assert_eq!(lost.inserted_events, 0);
     assert_eq!(lost.clipboard, "untouched");
+    assert!(lost.proof_consumed);
     assert_eq!(captured.original(), "hello");
     // A lost target is a refusal, not a pause: restoring the target must not
     // let the same proof be retried.
@@ -57,6 +60,7 @@ fn authority_is_consumed_even_when_the_target_is_lost() {
     let retry = session.replace(&mut captured, 1, "HELLO", &Default::default());
     assert_eq!(retry.outcome, "refused(stale_job)");
     assert_eq!(retry.inserted_events, 0);
+    assert!(retry.proof_consumed);
 }
 
 #[test]
@@ -67,32 +71,20 @@ fn a_proof_belongs_to_exactly_one_job() {
     let mut first = session.capture(1, 0x78).expect("capture for job 1");
     let mut second = session.capture(2, 0x78).expect("capture for job 2");
     // A commit naming the other job is refused and does not burn either proof.
-    assert_eq!(
-        session
-            .replace(&mut first, 2, "HELLO", &Default::default())
-            .outcome,
-        "refused(stale_job)"
-    );
-    assert_eq!(
-        session
-            .replace(&mut second, 1, "HELLO", &Default::default())
-            .outcome,
-        "refused(stale_job)"
-    );
+    let wrong_first = session.replace(&mut first, 2, "HELLO", &Default::default());
+    assert_eq!(wrong_first.outcome, "refused(stale_job)");
+    assert!(!wrong_first.proof_consumed);
+    let wrong_second = session.replace(&mut second, 1, "HELLO", &Default::default());
+    assert_eq!(wrong_second.outcome, "refused(stale_job)");
+    assert!(!wrong_second.proof_consumed);
     // Each proof is still usable only by its own job, and each is consumed by
     // that one attempt.
-    assert_eq!(
-        session
-            .replace(&mut first, 1, "HELLO", &Default::default())
-            .outcome,
-        "refused(test_injection_disabled)"
-    );
-    assert_eq!(
-        session
-            .replace(&mut first, 1, "HELLO", &Default::default())
-            .outcome,
-        "refused(stale_job)"
-    );
+    let consumed = session.replace(&mut first, 1, "HELLO", &Default::default());
+    assert_eq!(consumed.outcome, "refused(test_injection_disabled)");
+    assert!(consumed.proof_consumed);
+    let replay = session.replace(&mut first, 1, "HELLO", &Default::default());
+    assert_eq!(replay.outcome, "refused(stale_job)");
+    assert!(replay.proof_consumed);
 }
 
 #[test]
@@ -107,6 +99,7 @@ fn cancellation_before_commit_writes_nothing_and_burns_the_proof() {
     assert_eq!(delivery.outcome, "cancelled");
     assert_eq!(delivery.inserted_events, 0);
     assert_eq!(delivery.clipboard, "untouched");
+    assert!(delivery.proof_consumed);
     assert!(!delivery.undo_available);
     assert_eq!(captured.original(), "hello");
     // Cancellation is terminal for this proof: no replay even with a fresh

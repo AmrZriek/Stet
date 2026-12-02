@@ -660,6 +660,7 @@ impl FormatBlob {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub seq: u32,
+    pub(crate) initial_seq: Option<u32>,
     pub blobs: Vec<FormatBlob>,
     pub empty: bool,
     /// Formats the clipboard system synthesised beside a captured
@@ -673,10 +674,15 @@ impl Snapshot {
     pub fn empty(seq: u32) -> Snapshot {
         Snapshot {
             seq,
+            initial_seq: None,
             blobs: Vec::new(),
             synthesised: Vec::new(),
             empty: true,
         }
+    }
+
+    pub(crate) fn initial_sequence(&self) -> u32 {
+        self.initial_seq.unwrap_or(self.seq)
     }
 
     pub fn total_bytes(&self) -> usize {
@@ -696,13 +702,24 @@ impl Snapshot {
             .any(|(format, _)| !(*format == CF_BITMAP.0 as u32 && has_dib))
     }
 
-    /// Best-effort snapshot preservation: all duplicable standard and
-    /// registered byte formats are retained in `blobs` and any un-duplicable
-    /// custom/private/unrendered formats remain recorded in `synthesised` so
-    /// temporary clipboard operations can proceed and mark partial restore
-    /// honestly instead of hard-refusing with `unsupported_clipboard_format`.
+    /// Best-effort partial restore when duplicable content WAS captured;
+    /// non-empty clipboards holding only unsupported, unrendered, or
+    /// marker formats refuse with `UnsupportedFormat` instead of wiping data.
     pub(crate) fn require_restorable(&self) -> Result<(), ClipError> {
-        Ok(())
+        let has_content = self.blobs.iter().any(|blob| {
+            !matches!(
+                blob.name.as_str(),
+                EXCLUDE_MONITOR_NAME | INCLUDE_HISTORY_NAME | UPLOAD_CLOUD_NAME
+            ) && !is_probe_marker_name(&blob.name)
+        });
+        if self.synthesised.is_empty() || has_content {
+            return Ok(());
+        }
+        let (format, name) = &self.synthesised[0];
+        Err(ClipError::UnsupportedFormat {
+            format: *format,
+            name: name.clone(),
+        })
     }
 
     pub fn to_json(&self) -> crate::json::Json {
@@ -788,7 +805,11 @@ pub fn retained_recovery_evidence() -> Option<crate::json::Json> {
 }
 
 pub fn retained_recovery_available() -> bool {
-    shared_lock(&RETAINED_RECOVERY).is_some()
+    let mut saved = shared_lock(&RETAINED_RECOVERY);
+    if saved.as_ref().is_some_and(retained_recovery_is_stale) {
+        saved.take();
+    }
+    saved.is_some()
 }
 
 /// Explicit recovery only. The deferred publication's exact lineage must still
@@ -1339,16 +1360,29 @@ pub fn helper_snapshot() -> Result<Snapshot, ClipError> {
 
 /// A first-pass sequence change is legitimate delayed materialization, not
 /// an external copy: OpenClipboard still excludes other clipboard opens.
-/// Re-read once to collect newly synthesized formats and a coherent settled
-/// payload. Every returned sequence is sampled AFTER retrieval while locked.
+/// Re-read up to four passes to collect newly synthesized formats and a coherent
+/// settled payload while preserving the pre-render sequence observed on entry.
 fn helper_snapshot_open() -> Result<Snapshot, ClipError> {
-    for _attempt in 0..2 {
-        let before = unsafe { GetClipboardSequenceNumber() };
-        let (blobs, synthesised) = read_clipboard_formats()?;
-        let after = unsafe { GetClipboardSequenceNumber() };
+    helper_snapshot_with(
+        || unsafe { GetClipboardSequenceNumber() },
+        read_clipboard_formats,
+    )
+}
+
+fn helper_snapshot_with(
+    mut seq_now: impl FnMut() -> u32,
+    mut read_formats: impl FnMut() -> Result<DetachedFormats, ClipError>,
+) -> Result<Snapshot, ClipError> {
+    let mut initial_seq = None;
+    for _attempt in 0..4 {
+        let before = seq_now();
+        let initial = *initial_seq.get_or_insert(before);
+        let (blobs, synthesised) = read_formats()?;
+        let after = seq_now();
         if after == before {
             return Ok(Snapshot {
                 seq: after,
+                initial_seq: Some(initial),
                 empty: blobs.is_empty(),
                 blobs,
                 synthesised,
@@ -2175,12 +2209,20 @@ pub fn clipboard_text(text: &str) -> String {
     out
 }
 
+fn paste_match_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    logical_chars(text).filter_map(|ch| match ch {
+        '\u{feff}' => None,
+        '\u{a0}' => Some(' '),
+        other => Some(other),
+    })
+}
+
 /// True when a read-back carries the text the clipboard was asked to paste.
-/// Only the line-ending style may differ: the *target* chose that, and §7
-/// measures characters, not a target's newline convention. Every other
-/// difference — a dropped, duplicated or re-cased unit — still fails.
+/// Only the line-ending style and harmless rich-editor paste normalizations
+/// (`\u{a0}` <-> `' '` and `\u{feff}`) may differ. Every other difference —
+/// a dropped, duplicated or re-cased unit — still fails.
 pub fn paste_text_matches(expected: &str, readback: &str) -> bool {
-    expected == readback || logical_chars(expected).eq(logical_chars(readback))
+    expected == readback || paste_match_chars(expected).eq(paste_match_chars(readback))
 }
 
 /// What the transaction observed. `receipt` is *not* proof that the target
@@ -3391,6 +3433,7 @@ mod tests {
     fn restore_plan_skips_probe_markers_and_sums_the_rest() {
         let snapshot = Snapshot {
             seq: 9,
+            initial_seq: None,
             empty: false,
             synthesised: Vec::new(),
             blobs: vec![
@@ -3571,6 +3614,34 @@ mod tests {
     }
 
     #[test]
+    fn retained_recovery_available_drops_stale_snapshot_automatically() {
+        let live_seq = sequence_now();
+        *shared_lock(&RETAINED_RECOVERY) = Some(RetainedRecovery {
+            snapshot: Arc::new(Snapshot::empty(live_seq)),
+            guard: Some(RestoreGuard::Publication {
+                marker_format: 0xC0DE,
+                nonce: [9; 16],
+                expected_seq: live_seq ^ 0xFFFF,
+                owner: 0,
+            }),
+        });
+        assert!(
+            !super::retained_recovery_available(),
+            "stale guarded recovery must report unavailable and drop itself"
+        );
+        assert!(shared_lock(&RETAINED_RECOVERY).is_none());
+
+        // An unguarded snapshot (its own restoration failed) stays available
+        // until the operator explicitly restores or keeps current.
+        *shared_lock(&RETAINED_RECOVERY) = Some(RetainedRecovery {
+            snapshot: Arc::new(Snapshot::empty(7)),
+            guard: None,
+        });
+        assert!(super::retained_recovery_available());
+        let _ = super::take_retained_recovery();
+    }
+
+    #[test]
     fn preflight_releases_a_stale_retained_snapshot_and_allows_publication() {
         // A guard whose sequence cannot match the live clipboard while the test
         // runs: the guarded restore can only answer SkipNewerCopy, so the snapshot
@@ -3585,7 +3656,6 @@ mod tests {
                 owner: 0,
             }),
         });
-        assert!(super::retained_recovery_available());
         assert!(
             super::preflight_text("synthetic text").is_ok(),
             "a snapshot that can no longer be restored must not block publication"
@@ -3639,6 +3709,7 @@ mod tests {
         let (blobs, synthesised) = assemble(formats, names, data).expect("supported clipboard");
         Snapshot {
             seq,
+            initial_seq: None,
             empty: blobs.is_empty(),
             blobs,
             synthesised,
@@ -3809,27 +3880,44 @@ mod tests {
         assert!(prior.require_restorable().is_ok());
         assert!(!prior.has_skipped_unrestorable());
 
-        // Unsupported-only -> allowed best-effort, marked partial
+        // Unsupported-only -> refused with UnsupportedFormat (never silently wiped)
         prior.synthesised.push((0xC123, "Private".into()));
-        assert!(prior.require_restorable().is_ok());
+        assert_eq!(
+            prior.require_restorable(),
+            Err(ClipError::UnsupportedFormat {
+                format: 0xC123,
+                name: "Private".into(),
+            })
+        );
         assert!(prior.has_skipped_unrestorable());
 
-        // Privacy-marker-only + unsupported -> allowed best-effort, marked partial
+        // Privacy-marker-only + unsupported -> still refused with UnsupportedFormat
         prior.blobs.push(FormatBlob {
             format: 0xC001,
             name: EXCLUDE_MONITOR_NAME.into(),
             bytes: vec![1, 0, 0, 0],
         });
-        assert!(prior.require_restorable().is_ok());
-        assert!(prior.has_skipped_unrestorable());
+        assert_eq!(
+            prior.require_restorable(),
+            Err(ClipError::UnsupportedFormat {
+                format: 0xC123,
+                name: "Private".into(),
+            })
+        );
 
-        // CF_BITMAP with no DIB -> allowed best-effort, marked partial
+        // CF_BITMAP with no DIB -> zero captured content, refuses UnsupportedFormat
         prior.blobs.clear();
         prior.synthesised = vec![(CF_BITMAP.0 as u32, "Bitmap".into())];
-        assert!(prior.require_restorable().is_ok());
+        assert_eq!(
+            prior.require_restorable(),
+            Err(ClipError::UnsupportedFormat {
+                format: CF_BITMAP.0 as u32,
+                name: "Bitmap".into(),
+            })
+        );
         assert!(prior.has_skipped_unrestorable());
 
-        // CF_DIB + CF_BITMAP -> Windows reconstructs CF_BITMAP, so NOT partial
+        // CF_DIB + CF_BITMAP -> Windows reconstructs CF_BITMAP, so allowed & NOT partial
         prior.blobs.push(FormatBlob {
             format: F_DIB,
             name: "CF_DIB".into(),
@@ -3872,6 +3960,59 @@ mod tests {
                 "{name} should be FormatClass::Unsupported"
             );
         }
+    }
+
+    #[test]
+    fn unrendered_only_snapshot_refuses_while_mixed_with_content_keeps_partial_restore() {
+        // An unrendered-only standard format yields no blobs (`Ok(None)`) and
+        // must refuse rather than wipe the clipboard.
+        let unrendered = assemble_to_snapshot(
+            10,
+            &[F_UNICODETEXT],
+            &[(F_UNICODETEXT, "CF_UNICODETEXT")],
+            &[],
+        );
+        assert!(unrendered.empty);
+        assert_eq!(
+            unrendered.require_restorable(),
+            Err(ClipError::UnsupportedFormat {
+                format: F_UNICODETEXT,
+                name: "CF_UNICODETEXT".into(),
+            })
+        );
+
+        // When standard text IS captured alongside an unrendered format, best-effort
+        // partial restore succeeds and flags the unrendered format as skipped.
+        let mixed = assemble_to_snapshot(
+            11,
+            &[F_UNICODETEXT, HTML_ID],
+            &[
+                (F_UNICODETEXT, "CF_UNICODETEXT"),
+                (HTML_ID, HTML_FORMAT_NAME),
+            ],
+            &[(F_UNICODETEXT, Some(b"h\0i\0\0\0".to_vec()))],
+        );
+        assert!(mixed.require_restorable().is_ok());
+        assert!(mixed.has_skipped_unrestorable());
+    }
+
+    #[test]
+    fn delayed_snapshot_stabilizes_across_multi_pass_materialization() {
+        let mut seqs = [100u32, 101, 101, 102, 102, 102].into_iter();
+        let snap = helper_snapshot_with(
+            || seqs.next().unwrap_or(102),
+            || Ok((Vec::new(), Vec::new())),
+        )
+        .expect("delayed render settling within 4 passes must succeed");
+        assert_eq!(snap.initial_sequence(), 100);
+        assert_eq!(snap.seq, 102);
+
+        // Ever-changing sequences past 4 passes still fail cleanly as HelperProtocol.
+        let mut unstable = 1u32..;
+        let err =
+            helper_snapshot_with(|| unstable.next().unwrap(), || Ok((Vec::new(), Vec::new())))
+                .unwrap_err();
+        assert_eq!(err.code(), "helper_protocol");
     }
 
     #[test]
@@ -4191,6 +4332,10 @@ mod tests {
         assert!(paste_text_matches("HELLO", "HELLO"));
         assert!(paste_text_matches("a\r\nb", "a\nb"));
         assert!(paste_text_matches("a\nb", "a\r\nb"));
+        assert!(paste_text_matches("hello world", "hello\u{a0}world"));
+        assert!(paste_text_matches("hello\u{a0}world", "hello world"));
+        assert!(paste_text_matches("hello world", "hello\u{feff} world"));
+        assert!(paste_text_matches("hello\u{feff} world", "hello world"));
         // Every other difference is still a mismatch: the read-back has to
         // carry the characters, not merely something that looks like them.
         assert!(!paste_text_matches("HELLO", "HELL"));
@@ -4407,7 +4552,7 @@ pub mod test_support {
         verify_deferred_station()?;
         let unsupported =
             register_format("StetIsolatedUnsupportedFormat").map_err(|error| error.to_string())?;
-        let _prior = publish_with(move |_identity| {
+        let prior = publish_with(move |_identity| {
             Ok(vec![Prepared::new(
                 unsupported,
                 "StetIsolatedUnsupportedFormat".into(),
@@ -4415,15 +4560,35 @@ pub mod test_support {
             )?])
         })
         .map_err(|error| error.to_string())?;
+        if !matches!(
+            PasteSession::begin("synthetic correction"),
+            Err(ClipError::UnsupportedFormat { format, .. }) if format == unsupported
+        ) || snap()?.seq != prior.sequence()
+        {
+            return Err("unsupported-only clipboard format did not refuse without mutation".into());
+        }
+        println!("PASS: unsupported-only clipboard format blocked paste before mutation");
+
+        let _mixed = publish_with(move |identity| {
+            let text: Vec<u16> = "synthetic mixed text".encode_utf16().chain([0]).collect();
+            let mut prepared = prepare_text_publication(identity, &text)?;
+            prepared.push(Prepared::new(
+                unsupported,
+                "StetIsolatedUnsupportedFormat".into(),
+                &[1, 2, 3, 4],
+            )?);
+            Ok(prepared)
+        })
+        .map_err(|error| error.to_string())?;
         let mut partial_paste = PasteSession::begin("synthetic correction").map_err(|error| {
-            format!("best-effort paste should not refuse unsupported-only clipboard: {error}")
+            format!("best-effort paste should proceed when restorable text exists: {error}")
         })?;
         let partial_settled = partial_paste.finish().map_err(|error| error.to_string())?;
         if !partial_settled.partial_restore {
-            return Err("unsupported-only clipboard restore was not marked partial".into());
+            return Err("mixed clipboard restore was not marked partial".into());
         }
         println!(
-            "PASS: unsupported-only clipboard allowed best-effort paste and marked partial restore"
+            "PASS: mixed restorable + unsupported clipboard allowed best-effort paste and marked partial restore"
         );
         let roundtrip_formats = [
             "Chromium Web Custom MIME Data Format",

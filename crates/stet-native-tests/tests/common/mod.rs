@@ -149,6 +149,9 @@ fn set_standin_env(fixture: &Fixture, script: &StandinScript) {
         );
         std::env::set_var("STET_STANDIN_HWND", fixture.hwnd.to_string());
         std::env::remove_var("STET_STANDIN_ELEMENT_HWND");
+        std::env::remove_var("STET_STANDIN_PING_DELAY_MS");
+        std::env::remove_var("STET_STANDIN_AMBIGUOUS_FIRST");
+        std::env::remove_var("STET_STANDIN_READ_RANGE_ERROR");
         std::env::set_var("STET_STANDIN_PID", fixture.pid.to_string());
         std::env::set_var("STET_STANDIN_DOCUMENT", &fixture.document);
         std::env::set_var(

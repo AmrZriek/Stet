@@ -26,7 +26,7 @@ import {
   availabilityModel, hardwareRows, modelPaths, samplingRows, samplingNote, conciseReason, shortcutRows, shortcutChoices, shortcutFooter, strengthRows,
   templateRows, protectedTerms, additionalInstructions, updateModel,
   diagnosticsModel, generalModel, chatSettingsModel, lifecycleModel, aboutModel, readonlyRows,
-  isSettable, currentStrengthId, currentTemplateId, modelControlState, MODEL_CONTROL_ACTIONS,
+  isSettable, currentStrengthId, currentTemplateId, modelControlState, modelNotices, MODEL_CONTROL_ACTIONS,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly, backendDeviceModel,
 } from "../views/settings.mjs";
 import { inspect } from "./fixtures.mjs";
@@ -539,4 +539,35 @@ test("about model lists its limitations honestly", () => {
   assert.equal(model.version, "0.1.0");
   assert.ok(model.limitations.some((line) => /screen reader/i.test(line)));
   assert.ok(model.limitations.some((line) => /unsigned|signing/i.test(line)));
+});
+
+test("CPU-degraded Ready model re-enables Load and surfaces a non-silent warning unlike explicit CPU", () => {
+  const degraded = inspect({
+    availability: "Ready",
+    availabilityReason: null,
+    settings: {
+      backend: { device: "auto", executable: { path: "C:/llama/llama-server.exe", unavailable: false } },
+      models: { correction: { path: "C:/models/model.gguf", unavailable: false } },
+    },
+    hardware: {
+      requested: { device: "auto" },
+      observed: { status: "observed", placement: "cpu", fell_back_to_cpu: true, live_gpu_active: false },
+    },
+  });
+  assert.equal(modelControlState(degraded).load.enabled, true);
+  assert.match(modelNotices(degraded, 5000).cpuWarning, /CPU instead of your GPU/);
+
+  const explicitCpu = inspect({
+    ...degraded,
+    settings: {
+      ...degraded.settings,
+      backend: { device: "cpu", executable: { path: "C:/llama/llama-server.exe", unavailable: false } },
+    },
+    hardware: {
+      requested: { device: "cpu" },
+      observed: { status: "observed", placement: "cpu", fell_back_to_cpu: false, live_gpu_active: null },
+    },
+  });
+  assert.equal(modelControlState(explicitCpu).load.enabled, false);
+  assert.equal(modelNotices(explicitCpu, 5000).cpuWarning, "");
 });

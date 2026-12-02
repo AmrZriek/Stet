@@ -96,6 +96,15 @@ impl UpdateState {
         state
     }
 
+    fn restart_required_by_versions(&self) -> bool {
+        let Some(installed) = self.installed.as_ref() else {
+            return false;
+        };
+        Version::parse(&self.running)
+            .ok()
+            .is_some_and(|running| *installed != running)
+    }
+
     fn refresh(&mut self) {
         let Some(root) = self.layout.as_ref() else {
             self.phase = "unavailable".into();
@@ -108,7 +117,13 @@ impl UpdateState {
         match root.current_version() {
             Ok(current) => {
                 self.installed = current;
-                self.phase = "idle".into();
+                self.phase = if self.restart_required_by_versions() {
+                    "restart-required".into()
+                } else if self.staged.is_some() {
+                    "staged".into()
+                } else {
+                    "idle".into()
+                };
                 self.error = None;
             }
             Err(error) => {
@@ -136,9 +151,17 @@ impl UpdateState {
         // No production feed/key is configured. This is an honest unavailable
         // state, never an “up to date” claim and never a network call.
         self.available = None;
-        self.phase = local_phase.unwrap_or_else(|| "unavailable".into());
-        self.error =
-            Some("No update feed is configured for this build; no update was checked.".into());
+        if let Some(phase) = local_phase.or_else(|| {
+            self.restart_required_by_versions()
+                .then(|| "restart-required".to_owned())
+        }) {
+            self.phase = phase;
+            self.error = None;
+        } else {
+            self.phase = "unavailable".into();
+            self.error =
+                Some("No update feed is configured for this build; no update was checked.".into());
+        }
         Ok(())
     }
 
@@ -565,5 +588,40 @@ mod tests {
         assert!(error.contains("stet-v2-uia.exe"));
         assert!(error.contains("stet-v2-clipboard.exe"));
         assert!(error.contains("stet-v2-update.exe"));
+    }
+
+    #[test]
+    fn check_and_recover_preserve_restart_required_when_installed_differs_from_running() {
+        let root = scratch("restart-required-preserved");
+        let version = Version::parse("2.0.0").unwrap();
+        let install = InstallRoot::new(&root);
+        let mut staged = install.begin_staging(&version).unwrap();
+        for name in COMPANION_EXECUTABLES {
+            std::fs::write(staged.payload_dir().join(name), b"fixture").unwrap();
+        }
+        let manifest = PayloadManifest::generate(staged.payload_dir(), version.clone()).unwrap();
+        std::fs::write(
+            staged.payload_dir().join(MANIFEST_FILE_NAME),
+            manifest.render(),
+        )
+        .unwrap();
+        staged
+            .verify(&VerificationPolicy::development_unsigned())
+            .unwrap();
+        let mut update =
+            UpdateState::open_at(&root, "1.0.0", VerificationPolicy::development_unsigned());
+        update.staged = Some(staged);
+        update.install().unwrap();
+        assert_eq!(update.view()["phase"], "restart-required");
+        assert_eq!(update.view()["restartRequired"], true);
+
+        update.check().unwrap();
+        assert_eq!(update.view()["phase"], "restart-required");
+        assert_eq!(update.view()["restartRequired"], true);
+        assert!(update.view()["error"].is_null());
+
+        update.recover().unwrap();
+        assert_eq!(update.view()["phase"], "restart-required");
+        assert_eq!(update.view()["restartRequired"], true);
     }
 }

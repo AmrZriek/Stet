@@ -7,7 +7,7 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, FILETIME, HWND};
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW,
@@ -100,6 +100,9 @@ pub struct Delivery {
     pub clipboard: String,
     pub inserted_events: usize,
     pub receipt: bool,
+    /// Authoritative consumption state of `CapturedTarget` (`true` iff the
+    /// job's single-use proof was consumed and cannot be retried or re-replaced).
+    pub proof_consumed: bool,
     /// A proven replacement's undo token is live and usable now.
     pub undo_available: bool,
     /// Undo could not run: the original must be recovered by copying it.
@@ -352,6 +355,7 @@ fn script_text_snapshot(seq: u32, text: &str) -> crate::clip::Snapshot {
     let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
     crate::clip::Snapshot {
         seq,
+        initial_seq: None,
         blobs: vec![crate::clip::FormatBlob {
             format: crate::clip::F_UNICODETEXT,
             name: "CF_UNICODETEXT".to_string(),
@@ -625,6 +629,7 @@ impl NativeSession {
         }
         let mut checks = 0;
         let mut timeout_retried = false;
+        let mut ambiguous_retried = false;
         let capture = loop {
             checks += 1;
             let reply =
@@ -663,8 +668,45 @@ impl NativeSession {
                     &check_origin,
                 );
             }
+            let retry_ambiguous = |this: &Self, retried: bool| -> Result<bool, String> {
+                if !should_retry_capture_ambiguous(
+                    retried,
+                    this.platform.foreground() == hwnd,
+                    this.platform.process_start(pid) == Some(start),
+                    this.epochs.focus() == focus_epoch,
+                    this.epochs.input() == input_epoch,
+                ) {
+                    return Ok(false);
+                }
+                check_origin()?;
+                std::thread::sleep(Duration::from_millis(CAPTURE_AMBIGUOUS_SETTLE_MS));
+                check_origin()?;
+                if this.platform.foreground() != hwnd
+                    || this.platform.process_start(pid) != Some(start)
+                {
+                    return Err("refused(target_lost)".into());
+                }
+                Ok(true)
+            };
+            if reply.outcome == CaptureOutcome::Ambiguous
+                && retry_ambiguous(self, ambiguous_retried)?
+            {
+                ambiguous_retried = true;
+                checks -= 1;
+                continue;
+            }
             require_selection(&reply, "capture")?;
-            let validated = validate_capture_data(reply.data.as_ref(), pid, None)?;
+            let validated = match validate_capture_data(reply.data.as_ref(), pid, None) {
+                Ok(validated) => validated,
+                Err(err)
+                    if err == "refused(ambiguous)" && retry_ambiguous(self, ambiguous_retried)? =>
+                {
+                    ambiguous_retried = true;
+                    checks -= 1;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
             let token = TargetToken::new(
                 pid,
                 start,
@@ -687,7 +729,22 @@ impl NativeSession {
                 consumed: false,
                 selection_proven: true,
             };
-            let observation = self.observe(&capture)?;
+            let mut observation = match self.observe(&capture) {
+                Ok(observation) => observation,
+                Err(err)
+                    if err.starts_with("refused(ambiguous)")
+                        && retry_ambiguous(self, ambiguous_retried)? =>
+                {
+                    ambiguous_retried = true;
+                    checks -= 1;
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
+            // Capture is read-only (no SendInput): ignore held modifier/trigger
+            // keys on this post-capture stability check so rapid shortcut taps
+            // do not fail with 0ms keys_held.
+            observation.keys_down.clear();
             match crate::token::verify_before_injection(&capture.token, &observation) {
                 Ok(()) => break capture,
                 Err(crate::token::PreInjectionRefusal::TargetMismatch)
@@ -739,8 +796,13 @@ impl NativeSession {
             // A simulated session must never fall through to the live clipboard.
             return Err("refused(unsupported)".into());
         }
-        if !self.platform.simulated() && is_terminal_process(pid).ok_or("refused(target_lost)")? {
-            return Err("refused(terminal)".into());
+        if !self.platform.simulated() {
+            match check_terminal_process(pid) {
+                ProcessImageCheck::Terminal(true) => return Err("refused(terminal)".into()),
+                ProcessImageCheck::Terminal(false) => {}
+                ProcessImageCheck::AccessDenied => return Err("refused(denied)".into()),
+                ProcessImageCheck::Lost => return Err("refused(target_lost)".into()),
+            }
         }
         if is_terminal_diagnostic(reply.diagnostic.as_ref()) {
             return Err("refused(terminal)".into());
@@ -812,7 +874,11 @@ impl NativeSession {
                 break now;
             }
             if Instant::now() >= deadline {
-                self.settle_capture_restore(&pre, pre.seq);
+                if self.capture_clipboard.sequence() == pre.seq {
+                    self.capture_verdict = "untouched".to_string();
+                } else {
+                    self.settle_capture_restore(&pre, pre.seq);
+                }
                 return Err("refused(timeout)".into());
             }
             std::thread::sleep(Duration::from_millis(CAPTURE_COPY_POLL_MS));
@@ -824,24 +890,32 @@ impl NativeSession {
                 return Err(format!("refused({})", error.code()));
             }
         };
+        let live_seq_after_snapshot = self.capture_clipboard.sequence();
+        let guard_seq = reconcile_capture_copy_sequence(
+            copy_seq,
+            post.initial_sequence(),
+            post.seq,
+            live_seq_after_snapshot,
+        );
+        let settle_seq = guard_seq.unwrap_or(copy_seq);
         let copied = match crate::clip::unicode_text(&post) {
             Ok(Some(text)) if !text.is_empty() => text,
             Ok(Some(_)) => {
-                self.settle_capture_restore(&pre, copy_seq);
+                self.settle_capture_restore(&pre, settle_seq);
                 return Err("refused(known_empty)".into());
             }
             _ => {
-                self.settle_capture_restore(&pre, copy_seq);
+                self.settle_capture_restore(&pre, settle_seq);
                 return Err("refused(unsupported_clipboard_format)".into());
             }
         };
         let witness = self
             .sidecar
             .witness(hwnd.0 as usize as u64, pid, CAPTURE_SIDECAR_BUDGET_MS);
-        self.settle_capture_restore(&pre, copy_seq);
-        // The snapshot's own sequence must be the one this copy produced;
-        // an external copy in between makes attribution ambiguous.
-        if post.seq != copy_seq {
+        self.settle_capture_restore(&pre, settle_seq);
+        // The snapshot's own sequence must match `copy_seq` (or delayed render
+        // materialization that began at `copy_seq` under the snapshot lock).
+        if guard_seq.is_none() {
             return Err("refused(ambiguous)".into());
         }
         let witness = match witness {
@@ -945,7 +1019,8 @@ impl NativeSession {
             loop {
                 checks += 1;
                 match self.observe(&capture) {
-                    Ok(observation) => {
+                    Ok(mut observation) => {
+                        observation.keys_down.clear();
                         match crate::token::verify_before_injection(&capture.token, &observation) {
                             Ok(()) => break,
                             Err(e) => return Err(format!("refused({})", e.reason_code())),
@@ -987,11 +1062,13 @@ impl NativeSession {
         }
         let t = &captured.token;
         let reply = if t.capture_method.is_fallback() {
-            self.sidecar.witness(t.hwnd, t.pid, 1000)
+            self.sidecar
+                .witness(t.hwnd, t.pid, CAPTURE_SIDECAR_BUDGET_MS)
         } else {
-            self.sidecar.capture(t.hwnd, t.pid, 1000)
+            self.sidecar
+                .capture(t.hwnd, t.pid, CAPTURE_SIDECAR_BUDGET_MS)
         }
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| normalize_sidecar_error(&e))?;
         // A provider refusal is evidence of an unreadable selection, not a
         // successful read of a different control. Preserve its actual outcome.
         require_selection(&reply, "target revalidation")?;
@@ -1073,9 +1150,20 @@ impl NativeSession {
             t.control_signature != crate::token::ControlSignature::new("NonUia", "Window", "");
         let mut focused_identity = None;
         if had_uia_identity {
-            let Some(identity) = self.sidecar.focused_signature(t.hwnd, t.pid, 1000) else {
-                record_check(self, Some((false, false)), false);
-                return Err("refused(target_mismatch)".into());
+            let identity = match self.sidecar.focused_signature_checked(
+                t.hwnd,
+                t.pid,
+                CAPTURE_SIDECAR_BUDGET_MS,
+            ) {
+                Ok(Some(identity)) => identity,
+                Ok(None) => {
+                    record_check(self, Some((false, false)), false);
+                    return Err("refused(target_mismatch)".into());
+                }
+                Err(error) => {
+                    record_check(self, Some((false, false)), false);
+                    return Err(normalize_sidecar_error(&error));
+                }
             };
             if is_terminal_element(
                 &identity.signature.class_name,
@@ -1131,27 +1219,28 @@ impl NativeSession {
         undo_expires_at: Option<u64>,
     ) -> Delivery {
         self.replacement_check = serde_json::Value::Null;
-        let stopped = |outcome: &str| Delivery {
+        let stopped = |outcome: &str, proof_consumed: bool| Delivery {
             outcome: outcome.into(),
             clipboard: "untouched".into(),
             inserted_events: 0,
             receipt: false,
+            proof_consumed,
             undo_available: false,
             undo_copy_original: false,
             partial_clipboard_restore: false,
         };
         if captured.consumed || captured.job != job {
-            return stopped("refused(stale_job)");
+            return stopped("refused(stale_job)", captured.consumed);
         }
         captured.consumed = true;
         if cancel.is_cancelled() {
-            return stopped("cancelled");
+            return stopped("cancelled", true);
         }
         if corrected.is_empty() {
-            return stopped("refused(empty_result)");
+            return stopped("refused(empty_result)", true);
         }
         if corrected.chars().count() > 100_000 {
-            return stopped("refused(input_too_large)");
+            return stopped("refused(input_too_large)", true);
         }
         let t = &captured.token;
         let Some(expected) = crate::verify::DocumentExpectation::new(
@@ -1160,13 +1249,13 @@ impl NativeSession {
             &t.original_text,
             corrected,
         ) else {
-            return stopped("refused(ambiguous)");
+            return stopped("refused(ambiguous)", true);
         };
         if expected.expected_units > crate::sidecar::MAX_DOCUMENT_UNITS {
-            return stopped("refused(truncated)");
+            return stopped("refused(truncated)", true);
         }
         if let Err(e) = self.await_key_release(captured.trigger) {
-            return stopped(&e);
+            return stopped(&e, true);
         }
         let hwnd = HWND(t.hwnd as usize as *mut core::ffi::c_void);
         if restore_focus && self.platform.foreground() != hwnd {
@@ -1178,7 +1267,7 @@ impl NativeSession {
         loop {
             checks += 1;
             if cancel.is_cancelled() {
-                return stopped("cancelled");
+                return stopped("cancelled", true);
             }
             let observation = match self.observe(captured) {
                 Ok(o) => o,
@@ -1190,7 +1279,7 @@ impl NativeSession {
                     std::thread::sleep(Duration::from_millis(25));
                     continue;
                 }
-                Err(e) => return stopped(&e),
+                Err(e) => return stopped(&e, true),
             };
             match crate::token::verify_before_injection(&captured.token, &observation) {
                 Ok(()) => break,
@@ -1205,37 +1294,18 @@ impl NativeSession {
                     }
                     std::thread::sleep(Duration::from_millis(25));
                 }
-                Err(e) => return stopped(&format!("refused({})", e.reason_code())),
+                Err(e) => return stopped(&format!("refused({})", e.reason_code()), true),
             }
         }
         if cancel.is_cancelled() {
-            return stopped("cancelled");
+            return stopped("cancelled", true);
         }
         if self.platform.simulated() {
-            return stopped("refused(test_injection_disabled)");
+            return stopped("refused(test_injection_disabled)", true);
         }
         let mut paste = match crate::clip::PasteSession::begin(corrected) {
             Ok(p) => p,
-            Err(e) => {
-                let mut delivery = stopped(&format!("refused({})", e.code()));
-                if let crate::clip::ClipError::UnsupportedFormat { format, .. } = &e {
-                    // This error comes from the read-only snapshot, before any clipboard write.
-                    self.replacement_check["clipboard_format_id"] =
-                        serde_json::Value::from(*format);
-                    captured.consumed = false;
-                }
-                delivery.clipboard = match e {
-                    crate::clip::ClipError::RestoreFailed { .. } => {
-                        "failed(restore_failed); original retained in memory".into()
-                    }
-                    crate::clip::ClipError::PartialPublication { .. } => {
-                        "publication_failed; rollback completed".into()
-                    }
-                    crate::clip::ClipError::ClipboardChanged => "newer_copy_preserved".into(),
-                    _ => "untouched".into(),
-                };
-                return delivery;
-            }
+            Err(e) => return self.handle_paste_begin_error(captured, &e),
         };
         let mut final_observation = match self.observe(captured) {
             Ok(o) => o,
@@ -1280,6 +1350,7 @@ impl NativeSession {
                     clipboard: clipboard_verdict(s.restore),
                     inserted_events: inserted,
                     receipt: s.receipt,
+                    proof_consumed: true,
                     undo_available: false,
                     undo_copy_original: false,
                     partial_clipboard_restore: s.partial_restore,
@@ -1290,6 +1361,7 @@ impl NativeSession {
                 clipboard: format!("failed({})", e.code()),
                 inserted_events: inserted,
                 receipt: paste.receipt_observed(),
+                proof_consumed: true,
                 undo_available: false,
                 undo_copy_original: false,
                 partial_clipboard_restore: false,
@@ -1308,6 +1380,7 @@ impl NativeSession {
         // Start the bounded verification budget after clipboard settlement.
         let deadline = Instant::now() + Duration::from_millis(crate::clip::READBACK_BUDGET_MS);
         let mut seen_document = false;
+        let mut last_diag = None;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -1351,6 +1424,7 @@ impl NativeSession {
                     }
                     return delivery;
                 }
+                last_diag = Some(expected.diagnose(&document));
             }
             std::thread::sleep(
                 deadline
@@ -1359,7 +1433,20 @@ impl NativeSession {
             );
         }
         delivery.outcome = readback_outcome(delivery.receipt, seen_document, false).into();
+        if delivery.outcome == "uncertain(readback_mismatch)"
+            && let Some(diag) = last_diag
+        {
+            record_readback_diagnostics(&mut self.replacement_check, diag);
+        }
         delivery
+    }
+
+    fn handle_paste_begin_error(
+        &mut self,
+        captured: &mut CapturedTarget,
+        e: &crate::clip::ClipError,
+    ) -> Delivery {
+        apply_paste_begin_error(&mut self.replacement_check, captured, e)
     }
 
     pub fn clear_undo(&mut self) {
@@ -1386,6 +1473,7 @@ impl NativeSession {
             clipboard: "untouched".into(),
             inserted_events: 0,
             receipt: false,
+            proof_consumed: false,
             undo_available: false,
             undo_copy_original: true,
             partial_clipboard_restore: false,
@@ -1409,12 +1497,15 @@ impl NativeSession {
                 let _ = SetForegroundWindow(hwnd);
             }
         }
-        let read = match self
-            .sidecar
-            .read_range(t.hwnd, t.pid, t.selection_range, 1000, None)
-        {
+        let read = match self.sidecar.read_range(
+            t.hwnd,
+            t.pid,
+            t.selection_range,
+            CAPTURE_SIDECAR_BUDGET_MS,
+            None,
+        ) {
             Ok(read) => read,
-            Err(e) => return stopped(&format!("refused({})", e.code())),
+            Err(e) => return stopped(&normalize_sidecar_error(&e)),
         };
         if !read.document_complete
             || read.document_text.as_deref() != Some(&grant.target.document)
@@ -1445,13 +1536,13 @@ impl NativeSession {
         if cancellation.is_cancelled() {
             return stopped("cancelled");
         }
-        match self.sidecar.select_range(t, 1000) {
+        match self.sidecar.select_range(t, CAPTURE_SIDECAR_BUDGET_MS) {
             Ok(reply) => {
                 if let Err(e) = require_selection(&reply, "undo range") {
                     return stopped(&e);
                 }
             }
-            Err(e) => return stopped(&format!("refused({})", e.code())),
+            Err(e) => return stopped(&normalize_sidecar_error(&e)),
         }
         let observation = match self.observe(&grant.target) {
             Ok(o) => o,
@@ -1486,6 +1577,14 @@ impl NativeSession {
     }
 }
 
+fn is_safe_stage_code(stage: &str) -> bool {
+    !stage.is_empty()
+        && stage.len() <= 48
+        && stage
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
 fn require_selection(reply: &CaptureReply, phase: &str) -> Result<(), String> {
     if reply.outcome == CaptureOutcome::Selected {
         return Ok(());
@@ -1508,6 +1607,14 @@ fn require_selection(reply: &CaptureReply, phase: &str) -> Result<(), String> {
         {
             reason.push_str(&format!("; HRESULT {hr}"));
         }
+        if let Some(stage) = diagnostic
+            .get("stage")
+            .or_else(|| focused.get("stage"))
+            .and_then(crate::json::Json::as_str)
+            .filter(|stage| is_safe_stage_code(stage))
+        {
+            reason.push_str(&format!("; stage {stage}"));
+        }
     }
     Err(reason)
 }
@@ -1520,6 +1627,7 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
 }
 
 const CAPTURE_SIDECAR_BUDGET_MS: u64 = 2_500;
+const CAPTURE_AMBIGUOUS_SETTLE_MS: u64 = 35;
 
 fn origin_matches(expected: (u64, u32, u64), observed: crate::focus::FocusSnapshot) -> bool {
     (observed.foreground_hwnd, observed.foreground_pid) == (expected.0, expected.1)
@@ -1541,6 +1649,96 @@ fn should_retry_capture_timeout(
         && input_unchanged
 }
 
+fn should_retry_capture_ambiguous(
+    already_retried: bool,
+    foreground_matches: bool,
+    process_matches: bool,
+    focus_unchanged: bool,
+    input_unchanged: bool,
+) -> bool {
+    !already_retried && foreground_matches && process_matches && focus_unchanged && input_unchanged
+}
+
+fn normalize_sidecar_error(error: &crate::sidecar::SidecarError) -> String {
+    if let crate::sidecar::SidecarError::Remote { code, .. } = error
+        && let Some(outcome) = crate::sidecar::outcome_for_error_code(code)
+    {
+        return format!("refused({})", outcome.code());
+    }
+    format!("refused({})", error.code())
+}
+
+fn apply_paste_begin_error(
+    replacement_check: &mut serde_json::Value,
+    captured: &mut CapturedTarget,
+    e: &crate::clip::ClipError,
+) -> Delivery {
+    // Nothing was injected into the target; keep the capture proof usable
+    // after all clipboard preflight / snapshot / rollback failures so the
+    // user can resolve clipboard state (or retry) without capturing again.
+    captured.consumed = false;
+    if let crate::clip::ClipError::UnsupportedFormat { format, .. } = e {
+        // This error comes from the read-only snapshot, before any clipboard write.
+        if !replacement_check.is_object() {
+            *replacement_check = serde_json::json!({});
+        }
+        replacement_check["clipboard_format_id"] = serde_json::Value::from(*format);
+    }
+    let clipboard = match e {
+        crate::clip::ClipError::RestoreFailed { .. } => {
+            "failed(restore_failed); original retained in memory".into()
+        }
+        crate::clip::ClipError::PartialPublication { .. } => {
+            "publication_failed; rollback completed".into()
+        }
+        crate::clip::ClipError::ClipboardChanged => "newer_copy_preserved".into(),
+        _ => "untouched".into(),
+    };
+    Delivery {
+        outcome: format!("refused({})", e.code()),
+        clipboard,
+        inserted_events: 0,
+        receipt: false,
+        proof_consumed: false,
+        undo_available: false,
+        undo_copy_original: false,
+        partial_clipboard_restore: false,
+    }
+}
+
+fn record_readback_diagnostics(
+    check: &mut serde_json::Value,
+    diag: crate::verify::ReadbackDiagnostic,
+) {
+    if !check.is_object() {
+        *check = serde_json::json!({});
+    }
+    check["readback_seen_document"] = serde_json::json!(true);
+    check["readback_prefix_matched"] = serde_json::json!(diag.prefix_matched);
+    check["readback_suffix_matched"] = serde_json::json!(diag.suffix_matched);
+    check["readback_middle_matched"] = serde_json::json!(diag.middle_matched);
+    check["readback_doc_changed_from_original"] = serde_json::json!(diag.doc_changed_from_original);
+    check["readback_observed_units"] = serde_json::json!(diag.observed_units);
+}
+
+fn reconcile_capture_copy_sequence(
+    copy_seq: u32,
+    snapshot_initial_seq: u32,
+    snapshot_seq: u32,
+    live_seq_after_snapshot: u32,
+) -> Option<u32> {
+    if snapshot_seq == copy_seq && live_seq_after_snapshot == copy_seq {
+        Some(copy_seq)
+    } else if snapshot_initial_seq == copy_seq
+        && snapshot_seq != copy_seq
+        && live_seq_after_snapshot == snapshot_seq
+    {
+        Some(snapshot_seq)
+    } else {
+        None
+    }
+}
+
 /// Focused UIA element markers that identify an embedded terminal control
 /// inside a shared host window (such as VS Code's integrated xterm.js panel)
 /// without matching code editors in the same window.
@@ -1551,11 +1749,14 @@ fn is_terminal_element(class_name: &str, automation_id: &str) -> bool {
         || class.contains("terminal-input")
         || class.contains("terminal-wrapper")
         || class.contains("terminal-outer-container")
+        || class.contains("terminal-canvas")
         || class.contains("integrated-terminal")
+        || class.contains("jediterm")
         || auto_id.contains("workbench.panel.terminal")
         || auto_id.contains("workbench.view.terminal")
         || auto_id.contains("terminal.integrated")
         || auto_id.contains("xterm")
+        || auto_id.contains("jediterm")
 }
 
 fn is_terminal_diagnostic(diagnostic: Option<&crate::json::Json>) -> bool {
@@ -1581,6 +1782,7 @@ fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize)
             clipboard: clipboard_verdict(s.restore),
             inserted_events: inserted,
             receipt: s.receipt,
+            proof_consumed: true,
             undo_available: false,
             undo_copy_original: false,
             partial_clipboard_restore: s.partial_restore,
@@ -1590,14 +1792,27 @@ fn settle(paste: &mut crate::clip::PasteSession, outcome: &str, inserted: usize)
             clipboard: format!("failed({})", e.code()),
             inserted_events: inserted,
             receipt: paste.receipt_observed(),
+            proof_consumed: true,
             undo_available: false,
             undo_copy_original: false,
             partial_clipboard_restore: false,
         },
     }
 }
-fn is_terminal_process(pid: u32) -> Option<bool> {
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+
+enum ProcessImageCheck {
+    Terminal(bool),
+    AccessDenied,
+    Lost,
+}
+
+fn check_terminal_process(pid: u32) -> ProcessImageCheck {
+    let access_denied = windows::core::HRESULT::from_win32(ERROR_ACCESS_DENIED.0);
+    let handle = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        Ok(handle) => handle,
+        Err(error) if error.code() == access_denied => return ProcessImageCheck::AccessDenied,
+        Err(_) => return ProcessImageCheck::Lost,
+    };
     let mut path = vec![0; 32_768];
     let mut length = path.len() as u32;
     let result = unsafe {
@@ -1610,9 +1825,14 @@ fn is_terminal_process(pid: u32) -> Option<bool> {
         let _ = CloseHandle(handle);
         result
     };
-    result.ok()?;
-    let path = String::from_utf16_lossy(&path[..length as usize]);
-    Some(terminal_image(&path))
+    match result {
+        Ok(()) => {
+            let path = String::from_utf16_lossy(&path[..length as usize]);
+            ProcessImageCheck::Terminal(terminal_image(&path))
+        }
+        Err(error) if error.code() == access_denied => ProcessImageCheck::AccessDenied,
+        Err(_) => ProcessImageCheck::Lost,
+    }
 }
 
 fn terminal_image(path: &str) -> bool {
@@ -1633,6 +1853,10 @@ fn terminal_image(path: &str) -> bool {
             | "alacritty.exe"
             | "tabby.exe"
             | "hyper.exe"
+            | "ghostty.exe"
+            | "kitty.exe"
+            | "warp.exe"
+            | "rio.exe"
     )
 }
 
@@ -1713,6 +1937,12 @@ mod tests {
             r"C:\Program Files\WindowsApps\WindowsTerminal.exe"
         ));
         assert!(super::terminal_image(r"C:\Windows\System32\conhost.exe"));
+        assert!(super::terminal_image(
+            r"C:\Program Files\Ghostty\ghostty.exe"
+        ));
+        assert!(super::terminal_image(r"C:\Tools\kitty\kitty.exe"));
+        assert!(super::terminal_image(r"C:\Program Files\Warp\warp.exe"));
+        assert!(super::terminal_image(r"C:\Tools\Rio\rio.exe"));
         assert!(!super::terminal_image("C:/Tools/Code/Code.exe"));
         assert!(!super::terminal_image("C:/Tools/Code/Code - Insiders.exe"));
         assert!(!super::terminal_image("C:/Tools/VSCodium/VSCodium.exe"));
@@ -2342,6 +2572,209 @@ mod clipboard_fallback_tests {
         ] {
             let mut clipboard = CaptureClipboard::scripted(&[script]);
             assert!(clipboard.snapshot().is_err(), "{script}");
+        }
+    }
+
+    #[test]
+    fn reconcile_capture_copy_sequence_handles_delayed_render_and_external_copy() {
+        // Exact sequence match passes directly.
+        assert_eq!(reconcile_capture_copy_sequence(10, 10, 10, 10), Some(10));
+        // Delayed render started from copy_seq inside the snapshot lock and settled cleanly.
+        assert_eq!(reconcile_capture_copy_sequence(10, 10, 12, 12), Some(12));
+        // External copy happened before the snapshot opened the clipboard.
+        assert_eq!(reconcile_capture_copy_sequence(10, 11, 11, 11), None);
+        // External copy happened after the snapshot completed.
+        assert_eq!(reconcile_capture_copy_sequence(10, 10, 12, 13), None);
+    }
+
+    #[test]
+    fn capture_ambiguous_retry_predicate_respects_stability() {
+        assert_eq!(CAPTURE_AMBIGUOUS_SETTLE_MS, 35);
+        assert!(should_retry_capture_ambiguous(
+            false, true, true, true, true
+        ));
+        assert!(!should_retry_capture_ambiguous(
+            true, true, true, true, true
+        ));
+        assert!(!should_retry_capture_ambiguous(
+            false, false, true, true, true
+        ));
+        assert!(!should_retry_capture_ambiguous(
+            false, true, false, true, true
+        ));
+        assert!(!should_retry_capture_ambiguous(
+            false, true, true, false, true
+        ));
+        assert!(!should_retry_capture_ambiguous(
+            false, true, true, true, false
+        ));
+    }
+
+    #[test]
+    fn sidecar_error_normalization_maps_remote_codes_and_transport_codes() {
+        assert_eq!(
+            normalize_sidecar_error(&crate::sidecar::SidecarError::Timeout {
+                op: "capture".into(),
+                budget_ms: 2500,
+            }),
+            "refused(timeout)"
+        );
+        assert_eq!(
+            normalize_sidecar_error(&crate::sidecar::SidecarError::HungBroker { restarts: 3 }),
+            "refused(hung_broker)"
+        );
+        assert_eq!(
+            normalize_sidecar_error(&crate::sidecar::SidecarError::Remote {
+                code: "E_ELEVATED_TARGET".into(),
+                detail: None,
+            }),
+            "refused(elevated)"
+        );
+        assert_eq!(
+            normalize_sidecar_error(&crate::sidecar::SidecarError::Remote {
+                code: "E_UNKNOWN_CUSTOM".into(),
+                detail: None,
+            }),
+            "refused(remote_error)"
+        );
+    }
+
+    #[test]
+    fn paste_begin_error_resets_consumed_and_proof_consumed_flag() {
+        let token = TargetToken::new(
+            42,
+            100,
+            0x1234,
+            vec![1, 2],
+            crate::token::ControlSignature::new("Edit", "Edit", "edit"),
+            crate::token::SelectionRange::new(0, 5),
+            "hello",
+            "hello world",
+            crate::token::CaptureMethod::Uia,
+            1,
+            1,
+            1_000,
+        );
+        for (err, expected_outcome, expected_clip) in [
+            (
+                crate::clip::ClipError::RecoveryPending,
+                "refused(clipboard_recovery_pending)",
+                "untouched",
+            ),
+            (
+                crate::clip::ClipError::UnsupportedFormat {
+                    format: 0xC123,
+                    name: "Private".into(),
+                },
+                "refused(unsupported_clipboard_format)",
+                "untouched",
+            ),
+            (
+                crate::clip::ClipError::ClipboardChanged,
+                "refused(clipboard_changed)",
+                "newer_copy_preserved",
+            ),
+            (
+                crate::clip::ClipError::SnapshotTooLarge { total: 40_000_000 },
+                "refused(snapshot_too_large)",
+                "untouched",
+            ),
+            (
+                crate::clip::ClipError::MaterializationTimeout { format: None },
+                "refused(materialization_timeout)",
+                "untouched",
+            ),
+            (
+                crate::clip::ClipError::Win32("OpenClipboard failed".into()),
+                "refused(clipboard_error)",
+                "untouched",
+            ),
+            (
+                crate::clip::ClipError::PartialPublication {
+                    written: vec!["a".into()],
+                    missing: vec!["b".into()],
+                },
+                "refused(partial_publication)",
+                "publication_failed; rollback completed",
+            ),
+        ] {
+            let mut captured = CapturedTarget {
+                job: 7,
+                token: token.clone(),
+                document: "hello world".into(),
+                trigger: 0x78,
+                consumed: true,
+                selection_proven: true,
+            };
+            let mut check = serde_json::json!({ "phase": "before_paste" });
+            let delivery = apply_paste_begin_error(&mut check, &mut captured, &err);
+            assert_eq!(delivery.outcome, expected_outcome);
+            assert_eq!(delivery.clipboard, expected_clip);
+            assert!(!captured.consumed);
+            assert!(!delivery.proof_consumed);
+            assert_eq!(delivery.proof_consumed, captured.consumed);
+            if let crate::clip::ClipError::UnsupportedFormat { format, .. } = err {
+                assert_eq!(check["clipboard_format_id"], serde_json::json!(format));
+            }
+        }
+    }
+
+    #[test]
+    fn readback_mismatch_records_content_free_diagnostics() {
+        let mut check = serde_json::json!({ "phase": "before_paste" });
+        record_readback_diagnostics(
+            &mut check,
+            crate::verify::ReadbackDiagnostic {
+                prefix_matched: true,
+                suffix_matched: false,
+                middle_matched: false,
+                doc_changed_from_original: true,
+                observed_units: 42,
+            },
+        );
+        assert_eq!(check["readback_seen_document"], serde_json::json!(true));
+        assert_eq!(check["readback_prefix_matched"], serde_json::json!(true));
+        assert_eq!(check["readback_suffix_matched"], serde_json::json!(false));
+        assert_eq!(check["readback_middle_matched"], serde_json::json!(false));
+        assert_eq!(
+            check["readback_doc_changed_from_original"],
+            serde_json::json!(true)
+        );
+        assert_eq!(check["readback_observed_units"], serde_json::json!(42));
+    }
+
+    #[test]
+    fn require_selection_forwards_valid_stage_and_ignores_invalid_stage() {
+        let valid_reply = CaptureReply {
+            outcome: CaptureOutcome::Ambiguous,
+            data: None,
+            diagnostic: Some(crate::json::Json::Object(vec![
+                ("control_type_id".into(), crate::json::Json::Int(50004)),
+                (
+                    "stage".into(),
+                    crate::json::Json::Str("text_pattern_ambiguous_repeated".into()),
+                ),
+            ])),
+            error: None,
+        };
+        let valid_err = require_selection(&valid_reply, "capture").unwrap_err();
+        assert_eq!(
+            valid_err,
+            "refused(ambiguous) during capture; UIA control type 50004; stage text_pattern_ambiguous_repeated"
+        );
+
+        for bad_stage in ["Has Uppercase", "too-many;delims", &"x".repeat(49), ""] {
+            let reply = CaptureReply {
+                outcome: CaptureOutcome::Ambiguous,
+                data: None,
+                diagnostic: Some(crate::json::Json::Object(vec![(
+                    "stage".into(),
+                    crate::json::Json::Str(bad_stage.into()),
+                )])),
+                error: None,
+            };
+            let err = require_selection(&reply, "capture").unwrap_err();
+            assert_eq!(err, "refused(ambiguous) during capture");
         }
     }
 }

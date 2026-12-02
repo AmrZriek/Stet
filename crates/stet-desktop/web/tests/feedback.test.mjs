@@ -168,6 +168,9 @@ test("a refusal keeps the model output as evidence and nothing else", () => {
 test("delivery verdicts reach the owner as words", () => {
   assert.match(format.deliveryProse("refused(target_mismatch)", "untouched"), /selection changed/);
   assert.match(format.deliveryProse("refused(clipboard_recovery_pending)", "untouched"), /prior clipboard is still recoverable/);
+  assert.match(format.deliveryProse("refused(stale_job)", "untouched"), /saved editor target changed/);
+  assert.match(format.deliveryProse("refused(shortcut_target_changed)", "untouched"), /focus moved before pasting/);
+  assert.match(format.deliveryProse("sidecar unresponsive", "untouched"), /refused before any text was inserted/);
   assert.match(format.deliveryProse("refused(unsupported)", "restored"), /previous clipboard was restored/);
   assert.match(format.deliveryProse("verified", "untouched"), /^Replacement verified\./);
   assert.doesNotMatch(format.deliveryProse("refused(target_mismatch)", "untouched"), /refused\(/);

@@ -142,6 +142,7 @@ pub struct Host {
     /// deliberately separate from the requested settings leaf.
     pub hardware_launched: Option<Value>,
     pub hardware_observed: Option<Value>,
+    pub hardware_cpu_degraded: bool,
     pub hardware_error: Option<String>,
     /// Per-slot capacity the engine measured from `/slots` on the last run for each scope. A
     /// new launch clears both; a measurement belongs to one owned process, not the settings.
@@ -414,6 +415,7 @@ impl Host {
             chat_loaded: false,
             hardware_launched: None,
             hardware_observed: None,
+            hardware_cpu_degraded: false,
             hardware_error: None,
             writing_context: None,
             chat_context: None,
@@ -762,6 +764,7 @@ impl Host {
             },
             "launched": self.hardware_launched.clone(),
             "observed": self.hardware_observed.clone(),
+            "cpu_degraded": self.hardware_cpu_degraded,
             "error": self.hardware_error.clone(),
             "chat": self.chat_runtime.clone(),
             // Measured by the engine from `/slots` before a run, not inferred from the request.
@@ -774,6 +777,10 @@ impl Host {
     }
 
     pub fn note_hardware(&mut self, launched: Value, observed: Value) {
+        self.note_hardware_state(launched, observed, false);
+    }
+
+    pub fn note_hardware_state(&mut self, launched: Value, observed: Value, cpu_degraded: bool) {
         // A measurement belongs to the process that reported it. `publish` calls this on every
         // refresh with the same report, so only a changed launch starts a new measurement.
         if self.hardware_launched.as_ref() != Some(&launched) {
@@ -782,12 +789,14 @@ impl Host {
         }
         self.hardware_launched = Some(launched);
         self.hardware_observed = Some(observed);
+        self.hardware_cpu_degraded = cpu_degraded;
         self.hardware_error = None;
     }
 
     pub fn note_hardware_error(&mut self, reason: String) {
         self.hardware_launched = None;
         self.hardware_observed = None;
+        self.hardware_cpu_degraded = false;
         self.hardware_error = Some(reason);
         self.writing_context = None;
         self.chat_context = None;

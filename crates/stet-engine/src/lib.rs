@@ -239,6 +239,9 @@ pub enum EngineError {
     HardwareConflict,
 }
 
+/// Actionable diagnosis when a previously GPU-backed server loses live CUDA residency.
+pub const GPU_LOST_MESSAGE: &str = "The model lost GPU access after sleep or a device change. Load or restart the model to restore GPU acceleration.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendState {
     Missing,
@@ -514,12 +517,8 @@ impl OwnedBackend {
         }
         // Every owned launch proves the executable advertises the flags this host emits.
         // Auto keeps the previous arguments, but it does not bypass the compatibility check.
-        let capability = hardware::probe_backend_async(
-            &config.executable,
-            request.device == BackendDevice::Cuda,
-            deadline,
-        )
-        .await?;
+        let capability = hardware::probe_backend_async(&config.executable, true, deadline).await?;
+        let host_has_cuda = capability.cuda_device.is_some();
         let backend_help = capability.help.clone();
         let resolved = hardware::resolve(request, capability)?;
         let model = config.model.clone();
@@ -534,12 +533,13 @@ impl OwnedBackend {
         // Another process winning this bind causes startup/identity refusal, never attachment.
         drop(socket);
         let args = launch_args(&config, port, &resolved)?;
-        let process = process::OwnedProcess::spawn_with_launch(
+        let mut process = process::OwnedProcess::spawn_with_launch(
             &config.executable,
             &args,
             &secret,
             resolved.report(),
         )?;
+        process.set_hardware_context(host_has_cuda, request.device);
         let client = backend_client(config.request_budget)?;
         let mut backend = Self {
             requests: Arc::new(Mutex::new(Vec::new())),
@@ -650,10 +650,25 @@ impl OwnedBackend {
         if unauthenticated.status().as_u16() != 401 {
             return Err(EngineError::Protocol);
         }
-        if let Some(process) = backend.process.as_ref() {
+        if let Some(process) = backend.process.as_mut() {
             // Startup hardware evidence is retained only through readiness. The drain keeps
             // running for the child's lifetime but discards every later line.
             process.stop_retaining_hardware();
+            let observation = process.hardware_observation();
+            let observed_gpu = observation.gpu_model_bytes.is_some_and(|bytes| bytes > 0)
+                || observation.layers_on_gpu.is_some_and(|layers| layers > 0)
+                || observation
+                    .devices
+                    .iter()
+                    .any(|device| device.starts_with("CUDA"));
+            if process.host_has_cuda()
+                && process.device_request() != BackendDevice::Cpu
+                && (observed_gpu
+                    || process.device_request() == BackendDevice::Cuda
+                    || process.probe_gpu_compute() == Some(true))
+            {
+                process.mark_gpu_compute();
+            }
         }
         backend.state = BackendState::Ready;
         backend.startup_requests = backend
@@ -1099,10 +1114,37 @@ impl OwnedBackend {
         }
         self.state.clone()
     }
+    fn verify_live_gpu_residency(&mut self) -> bool {
+        let Some(process) = self.process.as_mut() else {
+            return true;
+        };
+        if !process.host_has_cuda()
+            || process.device_request() == BackendDevice::Cpu
+            || (!process.had_gpu_compute() && process.device_request() != BackendDevice::Cuda)
+        {
+            return true;
+        }
+        match process.probe_gpu_compute() {
+            Some(true) => {
+                process.mark_gpu_compute();
+                true
+            }
+            Some(false) => {
+                self.stop();
+                self.state = BackendState::Error(EngineError::DeviceUnavailable);
+                false
+            }
+            None => true,
+        }
+    }
+
     /// Recheck devices used by a live launch after a desktop power or device notification.
     pub async fn recheck_cuda_device(&mut self) -> bool {
         if self.state() != BackendState::Ready {
             return false;
+        }
+        if !self.verify_live_gpu_residency() {
+            return true;
         }
         let Some(process) = &self.process else {
             return false;
@@ -1115,15 +1157,28 @@ impl OwnedBackend {
         {
             devices.push(device.to_owned());
         }
-        if devices.is_empty() {
-            return false;
-        }
-        let launcher = if self.arguments.first().is_some_and(|arg| arg == "serve") {
-            BackendLauncher::UnifiedServe
+        let missing = if !devices.is_empty() {
+            let launcher = if self.arguments.first().is_some_and(|arg| arg == "serve") {
+                BackendLauncher::UnifiedServe
+            } else {
+                BackendLauncher::Direct
+            };
+            hardware::cuda_devices_missing(&self.config.executable, launcher, &devices).await
+        } else if process.host_has_cuda()
+            && process.device_request() != BackendDevice::Cpu
+            && (process.had_gpu_compute() || process.device_request() == BackendDevice::Cuda)
+        {
+            hardware::probe_backend_async(
+                &self.config.executable,
+                true,
+                Instant::now() + Duration::from_secs(4),
+            )
+            .await
+            .is_ok_and(|capability| capability.cuda_device.is_none())
         } else {
-            BackendLauncher::Direct
+            false
         };
-        if hardware::cuda_devices_missing(&self.config.executable, launcher, &devices).await {
+        if missing {
             self.stop();
             self.state = BackendState::Error(EngineError::DeviceUnavailable);
             true
@@ -1149,7 +1204,10 @@ impl OwnedBackend {
     /// child is still alive and responds 2xx to an authenticated `/health` probe.
     pub async fn recover_if_healthy(&mut self) -> bool {
         if self.state == BackendState::Ready {
-            return self.child_still_running();
+            if !self.child_still_running() {
+                return false;
+            }
+            return self.verify_live_gpu_residency();
         }
         if !matches!(
             self.state,
@@ -1179,6 +1237,9 @@ impl OwnedBackend {
             && response.status().is_success()
             && self.child_still_running()
         {
+            if !self.verify_live_gpu_residency() {
+                return false;
+            }
             self.state = BackendState::Ready;
             true
         } else {
@@ -1211,22 +1272,75 @@ impl OwnedBackend {
         report["startup_requests"] = json!(self.startup_requests);
         report
     }
-    /// Only facts the backend itself reported at startup; unknown is preserved as null.
-    pub fn hardware_observation(&self) -> Value {
+    pub fn host_has_cuda(&self) -> bool {
         self.process
             .as_ref()
-            .map(|process| process.hardware_observation().report())
-            .unwrap_or_else(|| {
-                json!({
-                    "status": "unknown",
-                    "source": Value::Null,
-                    "layers_on_gpu": Value::Null,
-                    "total_layers": Value::Null,
-                    "device": Value::Null,
-                    "flash_attention": Value::Null,
-                    "flash_note": Value::Null,
-                })
+            .is_some_and(process::OwnedProcess::host_has_cuda)
+    }
+
+    fn live_gpu_active_for(
+        process: &process::OwnedProcess,
+        fell_back_to_cpu: bool,
+    ) -> Option<bool> {
+        if fell_back_to_cpu {
+            return Some(false);
+        }
+        if !process.host_has_cuda() || process.device_request() == BackendDevice::Cpu {
+            return None;
+        }
+        process.probe_gpu_compute()
+    }
+
+    /// True when the active launch is running on CPU despite a CUDA-capable host or explicit CUDA request.
+    pub fn is_cpu_degraded(&self) -> bool {
+        if self.fell_back_to_cpu {
+            return true;
+        }
+        let Some(process) = &self.process else {
+            return false;
+        };
+        if !process.host_has_cuda() || process.device_request() == BackendDevice::Cpu {
+            return false;
+        }
+        let observation = process.hardware_observation();
+        observation.placement(false) == "cpu" || process.probe_gpu_compute() == Some(false)
+    }
+
+    /// Only facts the backend itself reported at startup; unknown is preserved as null.
+    pub fn hardware_observation(&self) -> Value {
+        if let Some(process) = &self.process {
+            let observation = process.hardware_observation();
+            let mut report = observation.report();
+            if let Some(object) = report.as_object_mut() {
+                object.insert(
+                    "placement".into(),
+                    json!(observation.placement(self.fell_back_to_cpu)),
+                );
+                object.insert("fell_back_to_cpu".into(), json!(self.fell_back_to_cpu));
+                object.insert(
+                    "live_gpu_active".into(),
+                    json!(Self::live_gpu_active_for(process, self.fell_back_to_cpu)),
+                );
+            }
+            report
+        } else {
+            json!({
+                "status": "unknown",
+                "source": Value::Null,
+                "layers_on_gpu": Value::Null,
+                "total_layers": Value::Null,
+                "device": Value::Null,
+                "devices": [],
+                "mixed": false,
+                "placement": if self.fell_back_to_cpu { "cpu" } else { "unknown" },
+                "fell_back_to_cpu": self.fell_back_to_cpu,
+                "live_gpu_active": Value::Null,
+                "flash_attention": Value::Null,
+                "flash_note": Value::Null,
+                "cpu_model_bytes": Value::Null,
+                "gpu_model_bytes": Value::Null,
             })
+        }
     }
     pub fn stop_retaining_hardware(&self) {
         if let Some(process) = self.process.as_ref() {
@@ -1251,7 +1365,7 @@ impl OwnedBackend {
         self.finish_stop();
     }
     /// Cancellation wins every transport wait, including stalled headers and bodies.
-    /// A cancelled generation stops the owned child; restart establishes a fresh ready identity.
+    /// A cancelled generation drops its transport request and keeps a healthy child ready.
     pub async fn correct_cancelable(
         &mut self,
         job: &mut CorrectionJob,
@@ -1336,7 +1450,10 @@ impl OwnedBackend {
         if let Err(error) = &result {
             if *error == EngineError::Cancelled {
                 job.cancel();
-                self.stop();
+                if let Ok(client) = backend_client(self.config.request_budget) {
+                    self.client = client;
+                }
+                let _ = self.child_still_running();
             } else if !matches!(
                 error,
                 EngineError::Admission(_) | EngineError::ContextOverflow
@@ -1501,13 +1618,31 @@ impl OwnedBackend {
                 reset,
             )
             .await?;
-        let report = json!({"messages": whole.turns, "rendered_prompt":whole.prompt, "raw_output":output.text, "finish_reason":output.finish,
-            "input_tokens":whole.input_tokens, "selected_content_tokens":whole.selected_content_tokens,
-            "slot_capacity":attempts.as_array().and_then(|entries| entries.last()).map(|last| &last["slot_capacity"]), "usage":output.usage,
-            "template_sha256":self.template_sha256,
+        let report = json!({"messages": &whole.turns, "rendered_prompt": &whole.prompt, "raw_output": output.text, "finish_reason": output.finish,
+            "input_tokens": whole.input_tokens, "selected_content_tokens": whole.selected_content_tokens,
+            "slot_capacity": attempts.as_array().and_then(|entries| entries.last()).map(|last| &last["slot_capacity"]), "usage": output.usage,
+            "template_sha256": self.template_sha256,
             "requested": requested_report(sampling, output_tokens, self.hardware), "completion_attempts": attempts});
-        self.admit(job, identity, &report, &output.text, &output.finish)?;
-        Ok(report)
+        match self.admit(job, identity, &report, &output.text, &output.finish) {
+            Ok(()) => Ok(report),
+            Err(EngineError::Admission(CorrectionError::Protection(
+                stet_v2_core::protection::ProtectionError::LayoutMismatch,
+            ))) if !job.structured_notes() && job.original().contains(['\r', '\n']) => {
+                if !reset("") {
+                    return Err(EngineError::Cancelled);
+                }
+                self.correct_chunked(
+                    job,
+                    sampling,
+                    &messages,
+                    (whole, capacity, true),
+                    display,
+                    reset,
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        }
     }
     /// Sequential correction for measured overflow or explicit line-layout recovery.
     /// The masked selection is split only on its own
@@ -2244,7 +2379,7 @@ mod correction_tests {
     }
 
     #[tokio::test]
-    async fn transport_protocol_failure_still_errors_and_callback_cancel_stops_backend() {
+    async fn transport_protocol_failure_still_errors_and_callback_cancel_keeps_ready_backend() {
         for (status, output, cancel, expected) in [
             (500, "the package", false, EngineError::Http),
             (200, "", false, EngineError::Protocol),
@@ -2274,8 +2409,8 @@ mod correction_tests {
             );
             assert_eq!(rejected.corrected(), None);
             if cancel {
-                assert_eq!(backend.state(), BackendState::Unloaded);
-                assert!(backend.process.is_none());
+                assert_eq!(backend.state(), BackendState::Ready);
+                assert!(backend.process.is_some());
                 assert_eq!(
                     rejected.take_replacement(identity),
                     Err(CorrectionError::Cancelled)

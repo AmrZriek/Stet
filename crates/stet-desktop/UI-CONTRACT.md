@@ -119,9 +119,15 @@ to this file's list in its handover and messages the Lead.
 
 Existing (unchanged): `busy`, `job`, `revision`, `segments` (array of
 `{id,text,original,restored,edited}`), `original`, `corrected`, `eligible`, `delivery`
-(`{outcome,clipboard}`|null), `undoAvailable`, `retryArmed`, `status`, `modelState`,
+(`{outcome,clipboard,proofConsumed,...}`|null), `undoAvailable`, `retryArmed`, `status`, `modelState`,
 `server`, `model`, `pathsRevision`, `nativeReady`, `nativeError`, `diagnostics`,
 `diagnosticError`, `hotkey`.
+
+`delivery.proofConsumed` reports whether the replacement attempt spent the one-shot proof
+authority. Pre-paste refusals where the host made no edit (`proofConsumed: false`) keep
+the proof `eligible` for `Replace` and keep `Retry` hidden; refusals after target
+mutation (`proofConsumed: true`, including `refused(stale_job)`) consume the proof and
+offer `Retry`.
 
 `edited` is display metadata only and is omitted for unchanged segments: it is true when the
 owner replaced that change's own text through the edit action (`change(id, Some(text))`), false
@@ -180,6 +186,12 @@ New keys:
   "update": {"currentVersion":"0.1.0","availableVersion":null,"stagedVersion":null,
              "signatureStatus":"unsigned","error":null,"busy":false},
   "tray":   {"available":true},
+  "hardware": {
+    "requested": {"device":"auto","gpu_layers":null,"flash_attention":"auto"},
+    "launched":  {"status":"launched","device":"CUDA0","gpu_layers":null,"flash_attention":"on"},
+    "observed":  {"status":"observed","layers_on_gpu":24,"total_layers":24,"placement":"gpu","fell_back_to_cpu":false,"live_gpu_active":true},
+    "cpu_degraded": false
+  },
   "chunks": {"count":1,"reason":null}     // last run's chunking, diagnostics only
 }
 ```
@@ -351,9 +363,11 @@ provisional evidence. Provisional streamed text is never copyable.
 
 An incomplete review retains its original when loading or restarting a model. After a
 successful load, Rerun uses that original. An admitted correction still guards model
-changes. Load is disabled once a backend is Ready. Repeating Load for the same running
-configuration keeps that process, and Restart explicitly starts a fresh one. The Models
-page identifies the configured choice as selected and reserves “in use” for a Ready model.
+changes. Load is disabled once a backend is Ready unless it degraded to CPU execution
+(`hardware.cpu_degraded`), so CPU fallback can be retried after fixing GPU availability.
+Repeating Load for the same running healthy configuration keeps that process, and Restart
+explicitly starts a fresh one. The Models page identifies the configured choice as selected
+and reserves “in use” for a Ready model.
 
 Windows resume and device changes prompt a bounded check for CUDA devices the backend
 used at launch. A confirmed missing device retires that process and publishes an actionable
@@ -370,11 +384,10 @@ task, protected terms and native target identity. Per-line and whole-document ad
 remain mandatory. The UI explains that grammar across lines is not checked. It bypasses no
 protection refusal.
 
-Multi-line text now takes that line-by-line route **by default** (owner amendment,
-2026-11-01): the whole-document route let a model join lines, which was refused as a
-`layout_mismatch`, so every multi-line correction ended in a failure and a manual recovery
-press. The route is disclosed wherever the chunk count is shown ("one per line"), and a
-single-line selection keeps the ordinary whole-document route.
+Multi-line prose now routes whole-paragraph first so the model keeps cross-line
+coherence, and automatically falls back to line-by-line (`"one per line"` in
+`chunks.reason`) when a layout mismatch occurs; single-line selections keep the whole
+route, and explicit `correct_each_line` recovery stays offered after a layout refusal.
 
 `invoke`-based polling (`inspect` every ~300–500 ms) stays the state transport; do not add a
 new event bus. Two events are allowed because they must cross the native boundary:
@@ -413,8 +426,9 @@ the UI; the tray never shows a capability a surface does not have. A Correct Tex
 template item selects it through the same action the Review controls use (`strength_select` /
 `template_select`), then captures without a task override, so custom entries behave exactly as
 they do from Review. The strength/template list and Recent models are rebuilt when they change.
-`Copy debug info` copies the same redacted report the About surface exports, with no file
-dialog. `Run at Startup` uses the same verified explicit toggle as General settings;
+`Copy debug info` unconditionally copies the redacted diagnostics report (`redact = true`),
+with no file dialog and never placing unredacted captured text or model output onto the
+clipboard. `Run at Startup` uses the same verified explicit toggle as General settings;
 inspection never transfers registration. Any submenu not listed
 is not part of this pass.
 
@@ -477,7 +491,8 @@ fonts, no external assets, CSP unchanged.
 - Diagnostic recording is on by default and persists (owner amendment, 2026-11-01); it is a
   fixed rolling window (3 × 2 MiB) that deletes the oldest file instead of stopping. Captured
   text and model output still require an explicitly unchecked `diagnostics.redact_text`
-  setting. Changing redaction does not rewrite existing files.
+  setting during `export_diagnostics`; tray `Copy debug info` always forces redaction on.
+  Changing redaction does not rewrite existing files.
 - No new dependency without messaging the Lead. External project pages open only after an
   explicit Support or Check for updates click; this does not stage or install an update.
 

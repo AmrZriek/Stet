@@ -714,3 +714,53 @@ fn chunk_length_integrity_relaxes_short_and_flexible_chunks_while_blocking_bloat
         Err(CorrectionError::OutputLengthAnomaly)
     );
 }
+
+#[test]
+fn c6_catastrophic_short_truncation_floor_blocks_24_plus_scalar_collapses() {
+    let exact_119 = "a".repeat(119);
+    let exact_80 = "word ".repeat(16); // 80 chars
+    let exact_24 = "This sentence has typos."; // 24 chars
+    for orig in [exact_119.as_str(), exact_80.as_str(), exact_24] {
+        assert_eq!(
+            check_output_length_integrity(orig, "x", Some(Task::FullCorrection), false, false),
+            Err(CorrectionError::OutputLengthAnomaly),
+            "expected truncation refusal for len {}",
+            orig.chars().count()
+        );
+    }
+    assert_eq!(
+        check_output_length_integrity("ok", "Okay.", Some(Task::FullCorrection), false, false),
+        Ok(())
+    );
+    assert_eq!(
+        check_output_length_integrity(
+            "This is a slightly wordy note for review.",
+            "This is a concise review note.",
+            Some(Task::FullCorrection),
+            false,
+            false
+        ),
+        Ok(())
+    );
+    let chunk_60 = "word ".repeat(12); // 60 chars
+    assert_eq!(
+        stet_v2_core::correction::check_chunk_length_integrity(
+            &chunk_60,
+            "Hi.",
+            Some(Task::FullCorrection),
+            false,
+            false
+        ),
+        Err(CorrectionError::OutputLengthAnomaly)
+    );
+    assert_eq!(
+        stet_v2_core::correction::check_chunk_length_integrity(
+            "Short sentence under forty bytes.",
+            "Short.",
+            Some(Task::FullCorrection),
+            false,
+            false
+        ),
+        Ok(())
+    );
+}

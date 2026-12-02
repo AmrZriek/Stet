@@ -1339,3 +1339,161 @@ async fn lfm3_chunked_job_queries_slots_once_and_retries_transient_error_on_seco
     assert_eq!(completions as u64, non_empty_chunks + 1);
     backend.stop();
 }
+
+#[tokio::test]
+async fn c9_preview_desync_on_reconciled_chunk_breaks_resets_without_duplication() {
+    fn expand_newline(user: &str) -> String {
+        let value: Value = serde_json::from_str(user).unwrap();
+        let expanded = value["draft"]
+            .as_str()
+            .unwrap()
+            .replace('\n', "\n\n")
+            .replace("recieved", "received");
+        json!({"corrected": expanded}).to_string()
+    }
+
+    let server = Server::start_split(7, 8192, Tokens::Quarter, expand_newline);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job = job(1, "Line one recieved.\nLine two recieved.");
+    let id = job.identity();
+    let live_preview = std::cell::RefCell::new(String::new());
+    let mut reset_prefixes = Vec::new();
+    let mut display = |frame: &str| {
+        live_preview.borrow_mut().push_str(frame);
+        true
+    };
+    let mut reset = |prefix: &str| {
+        reset_prefixes.push(prefix.to_owned());
+        *live_preview.borrow_mut() = prefix.to_owned();
+        true
+    };
+    let report = backend
+        .correct_cancelable_sampled_with_reset(
+            &mut job,
+            id,
+            Sampling::default(),
+            CancellationToken::new(),
+            &mut display,
+            &mut reset,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reset_prefixes,
+        vec!["Line one received.\nLine two received."]
+    );
+    assert_eq!(
+        job.corrected(),
+        Some("Line one received.\nLine two received.")
+    );
+    assert_eq!(
+        job.stream_preview().render(&live_preview.borrow()),
+        "Line one received.\nLine two received."
+    );
+    assert_eq!(report["correction_route"], "whole");
+    server.stop();
+    backend.stop();
+}
+
+#[tokio::test]
+async fn lfm3_c4_and_multiline_fallback_records_each_line_route() {
+    fn drop_hard_break_when_multiline(user: &str) -> String {
+        let value: Value = serde_json::from_str(user).unwrap();
+        let draft = value["draft"].as_str().unwrap();
+        let text = if draft.contains('\n') {
+            draft.replace("  \n", "\n")
+        } else {
+            draft.to_owned()
+        }
+        .replace("recieved", "received");
+        json!({"corrected": text}).to_string()
+    }
+
+    let server_c4 = Server::start_split(7, 8192, Tokens::Quarter, drop_hard_break_when_multiline);
+    let mut backend_c4 = backend(server_c4.address());
+    backend_c4.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job_c4 = job(1, "Line one recieved  \nLine two recieved.");
+    let id_c4 = job_c4.identity();
+    let mut resets_c4 = Vec::new();
+    let report_c4 = backend_c4
+        .correct_cancelable_sampled_with_reset(
+            &mut job_c4,
+            id_c4,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+            |prefix| {
+                resets_c4.push(prefix.to_owned());
+                true
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(resets_c4, vec![""]);
+    assert_eq!(
+        job_c4.corrected(),
+        Some("Line one received  \nLine two received.")
+    );
+    assert_eq!(report_c4["correction_route"], "each_line");
+    server_c4.stop();
+    backend_c4.stop();
+
+    let server_layout = Server::start_split(9, 8192, Tokens::Quarter, breaks_layout_multiline);
+    let mut backend_layout = backend(server_layout.address());
+    backend_layout.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job_layout = job(2, "First line recieved.\nSecond line recieved.");
+    let id_layout = job_layout.identity();
+    let report_layout = backend_layout
+        .correct_cancelable_sampled_with_reset(
+            &mut job_layout,
+            id_layout,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+            |_| true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        job_layout.corrected(),
+        Some("First line received.\nSecond line received.")
+    );
+    assert_eq!(report_layout["correction_route"], "each_line");
+    server_layout.stop();
+    backend_layout.stop();
+}
+
+#[tokio::test]
+async fn lfm3_notes_overflow_subdivides_chunk_to_fit_slot_capacity() {
+    let source = "Note sentence with enough text to split across smaller budgets. ".repeat(16); // ~1024 bytes
+    let doc = stet_v2_core::protection::full_correction(&source, &[]).unwrap();
+    let mut job = CorrectionJob::with_task(
+        Identity {
+            job: 1,
+            model: 2,
+            config: 3,
+        },
+        doc,
+        stet_v2_core::correction::Task::NotesProse,
+    );
+    let server = Server::start(1150, Tokens::Quarter, structured_notes, None, None);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let id = job.identity();
+    let report = backend
+        .correct_cancelable_sampled_with_reset(
+            &mut job,
+            id,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+            |_| true,
+        )
+        .await
+        .unwrap();
+    assert!(report["chunks"].as_u64().unwrap() >= 2);
+    assert!(job.corrected().is_some());
+    server.stop();
+    backend.stop();
+}

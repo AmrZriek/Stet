@@ -846,3 +846,47 @@ fn a_document_upgrades_once_and_is_not_re_upgraded() {
     assert!(reloaded.migrated_from.is_none());
     assert!(reloaded.warning.is_none());
 }
+
+#[test]
+fn identical_corrupt_bytes_reuse_existing_quarantine_copy() {
+    let root = temp_root("corrupt-dedup");
+    let document = spec("config.v2.json", 1);
+    let store = Store::new(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    let count_rejected = || {
+        let mut rejected: Vec<std::path::PathBuf> = fs::read_dir(&root)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.contains(".rejected-"))
+            })
+            .collect();
+        rejected.sort();
+        rejected
+    };
+
+    fs::write(root.join("config.v2.json"), b"{corrupt-same").unwrap();
+    assert!(store.load(&document).is_err());
+    let first = count_rejected();
+    assert_eq!(first.len(), 1);
+
+    assert!(store.load(&document).is_err());
+    let second = count_rejected();
+    assert_eq!(
+        second, first,
+        "re-reading identical corrupt bytes must reuse the existing quarantine sibling"
+    );
+
+    fs::write(root.join("config.v2.json"), b"{corrupt-different").unwrap();
+    assert!(store.load(&document).is_err());
+    let third = count_rejected();
+    assert_eq!(
+        third.len(),
+        2,
+        "distinct corrupt payloads still keep separate quarantine siblings"
+    );
+}

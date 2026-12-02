@@ -413,6 +413,9 @@ pub fn check_output_length_integrity(
         if orig_chars >= 120 && out_chars.saturating_mul(100) < orig_chars.saturating_mul(50) {
             return Err(CorrectionError::OutputLengthAnomaly);
         }
+        if orig_chars >= 24 && out_chars.saturating_mul(100) < orig_chars.saturating_mul(25) {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
         let max_chars = if orig_chars <= 40 {
             orig_chars.saturating_mul(3).saturating_add(40)
         } else {
@@ -460,6 +463,9 @@ pub fn check_chunk_length_integrity(
     );
     if strict_inplace {
         if orig_chars >= 200 && out_chars.saturating_mul(100) < orig_chars.saturating_mul(35) {
+            return Err(CorrectionError::OutputLengthAnomaly);
+        }
+        if orig_chars >= 40 && out_chars.saturating_mul(100) < orig_chars.saturating_mul(20) {
             return Err(CorrectionError::OutputLengthAnomaly);
         }
         let max_chars = if orig_chars <= 60 {
@@ -629,22 +635,13 @@ impl CorrectionJob {
         Ok(())
     }
 
-    /// Streams are display-only; only a complete supported text finish is eligible.
-    pub fn complete(
-        &mut self,
+    /// Validate that `raw` satisfies `complete` admission checks without mutating job state.
+    pub fn validate_candidate(
+        &self,
         identity: Identity,
         raw: &str,
-        finish: &str,
-        has_tool_or_reasoning: bool,
-    ) -> Result<(), CorrectionError> {
+    ) -> Result<String, CorrectionError> {
         self.check(identity)?;
-        self.corrected = None;
-        if has_tool_or_reasoning {
-            return Err(CorrectionError::ProtocolFailure);
-        }
-        if finish != "stop" {
-            return Err(CorrectionError::IncompleteOutput);
-        }
         let request = self.messages();
         let begin = request.user.lines().next().expect("generated boundary");
         let end = begin
@@ -668,6 +665,26 @@ impl CorrectionJob {
             self.options.additional.is_some(),
             self.options.structured_notes(),
         )?;
+        Ok(restored)
+    }
+
+    /// Streams are display-only; only a complete supported text finish is eligible.
+    pub fn complete(
+        &mut self,
+        identity: Identity,
+        raw: &str,
+        finish: &str,
+        has_tool_or_reasoning: bool,
+    ) -> Result<(), CorrectionError> {
+        self.check(identity)?;
+        self.corrected = None;
+        if has_tool_or_reasoning {
+            return Err(CorrectionError::ProtocolFailure);
+        }
+        if finish != "stop" {
+            return Err(CorrectionError::IncompleteOutput);
+        }
+        let restored = self.validate_candidate(identity, raw)?;
         self.corrected = Some(restored);
         Ok(())
     }

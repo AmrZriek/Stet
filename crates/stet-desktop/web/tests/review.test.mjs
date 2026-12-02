@@ -266,3 +266,48 @@ test("an unverifiable selection can be corrected and copied but cannot be replac
   assert.match(state.actions.replace.reason, /Copy the correction/);
   assert.equal(state.actions.copyCorrected.available, true);
 });
+
+test("proofConsumed controls Retry visibility even when events count is zero", () => {
+  const unconsumed = reviewModel({
+    ...complete,
+    delivery: { outcome: "refused(target_mismatch)", clipboard: "untouched", events: 0, proofConsumed: false },
+  });
+  assert.equal(unconsumed.actions.retry.visible, false);
+
+  const staleJob = reviewModel({
+    ...complete,
+    eligible: false,
+    delivery: { outcome: "refused(stale_job)", clipboard: "untouched", events: 0, proofConsumed: true },
+  });
+  assert.equal(staleJob.actions.retry.visible, true);
+  assert.match(staleJob.delivery, /saved editor target changed/);
+});
+
+test("load_on_capture loading phase renders preparing state instead of incomplete failure copy", () => {
+  const loadingOnCapture = reviewModel(inspect({
+    job: 8,
+    busy: true,
+    corrected: null,
+    original: "Captured text",
+    availability: "Loading",
+    operationName: "load_on_capture",
+    operationPhase: "Loading model",
+    operationStartedAt: 1000,
+  }), 4000);
+  assert.equal(loadingOnCapture.documentKind, "loading");
+  assert.match(loadingOnCapture.documentText, /Loading the local model/);
+  assert.doesNotMatch(loadingOnCapture.documentText, /Nothing was applied/);
+  assert.match(loadingOnCapture.headline, /Preparing model/);
+});
+
+test("correct_each_line failure belongs to the Review refusal banner", () => {
+  const refused = reviewModel(inspect({
+    job: 9,
+    busy: false,
+    corrected: null,
+    original: "line 1\nline 2",
+    lastFailure: { operation: "correct_each_line", reason: "Line correction exceeded context." },
+  }));
+  assert.equal(refused.refusal?.kind, "refused");
+  assert.equal(refused.refusal?.reason, "Line correction exceeded context.");
+});

@@ -535,9 +535,10 @@ fn merged_split_and_added_line_breaks_are_refused() {
     }
     // Blank-line density drift (\n <-> \n\n) normalizes back to the original's exact breaks.
     assert_eq!(
-        document.reconstruct(&good.replace("line.\n", "line.\n\n")),
+        document.reconstruct(&good.replace("first line.\n", "first line.\n\n")),
         Ok(source.replace("teh first", "the first"))
     );
+    refused_layout(&document, &good.replace("line.\n", "line.\n\n"));
     assert_eq!(
         document.reconstruct(&good.replace("\n\n", "\n")),
         Ok(source.replace("teh first", "the first"))

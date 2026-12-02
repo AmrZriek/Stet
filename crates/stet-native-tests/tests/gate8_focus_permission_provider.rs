@@ -137,10 +137,7 @@ fn a_provider_that_hangs_after_capture_times_out_and_exhausts_the_restart_budget
             exhausted = true;
             break;
         }
-        assert!(
-            last.contains("exceeded its 1000 ms budget"),
-            "round {round}: {last}"
-        );
+        assert_eq!(last, "refused(timeout)", "round {round}: {last}");
     }
     assert!(
         exhausted,
@@ -219,4 +216,29 @@ fn repeated_child_crashes_exhaust_the_shared_lifetime_restart_budget() {
     assert!(error.contains("hung_broker"), "{error}");
     let repeated = refuse_capture(&mut session, "exhaustion must remain refused");
     assert!(repeated.contains("hung_broker"), "{repeated}");
+}
+
+#[test]
+fn slow_sidecar_cold_start_warmup_survives_past_250ms_and_recovers_transient_ambiguous() {
+    let _guard = GATE_LOCK.lock().unwrap();
+    let fixture = make_fixture();
+    let _ = session_with(&fixture, &StandinScript::default());
+    unsafe {
+        std::env::set_var("STET_STANDIN_PING_DELAY_MS", "400");
+        std::env::set_var("STET_STANDIN_AMBIGUOUS_FIRST", "1");
+    }
+    let config = stet_v2_native::SidecarConfig {
+        exe: common::standin_exe(),
+        args: Vec::new(),
+        first_response_budget_ms: 250,
+    };
+    let mut session = stet_v2_native::NativeSession::start_for_test(
+        config,
+        std::sync::Arc::clone(&fixture.window),
+    )
+    .expect("cold-start warmup pings must survive a 400ms startup delay");
+    let captured = session
+        .capture(1, 0x78)
+        .expect("transient first-capture ambiguous must succeed after settle retry");
+    assert_eq!(captured.original(), "hello");
 }

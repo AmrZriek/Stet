@@ -610,3 +610,113 @@ fn bom_with_trailing_whitespace_does_not_panic_in_reconstruct() {
     let bom_blanks = full_correction("\u{feff}\n\n", &[]).unwrap();
     refused_layout(&bom_blanks, "\u{feff}\n\n\n");
 }
+
+#[test]
+fn c3_blank_line_growth_and_unwanted_splits_are_refused() {
+    let double_blank = full_correction("First para.\n\nSecond para.", &[]).unwrap();
+    refused_layout(&double_blank, "First para.\n\n\n\n\nSecond para.");
+    assert_eq!(
+        stet_v2_core::protection::reconcile_chunk_breaks("A.\n\nB.", "A.\n\n\n\nB."),
+        None
+    );
+    assert_eq!(
+        stet_v2_core::protection::reconcile_chunk_breaks("A.\r\n\r\nB.", "A.\r\n\r\n\r\nB."),
+        None
+    );
+    assert_eq!(
+        stet_v2_core::protection::reconcile_chunk_breaks(
+            "Line 1.\r\nLine 2.",
+            "Line 1.\n\nLine 2."
+        ),
+        Some("Line 1.\r\nLine 2.".to_owned())
+    );
+
+    let plain_prose = full_correction("Hello. World.", &[]).unwrap();
+    refused_layout(&plain_prose, "Hello.\nWorld.");
+
+    let relocated = full_correction("A.\n\nB. C.", &[]).unwrap();
+    refused_layout(&relocated, "A.\nB.\n\nC.");
+}
+
+#[test]
+fn c4_hard_break_spaces_and_backslash_are_preserved() {
+    let spaces_doc = full_correction("line one  \nteh second line", &[]).unwrap();
+    refused_syntax(&spaces_doc, "line one\nthe second line");
+    assert_eq!(
+        spaces_doc.validate_edit("line one  \nthe second line", "line one\nthe second line"),
+        Err(ProtectionError::SyntaxMismatch)
+    );
+    assert_eq!(
+        spaces_doc.reconstruct(&apply(&spaces_doc, "teh", "the")),
+        Ok("line one  \nthe second line".to_owned())
+    );
+
+    let backslash_doc = full_correction("line one\\\nteh second line", &[]).unwrap();
+    assert_eq!(
+        backslash_doc.reconstruct("line one\nthe second line"),
+        Err(ProtectionError::MarkerMismatch)
+    );
+    refused_syntax(
+        &backslash_doc,
+        &apply(&backslash_doc, "__STET_0_0__\nteh", "__STET_0_0__ \nthe"),
+    );
+    assert_eq!(
+        backslash_doc.reconstruct(&apply(&backslash_doc, "teh", "the")),
+        Ok("line one\\\nthe second line".to_owned())
+    );
+}
+
+#[test]
+fn c5_bidi_controls_are_protected_in_reconstruct_and_manual_edits() {
+    let source = "Check \u{202E}txt\u{202C} and \u{2066}abc\u{2069} with \u{200F}teh note.";
+    let doc = full_correction(source, &[]).unwrap();
+    assert_eq!(
+        doc.reconstruct(&apply(&doc, "teh", "the")),
+        Ok(source.replace("teh", "the"))
+    );
+    for (marker, _) in doc.protected() {
+        assert_eq!(
+            doc.reconstruct(&doc.masked().replacen(marker, "", 1)),
+            Err(ProtectionError::MarkerMismatch)
+        );
+    }
+    let edited = source.replace("teh", "the");
+    for strip in ['\u{202E}', '\u{202C}', '\u{2066}', '\u{2069}', '\u{200F}'] {
+        let dropped = edited.replace(strip, "");
+        assert_eq!(
+            doc.validate_edit(&edited, &dropped),
+            Err(ProtectionError::MarkerMismatch),
+            "stripping {strip:?} must be refused"
+        );
+    }
+}
+
+#[test]
+fn c7_residuals_prose_inequalities_vs_malformed_tags() {
+    for prose in [
+        "teh x <b in proof",
+        "teh x <b and y >c hold",
+        "a<b isn't teh whole truth",
+    ] {
+        let doc = full_correction(prose, &[]).unwrap();
+        assert_eq!(
+            doc.reconstruct(&apply(&doc, "teh", "the")),
+            Ok(prose.replace("teh", "the"))
+        );
+    }
+    assert!(matches!(
+        full_correction("<tag a<b", &[]),
+        Err(ProtectionError::UnsupportedSyntax)
+    ));
+    let html_doc = full_correction("see <b class>teh</b>", &[]).unwrap();
+    assert_eq!(
+        html_doc.reconstruct(&apply(&html_doc, "teh", "the")),
+        Ok("see <b class>the</b>".to_owned())
+    );
+    for (marker, _) in html_doc.protected() {
+        assert_eq!(
+            html_doc.reconstruct(&html_doc.masked().replacen(marker, "", 1)),
+            Err(ProtectionError::MarkerMismatch)
+        );
+    }
+}

@@ -732,17 +732,19 @@ async fn stale_identity_is_refused_before_transport_or_display() {
 }
 
 #[tokio::test]
-async fn callback_cancel_mid_stream_reaps_the_child_and_admits_nothing() {
-    let mut job = job(1, "teh package");
-    let mut replies = setup_replies(&job, 8192);
+async fn callback_cancel_mid_stream_keeps_the_backend_ready_and_admits_nothing() {
+    let mut job_first = job(1, "teh package");
+    let mut next = job(2, "teh package");
+    let mut replies = setup_replies(&job_first, 8192);
     replies.push(sse(&delta_event("the ")));
+    replies.extend(success_replies(&next, 8192, "the package"));
     let fixture = Fixture::serve(replies);
     let mut backend = ready_backend(&fixture);
-    let identity = job.identity();
+    let identity = job_first.identity();
     let mut displays = 0;
     assert_eq!(
         backend
-            .correct_cancelable(&mut job, identity, CancellationToken::new(), |_| {
+            .correct_cancelable(&mut job_first, identity, CancellationToken::new(), |_| {
                 displays += 1;
                 false
             })
@@ -750,15 +752,24 @@ async fn callback_cancel_mid_stream_reaps_the_child_and_admits_nothing() {
         Err(EngineError::Cancelled)
     );
     assert_eq!(displays, 1);
-    assert_eq!(backend.state(), BackendState::Unloaded);
-    assert!(backend.process.is_none());
+    assert_eq!(backend.state(), BackendState::Ready);
+    assert!(backend.process.is_some());
     assert_eq!(backend.last_run, None);
-    assert_eq!(job.corrected(), None);
+    assert_eq!(job_first.corrected(), None);
     assert_eq!(
-        job.take_replacement(identity),
+        job_first.take_replacement(identity),
         Err(CorrectionError::Cancelled)
     );
-    assert_eq!(fixture.requests(), 5);
+    let next_id = next.identity();
+    assert!(
+        backend
+            .correct_cancelable(&mut next, next_id, CancellationToken::new(), |_| true)
+            .await
+            .is_ok()
+    );
+    assert_eq!(next.corrected(), Some("the package"));
+    assert_eq!(fixture.requests(), 10);
+    backend.stop();
 }
 
 #[tokio::test]
@@ -1085,8 +1096,9 @@ async fn correction_cancel_during_last_display_never_leaves_an_eligible_proof() 
         job.take_replacement(identity),
         Err(CorrectionError::Cancelled)
     );
-    assert_eq!(backend.state(), BackendState::Unloaded);
+    assert_eq!(backend.state(), BackendState::Ready);
     assert_eq!(fixture.requests(), 5);
+    backend.stop();
 }
 /// The three setup requests a chat request makes before its completion request.
 fn chat_setup(messages: &Value, capacity: usize) -> Vec<Reply> {
@@ -1516,5 +1528,172 @@ async fn recover_if_healthy_returns_false_when_health_fails() {
     assert!(!backend.recover_if_healthy().await);
     assert_eq!(backend.state(), BackendState::Error(EngineError::Protocol));
     assert_eq!(fixture.requests(), 1);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn recheck_cuda_device_stops_and_errors_when_gpu_residency_lost_despite_alive_child() {
+    let fixture = Fixture::serve(Vec::new());
+    let mut backend = ready_backend(&fixture);
+    let process = backend.process.as_mut().unwrap();
+    process.set_hardware_context(true, BackendDevice::Auto);
+    process.mark_gpu_compute();
+    process.set_gpu_probe_override(Some(Some(false)));
+
+    assert!(backend.recheck_cuda_device().await);
+    assert_eq!(
+        backend.state(),
+        BackendState::Error(EngineError::DeviceUnavailable)
+    );
+    assert!(backend.process.is_none());
+}
+
+#[tokio::test]
+async fn recheck_cuda_device_preserves_ready_when_nvml_probe_inconclusive() {
+    let fixture = Fixture::serve(Vec::new());
+    let mut backend = ready_backend(&fixture);
+    let process = backend.process.as_mut().unwrap();
+    process.set_hardware_context(true, BackendDevice::Auto);
+    process.mark_gpu_compute();
+    process.set_gpu_probe_override(Some(None));
+
+    assert!(!backend.recheck_cuda_device().await);
+    assert_eq!(backend.state(), BackendState::Ready);
+    backend.stop();
+}
+
+#[tokio::test]
+async fn recover_if_healthy_refuses_health_200_when_gpu_residency_lost() {
+    let fixture = Fixture::serve(vec![Reply::Json(json!({"status": "ok"}))]);
+    let mut backend = ready_backend(&fixture);
+    backend.state = BackendState::Error(EngineError::Http);
+    let process = backend.process.as_mut().unwrap();
+    process.set_hardware_context(true, BackendDevice::Auto);
+    process.mark_gpu_compute();
+    process.set_gpu_probe_override(Some(Some(false)));
+
+    assert!(!backend.recover_if_healthy().await);
+    assert_eq!(
+        backend.state(),
+        BackendState::Error(EngineError::DeviceUnavailable)
+    );
+    assert!(backend.process.is_none());
+    assert_eq!(fixture.requests(), 1);
+
+    let ready_fixture = Fixture::serve(Vec::new());
+    let mut ready_gpu_lost = ready_backend(&ready_fixture);
+    let process = ready_gpu_lost.process.as_mut().unwrap();
+    process.set_hardware_context(true, BackendDevice::Cuda);
+    process.mark_gpu_compute();
+    process.set_gpu_probe_override(Some(Some(false)));
+
+    assert!(!ready_gpu_lost.recover_if_healthy().await);
+    assert_eq!(
+        ready_gpu_lost.state(),
+        BackendState::Error(EngineError::DeviceUnavailable)
+    );
+}
+
+#[tokio::test]
+async fn recover_if_healthy_recovers_when_nvml_probe_inconclusive() {
+    let fixture = Fixture::serve(vec![Reply::Json(json!({"status": "ok"}))]);
+    let mut backend = ready_backend(&fixture);
+    backend.state = BackendState::Error(EngineError::Http);
+    let process = backend.process.as_mut().unwrap();
+    process.set_hardware_context(true, BackendDevice::Auto);
+    process.mark_gpu_compute();
+    process.set_gpu_probe_override(Some(None));
+
+    assert!(backend.recover_if_healthy().await);
+    assert_eq!(backend.state(), BackendState::Ready);
+    assert_eq!(fixture.requests(), 1);
+    backend.stop();
+}
+
+#[test]
+fn host_has_cuda_is_cpu_degraded_and_hardware_observation_additive_keys() {
+    let fixture = Fixture::serve(Vec::new());
+    let mut backend = ready_backend(&fixture);
+    assert!(!backend.host_has_cuda());
+    assert!(!backend.is_cpu_degraded());
+    let initial = backend.hardware_observation();
+    assert_eq!(initial["placement"], "unknown");
+    assert_eq!(initial["fell_back_to_cpu"], false);
+    assert_eq!(initial["live_gpu_active"], Value::Null);
+
+    {
+        let process = backend.process.as_mut().unwrap();
+        process.set_hardware_context(true, BackendDevice::Auto);
+        process.set_gpu_probe_override(Some(Some(false)));
+    }
+    assert!(backend.host_has_cuda());
+    assert!(backend.is_cpu_degraded());
+    let degraded = backend.hardware_observation();
+    assert_eq!(degraded["live_gpu_active"], false);
+
+    {
+        let process = backend.process.as_mut().unwrap();
+        process.set_gpu_probe_override(Some(Some(true)));
+    }
+    assert!(!backend.is_cpu_degraded());
+    assert_eq!(backend.hardware_observation()["live_gpu_active"], true);
+
+    {
+        let process = backend.process.as_mut().unwrap();
+        process.set_hardware_context(true, BackendDevice::Cpu);
+        process.set_gpu_probe_override(Some(Some(false)));
+    }
+    assert!(!backend.is_cpu_degraded());
+    assert_eq!(
+        backend.hardware_observation()["live_gpu_active"],
+        Value::Null
+    );
+
+    backend.fell_back_to_cpu = true;
+    assert!(backend.is_cpu_degraded());
+    let fallback = backend.hardware_observation();
+    assert_eq!(fallback["placement"], "cpu");
+    assert_eq!(fallback["fell_back_to_cpu"], true);
+    assert_eq!(fallback["live_gpu_active"], false);
+
+    backend.stop();
+    let unloaded = backend.hardware_observation();
+    assert_eq!(unloaded["placement"], "cpu");
+    assert_eq!(unloaded["fell_back_to_cpu"], true);
+    assert_eq!(unloaded["live_gpu_active"], Value::Null);
+}
+
+#[tokio::test]
+async fn generic_multiline_layout_mismatch_falls_back_to_each_line() {
+    let source = "I recieved.\nIt arived.";
+    let mut correction = job(1, source);
+    let mut replies = success_replies(&correction, 8192, "I received. It arrived.");
+    replies.extend(
+        each_line_replies(&correction, &["I received.", "It arrived."])
+            .into_iter()
+            .skip(4),
+    );
+    let fixture = Fixture::serve(replies);
+    let mut backend = ready_backend(&fixture);
+    let identity = correction.identity();
+    let mut resets = 0_usize;
+    let report = backend
+        .correct_cancelable_sampled_with_reset(
+            &mut correction,
+            identity,
+            Sampling::default(),
+            CancellationToken::new(),
+            |_| true,
+            |_| {
+                resets += 1;
+                true
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(resets, 1);
+    assert_eq!(correction.corrected(), Some("I received.\nIt arrived."));
+    assert_eq!(report["correction_route"], "each_line");
+    assert_eq!(backend.state(), BackendState::Ready);
     backend.stop();
 }

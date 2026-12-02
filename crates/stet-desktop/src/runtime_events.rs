@@ -78,10 +78,19 @@ impl RuntimeEvents {
         // parenthesis form into the flat reason vocabulary so the recorded
         // code keeps which uncertainty it was (no receipt, mismatch,
         // unavailable) instead of collapsing every one into `unknown_delivery`.
-        let code = outcome
-            .strip_prefix("refused(")
-            .and_then(|s| s.strip_suffix(')'))
-            .unwrap_or(outcome);
+        let code = if let Some(rest) = outcome.strip_prefix("refused(") {
+            rest.split_once(')').map_or(rest, |(inner, _)| inner)
+        } else if let Some(rest) = outcome.strip_prefix("sidecar ") {
+            if rest.starts_with('`') && rest.contains(" exceeded its ") {
+                "sidecar_timeout"
+            } else if rest.starts_with("unresponsive") {
+                "hung_broker"
+            } else {
+                "helper_unavailable"
+            }
+        } else {
+            outcome
+        };
         let flat: String = code
             .chars()
             .map(|character| match character {
@@ -125,6 +134,11 @@ impl RuntimeEvents {
             "focused_control_signature_matches",
             "window_stable",
             "admitted_on_window_only",
+            "readback_seen_document",
+            "readback_prefix_matched",
+            "readback_suffix_matched",
+            "readback_middle_matched",
+            "readback_doc_changed_from_original",
         ] {
             if let Some(value) = checks[key].as_bool() {
                 record = record
@@ -132,9 +146,57 @@ impl RuntimeEvents {
                     .map_err(|e| e.to_string())?;
             }
         }
+        if let Some(units) = checks["readback_observed_units"].as_u64() {
+            record = record
+                .count("readback_observed_units", units)
+                .map_err(|e| e.to_string())?;
+        }
         if let Some(format) = checks["clipboard_format_id"].as_u64() {
             record = record
                 .count("clipboard_format_id", format)
+                .map_err(|e| e.to_string())?;
+        }
+        let log = self
+            .0
+            .lock()
+            .map_err(|_| "Routine logging stopped after a worker failure.")?;
+        Self::append(&log, &record)
+    }
+
+    /// Record hardware placement and memory placement without retaining paths or text.
+    pub fn record_model_hardware(
+        &self,
+        event: &str,
+        outcome: RoutineOutcome,
+        observation: &serde_json::Value,
+    ) -> Result<(), String> {
+        let placement = observation["placement"]
+            .as_str()
+            .filter(|value| matches!(*value, "gpu" | "hybrid" | "cpu" | "unknown"));
+        let mut record = Self::record_value(event, outcome, placement, Duration::ZERO)?;
+        for key in ["layers_on_gpu", "total_layers"] {
+            if let Some(value) = observation[key].as_u64() {
+                record = record.count(key, value).map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(cpu_bytes) = observation["cpu_model_bytes"].as_u64() {
+            record = record
+                .count("cpu_mib", (cpu_bytes + 524_288) / 1_048_576)
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(gpu_bytes) = observation["gpu_model_bytes"].as_u64() {
+            record = record
+                .count("gpu_mib", (gpu_bytes + 524_288) / 1_048_576)
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(fell_back) = observation["fell_back_to_cpu"].as_bool() {
+            record = record
+                .count("fell_back_to_cpu", u64::from(fell_back))
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(live_gpu) = observation["live_gpu_active"].as_bool() {
+            record = record
+                .count("live_gpu_active", u64::from(live_gpu))
                 .map_err(|e| e.to_string())?;
         }
         let log = self
@@ -181,6 +243,7 @@ impl RuntimeEvents {
         code: &str,
         control_type: Option<u64>,
         hresult: Option<u32>,
+        stage: Option<&str>,
     ) -> Result<(), String> {
         let mut record = Self::record_value(
             "capture_refused",
@@ -196,6 +259,17 @@ impl RuntimeEvents {
         if let Some(hresult) = hresult {
             record = record
                 .count("hresult", u64::from(hresult))
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(stage) = stage.filter(|stage| {
+            !stage.is_empty()
+                && stage.len() <= 48
+                && stage
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        }) {
+            record = record
+                .count(&format!("stage_{stage}"), 1)
                 .map_err(|e| e.to_string())?;
         }
         let log = self
@@ -667,5 +741,114 @@ mod admission_code_tests {
         assert_eq!(record["event"], "process_panic");
         assert_eq!(record["reason"], "src.main.rs_42");
         assert_eq!(record["counts"]["source_line"], 42);
+    }
+
+    #[test]
+    fn delivery_normalization_covers_stale_job_sidecar_and_readback_counts() {
+        let root = std::env::temp_dir().join(format!(
+            "stet-delivery-norm-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let events = RuntimeEvents::new(&root);
+        let checks = serde_json::json!({
+            "readback_seen_document": true,
+            "readback_prefix_matched": true,
+            "readback_suffix_matched": false,
+            "readback_middle_matched": false,
+            "readback_doc_changed_from_original": true,
+            "readback_observed_units": 42,
+        });
+        events
+            .record_delivery("refused(stale_job) during replace", &checks)
+            .unwrap();
+        events
+            .record_delivery(
+                "refused(shortcut_target_changed) during replace; extra",
+                &serde_json::json!({}),
+            )
+            .unwrap();
+        events
+            .record_delivery(
+                "sidecar `replace` exceeded its 3s budget",
+                &serde_json::json!({}),
+            )
+            .unwrap();
+        events
+            .record_model_hardware(
+                "model_ready",
+                RoutineOutcome::Completed,
+                &serde_json::json!({
+                    "placement": "cpu",
+                    "layers_on_gpu": 0,
+                    "total_layers": 24,
+                    "cpu_model_bytes": 104_857_600,
+                    "gpu_model_bytes": 0,
+                    "fell_back_to_cpu": true,
+                    "live_gpu_active": false,
+                }),
+            )
+            .unwrap();
+
+        let text = std::fs::read_to_string(root.join("logs/events.jsonl")).unwrap();
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0]["reason"], "stale_job");
+        assert_eq!(lines[0]["counts"]["readback_seen_document"], 1);
+        assert_eq!(lines[0]["counts"]["readback_suffix_matched"], 0);
+        assert_eq!(lines[0]["counts"]["readback_doc_changed_from_original"], 1);
+        assert_eq!(lines[0]["counts"]["readback_observed_units"], 42);
+        assert_eq!(lines[1]["reason"], "shortcut_target_changed");
+        assert_eq!(lines[2]["reason"], "sidecar_timeout");
+        assert_eq!(lines[3]["event"], "model_ready");
+        assert_eq!(lines[3]["reason"], "cpu");
+        assert_eq!(lines[3]["counts"]["layers_on_gpu"], 0);
+        assert_eq!(lines[3]["counts"]["total_layers"], 24);
+        assert_eq!(lines[3]["counts"]["cpu_mib"], 100);
+        assert_eq!(lines[3]["counts"]["gpu_mib"], 0);
+        assert_eq!(lines[3]["counts"]["fell_back_to_cpu"], 1);
+        assert_eq!(lines[3]["counts"]["live_gpu_active"], 0);
+    }
+
+    #[test]
+    fn capture_refusal_records_valid_stage_and_ignores_invalid_stage() {
+        let root = std::env::temp_dir().join(format!(
+            "stet-capture-stage-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let events = RuntimeEvents::new(&root);
+        events
+            .record_capture_refusal(
+                "ambiguous",
+                Some(50004),
+                None,
+                Some("text_pattern_ambiguous_repeated"),
+            )
+            .unwrap();
+        events
+            .record_capture_refusal("ambiguous", Some(50004), None, Some("Invalid Stage!"))
+            .unwrap();
+        let text = std::fs::read_to_string(root.join("logs/events.jsonl")).unwrap();
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines[0]["event"], "capture_refused");
+        assert_eq!(lines[0]["reason"], "ambiguous");
+        assert_eq!(lines[0]["counts"]["uia_control_type"], 50004);
+        assert_eq!(
+            lines[0]["counts"]["stage_text_pattern_ambiguous_repeated"],
+            1
+        );
+        assert!(lines[1]["counts"].get("stage_Invalid Stage!").is_none());
     }
 }

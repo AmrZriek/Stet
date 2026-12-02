@@ -682,13 +682,22 @@ impl Preview {
         if breaks.is_empty() {
             return text.to_owned();
         }
+        let fallback_nl = if breaks.contains(&"\r\n") {
+            "\r\n"
+        } else if breaks.contains(&"\r") && !breaks.contains(&"\n") {
+            "\r"
+        } else {
+            "\n"
+        };
         let mut out = String::with_capacity(text.len());
         for ch in text.chars() {
-            if ch == '\n'
-                && let Some(source) = breaks.get(self.break_index)
-            {
-                self.break_index += 1;
-                out.push_str(source);
+            if ch == '\n' {
+                if let Some(source) = breaks.get(self.break_index) {
+                    self.break_index += 1;
+                    out.push_str(source);
+                } else {
+                    out.push_str(fallback_nl);
+                }
                 continue;
             }
             out.push(ch);
@@ -865,17 +874,25 @@ fn hex4(bytes: &[u8]) -> Option<u32> {
     u32::from_str_radix(std::str::from_utf8(bytes).ok()?, 16).ok()
 }
 
-/// Emit only the part of `corrected` the preview has not shown yet. A preview may carry the
-/// model's own trailing run, so only its trimmed prefix is authoritative.
+/// Emit only the part of `corrected` the preview has not shown yet, or reset to `prefix` and
+/// emit `corrected` cleanly if post-processing diverged from the streamed preview.
 fn flush_preview(
     display: &mut impl FnMut(&str) -> bool,
+    reset: &mut impl FnMut(&str) -> bool,
+    prefix: &str,
     corrected: &str,
     shown: Option<&str>,
 ) -> bool {
-    let rest = shown
-        .and_then(|shown| corrected.strip_prefix(shown.trim_end()))
-        .unwrap_or(corrected);
-    rest.is_empty() || display(rest)
+    let Some(shown) = shown else {
+        return corrected.is_empty() || display(corrected);
+    };
+    if let Some(rest) = corrected.strip_prefix(shown) {
+        return rest.is_empty() || display(rest);
+    }
+    let mut reconciled = String::with_capacity(prefix.len() + corrected.len());
+    reconciled.push_str(prefix);
+    reconciled.push_str(corrected);
+    reset(&reconciled)
 }
 
 fn paragraph_boundaries(text: &str) -> Vec<usize> {
@@ -909,7 +926,36 @@ fn fits_spelling_limit(slice: &str, max_words: Option<usize>) -> bool {
     max_words.is_none_or(|limit| words(slice).len() <= limit)
 }
 
+fn protected_token_end(text: &str, idx: usize) -> Option<usize> {
+    if text[idx..].starts_with("[PROTECTED")
+        && let Some(end) = text[idx..].find(']')
+    {
+        return Some(idx + end + 1);
+    }
+    if text[idx..].starts_with("__STET_")
+        && let Some(end) = text[idx + 7..].find("__")
+        && !text[idx + 7..idx + 7 + end].contains(char::is_whitespace)
+    {
+        return Some(idx + 7 + end + 2);
+    }
+    None
+}
+
+fn is_closing_bracket_or_quote(ch: char) -> bool {
+    matches!(
+        ch,
+        '"' | '\'' | ')' | ']' | '”' | '’' | '»' | '」' | '』' | '）' | '】' | '》' | '〉'
+    )
+}
+
+fn is_unicode_sentence_end(ch: char) -> bool {
+    matches!(ch, '。' | '！' | '？' | '؟' | '۔' | '।' | '॥')
+}
+
 fn is_non_sentence_period(text: &str, dot_index: usize) -> bool {
+    if text.as_bytes().get(dot_index + 1) == Some(&b'.') || text[..dot_index].ends_with('.') {
+        return true;
+    }
     let before = &text[..dot_index];
     let token = before
         .rsplit(|ch: char| ch.is_whitespace())
@@ -974,98 +1020,162 @@ fn is_non_sentence_period(text: &str, dot_index: usize) -> bool {
 
 fn sentence_boundaries(text: &str) -> Vec<usize> {
     let mut bounds = Vec::new();
-    let bytes = text.as_bytes();
-    let len = bytes.len();
+    let len = text.len();
     let mut i = 0;
     while i < len {
-        if text[i..].starts_with("[PROTECTED")
-            && let Some(end) = text[i..].find(']')
-        {
-            i += end + 1;
+        if let Some(end) = protected_token_end(text, i) {
+            i = end;
             continue;
         }
-        if text[i..].starts_with("__STET_")
-            && let Some(end) = text[i + 7..].find("__")
-        {
-            i += 7 + end + 2;
-            continue;
-        }
-        if (bytes[i] == b'.' || bytes[i] == b'!' || bytes[i] == b'?')
-            && i + 1 < len
-            && !(bytes[i] == b'.' && is_non_sentence_period(text, i))
-        {
-            let mut punct_end = i + 1;
-            while punct_end < len
-                && (bytes[punct_end] == b'"'
-                    || bytes[punct_end] == b'\''
-                    || bytes[punct_end] == b')'
-                    || bytes[punct_end] == b']')
-            {
-                punct_end += 1;
-            }
-            if punct_end < len
-                && (bytes[punct_end] == b' '
-                    || bytes[punct_end] == b'\t'
-                    || bytes[punct_end] == b'\r'
-                    || bytes[punct_end] == b'\n')
-            {
-                let mut next_start = punct_end;
-                while next_start < len && (bytes[next_start] == b' ' || bytes[next_start] == b'\t')
-                {
-                    next_start += 1;
-                }
-                if next_start < len {
-                    bounds.push(next_start);
-                    i = next_start;
-                    continue;
+        let ch = text[i..].chars().next().expect("valid utf-8");
+        let next_i = i + ch.len_utf8();
+        let is_ascii_end = matches!(ch, '.' | '!' | '?')
+            && next_i < len
+            && !(ch == '.' && is_non_sentence_period(text, i));
+        let is_unicode_end = is_unicode_sentence_end(ch) && next_i < len;
+        if is_ascii_end || is_unicode_end {
+            let mut punct_end = next_i;
+            if is_unicode_end {
+                while punct_end < len {
+                    let tail = text[punct_end..].chars().next().expect("valid utf-8");
+                    if is_unicode_sentence_end(tail) || matches!(tail, '!' | '?') {
+                        punct_end += tail.len_utf8();
+                    } else {
+                        break;
+                    }
                 }
             }
+            while punct_end < len {
+                let tail = text[punct_end..].chars().next().expect("valid utf-8");
+                if is_closing_bracket_or_quote(tail) {
+                    punct_end += tail.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if punct_end < len {
+                let after = text[punct_end..].chars().next().expect("valid utf-8");
+                if is_unicode_end || after.is_whitespace() {
+                    let mut next_start = punct_end;
+                    while next_start < len {
+                        let ws = text[next_start..].chars().next().expect("valid utf-8");
+                        if ws.is_whitespace() && ws != '\r' && ws != '\n' {
+                            next_start += ws.len_utf8();
+                        } else {
+                            break;
+                        }
+                    }
+                    if next_start < len {
+                        bounds.push(next_start);
+                        i = next_start;
+                        continue;
+                    }
+                }
+            }
         }
-        let ch = text[i..].chars().next().unwrap_or(' ');
-        i += ch.len_utf8();
+        i = next_i;
     }
     bounds
+}
+
+/// Collect safe split boundaries `(byte_offset, is_preferred_natural_break)` inside `slice`
+/// without splitting UTF-8 code points or protected markers.
+fn safe_units(slice: &str) -> Vec<(usize, bool)> {
+    let mut units = Vec::new();
+    let len = slice.len();
+    let mut i = 0;
+    while i < len {
+        if let Some(end) = protected_token_end(slice, i) {
+            i = end;
+            units.push((i, false));
+            continue;
+        }
+        let ch = slice[i..].chars().next().expect("valid utf-8");
+        if ch.is_whitespace() {
+            i += ch.len_utf8();
+            while i < len {
+                let next = slice[i..].chars().next().expect("valid utf-8");
+                if next.is_whitespace() {
+                    i += next.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            units.push((i, true));
+            continue;
+        }
+        i += ch.len_utf8();
+        if matches!(ch, ',' | ';' | ':' | '、' | '，' | '；' | '：' | '—' | '–') {
+            while i < len {
+                let tail = slice[i..].chars().next().expect("valid utf-8");
+                if is_closing_bracket_or_quote(tail)
+                    || (tail.is_whitespace() && tail != '\r' && tail != '\n')
+                {
+                    i += tail.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            units.push((i, true));
+        } else {
+            units.push((i, false));
+        }
+    }
+    units
 }
 
 fn push_bounded_chunk(
     source: &str,
     start: usize,
     end: usize,
+    target_bytes: usize,
     max_words: Option<usize>,
     chunks: &mut Vec<chunk::Chunk>,
 ) {
     if end <= start {
         return;
     }
-    if fits_spelling_limit(&source[start..end], max_words) {
+    if end - start <= target_bytes && fits_spelling_limit(&source[start..end], max_words) {
         chunks.push(make_chunk(source, start, end));
         return;
     }
-    let limit = max_words.unwrap_or(usize::MAX);
-    let slice = &source[start..end];
+    let units = safe_units(&source[start..end]);
     let mut cursor = start;
-    let mut prev_split = start;
-    let mut idx = 0;
-    let bytes = slice.as_bytes();
-    while idx < bytes.len() {
-        while idx < bytes.len() && !bytes[idx].is_ascii_whitespace() {
-            let ch = slice[idx..].chars().next().unwrap_or(' ');
-            idx += ch.len_utf8();
+    let mut unit_idx = 0;
+    while cursor < end && unit_idx < units.len() {
+        if end - cursor <= target_bytes && fits_spelling_limit(&source[cursor..end], max_words) {
+            chunks.push(make_chunk(source, cursor, end));
+            return;
         }
-        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
-            idx += 1;
-        }
-        let next = start + idx;
-        if next > cursor && words(&source[cursor..next]).len() > limit {
-            if prev_split > cursor {
-                chunks.push(make_chunk(source, cursor, prev_split));
-                cursor = prev_split;
+        let mut last_preferred: Option<(usize, usize)> = None;
+        let mut last_any: Option<(usize, usize)> = None;
+        let mut scan = unit_idx;
+        while scan < units.len() {
+            let (rel_end, preferred) = units[scan];
+            let next = start + rel_end;
+            if next <= cursor {
+                scan += 1;
+                continue;
+            }
+            if next - cursor <= target_bytes
+                && fits_spelling_limit(&source[cursor..next], max_words)
+            {
+                last_any = Some((next, scan + 1));
+                if preferred {
+                    last_preferred = Some((next, scan + 1));
+                }
+                scan += 1;
             } else {
-                chunks.push(make_chunk(source, cursor, next));
-                cursor = next;
+                break;
             }
         }
-        prev_split = next;
+        let (split_at, next_idx) = last_preferred.or(last_any).unwrap_or_else(|| {
+            let (rel_end, _) = units[unit_idx];
+            (start + rel_end, unit_idx + 1)
+        });
+        chunks.push(make_chunk(source, cursor, split_at));
+        cursor = split_at;
+        unit_idx = next_idx;
     }
     if cursor < end {
         chunks.push(make_chunk(source, cursor, end));
@@ -1090,7 +1200,7 @@ fn push_sentence_chunks(
     let slice = &source[start..end];
     let sentence_ends = sentence_boundaries(slice);
     if sentence_ends.is_empty() {
-        push_bounded_chunk(source, start, end, max_words, chunks);
+        push_bounded_chunk(source, start, end, target_bytes, max_words, chunks);
         return;
     }
     let mut cursor = start;
@@ -1104,7 +1214,7 @@ fn push_sentence_chunks(
             && (s_end - cursor > target_bytes
                 || !fits_spelling_limit(&source[cursor..s_end], max_words))
         {
-            push_bounded_chunk(source, cursor, prev_end, max_words, chunks);
+            push_bounded_chunk(source, cursor, prev_end, target_bytes, max_words, chunks);
             cursor = prev_end;
         }
         prev_end = s_end;
@@ -1113,10 +1223,10 @@ fn push_sentence_chunks(
     // chunk, so a two-sentence line was never split and the last chunk could exceed the
     // adapter target the model was benchmarked at.
     if cursor < prev_end {
-        push_bounded_chunk(source, cursor, prev_end, max_words, chunks);
+        push_bounded_chunk(source, cursor, prev_end, target_bytes, max_words, chunks);
     }
     if prev_end < end {
-        push_bounded_chunk(source, prev_end, end, max_words, chunks);
+        push_bounded_chunk(source, prev_end, end, target_bytes, max_words, chunks);
     }
 }
 
@@ -1488,6 +1598,295 @@ impl OwnedBackend {
             }
         }
     }
+}
+
+fn chunk_spans_newlines(content: &str, trailing: &str, markers: &[(String, String)]) -> bool {
+    content.contains(['\r', '\n'])
+        || trailing.contains(['\r', '\n'])
+        || markers
+            .iter()
+            .any(|(marker, atom)| content.contains(marker.as_str()) && atom.contains(['\r', '\n']))
+}
+
+fn is_recoverable_multiline_error(error: &EngineError) -> bool {
+    matches!(
+        error,
+        EngineError::Admission(
+            CorrectionError::ProtocolFailure
+                | CorrectionError::IncompleteOutput
+                | CorrectionError::OutputLengthAnomaly
+                | CorrectionError::Protection(
+                    stet_v2_core::protection::ProtectionError::EmptyOutput
+                        | stet_v2_core::protection::ProtectionError::LayoutMismatch
+                        | stet_v2_core::protection::ProtectionError::MarkerMismatch
+                        | stet_v2_core::protection::ProtectionError::SyntaxMismatch
+                )
+        )
+    )
+}
+
+fn chunk_plans_differ(a: &[chunk::Chunk], b: &[chunk::Chunk]) -> bool {
+    a.len() != b.len()
+        || a.iter()
+            .zip(b)
+            .any(|(left, right)| left.content != right.content || left.trailing != right.trailing)
+}
+
+impl OwnedBackend {
+    async fn lfm3_chunk_guarded(
+        &mut self,
+        task: (Route, &str, Option<&str>, &[(String, String)]),
+        seg: (&str, &str, bool),
+        run: (usize, Sampling),
+        progress: (&str, &mut bool, &mut impl FnMut(&str) -> bool),
+        display: &mut impl FnMut(&str) -> bool,
+        reports: &mut Vec<Value>,
+    ) -> Result<(String, Option<String>), EngineError> {
+        let (route, _, _, _) = task;
+        let (content, trailing, allow_transient_retry) = seg;
+        let (prefix, retried, reset) = progress;
+        let structured_notes = matches!(route, Route::Notes { .. });
+        let reports_len = reports.len();
+        let mut transient_retried = false;
+        let (edited, shown) = loop {
+            let streamed = std::cell::Cell::new(false);
+            let mut chunk_display = |text: &str| {
+                streamed.set(true);
+                display(text)
+            };
+            match self
+                .lfm3_chunk(
+                    task,
+                    content,
+                    run,
+                    (prefix, retried, &mut *reset),
+                    &mut Sink {
+                        preview: true,
+                        display: &mut chunk_display,
+                    },
+                    reports,
+                )
+                .await
+            {
+                Ok(pair) => break pair,
+                Err(error)
+                    if allow_transient_retry
+                        && !transient_retried
+                        && crate::is_transient(&error)
+                        && !streamed.get()
+                        && self.child_running() =>
+                {
+                    transient_retried = true;
+                    reports.truncate(reports_len);
+                    self.client = crate::backend_client(self.config.request_budget)?;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        if !chunk::same_markers(content, &edited) {
+            return Err(EngineError::Admission(CorrectionError::Protection(
+                stet_v2_core::protection::ProtectionError::MarkerMismatch,
+            )));
+        }
+        if structured_notes {
+            Ok((edited.trim_end().to_owned(), shown))
+        } else {
+            chunk::restore_trailing(&edited, trailing).map(|text| (text.to_owned(), shown))
+        }
+    }
+
+    async fn run_lfm3_segment_queue<D, R>(
+        &mut self,
+        seg: (&str, &str),
+        task: (Route, &str, Option<&str>, &[(String, String)]),
+        plan_opts: (usize, Option<usize>, bool, bool),
+        run: (usize, Sampling),
+        state: (&mut String, &mut bool, &mut Vec<Value>),
+        callbacks: (&mut D, &mut R),
+    ) -> Result<usize, EngineError>
+    where
+        D: FnMut(&str) -> bool,
+        R: FnMut(&str) -> bool,
+    {
+        let (initial_content, initial_trailing) = seg;
+        let (_target_bytes, max_words, effective_each_line, allow_first_transient_retry) =
+            plan_opts;
+        let (assembled, retried, reports) = state;
+        let (display, reset) = callbacks;
+        let mut queue = std::collections::VecDeque::from([(
+            initial_content.to_owned(),
+            initial_trailing.to_owned(),
+            0u8,
+        )]);
+        let mut leaf_non_empty = 0usize;
+        while let Some((seg_content, seg_trailing, depth)) = queue.pop_front() {
+            if seg_content.is_empty() {
+                assembled.push_str(&seg_trailing);
+                if !display(&seg_trailing) {
+                    return Err(EngineError::Cancelled);
+                }
+                continue;
+            }
+            let allow_retry = allow_first_transient_retry || leaf_non_empty > 0;
+            match self
+                .lfm3_chunk_guarded(
+                    task,
+                    (&seg_content, &seg_trailing, allow_retry),
+                    run,
+                    (assembled.as_str(), retried, &mut *reset),
+                    &mut *display,
+                    reports,
+                )
+                .await
+            {
+                Ok((corrected, shown)) => {
+                    if !flush_preview(
+                        &mut *display,
+                        &mut *reset,
+                        assembled.as_str(),
+                        &corrected,
+                        shown.as_deref(),
+                    ) {
+                        return Err(EngineError::Cancelled);
+                    }
+                    assembled.push_str(&corrected);
+                    if !seg_trailing.is_empty() && !display(&seg_trailing) {
+                        return Err(EngineError::Cancelled);
+                    }
+                    assembled.push_str(&seg_trailing);
+                    leaf_non_empty += 1;
+                }
+                Err(EngineError::ContextOverflow) if depth < 3 && seg_content.len() > 160 => {
+                    let sub_target = (seg_content.len() / 2).max(160);
+                    let subs =
+                        plan_chunks(&seg_content, sub_target, max_words, effective_each_line);
+                    if subs.len() <= 1 {
+                        return Err(EngineError::ContextOverflow);
+                    }
+                    let last_idx = subs.len() - 1;
+                    for (idx, sub) in subs.into_iter().enumerate().rev() {
+                        let mut trailing = sub.trailing;
+                        if idx == last_idx {
+                            trailing.push_str(&seg_trailing);
+                        }
+                        queue.push_front((
+                            seg_content[sub.content.clone()].to_owned(),
+                            trailing,
+                            depth + 1,
+                        ));
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(leaf_non_empty)
+    }
+
+    async fn run_lfm3_chunks<D, R>(
+        &mut self,
+        source_slice: &str,
+        plan: &[chunk::Chunk],
+        task: (Route, &str, Option<&str>, &[(String, String)]),
+        plan_opts: (usize, Option<usize>, bool, bool, bool),
+        state: ((usize, Sampling), &mut String, &mut bool, &mut Vec<Value>),
+        callbacks: (&mut D, &mut R),
+    ) -> Result<(bool, usize, usize), EngineError>
+    where
+        D: FnMut(&str) -> bool,
+        R: FnMut(&str) -> bool,
+    {
+        let (target_bytes, max_words, effective_each_line, allow_chunk_fallback, allow_first_retry) =
+            plan_opts;
+        let (run, assembled, retried, reports) = state;
+        let (display, reset) = callbacks;
+        let structured_notes = matches!(task.0, Route::Notes { .. });
+        let mut used_chunk_fallback = false;
+        let mut non_empty_chunks = 0usize;
+        let mut total_chunks = 0usize;
+
+        for (chunk_index, chunk_plan) in plan.iter().enumerate() {
+            let content = &source_slice[chunk_plan.content.clone()];
+            if content.is_empty() {
+                assembled.push_str(&chunk_plan.trailing);
+                if !display(&chunk_plan.trailing) {
+                    return Err(EngineError::Cancelled);
+                }
+                total_chunks += 1;
+                continue;
+            }
+            let saved_len = assembled.len();
+            let allow_retry = allow_first_retry || chunk_index > 0;
+            match self
+                .run_lfm3_segment_queue(
+                    (content, &chunk_plan.trailing),
+                    task,
+                    (target_bytes, max_words, effective_each_line, allow_retry),
+                    run,
+                    (&mut *assembled, &mut *retried, &mut *reports),
+                    (&mut *display, &mut *reset),
+                )
+                .await
+            {
+                Ok(leaves) => {
+                    non_empty_chunks += leaves;
+                    total_chunks += leaves;
+                }
+                Err(error)
+                    if allow_chunk_fallback
+                        && !structured_notes
+                        && chunk_spans_newlines(content, &chunk_plan.trailing, task.3)
+                        && is_recoverable_multiline_error(&error) =>
+                {
+                    let sublines = plan_each_line(content, target_bytes, max_words);
+                    let sublines_differ = sublines.len() > 1
+                        || sublines
+                            .first()
+                            .is_some_and(|s| &content[s.content.clone()] != content);
+                    if !sublines_differ {
+                        return Err(error);
+                    }
+                    assembled.truncate(saved_len);
+                    if !reset(assembled.as_str()) {
+                        return Err(EngineError::Cancelled);
+                    }
+                    used_chunk_fallback = true;
+                    let last_sub = sublines.len() - 1;
+                    for (sub_index, subline) in sublines.iter().enumerate() {
+                        let sub_content = &content[subline.content.clone()];
+                        let sub_trailing = if sub_index == last_sub {
+                            format!("{}{}", subline.trailing, chunk_plan.trailing)
+                        } else {
+                            subline.trailing.clone()
+                        };
+                        if sub_content.is_empty() {
+                            assembled.push_str(&sub_trailing);
+                            if !display(&sub_trailing) {
+                                return Err(EngineError::Cancelled);
+                            }
+                            total_chunks += 1;
+                            continue;
+                        }
+                        let sub_retry = allow_retry || sub_index > 0;
+                        let leaves = self
+                            .run_lfm3_segment_queue(
+                                (sub_content, &sub_trailing),
+                                task,
+                                (target_bytes, max_words, true, sub_retry),
+                                run,
+                                (&mut *assembled, &mut *retried, &mut *reports),
+                                (&mut *display, &mut *reset),
+                            )
+                            .await?;
+                        non_empty_chunks += leaves;
+                        total_chunks += leaves;
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok((used_chunk_fallback, non_empty_chunks, total_chunks))
+    }
 
     pub(super) async fn correct_lfm3(
         &mut self,
@@ -1515,182 +1914,72 @@ impl OwnedBackend {
         };
         let structured_notes = matches!(route, Route::Notes { .. });
         let effective_each_line = each_line && !structured_notes;
-        let planned = plan_chunks(&source, target_bytes, max_words, effective_each_line);
-        let correction_route = if effective_each_line {
+        let initial_plan = plan_chunks(&source, target_bytes, max_words, effective_each_line);
+        let mut assembled = String::new();
+        let mut reports = Vec::new();
+        let mut retried = false;
+        let (used_chunk_fallback, mut non_empty_chunks, mut total_chunks) = self
+            .run_lfm3_chunks(
+                &source,
+                &initial_plan,
+                (route, &custom_body, additional.as_deref(), &markers),
+                (
+                    target_bytes,
+                    max_words,
+                    effective_each_line,
+                    !effective_each_line && !structured_notes,
+                    false,
+                ),
+                (
+                    (capacity, sampling),
+                    &mut assembled,
+                    &mut retried,
+                    &mut reports,
+                ),
+                (&mut display, &mut *reset),
+            )
+            .await?;
+        let mut used_whole_fallback = false;
+        if !effective_each_line
+            && !structured_notes
+            && source.contains(['\r', '\n'])
+            && let Err(error) = job.validate_candidate(identity, &assembled)
+            && is_recoverable_multiline_error(&EngineError::Admission(error))
+        {
+            let recovery_plan = plan_each_line(&source, target_bytes, max_words);
+            if chunk_plans_differ(&initial_plan, &recovery_plan) {
+                if !reset("") {
+                    return Err(EngineError::Cancelled);
+                }
+                assembled.clear();
+                let (_, recovery_non_empty, recovery_total) = self
+                    .run_lfm3_chunks(
+                        &source,
+                        &recovery_plan,
+                        (route, &custom_body, additional.as_deref(), &markers),
+                        (target_bytes, max_words, true, false, true),
+                        (
+                            (capacity, sampling),
+                            &mut assembled,
+                            &mut retried,
+                            &mut reports,
+                        ),
+                        (&mut display, &mut *reset),
+                    )
+                    .await?;
+                used_whole_fallback = true;
+                non_empty_chunks = recovery_non_empty;
+                total_chunks = recovery_total;
+            }
+        }
+        let correction_route = if effective_each_line || used_chunk_fallback || used_whole_fallback
+        {
             "each_line"
-        } else if planned.iter().filter(|c| !c.content.is_empty()).count() <= 1 {
+        } else if non_empty_chunks <= 1 {
             "whole"
         } else {
             "paragraph_chunks"
         };
-        let mut assembled = String::new();
-        let mut reports = Vec::new();
-        let mut retried = false;
-        for (chunk_index, chunk_plan) in planned.iter().enumerate() {
-            let content = &source[chunk_plan.content.clone()];
-            if content.is_empty() {
-                assembled.push_str(&chunk_plan.trailing);
-                if !display(&chunk_plan.trailing) {
-                    return Err(EngineError::Cancelled);
-                }
-                continue;
-            }
-            // Every unit previews. If the whole-object attempt is refused and retried line by
-            // line, the provisional text is replaced by the admitted prefix before the retry.
-            let streaming = true;
-            let reports_len = reports.len();
-            let mut chunk_transient_retried = false;
-            let raw_attempt = loop {
-                let chunk_streamed = std::cell::Cell::new(false);
-                let mut chunk_display = |text: &str| {
-                    chunk_streamed.set(true);
-                    display(text)
-                };
-                match self
-                    .lfm3_chunk(
-                        (route, &custom_body, additional.as_deref(), &markers),
-                        content,
-                        (capacity, sampling),
-                        (&assembled, &mut retried, &mut *reset),
-                        &mut Sink {
-                            preview: streaming,
-                            display: &mut chunk_display,
-                        },
-                        &mut reports,
-                    )
-                    .await
-                {
-                    Ok(pair) => break Ok(pair),
-                    Err(error)
-                        if chunk_index > 0
-                            && !chunk_transient_retried
-                            && crate::is_transient(&error)
-                            && !chunk_streamed.get()
-                            && self.child_running() =>
-                    {
-                        chunk_transient_retried = true;
-                        reports.truncate(reports_len);
-                        self.client = crate::backend_client(self.config.request_budget)?;
-                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    }
-                    Err(error) => break Err(error),
-                }
-            };
-            let whole_attempt = match raw_attempt {
-                Ok((edited, shown)) if chunk::same_markers(content, &edited) => {
-                    if structured_notes {
-                        Ok((edited.trim_end().to_owned(), shown))
-                    } else {
-                        chunk::restore_trailing(&edited, &chunk_plan.trailing)
-                            .map(|text| (text.to_owned(), shown))
-                    }
-                }
-                Ok(_) => Err(EngineError::Admission(CorrectionError::Protection(
-                    stet_v2_core::protection::ProtectionError::MarkerMismatch,
-                ))),
-                Err(error) => Err(error),
-            };
-            let (corrected, shown) = match whole_attempt {
-                Ok(pair) => pair,
-                Err(error)
-                    if !effective_each_line
-                        && !structured_notes
-                        && content.contains(['\r', '\n'])
-                        && matches!(
-                            error,
-                            EngineError::Admission(
-                                CorrectionError::ProtocolFailure
-                                    | CorrectionError::IncompleteOutput
-                                    | CorrectionError::OutputLengthAnomaly
-                                    | CorrectionError::Protection(
-                                        stet_v2_core::protection::ProtectionError::LayoutMismatch
-                                            | stet_v2_core::protection::ProtectionError::MarkerMismatch
-                                    )
-                            )
-                        ) =>
-                {
-                    if !reset(&assembled) {
-                        return Err(EngineError::Cancelled);
-                    }
-                    let sublines = plan_each_line(content, target_bytes, max_words);
-                    let mut sub_assembled = String::new();
-                    for (sub_index, subline) in sublines.iter().enumerate() {
-                        let sub_content = &content[subline.content.clone()];
-                        if sub_content.is_empty() {
-                            sub_assembled.push_str(&subline.trailing);
-                            if !display(&subline.trailing) {
-                                return Err(EngineError::Cancelled);
-                            }
-                            continue;
-                        }
-                        let sub_reports_len = reports.len();
-                        let mut sub_transient_retried = false;
-                        let (sub_edited, sub_shown) = loop {
-                            let sub_streamed = std::cell::Cell::new(false);
-                            let mut sub_display = |text: &str| {
-                                sub_streamed.set(true);
-                                display(text)
-                            };
-                            match self
-                                .lfm3_chunk(
-                                    (route, &custom_body, additional.as_deref(), &markers),
-                                    sub_content,
-                                    (capacity, sampling),
-                                    (&format!("{assembled}{sub_assembled}"), &mut retried, &mut *reset),
-                                    &mut Sink {
-                                        preview: true,
-                                        display: &mut sub_display,
-                                    },
-                                    &mut reports,
-                                )
-                                .await
-                            {
-                                Ok(pair) => break pair,
-                                Err(error)
-                                    if (chunk_index > 0 || sub_index > 0)
-                                        && !sub_transient_retried
-                                        && crate::is_transient(&error)
-                                        && !sub_streamed.get()
-                                        && self.child_running() =>
-                                {
-                                    sub_transient_retried = true;
-                                    reports.truncate(sub_reports_len);
-                                    self.client =
-                                        crate::backend_client(self.config.request_budget)?;
-                                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                                }
-                                Err(error) => return Err(error),
-                            }
-                        };
-                        if !chunk::same_markers(sub_content, &sub_edited) {
-                            return Err(EngineError::Admission(CorrectionError::Protection(
-                                stet_v2_core::protection::ProtectionError::MarkerMismatch,
-                            )));
-                        }
-                        let sub_trimmed = chunk::restore_trailing(&sub_edited, &subline.trailing)?;
-                        if !flush_preview(&mut display, sub_trimmed, sub_shown.as_deref()) {
-                            return Err(EngineError::Cancelled);
-                        }
-                        sub_assembled.push_str(sub_trimmed);
-                        sub_assembled.push_str(&subline.trailing);
-                        if !subline.trailing.is_empty() && !display(&subline.trailing) {
-                            return Err(EngineError::Cancelled);
-                        }
-                    }
-                    let sub_trimmed = chunk::restore_trailing(&sub_assembled, &chunk_plan.trailing)?;
-                    (sub_trimmed.to_owned(), Some(sub_assembled))
-                }
-                Err(error) => return Err(error),
-            };
-            if !flush_preview(&mut display, &corrected, shown.as_deref()) {
-                return Err(EngineError::Cancelled);
-            }
-            assembled.push_str(&corrected);
-            if !chunk_plan.trailing.is_empty() && !display(&chunk_plan.trailing) {
-                return Err(EngineError::Cancelled);
-            }
-            assembled.push_str(&chunk_plan.trailing);
-        }
         let input_tokens: u64 = reports
             .iter()
             .filter_map(|report| report["input_tokens"].as_u64())
@@ -1705,7 +1994,7 @@ impl OwnedBackend {
             "requested": reports.last().map(|report| &report["requested"]),
             "slot_capacity": reports.last().map(|report| &report["slot_capacity"]),
             "chunk_reports": reports,
-            "chunks": planned.len(),
+            "chunks": total_chunks,
             "correction_route": correction_route,
             "template_sha256": self.template_sha256
         });
@@ -2462,5 +2751,98 @@ mod tests {
         assert!(supports(TEMPLATE));
         assert!(supports(LING_TEMPLATE));
         assert!(!supports("other-template"));
+    }
+
+    #[test]
+    fn c9_flush_preview_resets_when_reconciled_chunk_diverges_from_shown() {
+        let live = std::cell::RefCell::new(String::from("Lead\nAlpha\n\nBeta"));
+        let mut resets = Vec::new();
+        let ok = flush_preview(
+            &mut |delta| {
+                live.borrow_mut().push_str(delta);
+                true
+            },
+            &mut |prefix| {
+                resets.push(prefix.to_owned());
+                *live.borrow_mut() = prefix.to_owned();
+                true
+            },
+            "Lead\n",
+            "Alpha\nBeta",
+            Some("Alpha\n\nBeta"),
+        );
+        assert!(ok);
+        assert_eq!(resets, vec!["Lead\nAlpha\nBeta"]);
+        assert_eq!(&*live.borrow(), "Lead\nAlpha\nBeta");
+
+        // Exact already-shown match emits no duplicate frames and does not reset.
+        let mut emitted = Vec::new();
+        let mut extra_resets = 0usize;
+        assert!(flush_preview(
+            &mut |delta| {
+                emitted.push(delta.to_owned());
+                true
+            },
+            &mut |_| {
+                extra_resets += 1;
+                true
+            },
+            "Lead\n",
+            "Alpha\nBeta",
+            Some("Alpha\nBeta"),
+        ));
+        assert!(emitted.is_empty());
+        assert_eq!(extra_resets, 0);
+    }
+
+    #[test]
+    fn c10_multilingual_and_unpunctuated_chunk_splitting_preserves_markers() {
+        let cjk = format!(
+            "{}__STET_0_0__{}",
+            "これは日本語のテスト文です。次の文も長くなります！".repeat(8),
+            "三番目の文も続きます？終わりの文です。".repeat(8)
+        );
+        let cjk_chunks = plan_chunks(&cjk, REVIEW_CHUNK_BYTES, None, false);
+        assert!(cjk_chunks.len() >= 3, "chunks: {}", cjk_chunks.len());
+        let mut cjk_rebuilt = String::new();
+        for ch in &cjk_chunks {
+            let content = &cjk[ch.content.clone()];
+            assert!(
+                content.len() <= REVIEW_CHUNK_BYTES,
+                "CJK chunk exceeded target: {} bytes",
+                content.len()
+            );
+            assert!(
+                !content.contains("__STET_") || content.contains("__STET_0_0__"),
+                "split protected marker: {content:?}"
+            );
+            cjk_rebuilt.push_str(content);
+            cjk_rebuilt.push_str(&ch.trailing);
+        }
+        assert_eq!(cjk_rebuilt, cjk);
+
+        let arabic = "هذه الجملة الأولى للاختبار؟ وهذه الجملة الثانية بالعربية۔ ".repeat(12);
+        let arabic_chunks = plan_chunks(&arabic, REVIEW_CHUNK_BYTES, None, false);
+        assert!(arabic_chunks.len() >= 3);
+        let mut arabic_rebuilt = String::new();
+        for ch in &arabic_chunks {
+            assert!(ch.content.len() <= REVIEW_CHUNK_BYTES);
+            arabic_rebuilt.push_str(&arabic[ch.content.clone()]);
+            arabic_rebuilt.push_str(&ch.trailing);
+        }
+        assert_eq!(arabic_rebuilt, arabic);
+
+        let unpunctuated = format!("{}__STET_0_0__{}", "あ".repeat(160), "い".repeat(160));
+        let unpunctuated_chunks = plan_chunks(&unpunctuated, REVIEW_CHUNK_BYTES, None, false);
+        assert!(unpunctuated_chunks.len() >= 3);
+        let mut rebuilt = String::new();
+        for ch in &unpunctuated_chunks {
+            let content = &unpunctuated[ch.content.clone()];
+            assert!(content.len() <= REVIEW_CHUNK_BYTES);
+            assert!(!content.contains("__STET_") || content.contains("__STET_0_0__"));
+            rebuilt.push_str(content);
+            rebuilt.push_str(&ch.trailing);
+        }
+        assert_eq!(rebuilt, unpunctuated);
     }
 }

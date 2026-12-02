@@ -43,12 +43,35 @@ const TEMPLATE_PREFIX: &str = "correct.template.";
 const HEADER_NOT_LOADED: &str = "Stet \u{00b7} model not loaded";
 const HEADER_LOADING: &str = "Stet \u{00b7} model loading\u{2026}";
 const HEADER_READY: &str = "Stet \u{00b7} model ready";
+const HEADER_READY_CPU: &str = "Stet \u{00b7} model ready (CPU)";
 const HEADER_UNAVAILABLE: &str = "Stet \u{00b7} model unavailable";
 
 const NO_RECENTS_LABEL: &str = "No recent models";
 
 fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.is_empty())
+}
+
+fn hardware_cpu_degraded(view: &Value) -> bool {
+    let hardware = &view["hardware"];
+    let observed = &hardware["observed"];
+    if observed["status"].as_str() == Some("unknown") || observed.is_null() {
+        return false;
+    }
+    let requested_device = hardware["requested"]["device"].as_str();
+    if requested_device == Some("cpu") {
+        return false;
+    }
+    if observed["fell_back_to_cpu"] == true
+        || observed["live_gpu_active"] == false
+        || hardware["cpu_degraded"] == true
+    {
+        return true;
+    }
+    let launched_device = hardware["launched"]["device"].as_str();
+    observed["placement"].as_str() == Some("cpu")
+        && (requested_device == Some("cuda")
+            || launched_device.is_some_and(|device| device.starts_with("CUDA")))
 }
 
 /// The disabled header. availability is canonical (contract 14 G1); modelState is the
@@ -61,6 +84,18 @@ fn header_label(availability: Option<&str>, model_state: Option<&str>) -> &'stat
         Some("Loading") => HEADER_LOADING,
         Some("Error") => HEADER_UNAVAILABLE,
         _ => HEADER_NOT_LOADED,
+    }
+}
+
+fn header_label_for_view(view: &Value) -> &'static str {
+    let base = header_label(
+        non_empty(view["availability"].as_str()),
+        non_empty(view["modelState"].as_str()),
+    );
+    if base == HEADER_READY && hardware_cpu_degraded(view) {
+        HEADER_READY_CPU
+    } else {
+        base
     }
 }
 
@@ -98,15 +133,17 @@ fn undo_enabled(view: &Value) -> bool {
 }
 
 fn load_enabled(view: &Value) -> bool {
+    let blocked_availability = match availability(view) {
+        Some("Ready") => !hardware_cpu_degraded(view),
+        Some("Loading" | "Stopping" | "Missing") => true,
+        _ => false,
+    };
     non_empty(view["server"].as_str()).is_some()
         && non_empty(view["model"].as_str()).is_some()
         && !busy(view)
         && !chat_busy(view)
         && !crate::models::has_admitted_review(view)
-        && !matches!(
-            availability(view),
-            Some("Ready" | "Loading" | "Stopping" | "Missing")
-        )
+        && !blocked_availability
 }
 
 /// Unload is meaningful only when the owned backend is actually loaded (Ready); a missing,
@@ -239,10 +276,7 @@ fn recent_entries(view: &Value) -> Vec<Recent> {
 
 fn model_from_view(view: &Value) -> TrayModel {
     TrayModel {
-        header: header_label(
-            non_empty(view["availability"].as_str()),
-            non_empty(view["modelState"].as_str()),
-        ),
+        header: header_label_for_view(view),
         strengths: surface_entries(view, "strengths"),
         templates: surface_entries(view, "templates"),
         recents: recent_entries(view),
@@ -1154,5 +1188,36 @@ mod tests {
         assert_eq!(menu_text("Help & Diagnostics"), "Help && Diagnostics");
         assert_eq!(menu_text("About & Diagnostics"), "About && Diagnostics");
         assert_eq!(menu_text("Copy last correction"), "Copy last correction");
+    }
+
+    #[test]
+    fn cpu_degraded_ready_surfaces_cpu_header_and_enables_load_unlike_explicit_cpu() {
+        let mut degraded = full_view();
+        degraded["availability"] = json!("Ready");
+        degraded["hardware"] = json!({
+            "requested": { "device": "auto" },
+            "observed": {
+                "status": "observed",
+                "placement": "cpu",
+                "fell_back_to_cpu": true,
+                "live_gpu_active": false,
+            },
+        });
+        assert_eq!(model_from_view(&degraded).header, HEADER_READY_CPU);
+        assert!(load_enabled(&degraded));
+
+        let mut explicit_cpu = full_view();
+        explicit_cpu["availability"] = json!("Ready");
+        explicit_cpu["hardware"] = json!({
+            "requested": { "device": "cpu" },
+            "observed": {
+                "status": "observed",
+                "placement": "cpu",
+                "fell_back_to_cpu": false,
+                "live_gpu_active": null,
+            },
+        });
+        assert_eq!(model_from_view(&explicit_cpu).header, HEADER_READY);
+        assert!(!load_enabled(&explicit_cpu));
     }
 }

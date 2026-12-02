@@ -499,11 +499,58 @@ impl Store {
         }
     }
 
-    /// Copy unreadable bytes to a unique `.rejected-<stamp>` sibling.
+    /// Copy unreadable bytes to a unique `.rejected-<stamp>` sibling, reusing an
+    /// existing regular quarantine sibling when its bytes match verbatim.
     fn quarantine(&self, spec: &DocumentSpec, path: &Path) -> Result<PathBuf, StoreError> {
+        if let Ok(source_bytes) = atomic::read_limited(path, &self.policy)
+            && let Some(existing) = self.matching_quarantine_copy(spec, &source_bytes)
+        {
+            return Ok(existing);
+        }
         let target = self.unique_quarantine_path(spec)?;
         atomic::copy_retained(path, &target, None, IoOperation::CopyQuarantine)?;
         Ok(target)
+    }
+
+    fn matching_quarantine_copy(
+        &self,
+        spec: &DocumentSpec,
+        source_bytes: &[u8],
+    ) -> Option<PathBuf> {
+        let zero = spec.quarantine_path(&self.root, 0);
+        let one = spec.quarantine_path(&self.root, 1);
+        let dir = zero.parent()?;
+        let name_a = zero.file_name()?.to_str()?;
+        let name_b = one.file_name()?.to_str()?;
+        let prefix_len = name_a
+            .bytes()
+            .zip(name_b.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let prefix = &name_a[..prefix_len];
+        let suffix = name_a.get(prefix_len + 1..)?;
+        let entries = std::fs::read_dir(dir).ok()?;
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            let Some(stamp) = name
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(suffix))
+            else {
+                continue;
+            };
+            if stamp.is_empty() || !stamp.bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            let candidate = entry.path();
+            if matches!(atomic::read_limited(&candidate, &self.policy), Ok(bytes) if bytes == source_bytes)
+            {
+                return Some(candidate);
+            }
+        }
+        None
     }
 
     /// Pick a quarantine path that does not already exist.

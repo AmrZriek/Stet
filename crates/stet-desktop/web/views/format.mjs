@@ -86,11 +86,14 @@ export function deliveryProse(outcome, clipboard, operation) {
   var line;
   if (verdict === "verified") line = action + " verified.";
   else if (verdict === "failed") line = action + " attempted; the result could not be verified.";
-  else if (verdict === "refused(unsupported_clipboard_format)") line = action + " stopped because Stet could not preserve a clipboard format.";
-  else if (verdict === "refused(clipboard_recovery_pending)") line = action + " refused: a prior clipboard is still recoverable.";
+  else if (verdict === "cancelled") line = action + " cancelled before pasting.";
+  else if (verdict.indexOf("refused(stale_job)") === 0) line = action + " refused: the saved editor target changed. Choose Retry replacement or Discard.";
+  else if (verdict.indexOf("refused(shortcut_target_changed)") === 0) line = action + " refused: focus moved before pasting.";
+  else if (verdict.indexOf("refused(unsupported_clipboard_format)") === 0) line = action + " stopped because Stet could not preserve a clipboard format.";
+  else if (verdict.indexOf("refused(clipboard_recovery_pending)") === 0) line = action + " refused: a prior clipboard is still recoverable.";
   else if (verdict.indexOf("refused(target_mismatch)") === 0) line = action + " refused: the selection changed.";
   else if (verdict.indexOf("refused(unsupported)") === 0) line = action + " refused: the editor selection could not be read again.";
-  else if (verdict.indexOf("refused(") === 0) line = action + " refused before any text was inserted.";
+  else if (verdict.indexOf("refused(") === 0 || verdict.indexOf("sidecar ") === 0) line = action + " refused before any text was inserted.";
   else line = action + " outcome unverified.";
   var clipLine;
   if (clip === "untouched") clipLine = "the clipboard was not changed";

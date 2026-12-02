@@ -263,6 +263,11 @@ pub struct OwnedProcess {
     process: Handle,
     telemetry: Telemetry,
     launch: Option<Value>,
+    host_has_cuda: bool,
+    device_request: crate::BackendDevice,
+    had_gpu_compute: bool,
+    #[cfg(test)]
+    gpu_probe_override: Option<Option<bool>>,
 }
 
 // Windows process/job handles are kernel references transferable between threads.
@@ -539,6 +544,11 @@ impl OwnedProcess {
                 process,
                 telemetry,
                 launch,
+                host_has_cuda: false,
+                device_request: crate::BackendDevice::Auto,
+                had_gpu_compute: false,
+                #[cfg(test)]
+                gpu_probe_override: None,
             };
             if ResumeThread(thread.0) == u32::MAX {
                 return Err(EngineError::Spawn);
@@ -592,6 +602,50 @@ impl OwnedProcess {
 
     pub fn launch_report(&self) -> Option<Value> {
         self.launch.clone()
+    }
+
+    #[cfg(windows)]
+    pub fn process_id(&self) -> u32 {
+        unsafe { windows_sys::Win32::System::Threading::GetProcessId(self.process.0) }
+    }
+
+    pub(crate) fn set_hardware_context(
+        &mut self,
+        host_has_cuda: bool,
+        device_request: crate::BackendDevice,
+    ) {
+        self.host_has_cuda = host_has_cuda;
+        self.device_request = device_request;
+    }
+
+    pub(crate) fn host_has_cuda(&self) -> bool {
+        self.host_has_cuda
+    }
+
+    pub(crate) fn device_request(&self) -> crate::BackendDevice {
+        self.device_request
+    }
+
+    pub(crate) fn had_gpu_compute(&self) -> bool {
+        self.had_gpu_compute
+    }
+
+    pub(crate) fn mark_gpu_compute(&mut self) {
+        self.had_gpu_compute = true;
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn probe_gpu_compute(&self) -> Option<bool> {
+        #[cfg(test)]
+        if let Some(override_result) = self.gpu_probe_override {
+            return override_result;
+        }
+        crate::hardware::process_uses_gpu(self.process_id())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_gpu_probe_override(&mut self, value: Option<Option<bool>>) {
+        self.gpu_probe_override = value;
     }
 
     fn terminate_job(&self) -> Result<(), EngineError> {
@@ -662,7 +716,7 @@ impl Drop for OwnedProcess {
     fn drop(&mut self) {
         unsafe {
             let _ = TerminateJobObject(self.job.0, 0);
-            WaitForSingleObject(self.process.0, 1000);
+            WaitForSingleObject(self.process.0, 3000);
         }
         self.telemetry.finish();
     }

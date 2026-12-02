@@ -12,7 +12,7 @@
 //! `MAX_RESTARTS_PER_LIFETIME` times, after which the client reports
 //! `refused(hung_broker)`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,6 +36,10 @@ pub const MAX_DOCUMENT_UNITS: usize = 65_536;
 
 /// §8: the sidecar's first-response budget.
 pub const FIRST_RESPONSE_BUDGET_MS: u64 = 250;
+
+/// Bounded startup readiness warmup retries across cold CRT/COM init (N-2).
+pub const STARTUP_WARMUP_PINGS: u32 = 3;
+pub const STARTUP_WARMUP_BUDGET_MS: u64 = 1_000;
 
 /// §8: at most three restarts per process lifetime (the probe's lifetime,
 /// not the child's), then `refused(hung_broker)`.
@@ -1164,6 +1168,7 @@ impl SidecarConfig {
 #[derive(Default)]
 struct Routes {
     waiting: HashMap<u64, Sender<Result<SidecarFrame, SidecarError>>>,
+    warmup_abandoned: HashSet<u64>,
     fatal: Option<SidecarError>,
 }
 
@@ -1186,6 +1191,14 @@ impl Routes {
         Ok(rx)
     }
 
+    fn abandon_warmup(&mut self, ids: &[u64]) {
+        for id in ids {
+            if self.waiting.remove(id).is_some() {
+                self.warmup_abandoned.insert(*id);
+            }
+        }
+    }
+
     /// Route a frame to its waiter; unknown ids are protocol violations.
     fn route(&mut self, frame: SidecarFrame) -> Result<(), SidecarError> {
         match self.waiting.remove(&frame.id) {
@@ -1193,6 +1206,7 @@ impl Routes {
                 let _ = sender.send(Ok(frame));
                 Ok(())
             }
+            None if self.warmup_abandoned.remove(&frame.id) => Ok(()),
             None => Err(SidecarError::Protocol(format!(
                 "response for unknown request id {}",
                 frame.id
@@ -1239,8 +1253,8 @@ pub struct SidecarClient {
 }
 
 impl SidecarClient {
-    /// Start the client and wait for readiness: one `ping` answered within the
-    /// first-response budget (§8: 250 ms).
+    /// Start the client and wait for readiness using bounded startup warmup
+    /// pings (up to `STARTUP_WARMUP_PINGS` pings over `STARTUP_WARMUP_BUDGET_MS`).
     pub fn start(config: SidecarConfig) -> Result<SidecarClient, SidecarError> {
         let mut client = SidecarClient {
             config,
@@ -1252,9 +1266,103 @@ impl SidecarClient {
             stopped: false,
         };
         client.spawn_child()?;
-        let budget = Duration::from_millis(client.config.first_response_budget_ms);
-        client.call_simple("ping", Deadline::after(budget))?;
+        client.warmup_ping()?;
         Ok(client)
+    }
+
+    fn warmup_ping(&mut self) -> Result<(), SidecarError> {
+        let total_ms = STARTUP_WARMUP_BUDGET_MS.max(self.config.first_response_budget_ms);
+        let overall = Instant::now() + Duration::from_millis(total_ms);
+        let mut pending: Vec<(u64, Receiver<Result<SidecarFrame, SidecarError>>)> = Vec::new();
+        for attempt in 0..STARTUP_WARMUP_PINGS {
+            let now = Instant::now();
+            if now >= overall {
+                break;
+            }
+            let remaining = overall.duration_since(now);
+            let remaining_attempts = STARTUP_WARMUP_PINGS - attempt;
+            let step_budget = (remaining / remaining_attempts).max(Duration::from_millis(1));
+            let step_deadline = now + step_budget;
+
+            let id = self.ids.next()?;
+            let rx = self.lock_routes()?.register(id)?;
+            if let Err(err) = self.write_frame(&simple_request(id, "ping")) {
+                let mut ids: Vec<u64> = pending.iter().map(|(pid, _)| *pid).collect();
+                ids.push(id);
+                if let Ok(mut routes) = self.lock_routes() {
+                    routes.abandon_warmup(&ids);
+                }
+                if let Some(child) = self.child.as_mut() {
+                    child.kill();
+                }
+                self.child = None;
+                return Err(err);
+            }
+            pending.push((id, rx));
+
+            loop {
+                for idx in 0..pending.len() {
+                    match pending[idx].1.try_recv() {
+                        Ok(Ok(_frame)) => {
+                            let winner = pending[idx].0;
+                            let others: Vec<u64> = pending
+                                .iter()
+                                .filter(|(pid, _)| *pid != winner)
+                                .map(|(pid, _)| *pid)
+                                .collect();
+                            if !others.is_empty()
+                                && let Ok(mut routes) = self.lock_routes()
+                            {
+                                routes.abandon_warmup(&others);
+                            }
+                            return Ok(());
+                        }
+                        Ok(Err(err)) => {
+                            let ids: Vec<u64> = pending.iter().map(|(pid, _)| *pid).collect();
+                            if let Ok(mut routes) = self.lock_routes() {
+                                routes.abandon_warmup(&ids);
+                            }
+                            if let Some(child) = self.child.as_mut() {
+                                child.kill();
+                            }
+                            self.child = None;
+                            return Err(err);
+                        }
+                        Err(mpsc::TryRecvError::Empty) => {}
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            let ids: Vec<u64> = pending.iter().map(|(pid, _)| *pid).collect();
+                            if let Ok(mut routes) = self.lock_routes() {
+                                routes.abandon_warmup(&ids);
+                            }
+                            if let Some(child) = self.child.as_mut() {
+                                child.kill();
+                            }
+                            self.child = None;
+                            return Err(SidecarError::Io(
+                                "sidecar reader for `ping` disconnected".to_string(),
+                            ));
+                        }
+                    }
+                }
+                if Instant::now() >= step_deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let fatal = self.lock_routes().ok().and_then(|r| r.fatal.clone());
+        let error = fatal.unwrap_or(SidecarError::Timeout {
+            op: "ping".to_string(),
+            budget_ms: total_ms,
+        });
+        if let Some(child) = self.child.as_mut() {
+            child.kill();
+        }
+        self.child = None;
+        if let Ok(mut routes) = self.lock_routes() {
+            routes.fail_all(error.clone());
+        }
+        Err(error)
     }
 
     pub fn restarts_used(&self) -> u32 {
@@ -1335,31 +1443,58 @@ impl SidecarClient {
     }
 
     /// `focused_signature` (§9.1): the live identity of the focused control,
-    /// from the same UIA authority the capture used.
-    ///
-    /// `None` whenever the child could not prove which element holds focus — a
-    /// refusal, an unreadable identity or a timeout. The pre-injection check
-    /// treats `None` as "not provably the same control" (a refusal), never as a
-    /// pass, so losing the answer is safe in the direction that matters.
+    /// from the same UIA authority the capture used, preserving transport/remote
+    /// failures distinctly from an absent or incomplete identity.
+    pub fn focused_signature_checked(
+        &mut self,
+        hwnd: u64,
+        pid: u32,
+        budget_ms: u64,
+    ) -> Result<Option<FocusedIdentity>, SidecarError> {
+        self.prepare_request()?;
+        let deadline = Deadline::after(Duration::from_millis(budget_ms));
+        let id = self.ids.next()?;
+        let receiver = self.lock_routes()?.register(id)?;
+        self.write_frame(&focused_signature_request(id, hwnd, pid, budget_ms))?;
+        let frame = self.await_frame(receiver, "focused_signature", &deadline)?;
+        if !frame.ok
+            || frame.error.is_some()
+            || frame
+                .outcome
+                .is_some_and(|outcome| outcome != CaptureOutcome::Selected)
+        {
+            let code = frame.error.unwrap_or_else(|| {
+                frame
+                    .outcome
+                    .and_then(error_code_for_outcome)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        frame
+                            .outcome
+                            .map(|outcome| {
+                                format!("OUTCOME_{}", outcome.code().to_ascii_uppercase())
+                            })
+                            .unwrap_or_default()
+                    })
+            });
+            return Err(SidecarError::Remote {
+                code,
+                detail: frame.detail,
+            });
+        }
+        Ok(frame.data.as_ref().and_then(focused_identity))
+    }
+
+    /// Legacy Option wrapper over [`Self::focused_signature_checked`].
     pub fn focused_signature(
         &mut self,
         hwnd: u64,
         pid: u32,
         budget_ms: u64,
     ) -> Option<FocusedIdentity> {
-        self.prepare_request().ok()?;
-        let deadline = Deadline::after(Duration::from_millis(budget_ms));
-        let id = self.ids.next().ok()?;
-        let receiver = self.lock_routes().ok()?.register(id).ok()?;
-        self.write_frame(&focused_signature_request(id, hwnd, pid, budget_ms))
-            .ok()?;
-        let frame = self
-            .await_frame(receiver, "focused_signature", &deadline)
-            .ok()?;
-        if !frame.ok || frame.outcome.is_some() || frame.error.is_some() {
-            return None;
-        }
-        focused_identity(frame.data.as_ref()?)
+        self.focused_signature_checked(hwnd, pid, budget_ms)
+            .ok()
+            .flatten()
     }
 
     /// `read_range` (§9.1) used for verification read-back.
@@ -1457,7 +1592,10 @@ impl SidecarClient {
         self.child = None;
         self.lock_routes()?.fail_all(error.clone());
         match self.restarts.record_restart() {
-            Ok(_) => self.spawn_child(),
+            Ok(_) => {
+                self.spawn_child()?;
+                self.warmup_ping()
+            }
             Err(error) => {
                 self.lock_routes()?.fatal = Some(error.clone());
                 Err(error)
@@ -2085,5 +2223,41 @@ mod tests {
             );
             assert_eq!(outcome_for_error_code(&code), Some(outcome));
         }
+    }
+
+    #[test]
+    fn abandoned_warmup_ids_are_absorbed_without_poisoning_routes() {
+        let mut routes = Routes::default();
+        let _rx1 = routes.register(1).unwrap();
+        let rx2 = routes.register(2).unwrap();
+        routes.abandon_warmup(&[1]);
+        let late = parse_response(r#"{"id":1,"ok":true,"outcome":"selected"}"#, 1).unwrap();
+        routes.route(late.clone()).unwrap();
+        assert!(routes.fatal.is_none());
+        assert_eq!(routes.route(late).unwrap_err().code(), "protocol");
+        let ok2 = parse_response(r#"{"id":2,"ok":true,"outcome":"selected"}"#, 2).unwrap();
+        routes.route(ok2.clone()).unwrap();
+        assert_eq!(rx2.recv().unwrap().unwrap(), ok2);
+    }
+
+    #[test]
+    fn focused_signature_checked_distinguishes_absent_identity_from_transport_and_remote() {
+        let mut client = SidecarClient {
+            config: SidecarConfig::resolve(Some(PathBuf::from("missing.exe"))).unwrap(),
+            child: None,
+            routes: Arc::new(Mutex::new(Routes::default())),
+            ids: RequestIds::default(),
+            restarts: RestartBudget::default(),
+            stderr_lines: Arc::new(Mutex::new(Vec::new())),
+            stopped: false,
+        };
+        assert_eq!(STARTUP_WARMUP_PINGS, 3);
+        assert_eq!(STARTUP_WARMUP_BUDGET_MS, 1_000);
+        client.stopped = true;
+        assert_eq!(
+            client.focused_signature_checked(1, 2, 50),
+            Err(SidecarError::NotRunning)
+        );
+        assert_eq!(client.focused_signature(1, 2, 50), None);
     }
 }

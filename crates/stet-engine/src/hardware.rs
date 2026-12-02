@@ -17,15 +17,42 @@ use std::time::{Duration, Instant};
 const PROBE_BUDGET: Duration = Duration::from_secs(4);
 
 #[cfg(windows)]
-const REQUIRED_FLAGS: [&str; 7] = [
+const REQUIRED_FLAGS: [&str; 17] = [
+    "--model",
+    "--host",
+    "--port",
+    "--ctx-size",
+    "--parallel",
+    "--fit",
     "--device",
     "--gpu-layers",
     "--flash-attn",
+    "--jinja",
+    "--reasoning",
+    "--reasoning-budget",
+    "--no-webui",
     "--log-verbosity",
     "--no-log-prefix",
     "--no-log-timestamps",
     "--log-colors",
 ];
+
+#[cfg(windows)]
+fn help_supports_flags(help: &str) -> bool {
+    REQUIRED_FLAGS.iter().all(|flag| {
+        help.match_indices(flag).any(|(start, _)| {
+            let before_ok = help[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '-');
+            let after_ok = help[start + flag.len()..]
+                .chars()
+                .next()
+                .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '-');
+            before_ok && after_ok
+        })
+    })
+}
 
 /// The V2 device choice. Auto leaves the argument absent and preserves the backend's own
 /// defaults; Cpu and Cuda are explicit product requests.
@@ -177,12 +204,12 @@ fn probe_help_once(executable: &Path, args: &[String]) -> Result<String, EngineE
 #[cfg(windows)]
 fn probe_launch_surface(executable: &Path) -> Result<(String, BackendLauncher), EngineError> {
     let direct = probe_help_once(executable, &["--help".to_owned()])?;
-    if REQUIRED_FLAGS.iter().all(|flag| direct.contains(flag)) {
+    if help_supports_flags(&direct) {
         return Ok((direct, BackendLauncher::Direct));
     }
     if direct.contains("serve") {
         let served = probe_help_once(executable, &["serve".to_owned(), "--help".to_owned()])?;
-        if REQUIRED_FLAGS.iter().all(|flag| served.contains(flag)) {
+        if help_supports_flags(&served) {
             return Ok((served, BackendLauncher::UnifiedServe));
         }
     }
@@ -258,7 +285,7 @@ async fn probe_launch_surface_async(
     deadline: Instant,
 ) -> Result<(String, BackendLauncher), EngineError> {
     let direct = probe_help_async(executable, &["--help".to_owned()], deadline).await?;
-    if REQUIRED_FLAGS.iter().all(|flag| direct.contains(flag)) {
+    if help_supports_flags(&direct) {
         return Ok((direct, BackendLauncher::Direct));
     }
     if direct.contains("serve") {
@@ -268,7 +295,7 @@ async fn probe_launch_surface_async(
             deadline,
         )
         .await?;
-        if REQUIRED_FLAGS.iter().all(|flag| served.contains(flag)) {
+        if help_supports_flags(&served) {
             return Ok((served, BackendLauncher::UnifiedServe));
         }
     }
@@ -399,6 +426,194 @@ pub(crate) async fn cuda_devices_missing(
             .is_some_and(|present| expected.iter().any(|device| !present.contains(device)))
 }
 
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn LoadLibraryW(lpLibFileName: *const u16) -> *mut core::ffi::c_void;
+    fn GetProcAddress(
+        hModule: *mut core::ffi::c_void,
+        lpProcName: *const u8,
+    ) -> *const core::ffi::c_void;
+    fn FreeLibrary(hLibModule: *mut core::ffi::c_void) -> i32;
+}
+
+#[cfg(windows)]
+const NVML_SUCCESS: i32 = 0;
+#[cfg(windows)]
+const NVML_ERROR_INSUFFICIENT_SIZE: i32 = 7;
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct NvmlProcessInfoV2 {
+    pid: u32,
+    used_gpu_memory: u64,
+    gpu_instance_id: u32,
+    compute_instance_id: u32,
+}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct NvmlProcessInfoV1 {
+    pid: u32,
+    used_gpu_memory: u64,
+}
+
+#[cfg(windows)]
+trait NvmlProcessEntry: Copy + Default {
+    fn pid(&self) -> u32;
+}
+
+#[cfg(windows)]
+impl NvmlProcessEntry for NvmlProcessInfoV2 {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+}
+
+#[cfg(windows)]
+impl NvmlProcessEntry for NvmlProcessInfoV1 {
+    fn pid(&self) -> u32 {
+        self.pid
+    }
+}
+
+#[cfg(windows)]
+struct NvmlSession {
+    module: *mut core::ffi::c_void,
+    shutdown: Option<unsafe extern "C" fn() -> i32>,
+}
+
+#[cfg(windows)]
+impl Drop for NvmlSession {
+    fn drop(&mut self) {
+        unsafe {
+            if let Some(shutdown) = self.shutdown {
+                let _ = shutdown();
+            }
+            if !self.module.is_null() {
+                let _ = FreeLibrary(self.module);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+unsafe fn nvml_symbol<T: Copy>(
+    module: *mut core::ffi::c_void,
+    name: &core::ffi::CStr,
+) -> Option<T> {
+    let proc = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
+    if proc.is_null() {
+        return None;
+    }
+    Some(unsafe { core::mem::transmute_copy::<*const core::ffi::c_void, T>(&proc) })
+}
+
+#[cfg(windows)]
+fn pid_in_nvml_records<T: NvmlProcessEntry>(records: &[T], pid: u32) -> bool {
+    pid != 0 && records.iter().any(|record| record.pid() == pid)
+}
+
+#[cfg(windows)]
+fn query_nvml_device_compute<T: NvmlProcessEntry>(
+    device: *mut core::ffi::c_void,
+    query: unsafe extern "C" fn(*mut core::ffi::c_void, *mut u32, *mut T) -> i32,
+    pid: u32,
+) -> Option<bool> {
+    let mut count = 0_u32;
+    let initial = unsafe { query(device, &mut count, core::ptr::null_mut()) };
+    if initial == NVML_SUCCESS {
+        return (count == 0).then_some(false);
+    }
+    if initial != NVML_ERROR_INSUFFICIENT_SIZE {
+        return None;
+    }
+    for _ in 0..4 {
+        let mut entries = vec![T::default(); count as usize + 8];
+        let mut cap = u32::try_from(entries.len()).unwrap_or(u32::MAX);
+        let status = unsafe { query(device, &mut cap, entries.as_mut_ptr()) };
+        if status == NVML_SUCCESS {
+            let used = (cap as usize).min(entries.len());
+            return Some(pid_in_nvml_records(&entries[..used], pid));
+        }
+        if status != NVML_ERROR_INSUFFICIENT_SIZE {
+            return None;
+        }
+        count = cap;
+    }
+    None
+}
+
+/// Checks via NVIDIA NVML (`nvml.dll`) whether `pid` currently owns a live GPU compute context.
+/// Returns `None` when NVML or driver state cannot be queried conclusively.
+#[cfg(windows)]
+pub fn process_uses_gpu(pid: u32) -> Option<bool> {
+    if pid == 0 {
+        return None;
+    }
+    const NVML_DLL: [u16; 9] = [
+        b'n' as u16,
+        b'v' as u16,
+        b'm' as u16,
+        b'l' as u16,
+        b'.' as u16,
+        b'd' as u16,
+        b'l' as u16,
+        b'l' as u16,
+        0,
+    ];
+    let module = unsafe { LoadLibraryW(NVML_DLL.as_ptr()) };
+    if module.is_null() {
+        return None;
+    }
+    let mut session = NvmlSession {
+        module,
+        shutdown: None,
+    };
+    let init: unsafe extern "C" fn() -> i32 = unsafe { nvml_symbol(module, c"nvmlInit_v2") }?;
+    let shutdown: unsafe extern "C" fn() -> i32 = unsafe { nvml_symbol(module, c"nvmlShutdown") }?;
+    let device_count: unsafe extern "C" fn(*mut u32) -> i32 =
+        unsafe { nvml_symbol(module, c"nvmlDeviceGetCount_v2") }?;
+    let device_handle: unsafe extern "C" fn(u32, *mut *mut core::ffi::c_void) -> i32 =
+        unsafe { nvml_symbol(module, c"nvmlDeviceGetHandleByIndex_v2") }?;
+    let compute_v2: Option<
+        unsafe extern "C" fn(*mut core::ffi::c_void, *mut u32, *mut NvmlProcessInfoV2) -> i32,
+    > = unsafe { nvml_symbol(module, c"nvmlDeviceGetComputeRunningProcesses_v2") };
+    let compute_v1: Option<
+        unsafe extern "C" fn(*mut core::ffi::c_void, *mut u32, *mut NvmlProcessInfoV1) -> i32,
+    > = unsafe { nvml_symbol(module, c"nvmlDeviceGetComputeRunningProcesses") };
+    if compute_v2.is_none() && compute_v1.is_none() {
+        return None;
+    }
+    if unsafe { init() } != NVML_SUCCESS {
+        return None;
+    }
+    session.shutdown = Some(shutdown);
+    let mut count = 0_u32;
+    if unsafe { device_count(&mut count) } != NVML_SUCCESS {
+        return None;
+    }
+    for index in 0..count {
+        let mut handle = core::ptr::null_mut();
+        if unsafe { device_handle(index, &mut handle) } != NVML_SUCCESS || handle.is_null() {
+            return None;
+        }
+        let found = if let Some(query) = compute_v2 {
+            query_nvml_device_compute(handle, query, pid)
+        } else if let Some(query) = compute_v1 {
+            query_nvml_device_compute(handle, query, pid)
+        } else {
+            None
+        }?;
+        if found {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 fn valid_cuda_id(id: &str) -> bool {
     let Some(suffix) = id.strip_prefix("CUDA") else {
         return false;
@@ -510,9 +725,7 @@ mod tests {
             output.truncated,
             output.stdout.len(),
             output.stderr.len(),
-            REQUIRED_FLAGS
-                .iter()
-                .all(|flag| output.stdout_lossy().contains(flag))
+            help_supports_flags(&output.stdout_lossy())
         );
     }
 
@@ -557,5 +770,48 @@ mod tests {
             resolve(request, capability(Some("CUDA0"))).err(),
             Some(EngineError::HardwareConflict)
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn c11_help_probe_requires_all_emitted_launch_flags() {
+        let full_help = REQUIRED_FLAGS.join(" ");
+        assert!(help_supports_flags(&full_help));
+        for missing in REQUIRED_FLAGS {
+            let trimmed = REQUIRED_FLAGS
+                .iter()
+                .copied()
+                .filter(|flag| *flag != missing)
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                !help_supports_flags(&trimmed),
+                "missing {missing} must fail help capability probe"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn nvml_process_uses_gpu_checks_records_and_zero_pid() {
+        assert_eq!(process_uses_gpu(0), None);
+        let records = [
+            NvmlProcessInfoV2 {
+                pid: 4242,
+                used_gpu_memory: 128,
+                gpu_instance_id: u32::MAX,
+                compute_instance_id: u32::MAX,
+            },
+            NvmlProcessInfoV2 {
+                pid: 8616,
+                used_gpu_memory: u64::MAX,
+                gpu_instance_id: 0,
+                compute_instance_id: 0,
+            },
+        ];
+        assert!(pid_in_nvml_records(&records, 4242));
+        assert!(pid_in_nvml_records(&records, 8616));
+        assert!(!pid_in_nvml_records(&records, 17816));
+        assert!(!pid_in_nvml_records(&records, 0));
     }
 }

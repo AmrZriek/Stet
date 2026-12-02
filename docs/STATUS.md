@@ -1,5 +1,20 @@
 # Stet V2 status
 
+## 2026-12-02 — UIA Edit (50004) ambiguous refusal recovery & stage diagnostics
+
+- **Live telemetry & incident triage (`%LOCALAPPDATA%\Stet\V2\logs`)**: The active `target/release` instance (`stet-v2-desktop.exe` PID `8948`, SHA-256 `c0638e1c8f1987ae945b1bc5fdc823d5c4fc099b3717b4e6143f5a0e75e9726d`; `stet-v2-uia.exe` PID `34736`, SHA-256 `17182417a46a1901d67fe51c05bb39fc328c9382d5b43ab45f101f32ad853276`; `llama.exe` PID `27200`, SHA-256 `a6a7f3c019f109fea420be864b9aa8f4d6e891d98d467ea5247b45d347f92fef`, active in `nvidia-smi` on `Ling-3.0-tiny-UD-Q4_K_XL.gguf`, `hybrid`, `25/25` GPU layers, `3885 MiB` GPU / `1202 MiB` CPU) had **zero OS/WebView2 crashes** today (`panic.log` last recorded a `tao` line-371 shutdown panic on `2026-11-30`). At `13:02:15`–`13:02:46`, a `clipboard_capture` on a 604-character zero-newline email draft was cancelled/template-switched into `rerun` (`professional`), stalling `28.0 s` (`ttff_ms: 26261`) on the single-slot backend after 14 h idle and failing `admission_layout_mismatch` because `Ling-3.0-tiny` inserted `\n\n` after `"Dear Dr. Samaha,"`. Between `13:02:53` and `13:03:07`, four consecutive captures failed in `~200 ms` with `capture_refused` (`reason: "ambiguous"`, `uia_control_type: 50004` `Edit`).
+- **Fixes (`stet-uia`, `stet-native`, `stet-desktop`)**:
+  - `crates/stet-uia/src/uia.rs`: Added `classify_em_getsel` so an `Edit` (`ValuePattern`) control whose native HWND leaves both `EM_GETSEL` sentinels untouched (`u32::MAX`) returns `Outcome::Unsupported` (`stage: "em_getsel_unsupported"`) to enter the guarded clipboard fallback instead of `Outcome::Ambiguous`, while preserving `ValueRange::Ambiguous` for partial/out-of-range bounds. Added `classify_text_pattern_mismatch` so `TextPattern` endpoint/document mismatches resolve unique single UTF-16 matches (`offsets_source: "unique_document_match"`), route unusable `DocumentRange` / zero-prefix collapsed patterns (`text_pattern_document_mismatch`, `text_pattern_endpoints_unusable`) to `Outcome::Unsupported`, and keep genuinely ambiguous repeated selections refused as `Outcome::Ambiguous`.
+  - `crates/stet-native/src/transaction.rs`, `crates/stet-desktop/src/main.rs`, `crates/stet-desktop/src/runtime_events.rs`: Forwarded validated lowercase `[a-z0-9_]` (`<= 48` chars) `stage` codes from sidecar `diagnostic` through `require_selection` -> `parse_refusal` -> `record_capture_refusal` (`counts.stage_<stage>: 1` in `events.jsonl`) without exposing raw diagnostic fields in UI prose, and resolved a Rust `1.98.1` `clippy::redundant_guards` error in `main.rs`.
+- **Verification**:
+  - `cargo fmt --all -- --check`: exit `0`
+  - `cargo clippy --workspace --all-targets --locked -- -D warnings`: exit `0` (`0` warnings)
+  - `cargo test --workspace --locked`: **1,229 passed, 0 failed, 20 ignored** across 57 suites (including 5 new unit tests)
+  - `cargo test -p stet-native-tests --locked -- --test-threads=1`: **37 passed, 0 failed, 2 ignored** across 12 suites (`STET_GATE_CLIPBOARD=1` `gate4` & `gate5`)
+  - `node crates/stet-desktop/web/tests/run.mjs`: **288 passed, 0 failed, 0 skipped**
+  - Isolated release build (`.runtime/uia-ambiguous-fix/release`): `stet-v2-desktop.exe` SHA-256 `fcf7185126fa8e73e81a0640ac795bc9a8e38a6c09d46e03cc5f89fad32c0b0c`; `stet-v2-uia.exe` SHA-256 `2d3a31398fc427e6ef009e69a2d5bdcb8513605cb1b0c2daa48b8ef911ab328b`.
+  - Isolated `tools/verify/private-desktop-smoke.ps1 -Executable .runtime/uia-ambiguous-fix/release/stet-v2-desktop.exe -StatusOnly`: exit `0` (`PASS: X hid the native window after a nonactivating status reveal`; `events.jsonl` confirmed `build_identity` `fcf7185126fa8e73e81a0640ac795bc9a8e38a6c09d46e03cc5f89fad32c0b0c`; `-ModelRecovery` skipped because only `408 MiB` VRAM remained free alongside live `llama.exe` PID `27200`). `stet-v2-uia.exe` wire `ping`/`shutdown` exited `0`. Live PID `8948`/`34736` and `dist/current.json` remain unchanged pending user restart/approval.
+
 ## 2026-12-01 — Silent correction
 
 The live CUDA-backed desktop (`target/release`, PID 32704) took 5.4 seconds
@@ -17,9 +32,36 @@ exact Ling cases. The Chromium OSD probe measured centered short and clipped
 messages. The candidate was built from the current working tree. The active
 production process and `dist/current.json` still select earlier binaries.
 
-## 2026-11-27 desktop reliability
+## 2026-12-01 — End-to-end remediation & Wave 3 verification
 
-**Staged local build** `build-33e2e7c-20261127T153246` from `33e2e7c`.
+**Release binary status**: The Wave 3 `target/release/stet-v2-desktop.exe` binary (SHA-256 `56417ee2eee50b306b68fd14c58eb16c4931cbfcf20fd3e20ee916ed33300fe3`, not yet staged into `dist/`) predates both the streaming flicker fix and the template-switch / cancel-keep-model fix; live user instance `PID 9428` currently holds `target/release/stet-v2-desktop.exe` open so a release rebuild was held pending user closure. Read `dist/current.json` for the previously staged build pointer.
+
+- **Pipeline & admission (`stet-core`, `stet-engine`)**: Preserved literal blank/hard-break boundaries (`Event::HardBreak`, `separator_runs`, `xml_spans` link-scan blanking), bidi-control protection, `>=24` doc / `>=40` chunk short-truncation floors, `Preview::restore_breaks` reset recovery, multilingual/byte-bounded chunk splitting, depth-bounded `ContextOverflow` subdivision, and whole-paragraph-first multiline prose with automatic `each_line` fallback (`correction_route: "each_line"`).
+- **GPU/CUDA residency & lifecycle (`stet-engine`, `stet-desktop`)**: Expanded `REQUIRED_FLAGS` to all 17 server flags, classified `CPU`/`CPU_REPACK`/`CUDA_Host` buffers and `placement`, added NVML `process_uses_gpu` probing + `RegisterSuspendResumeNotification` (`PBT_APMRESUMESUSPEND`) rechecks, `GPU_LOST_MESSAGE` error publication, `is_cpu_degraded()` recovery/reload in `load`/`chat_turn`, `model_ready`/`cuda_recheck`/`corrections.jsonl` hardware logging, and non-silent amber `"Ready (CPU)"` warnings (app bar, Review chip, Tray, Settings banner) with `Load` enabled on CPU fallback while keeping healthy GPU `Ready` disabled.
+- **Native capture/delivery (`stet-native`, `stet-uia`)**: Synchronized `Delivery::proof_consumed` with `captured.consumed` so pre-paste `PasteSession::begin` errors never consume proofs or trigger `stale_job` loops; added `readback_*` counts on mismatch, 128-hop UIA ancestor walks, `50030`/`50032` empty-selection fallback to clipboard, `Ghostty`/`Kitty`/`Warp`/`Rio` terminal guards, `a6481ef` unrendered-clipboard guard, stale snapshot expiry, `N-4` `initial_sequence` retry, bounded sidecar startup warmup (`2500 ms` `observe`/`undo` budget), and normalized `SidecarError` codes.
+- **Host, store & WebView (`stet-desktop`, `stet-store`, `web/`, `UI-CONTRACT.md`)**: Delivered `proofConsumed` UI/host wiring, `flush_stream(true)` + rendered rejection evidence, `is_streaming_view`/`offscreenStale`/`pollDelay`/`armAccept` load-phase exclusions, `load_on_capture`/`QueueCapture` `own_window` short-circuit & 150 ms/400 ms-capped debounce, `applyStreamEvent` rerun revision sync, `requestListKey` full payload keying, H-2/H-3 cancellation & `download_start` state clearing, S-5 panic redaction & S-6 forced-redacted `copy_debug_info`, D-4 identical-corrupt quarantine dedup, H-7/A-2 `restart-required` retention across `check()`/`recover()`, and UI layout/focus/RTL polish (`W-1`, `W-4`..`W-9`).
+- **Streaming flicker & mid-correction template switching (`stet-desktop`, `web/`, `stet-engine`)**: Added `streamSegments` via `review::streaming_snapshot` to `flush_stream` (`"stet://stream"`) and applied it in `applyStreamEvent` so `.pending-source` stays stable between 32 ms stream pushes and 50 ms `inspect_snapshot` polls; replaced the two-step C-9 break update in `lfm3.rs` `flush_preview` with a single atomic `reset(&(prefix + corrected))`; updated `correct_routed` so cancelling a correction keeps a healthy model `Ready` instead of calling `self.stop()`; enabled template chips during active `"Correcting"` (`canSwitchTemplateWhileBusy`, `pending_rerun`, `try_queue_rerun_while_busy`) to cancel the in-flight pass and immediately rerun the chosen template against the captured original.
+
+**Verification (current working tree)**:
+- `cargo fmt --all -- --check`: exit `0`
+- `cargo clippy --workspace --all-targets --locked -- -D warnings`: exit `0` (`0` warnings)
+- `cargo test --workspace --locked`: **1,222 passed, 0 failed, 20 ignored** across 57 suites (exit `0`)
+- `node crates/stet-desktop/web/tests/run.mjs`: **288 passed, 0 failed, 0 skipped** (exit `0`)
+- Headless Chromium probe (`crates/stet-desktop/web/dev.html`, `760x560`): confirmed available `#template-chips` enabled while `#strength-select` stays disabled during `"Correcting"`, real click dispatches `rerun` with `{ templateId: "notes" }`, focus returns neutrally to `#review`, and `Cancelled + Ready` retains enabled template chips & `Rerun` with zero console/page errors or horizontal overflow.
+
+**Verification (Wave 3 baseline, prior to streaming flicker edit)**:
+- `cargo check -p stet-v2-native --locked`: exit `0`
+- `cargo test --workspace --locked`: **1,220 passed, 0 failed, 20 ignored** across 57 suites
+- `cargo test -p stet-native-tests --locked -- --test-threads=1`: **36 passed, 0 failed, 2 ignored** (`STET_GATE_CLIPBOARD=1` `gate4` & `gate5`)
+- `node crates/stet-desktop/web/tests/run.mjs`: **286 passed, 0 failed, 0 skipped**
+- `py -3 -B -m unittest discover -s tools/evaluation/tests`: **52 passed, 0 failed**
+- Headless Chromium UI probe (`crates/stet-desktop/web/dev.html`): **9/9 passed** (`W-1` at `760x560` and `620x480`, `W-4` History focus, `W-5` license link focus, `W-6` `#actions` `Tab`/`Shift+Tab`/`Escape`, `W-7` `dir="auto"`, `W-8` in-place Chat stream, `W-9` wrapping at `620x480`, CPU-degraded `Ready (CPU)` banner/warning/controls)
+- Release smoke (`tools/verify/private-desktop-smoke.ps1 -ModelRecovery`, `llama-b12359` + `LFM3-1.7B-Q8_0.gguf`): exit `0` — initial NVIDIA compute process `8364` -> `server_exited` recovery to `22820`, X-hide after non-activating reveal, `events.jsonl` confirmed `build_identity` `56417ee2eee50b306b68fd14c58eb16c4931cbfcf20fd3e20ee916ed33300fe3` and `model_ready` (`hybrid`, `25/25` layers, `gpu_mib: 1753`, `cpu_mib: 266`, `live_gpu_active: 1`).
+
+## Earlier checkpoints
+
+**2026-11-27 — Desktop reliability.**
+Staged local build `build-33e2e7c-20261127T153246` from `33e2e7c`.
 Read `dist/current.json` and its manifest to identify the selected build.
 Check the live process path before testing because the previous session was
 left open at handoff. [Local build guide](../dist/README.md).
@@ -32,8 +74,6 @@ crash chronology, automated results and the artifact digest.
 
 Physical GPU loss on wake, a fresh editor Replace/Undo and native Save refusal
 settlement remain open on this build. [Current owner checks](OWNER-VERIFICATION.md#current-desktop-checks).
-
-## Earlier checkpoints
 
 **2026-11-19 — November 18 sweep disposition.**
 The native clipboard helper reports clipboard STA launch and channel failures as errors. The workspace reduces debug information in development and test builds, removes unused UIA dependencies and native Win32 features, and updates the Windows dialog dependency. The explicit Copy command still uses the existing synchronous path. The proposed async implementation remains deferred until overlapping Copy requests preserve the order of user actions.

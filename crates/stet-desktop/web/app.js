@@ -3,12 +3,14 @@
 // dispatches frozen action names. No file access, no native API outside the bridge,
 // no delivery verdicts computed here.
 import { actionRequest } from "./views/actions.mjs";
+import { isLoadPhase } from "./views/format.mjs";
 import { reviewModel, reviewSegments, protectableTerm, mergeReviewSnapshot } from "./views/review.mjs";
 import { historyModel } from "./views/history.mjs";
 import {
   availabilityModel, modelFileName, shortcutRows, shortcutChoices, shortcutFooter, strengthRows, templateRows, protectedTerms,
   unavailableSurfaces, hardwareDisplayValue, flashAttentionPayload, splitReadonly,
-  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, modelPaths, modelControlState, hasAdmittedReview, MODEL_CONTROL_ACTIONS, readonlyRows,
+  additionalInstructions, samplingRows, samplingNote, hardwareRows, backendDeviceModel, hardwareCpuDegraded, cpuDegradedReason,
+  modelPaths, modelControlState, hasAdmittedReview, MODEL_CONTROL_ACTIONS, readonlyRows,
   isSettable, generalModel, chatSettingsModel, lifecycleModel, IDLE_SECONDS_RANGE, updateModel, downloadModel, downloadSize, modelNotices,
   diagnosticsModel, aboutModel, currentStrengthId, currentTemplateId,
 } from "./views/settings.mjs";
@@ -373,20 +375,23 @@ function streamPendingTail(state) {
 function renderReview(state) {
   const model = reviewModel(state, Date.now());
   const availability = availabilityModel(state);
+  const cpuDegraded = !state.busy && availability.level === "ok" && hardwareCpuDegraded(state);
+  const cpuNotice = cpuDegraded ? cpuDegradedReason(state) : "";
   // The app bar carries one fact: the measured phase while busy, otherwise the model. A full
   // reason sentence never fits here — it was cut to "Model error \u00b7 The selected server does
   // not sup..." — so the sentence stays on Models and this strip keeps the state word, with the
   // whole reason available on hover.
-  setText("model-state-text", state.busy ? model.statusLine : availability.text);
-  if (byId("model-state")) byId("model-state").title = availability.reason || "";
+  setText("model-state-text", state.busy ? model.statusLine : (cpuDegraded ? "Ready (CPU)" : availability.text));
+  if (byId("model-state")) byId("model-state").title = cpuNotice || availability.reason || "";
   const modelLamp = byId("model-lamp");
-  if (modelLamp) modelLamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
+  if (modelLamp) modelLamp.className = "lamp lamp-" + (state.busy ? "info" : (cpuDegraded ? "warn" : availability.level));
   // The main screen names the model that will actually correct, not just whether one is up:
   // "ready" alone never told anyone which GGUF was in use.
   const modelName = modelFileName(state?.settings?.models?.correction?.path);
   const reviewLamp = byId("review-model-lamp");
-  if (reviewLamp) reviewLamp.className = "lamp lamp-" + (state.busy ? "info" : availability.level);
-  setText("review-model-name", (modelName || "No model selected") + " \u00b7 " + availability.text.replace(/^Model /, "").toLowerCase());
+  if (reviewLamp) reviewLamp.className = "lamp lamp-" + (state.busy ? "info" : (cpuDegraded ? "warn" : availability.level));
+  setText("review-model-name", (modelName || "No model selected") + " \u00b7 " + (cpuDegraded ? "ready (CPU)" : availability.text.replace(/^Model /, "").toLowerCase()));
+  if (byId("review-model")) byId("review-model").title = cpuNotice || "Which model is in use \u2014 open model settings";
   setText("document-label", model.documentLabel);
 
   setText("changes", model.headline);
@@ -573,11 +578,23 @@ function renderRefusal(model) {
   setHidden("review-line-note", !model.actions.correctEachLine.visible);
 }
 
+function canSwitchTemplateWhileBusy(state) {
+  if (!state || state.busy !== true || state.chat?.busy === true) return false;
+  if (Number(state.job) === 0 || (state.delivery !== null && state.delivery !== undefined)) return false;
+  if (state.availability !== "Ready") return false;
+  if (!state.original) return false;
+  return !isLoadPhase(state.operationPhase)
+    && state.operationPhase === "Correcting"
+    && ["capture", "retry_capture", "rerun", "correct_each_line", "load_on_capture"].includes(state.operationName);
+}
+
 function renderReviewControls(state) {
   // A proof on screen owns its own strength and template: the controls must describe
   // what produced this correction, not the default saved for the next capture.
   const hasProof = Number(state.job) !== 0;
   const controlsLocked = state.busy === true || state.chat?.busy === true || (hasProof && state.delivery !== null && state.delivery !== undefined);
+  const templateSwitchWhileBusy = canSwitchTemplateWhileBusy(state);
+  const templatesLocked = controlsLocked && !templateSwitchWhileBusy;
   const capturedStrength = hasProof && typeof state.capturedStrength === "string" ? state.capturedStrength : null;
   const proofTemplate = hasProof ? (typeof state.capturedTemplate === "string" ? state.capturedTemplate : null) : undefined;
   const applied = proofTemplate ? templateRows(state).find(function (row) {return row.id === proofTemplate;})
@@ -620,7 +637,7 @@ function renderReviewControls(state) {
   const templates = templateRows(state).map(function (row) {
     return proofTemplate === undefined ? row : Object.assign({}, row, { selected: row.id === proofTemplate });
   });
-  if (signature("templates", [controlsLocked, templates.map(function (row) { return [row.id, row.name, row.selected]; })])) {
+  if (signature("templates", [templatesLocked, templateSwitchWhileBusy, templates.map(function (row) { return [row.id, row.name, row.selected]; })])) {
     const holder = byId("template-chips");
     if (holder) {
       holder.replaceChildren();
@@ -629,8 +646,10 @@ function renderReviewControls(state) {
         chip.type = "button";
         chip.dataset.action = "apply-template";
         chip.dataset.id = row.id;
-        chip.disabled = !row.available || controlsLocked;
-        chip.title = row.available ? "" : "Unavailable: " + (row.reason || "the host reports this template cannot run");
+        chip.disabled = !row.available || templatesLocked;
+        chip.title = !row.available
+          ? "Unavailable: " + (row.reason || "the host reports this template cannot run")
+          : (templateSwitchWhileBusy ? "Stop current correction and apply this template to the captured original" : "");
         chip.setAttribute("aria-pressed", String(row.selected));
         holder.append(chip);
       }
@@ -658,10 +677,15 @@ function renderHistory(state) {
     byId("history-search").value = historySelection.query;
   }
 
-  if (signature("history-rows", model.entries.map(function (row) {
-    return [row.id, row.timestamp, row.meta, row.preview, row.selected];
-  }))) {
-    const list = byId("history-list");
+  const structureSignature = model.entries.map(function (row) {
+    return [row.id, row.timestamp, row.meta, row.preview];
+  });
+  const list = byId("history-list");
+  if (list && signature("history-rows", structureSignature)) {
+    const focusedId = document.activeElement && document.activeElement.dataset && list.contains(document.activeElement)
+      ? document.activeElement.dataset.historyId
+      : null;
+    let refocusButton = null;
     list.replaceChildren();
     if (model.entries.length === 0) {
       const empty = el("div", "empty");
@@ -676,7 +700,16 @@ function renderHistory(state) {
       button.append(el("span", "rule-label", row.timestamp));
       button.append(el("span", "snippet", row.preview || "(no preview stored)"));
       button.append(el("span", "meta", row.meta));
+      if (focusedId && row.id === focusedId) refocusButton = button;
       list.append(button);
+    }
+    if (refocusButton) refocusButton.focus({ preventScroll: true });
+  } else if (list) {
+    const selectedById = new Map(model.entries.map(function (row) { return [String(row.id), row.selected]; }));
+    for (const child of list.children) {
+      if (!child || !child.dataset || !child.dataset.historyId) continue;
+      const selected = String(Boolean(selectedById.get(child.dataset.historyId)));
+      if (child.getAttribute("aria-current") !== selected) child.setAttribute("aria-current", selected);
     }
   }
 
@@ -1049,14 +1082,16 @@ function renderSettings(state) {
   // keeps one copy of a failure: the alert line states it, the badge keeps the state word.
   const notices = modelNotices(state, Date.now());
   const availability = notices.availability;
+  const cpuDegraded = availability.level === "ok" && Boolean(notices.cpuWarning);
   const lamp = byId("model-availability-lamp");
-  if (lamp) lamp.className = "lamp lamp-" + availability.level;
-  setText("model-availability-text", availability.text);
+  if (lamp) lamp.className = "lamp lamp-" + (cpuDegraded ? "warn" : availability.level);
+  setText("model-availability-text", cpuDegraded ? "Ready (CPU)" : availability.text);
   setText("model-availability-reason", notices.badgeReason ? "\u00b7 " + notices.badgeReason : "");
   setText("model-operation-status", notices.status);
   setHidden("model-operation-status", notices.status === "");
-  setHidden("model-operation-failure", !notices.failure);
-  setText("model-operation-failure", notices.failure || "");
+  const failureMessage = notices.failure || notices.cpuWarning || "";
+  setHidden("model-operation-failure", !failureMessage);
+  setText("model-operation-failure", failureMessage);
   setHidden("model-operation-cancel", !notices.cancellable);
   if (byId("model-operation-cancel")) byId("model-operation-cancel").disabled = !notices.cancellable || state.cancelled === true;
   renderDownloads(state);
@@ -1274,7 +1309,7 @@ function renderDownloads(state) {
   }
   function licenses(id, entries) {
     const target = byId(id);
-    if (!target) return;
+    if (!target || !signature("licenses-" + id, entries)) return;
     target.replaceChildren();
     for (const item of entries) {
       if (!item || typeof item.url !== "string") continue;
@@ -1474,35 +1509,58 @@ function renderChat(state) {
   const clear = byId("chat-clear");
   if (clear) clear.disabled = !model.canClear;
 
-  if (signature("chat-turns", [model.turns, model.stream, model.error, model.empty, model.emptyTitle, model.emptyBody, state.chat ? state.chat.available : null])) {
-    const surface = byId("chat-surface");
-    surface.classList.toggle("compact-empty", model.empty);
-    surface.replaceChildren();
-    if (model.empty) {
-      const empty = el("div", "chat-empty");
-      empty.append(el("h3", null, model.emptyTitle), el("p", null, model.emptyBody));
-      surface.append(empty);
-    }
-    for (const turn of model.turns) {
-      const block = el("div", "chat-turn " + turn.role);
-      block.append(el("strong", null, turn.label), el("div", null, turn.text));
-      // A completed answer is the only thing a chat reply is good for; without this it
-      // stayed on screen with nothing to do with it.
-      if (turn.role === "assistant") {
-        const copyButton = el("button", "btn quiet compact chat-copy", "Copy answer");
-        copyButton.type = "button";
-        copyButton.dataset.action = "copy-chat";
-        block.append(copyButton);
+  const committedKey = [model.turns, model.error, model.empty, model.emptyTitle, model.emptyBody, state.chat ? state.chat.available : null];
+  const surface = byId("chat-surface");
+  if (surface) {
+    if (signature("chat-turns", committedKey)) {
+      surface.classList.toggle("compact-empty", model.empty);
+      surface.replaceChildren();
+      if (model.empty) {
+        const empty = el("div", "chat-empty");
+        empty.append(el("h3", null, model.emptyTitle), el("p", null, model.emptyBody));
+        surface.append(empty);
       }
-      surface.append(block);
+      for (const turn of model.turns) {
+        const block = el("div", "chat-turn " + turn.role);
+        const body = el("div", null, turn.text);
+        body.dir = "auto";
+        block.append(el("strong", null, turn.label), body);
+        // A completed answer is the only thing a chat reply is good for; without this it
+        // stayed on screen with nothing to do with it.
+        if (turn.role === "assistant") {
+          const copyButton = el("button", "btn quiet compact chat-copy", "Copy answer");
+          copyButton.type = "button";
+          copyButton.dataset.action = "copy-chat";
+          block.append(copyButton);
+        }
+        surface.append(block);
+      }
+      if (model.error) {
+        const note = el("p", "about-note", model.error);
+        note.dataset.chatError = "1";
+        surface.append(note);
+      }
+      if (currentView === "chat") surface.scrollTop = surface.scrollHeight;
     }
+    let partial = surface.querySelector('[data-streaming="1"]');
     if (model.stream) {
-      const partial = el("div", "chat-turn assistant");
-      partial.append(el("strong", null, "Stet · writing"), el("div", null, model.stream));
-      surface.append(partial);
+      if (!partial) {
+        partial = el("div", "chat-turn assistant");
+        partial.dataset.streaming = "1";
+        const body = el("div", null, model.stream);
+        body.dir = "auto";
+        partial.append(el("strong", null, "Stet · writing"), body);
+        const errorNode = surface.querySelector('[data-chat-error="1"]');
+        if (errorNode) surface.insertBefore(partial, errorNode);
+        else surface.append(partial);
+      } else {
+        const body = partial.lastElementChild;
+        if (body && body.textContent !== model.stream) body.textContent = model.stream;
+      }
+      if (currentView === "chat") surface.scrollTop = surface.scrollHeight;
+    } else if (partial) {
+      partial.remove();
     }
-    if (model.error) surface.append(el("p", "about-note", model.error));
-    if (currentView === "chat") surface.scrollTop = surface.scrollHeight;
   }
 }
 
@@ -1604,7 +1662,7 @@ function render(state) {
   if (currentView === "review" && currentJob !== 0 && currentJob !== previousJob) {
     focusReviewNeutral();
   }
-  if (booted && currentView === "review" && Boolean(state.busy) && state.corrected == null && Number(state.job || 0) !== 0) {
+  if (booted && currentView === "review" && Boolean(state.busy) && state.corrected == null && Number(state.job || 0) !== 0 && !isLoadPhase(state.operationPhase)) {
     offscreenStale = true;
     return;
   }
@@ -1635,23 +1693,7 @@ function renderOffscreen(state) {
 function requestListKey(requests) {
   if (!Array.isArray(requests)) return "none";
   if (requests.length === 0) return "empty";
-  return requests.map(function (req) {
-    const msgs = req?.body?.messages;
-    const msgCount = Array.isArray(msgs) ? msgs.length : 0;
-    const lastMsg = msgCount > 0 ? msgs[msgCount - 1]?.content : "";
-    const lastLen = typeof lastMsg === "string" ? lastMsg.length : 0;
-    const hasResp = req?.response !== undefined ? 1 : 0;
-    const promptLen = typeof req?.rendered_prompt === "string" ? req.rendered_prompt.length : -1;
-    return [
-      req?.id ?? "",
-      req?.timestamp ?? "",
-      req?.endpoint ?? "",
-      msgCount,
-      lastLen,
-      hasResp,
-      promptLen,
-    ].join(":");
-  }).join("|");
+  return JSON.stringify(requests);
 }
 
 function renderRequests(containerId, requests) {
@@ -1665,22 +1707,27 @@ function renderRequests(containerId, requests) {
     container.append(el("p", "helper", "No request in this session. Requests appear here as they are sent and stay in memory until this review or conversation is cleared."));
     return;
   }
+  const appendRequestPre = function (item, text) {
+    const pre = el("pre", "request-text", text);
+    pre.dir = "auto";
+    item.append(pre);
+  };
   requests.forEach(function (request, index) {
     const item = el("details", "model-request");
     item.append(el("summary", null, (index + 1) + ". " + request.endpoint));
     for (const message of request.body?.messages || []) {
       item.append(el("h3", null, message.role));
-      item.append(el("pre", "request-text", message.content));
+      appendRequestPre(item, message.content);
     }
     item.append(el("h3", null, "Complete JSON payload"));
-    item.append(el("pre", "request-text", JSON.stringify(request.body, null, 2)));
+    appendRequestPre(item, JSON.stringify(request.body, null, 2));
     if (request.response !== undefined) {
       item.append(el("h3", null, "Server response"));
-      item.append(el("pre", "request-text", JSON.stringify(request.response, null, 2)));
+      appendRequestPre(item, JSON.stringify(request.response, null, 2));
     }
     if (typeof request.rendered_prompt === "string") {
       item.append(el("h3", null, "Server-rendered prompt"));
-      item.append(el("pre", "request-text", request.rendered_prompt));
+      appendRequestPre(item, request.rendered_prompt);
     }
     container.append(item);
   });
@@ -1715,7 +1762,8 @@ function pollDelay(state) {
   const streaming = state
     && state.busy === true
     && state.corrected === null
-    && Number(state.job) !== 0;
+    && Number(state.job) !== 0
+    && !isLoadPhase(state.operationPhase);
   return streaming ? POLL_STREAM_MS : POLL_IDLE_MS;
 }
 
@@ -1736,23 +1784,37 @@ async function runPoll() {
 function applyStreamEvent(payload) {
   try {
     if (!data || !payload || typeof payload !== "object") return;
-    if (data.busy !== true || data.corrected !== null) return;
+    if (data.busy !== true) return;
     const job = Number(payload.job);
     if (!Number.isFinite(job) || job === 0 || job !== Number(data.job)) return;
+    const revision = Number(payload.revision);
+    if (Number.isFinite(revision) && revision < Number(data.revision || 0)) return;
     if (streamRendered.job !== job) {
       streamRendered.job = job;
       streamRendered.revision = 0;
     }
-    const revision = Number(payload.revision);
-    if (Number.isFinite(revision) && revision < Number(data.revision || 0)) return;
     if (Number.isFinite(revision) && revision < streamRendered.revision) return;
-    if (Number.isFinite(revision)) streamRendered.revision = revision;
+    const isNewerRevision = Number.isFinite(revision) && revision > Number(data.revision || 0);
+    if (data.corrected !== null && !isNewerRevision) return;
+    if (Number.isFinite(revision)) {
+      streamRendered.revision = revision;
+      data.revision = revision;
+    }
+    if (isNewerRevision) {
+      data.corrected = null;
+      data.segments = [];
+      data.rejected = null;
+      data.operationPhase = "Correcting";
+    }
     const stream = typeof payload.stream === "string" ? payload.stream : null;
+    const segments = Array.isArray(payload.streamSegments) ? payload.streamSegments : null;
     const sequence = Number(payload.streamSequence || 0);
     if (sequence < Number(data.streamSequence || 0)) return;
     data.streamSequence = sequence;
-    if (stream === null || stream === String(data.stream || "")) return;
+    if (stream === null || (stream === String(data.stream || "") && segments === null)) return;
     data.stream = stream;
+    if (segments !== null) data.streamSegments = segments;
+    else if (isNewerRevision) data.streamSegments = [];
     if (reviewModel(data).documentKind === "streaming") renderReview(data);
   } catch (error) {
     console.warn("stet://stream ignored", error);
@@ -1780,12 +1842,14 @@ function editSegment(id) {
 }
 
 async function applyToCurrentProof(args) {
-  if (data && (data.busy || data.chat?.busy)) {
+  const templateSwitchWhileBusy = Boolean(args && args.templateId && canSwitchTemplateWhileBusy(data));
+  if (data && ((data.busy && !templateSwitchWhileBusy) || data.chat?.busy)) {
     notice("The current operation is still running.", "error");
     renderReviewControls(data);
     focusReviewNeutral();
     return false;
   }
+  if (templateSwitchWhileBusy) armedAccept = null;
   focusReviewNeutral();
   if (!data || Number(data.job) === 0) {
     const template = args && args.templateId;
@@ -1796,8 +1860,13 @@ async function applyToCurrentProof(args) {
     return accepted;
   }
   const accepted = await send("rerun", args);
-  if (accepted) notice("Rerunning with the selected " + (args && args.templateId ? "template" : "strength") + ".");
-  else renderReviewControls(data);
+  if (accepted) {
+    notice(templateSwitchWhileBusy
+      ? "Stopping and applying the selected template."
+      : "Rerunning with the selected " + (args && args.templateId ? "template" : "strength") + ".");
+  } else {
+    renderReviewControls(data);
+  }
   focusReviewNeutral();
   return accepted;
 }
@@ -2414,7 +2483,7 @@ document.getElementById("actions").addEventListener("keydown", function (event) 
     const next = index < 0 ? (step > 0 ? 0 : buttons.length - 1) : (index + step + buttons.length) % buttons.length;
     buttons[next].focus();
   }
-  if (event.key === "Tab") closeMenu(false);
+  if (event.key === "Tab") closeMenu();
 });
 
 byId("review").addEventListener("contextmenu", function (event) {
@@ -2506,7 +2575,7 @@ document.addEventListener("keydown", function (event) {
   if (enterOwnedByControl(event.target)) return;
   const actions = reviewModel(data).actions;
   if (!actions.replace.available) {
-    if (data.busy === true && Number(data.job) !== 0) {
+    if (data.busy === true && Number(data.job) !== 0 && !isLoadPhase(data.operationPhase)) {
       event.preventDefault();
       armAccept();
     } else {

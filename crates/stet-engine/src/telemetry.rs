@@ -45,6 +45,31 @@ impl HardwareObservation {
         (self.devices.len() == 1).then(|| self.devices[0].as_str())
     }
 
+    /// Runtime placement derived strictly from observed startup telemetry and CPU fallback state.
+    pub fn placement(&self, fell_back_to_cpu: bool) -> &'static str {
+        if fell_back_to_cpu {
+            return "cpu";
+        }
+        let has_gpu = self.gpu_model_bytes.is_some_and(|bytes| bytes > 0)
+            || self.layers_on_gpu.is_some_and(|layers| layers > 0)
+            || self.devices.iter().any(|device| device.starts_with("CUDA"));
+        let has_cpu = self.cpu_model_bytes.is_some_and(|bytes| bytes > 0)
+            || self.devices.iter().any(|device| device == "CPU");
+        let partial_layers = matches!(
+            (self.layers_on_gpu, self.total_layers),
+            (Some(gpu), Some(total)) if gpu > 0 && gpu < total
+        );
+        if has_gpu && (has_cpu || partial_layers) {
+            "hybrid"
+        } else if has_gpu {
+            "gpu"
+        } else if has_cpu || self.layers_on_gpu == Some(0) {
+            "cpu"
+        } else {
+            "unknown"
+        }
+    }
+
     /// The honest UI/diagnostic surface. `unknown` means the backend did not report a fact;
     /// it does not mean the requested flag was applied.
     pub fn report(&self) -> Value {
@@ -56,6 +81,7 @@ impl HardwareObservation {
             "device": self.device(),
             "devices": self.devices,
             "mixed": self.ambiguous || self.devices.len() > 1,
+            "placement": self.placement(false),
             "flash_attention": self.flash_attention.map(FlashAttention::as_flag),
             "flash_note": self.flash_note,
             "cpu_model_bytes": self.cpu_model_bytes,
@@ -273,7 +299,7 @@ enum BufferPlace {
 /// counts as "offloaded", which is exactly the hybrid case a layer count hides.
 fn model_buffer_size(rest: &str) -> Option<(BufferPlace, u64)> {
     let (head, tail) = rest.split_once(" model buffer size =")?;
-    let place = if head == "CPU_Mapped" {
+    let place = if matches!(head, "CPU" | "CPU_Mapped" | "CPU_REPACK" | "CUDA_Host") {
         BufferPlace::Cpu
     } else if let Some(index) = head.strip_prefix("CUDA")
         && !index.is_empty()
@@ -486,5 +512,61 @@ mod tests {
         let merged = HardwareObservation::merge(stdout.observation(), stderr.observation());
         assert_eq!(merged.layers_on_gpu, Some(2));
         assert_eq!(merged.device(), Some("CUDA0"));
+    }
+
+    #[test]
+    fn model_buffer_sizes_include_cpu_repack_and_cuda_host_and_report_placement() {
+        let mut cpu_only = LineFilter::default();
+        for line in [
+            "load_tensors: offloaded 0/33 layers to GPU\n",
+            "load_tensors: layer   0 assigned to device CPU, is_swa = 0\n",
+            "load_tensors:   CPU model buffer size = 1024.00 MiB\n",
+            "load_tensors:   CPU_REPACK model buffer size = 512.00 MiB\n",
+            "load_tensors:   CUDA_Host model buffer size = 256.00 MiB\n",
+        ] {
+            cpu_only.push(line.as_bytes());
+        }
+        cpu_only.finish();
+        let cpu_obs = cpu_only.observation();
+        let mib = 1024_u64 * 1024;
+        assert_eq!(cpu_obs.cpu_model_bytes, Some((1024 + 512 + 256) * mib));
+        assert_eq!(cpu_obs.gpu_model_bytes, None);
+        assert_eq!(cpu_obs.placement(false), "cpu");
+        assert_eq!(cpu_obs.report()["placement"], "cpu");
+
+        let mut hybrid = LineFilter::default();
+        for line in [
+            "load_tensors: offloaded 33/33 layers to GPU\n",
+            "load_tensors: layer   0 assigned to device CUDA0, is_swa = 0\n",
+            "load_tensors:   CUDA0 model buffer size = 1500.00 MiB\n",
+            "load_tensors:   CPU_Mapped model buffer size = 3500.00 MiB\n",
+        ] {
+            hybrid.push(line.as_bytes());
+        }
+        hybrid.finish();
+        let hybrid_obs = hybrid.observation();
+        assert_eq!(hybrid_obs.placement(false), "hybrid");
+        assert_eq!(hybrid_obs.report()["placement"], "hybrid");
+        assert_eq!(hybrid_obs.placement(true), "cpu");
+
+        let mut partial = LineFilter::default();
+        partial.push(b"load_tensors: offloaded 12/33 layers to GPU\n");
+        partial.finish();
+        assert_eq!(partial.observation().placement(false), "hybrid");
+
+        let mut gpu_only = LineFilter::default();
+        for line in [
+            "load_tensors: offloaded 33/33 layers to GPU\n",
+            "load_tensors: layer   0 assigned to device CUDA0, is_swa = 0\n",
+            "load_tensors:   CUDA0 model buffer size = 2400.00 MiB\n",
+        ] {
+            gpu_only.push(line.as_bytes());
+        }
+        gpu_only.finish();
+        assert_eq!(gpu_only.observation().placement(false), "gpu");
+
+        let unknown = HardwareObservation::default();
+        assert_eq!(unknown.placement(false), "unknown");
+        assert_eq!(unknown.placement(true), "cpu");
     }
 }

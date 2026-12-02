@@ -61,7 +61,7 @@ body[data-boot="ready"] .boot-state{display:none}
 /* Views, windows and cards */
 .view{display:none;flex:1;min-height:0;flex-direction:column;gap:7px}
 .view.active{display:flex}
-.window{border:1px solid var(--rule);background:var(--frame);box-shadow:var(--shadow);display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
+.window{border:1px solid var(--rule);background:var(--frame);box-shadow:var(--shadow);display:flex;flex-direction:column;flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;scrollbar-color:var(--rule) var(--frame)}
 .window-foot{display:flex;align-items:center;gap:12px;padding:6px 14px;border-top:1px solid var(--rule);background:var(--field);color:var(--muted);font-size:12px;flex:none;flex-wrap:wrap}
 .foot-key{font-family:Consolas,monospace;white-space:nowrap}
 .foot-link{background:none;border:0;color:var(--sub);padding:0;font-size:11px;text-decoration:underline;text-underline-offset:2px}
@@ -100,8 +100,8 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .label.inline{white-space:nowrap;margin:0 2px 0 0}
 .helper{font-size:12px;line-height:1.5;color:var(--muted);margin-top:4px}
 .page-lead{color:var(--sub);font-size:12px;line-height:1.5;margin-bottom:6px}
-.field-row{display:flex;align-items:center;gap:6px}
-.field-row .field{flex:1;min-width:0}
+.field-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.field-row .field{flex:1 1 180px;min-width:0}
 .param-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:8px 0}
 .context-summary{display:grid;gap:6px;margin:8px 0 0}
 .context-summary .context-row{display:grid;grid-template-columns:150px minmax(0,1fr);gap:8px;padding:5px 0;border-top:1px solid var(--rule-soft)}
@@ -119,7 +119,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .rule-label{font-family:Consolas,monospace;font-size:10px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase}
 
 /* Review */
-.review-toolbar{display:flex;align-items:center;gap:9px;padding:7px 14px;border-bottom:1px solid var(--rule-soft);flex:none}
+.review-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:9px;padding:7px 14px;border-bottom:1px solid var(--rule-soft);flex:none}
 .review-toolbar .field{width:200px}
 .template-strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 14px;border-bottom:1px solid var(--rule-soft);flex:none}
 /* The chips are appended without whitespace, so the span must be the wrap
@@ -132,7 +132,7 @@ textarea.field{resize:vertical;line-height:1.5;min-height:64px}
 .template-chip.selected{background:var(--raised)}
 .document-heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:7px 14px 0;color:var(--sub);font-size:11px;flex:none}
 .document-heading strong{color:var(--ink)}
-.review-document{background:var(--document);box-shadow:inset 0 0 0 1px var(--document-rule);margin:6px 14px 0;padding:11px 15px;min-height:0;overflow:auto;flex:1;scrollbar-color:var(--rule) var(--document);font-family:Georgia,"Iowan Old Style",serif;font-size:15px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
+.review-document{background:var(--document);box-shadow:inset 0 0 0 1px var(--document-rule);margin:6px 14px 0;padding:11px 15px;min-height:96px;overflow:auto;flex:1;scrollbar-color:var(--rule) var(--document);font-family:Georgia,"Iowan Old Style",serif;font-size:15px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}
 .review-meta{display:flex;align-items:center;gap:10px;padding:4px 14px 0;color:var(--muted);font-size:11px;flex:none;min-height:16px}
 .diff-key{display:flex;gap:12px;flex-wrap:wrap;color:var(--sub);font-size:11px;margin:0 0 0 4px;flex:none}
 .diff-key span{display:inline-flex;align-items:center;gap:5px}

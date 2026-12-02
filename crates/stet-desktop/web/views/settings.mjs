@@ -101,10 +101,30 @@ export const SETUP_SENTENCE = "Choose a local server and a GGUF model, then pres
 // not already say; the status line survives only when it adds something the reader cannot
 // already see. Callers that show a badge use `badgeReason`; callers without one (Welcome)
 // fall back to it for their single line.
+export function hardwareCpuDegraded(state) {
+  var hardware = object(state?.hardware);
+  var observed = object(hardware.observed);
+  if (observed.status === "unknown" || Object.keys(observed).length === 0) return false;
+  var requested = object(hardware.requested);
+  if (requested.device === "cpu") return false;
+  if (observed.fell_back_to_cpu === true || observed.live_gpu_active === false || hardware.cpu_degraded === true) {
+    return true;
+  }
+  var launched = object(hardware.launched);
+  return observed.placement === "cpu"
+    && (requested.device === "cuda" || (typeof launched.device === "string" && launched.device.startsWith("CUDA")));
+}
+
+export function cpuDegradedReason(state) {
+  if (availabilityModel(state).level !== "ok" || !hardwareCpuDegraded(state)) return "";
+  return "Running on CPU instead of your GPU. Press Load model or Restart local server to retry GPU acceleration.";
+}
+
 export function modelNotices(state, now) {
   var availability = availabilityModel(state);
   var operation = modelOperationModel(state, now);
   var failure = operation.failure || "";
+  var cpuWarning = cpuDegradedReason(state);
   var reason = availability.reason || "";
   var failureText = failure.toLowerCase();
   var badgeReason = reason !== "" && (failureText === "" || failureText.indexOf(reason.toLowerCase()) === -1) ? reason : null;
@@ -120,6 +140,7 @@ export function modelNotices(state, now) {
     badgeReason: badgeReason,
     status: repeats ? "" : status,
     failure: failure,
+    cpuWarning: cpuWarning,
     cancellable: operation.cancellable,
   };
 }
@@ -612,6 +633,7 @@ export function hasAdmittedReview(state) {
 export function modelControlState(state) {
   var paths = modelPaths(state);
   var ready = availabilityModel(state).level === "ok";
+  var cpuDegraded = ready && hardwareCpuDegraded(state);
   var usable = paths.server !== "" && paths.model !== "" && !paths.serverUnavailable && !paths.modelUnavailable;
   var blocked = state?.busy === true || state?.chat?.busy === true || ["Loading", "Stopping"].includes(state?.availability);
   if (blocked) {
@@ -620,7 +642,7 @@ export function modelControlState(state) {
   }
   var reviewing = hasAdmittedReview(state);
   return {
-    load: ready ? { enabled: false, reason: "The model is already loaded." }
+    load: (ready && !cpuDegraded) ? { enabled: false, reason: "The model is already loaded." }
       : reviewing ? { enabled: false, reason: "Close the open review before loading another model." } : usable
       ? { enabled: true, reason: "" }
       : { enabled: false, reason: SETUP_SENTENCE },

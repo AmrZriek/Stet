@@ -18,7 +18,7 @@ export function mergeReviewSnapshot(current, incoming) {
 }
 // Operation codes that produce (or re-produce) the correction currently in review.
 var CORRECTION_OPERATIONS = [
-  "capture", "retry_capture", "rerun", "edit", "keep_all", "replace",
+  "capture", "retry_capture", "rerun", "correct_each_line", "edit", "keep_all", "replace",
 ];
 
 function countChanges(state) {
@@ -103,6 +103,7 @@ export function reviewModel(state, now) {
   // A refusal that inserted no input event never edited the target: Replace is still
   // the right action, and Retry would only ask for a reselection it does not need.
   var deliveredNothing = delivery?.events !== undefined && Number(delivery.events) === 0;
+  var proofConsumed = typeof delivery?.proofConsumed === "boolean" ? delivery.proofConsumed : !deliveredNothing;
   var eligible = data.eligible === true;
   var replaceable = data.captureInfo?.replaceable !== false;
   var selectionVerified = data.captureInfo?.selectionVerified !== false
@@ -154,6 +155,10 @@ export function reviewModel(state, now) {
     documentText = "";
     documentLabel = "Model output \u2014 refused";
     documentPreview = rejectedText;
+  } else if (busy && isLoadPhase(phase)) {
+    documentKind = "loading";
+    documentText = textOr(data.stream, "") || "Loading the local model\u2026";
+    documentLabel = "Model output \u2014 preparing";
   } else {
     documentKind = "incomplete";
     documentText = "Nothing was applied. Your original is unchanged.";
@@ -223,7 +228,7 @@ export function reviewModel(state, now) {
     // The banner above the document states the outcome once; the heading keeps only the
     // document's name, so a refusal is not repeated across the same screen.
     headline: corrected === null
-      ? (busy ? "Provisional \u2014 not accepted yet" : "")
+      ? (busy ? (isLoadPhase(phase) ? "Preparing model\u2026" : "Provisional \u2014 not accepted yet") : "")
       : changes + " " + plural(changes, "change", "changes"),
     documentKind: documentKind,
     documentLabel: documentLabel,
@@ -255,7 +260,7 @@ export function reviewModel(state, now) {
         busy ? busyReason : "No captured original to copy.",
       ),
       retry: (function () {
-        var visible = delivery !== null && delivery.outcome !== "verified" && corrected !== null && !clipboardBlockedReplace && !deliveredNothing;
+        var visible = delivery !== null && delivery.outcome !== "verified" && corrected !== null && !clipboardBlockedReplace && proofConsumed;
         return action(!busy && visible, busy ? busyReason : "No failed delivery to retry.", visible);
       })(),
       undo: (function () {

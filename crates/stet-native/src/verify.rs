@@ -56,6 +56,16 @@ pub fn decide_verification(
     }
 }
 
+/// Content-free readback diagnostics recorded on `uncertain(readback_mismatch)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadbackDiagnostic {
+    pub prefix_matched: bool,
+    pub suffix_matched: bool,
+    pub middle_matched: bool,
+    pub doc_changed_from_original: bool,
+    pub observed_units: usize,
+}
+
 /// Complete-document expectation, built only from a proved UTF-16 selection.
 pub struct DocumentExpectation<'a> {
     pub original: &'a str,
@@ -119,6 +129,26 @@ impl<'a> DocumentExpectation<'a> {
         observed
             .strip_prefix(self.prefix)?
             .strip_suffix(self.suffix)
+    }
+
+    /// Content-free boundary and change diagnostics for `uncertain(readback_mismatch)`.
+    pub fn diagnose(&self, observed: &str) -> ReadbackDiagnostic {
+        let after_prefix = observed.strip_prefix(self.prefix);
+        let prefix_matched = after_prefix.is_some();
+        let suffix_matched = match after_prefix {
+            Some(rest) => rest.ends_with(self.suffix),
+            None => observed.ends_with(self.suffix),
+        };
+        let middle_matched = after_prefix
+            .and_then(|rest| rest.strip_suffix(self.suffix))
+            .is_some_and(|middle| crate::clip::paste_text_matches(self.replacement, middle));
+        ReadbackDiagnostic {
+            prefix_matched,
+            suffix_matched,
+            middle_matched,
+            doc_changed_from_original: observed != self.original,
+            observed_units: observed.encode_utf16().count(),
+        }
     }
 
     pub fn expected_document(&self) -> String {
@@ -396,5 +426,74 @@ mod tests {
         // Live range moved on: no undo.
         let mut moved = UndoToken::issue(true, "hi", 5000).expect("verified issues");
         assert_eq!(moved.consume("OTHER", "HELLO", 5001), None);
+    }
+
+    #[test]
+    fn middle_tolerates_nbsp_and_bom_while_prefix_and_suffix_stay_exact() {
+        let expected = DocumentExpectation::new(
+            "prefix hello world suffix",
+            SelectionRange::new(7, 18),
+            "hello world",
+            "Hello world!",
+        )
+        .unwrap();
+        assert_eq!(
+            decide_verification(Some("prefix Hello\u{a0}world!\u{feff} suffix"), &expected),
+            Resolution::Verified
+        );
+        // Same NBSP or BOM outside the replaced middle in prefix/suffix still mismatches.
+        assert_eq!(
+            decide_verification(Some("prefix\u{a0}Hello world! suffix"), &expected),
+            Resolution::Uncertain(UncertainReason::ReadbackMismatch)
+        );
+        assert_eq!(
+            decide_verification(Some("prefix Hello world!\u{feff}suffix"), &expected),
+            Resolution::Uncertain(UncertainReason::ReadbackMismatch)
+        );
+        // Real case/content drift inside the middle still mismatches.
+        assert_eq!(
+            decide_verification(Some("prefix hello world! suffix"), &expected),
+            Resolution::Uncertain(UncertainReason::ReadbackMismatch)
+        );
+    }
+
+    #[test]
+    fn diagnostic_reports_prefix_suffix_middle_and_document_change() {
+        let expected =
+            DocumentExpectation::new("pre foo suf", SelectionRange::new(4, 7), "foo", "bar")
+                .unwrap();
+        let matched = expected.diagnose("pre bar suf");
+        assert_eq!(
+            matched,
+            ReadbackDiagnostic {
+                prefix_matched: true,
+                suffix_matched: true,
+                middle_matched: true,
+                doc_changed_from_original: true,
+                observed_units: 11,
+            }
+        );
+        let unchanged = expected.diagnose("pre foo suf");
+        assert_eq!(
+            unchanged,
+            ReadbackDiagnostic {
+                prefix_matched: true,
+                suffix_matched: true,
+                middle_matched: false,
+                doc_changed_from_original: false,
+                observed_units: 11,
+            }
+        );
+        let prefix_shifted = expected.diagnose("PRE bar suf");
+        assert_eq!(
+            prefix_shifted,
+            ReadbackDiagnostic {
+                prefix_matched: false,
+                suffix_matched: true,
+                middle_matched: false,
+                doc_changed_from_original: true,
+                observed_units: 11,
+            }
+        );
     }
 }

@@ -220,3 +220,10 @@ test("download menus are a collapsed submenu below the model in use", () => {
     assert.ok(modelInUse > 0 && modelInUse < at, name + ": Model in use must precede downloads");
   }
 });
+
+test("Review card and field-rows remain bounded and wrappable at small viewports", () => {
+  assert.match(css, /\.field-row\{[^}]*flex-wrap:wrap/);
+  assert.match(css, /\.review-toolbar\{[^}]*flex-wrap:wrap/);
+  assert.match(css, /\.review-document\{[^}]*min-height:96px/);
+  assert.match(css, /\.window\{[^}]*overflow-y:auto/);
+});

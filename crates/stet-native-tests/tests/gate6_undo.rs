@@ -45,3 +45,36 @@ fn lost_target_cannot_undo_even_with_a_verified_grant() {
     assert_eq!(delivery.inserted_events, 0);
     assert_eq!(delivery.clipboard, "untouched");
 }
+
+#[test]
+fn undo_maps_sidecar_remote_error_code_into_canonical_refusal() {
+    let _guard = GATE_LOCK.lock().unwrap();
+    let fixture = Fixture::new(
+        123,
+        common::fixture_pid(),
+        "prefix the cat suffix",
+        "the cat",
+    );
+    let mut session = {
+        let config = stet_v2_native::SidecarConfig {
+            exe: common::standin_exe(),
+            args: Vec::new(),
+            first_response_budget_ms: 250,
+        };
+        let _ = session_with(&fixture, &StandinScript::default());
+        unsafe {
+            std::env::set_var("STET_STANDIN_READ_RANGE_ERROR", "E_ELEVATED_TARGET");
+        }
+        stet_v2_native::NativeSession::start_for_test(
+            config,
+            std::sync::Arc::clone(&fixture.window),
+        )
+        .expect("test session starts")
+    };
+    let captured = session.seed_verified_undo_for_test("teh cat").unwrap();
+    let delivery = session.undo(&captured, &Default::default());
+    assert_eq!(delivery.outcome, "refused(elevated)");
+    assert_eq!(delivery.inserted_events, 0);
+    assert_eq!(delivery.clipboard, "untouched");
+    assert!(delivery.undo_copy_original);
+}

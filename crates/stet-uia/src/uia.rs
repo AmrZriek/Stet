@@ -547,6 +547,16 @@ fn selection_support_name(value: i32) -> &'static str {
     }
 }
 
+fn empty_selection_array_outcome(control_type_id: i32, supported_selection: i32) -> Outcome {
+    if supported_selection == SupportedTextSelection_None.0
+        || matches!(control_type_id, 50030 | 50032)
+    {
+        Outcome::Unsupported
+    } else {
+        Outcome::Empty
+    }
+}
+
 /// Reads bounded provider text without replacing malformed UTF-16. Prefix
 /// lengths come from the actual returned BSTR units, not lossy re-encoding.
 fn read_range_text_capped(
@@ -686,6 +696,84 @@ pub fn resolve_endpoint_offsets(
     }
 }
 
+/// Classification when a provider's `TextPattern` endpoint measurement disagrees
+/// with `DocumentRange.GetText()`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TextPatternMismatch {
+    /// `selected` occurs at exactly one UTF-16 slice in `document`, so its
+    /// range is uniquely determined even when `MoveEndpointByRange` drifted.
+    UniqueMatch { start: i32, end: i32 },
+    /// The provider's `DocumentRange` / endpoint API cannot map its own
+    /// non-empty selection; route to `Outcome::Unsupported` so the host's
+    /// guarded clipboard fallback can run instead of dead-ending on `ambiguous`.
+    UnusablePattern { stage: &'static str, detail: String },
+    /// `selected` occurs multiple times and the provider's endpoints could
+    /// not pick one; never guess between repeated occurrences.
+    Ambiguous { stage: &'static str, detail: String },
+}
+
+/// Pure: classify a `TextPattern` endpoint mismatch without guessing among
+/// repeated occurrences.
+pub fn classify_text_pattern_mismatch(
+    document: &[u16],
+    start_prefix: usize,
+    end_prefix: usize,
+    selected: &[u16],
+    primary_reason: &str,
+) -> TextPatternMismatch {
+    if selected.is_empty() {
+        return TextPatternMismatch::Ambiguous {
+            stage: "text_pattern_empty_selection",
+            detail: primary_reason.to_string(),
+        };
+    }
+    let mut match_pos: Option<usize> = None;
+    let mut multiple = false;
+    if selected.len() <= document.len() {
+        for (pos, window) in document.windows(selected.len()).enumerate() {
+            if window == selected {
+                if match_pos.is_some() {
+                    multiple = true;
+                    break;
+                }
+                match_pos = Some(pos);
+            }
+        }
+    }
+    match (match_pos, multiple) {
+        (None, _) => TextPatternMismatch::UnusablePattern {
+            stage: "text_pattern_document_mismatch",
+            detail: format!("{primary_reason}; selected text does not appear in DocumentRange"),
+        },
+        (Some(pos), false) => {
+            if let (Ok(start), Ok(end)) = (i32::try_from(pos), i32::try_from(pos + selected.len()))
+            {
+                TextPatternMismatch::UniqueMatch { start, end }
+            } else {
+                TextPatternMismatch::Ambiguous {
+                    stage: "text_pattern_range_overflow",
+                    detail: primary_reason.to_string(),
+                }
+            }
+        }
+        (Some(_), true) => {
+            if start_prefix == 0 && end_prefix == 0 {
+                TextPatternMismatch::UnusablePattern {
+                    stage: "text_pattern_endpoints_unusable",
+                    detail: format!(
+                        "{primary_reason}; provider returned zero prefix for both endpoints of a non-empty selection"
+                    ),
+                }
+            } else {
+                TextPatternMismatch::Ambiguous {
+                    stage: "text_pattern_ambiguous_repeated",
+                    detail: format!("{primary_reason} (offsets_source=document_prefix)"),
+                }
+            }
+        }
+    }
+}
+
 /// Pure: does `document[start..end]` hold exactly `selected`? Out-of-bounds,
 /// reversed and negative bounds are all a mismatch, never a clipped read.
 pub fn range_matches_text(document: &[u16], start: i32, end: i32, selected: &[u16]) -> bool {
@@ -759,10 +847,20 @@ fn native_window(element: &IUIAutomationElement) -> Option<HWND> {
     if hwnd.is_invalid() { None } else { Some(hwnd) }
 }
 
+/// Pure: classify raw `EM_GETSEL` output. Both sentinels remaining untouched
+/// (`u32::MAX`) indicates the native window did not answer `EM_GETSEL` at all.
+pub fn classify_em_getsel(start: u32, end: u32) -> Option<(i32, i32)> {
+    if start == u32::MAX && end == u32::MAX {
+        None
+    } else {
+        Some((start as i32, end as i32))
+    }
+}
+
 /// `EM_GETSEL` writes the start and end of the selection to separate DWORD
 /// pointers in `wParam` and `lParam`. UIA's ValuePattern exposes the value but no selection, so this
 /// documented control message is where a plain Win32 edit's range comes from.
-fn em_getsel(control: HWND) -> (i32, i32) {
+fn em_getsel(control: HWND) -> Option<(i32, i32)> {
     let mut start = u32::MAX;
     let mut end = u32::MAX;
     unsafe {
@@ -773,7 +871,7 @@ fn em_getsel(control: HWND) -> (i32, i32) {
             Some(LPARAM((&mut end as *mut u32) as isize)),
         );
     }
-    (start as i32, end as i32)
+    classify_em_getsel(start, end)
 }
 
 /// Resolve the actual focused control, proving both process and requested-window
@@ -795,7 +893,8 @@ fn resolve_capture_element(
     let walker = unsafe { automation.RawViewWalker() }
         .map_err(|error| answer_from_error(&error, hwnd, pid, "RawViewWalker failed"))?;
     let mut ancestor = focused.clone();
-    for _ in 0..64 {
+    const MAX_ANCESTOR_HOPS: usize = 128;
+    for _ in 0..MAX_ANCESTOR_HOPS {
         let same = unsafe { automation.CompareElements(&ancestor, &window) }
             .map_err(|error| answer_from_error(&error, hwnd, pid, "CompareElements failed"))?;
         if same.as_bool() {
@@ -828,6 +927,7 @@ fn resolve_capture_element(
         jobj(vec![
             ("hwnd", juint(hwnd_to_u64(hwnd))),
             ("pid", juint(pid as u64)),
+            ("stage", jstr("ancestry_depth")),
             (
                 "detail",
                 jstr("focused element membership could not be proved within the tree bound"),
@@ -865,11 +965,21 @@ fn value_capture(
             )),
         );
     };
-    let (raw_start, raw_end) = em_getsel(control);
     data.push(("selection_source", jstr("value_pattern")));
+    let Some((raw_start, raw_end)) = em_getsel(control) else {
+        data.push(("stage", jstr("em_getsel_unsupported")));
+        return Answer::captured(
+            Outcome::Unsupported,
+            jobj(with_detail(
+                data,
+                "a ValuePattern element's native window did not answer EM_GETSEL",
+            )),
+        );
+    };
     let units: Vec<u16> = value.encode_utf16().collect();
     match resolve_value_range(raw_start, raw_end, units.len() as i32) {
         ValueRange::Ambiguous(detail) => {
+            data.push(("stage", jstr("value_bounds_invalid")));
             Answer::captured(Outcome::Ambiguous, jobj(with_detail(data, &detail)))
         }
         ValueRange::Empty(at) => {
@@ -881,6 +991,7 @@ fn value_capture(
         ValueRange::Selected(start, end) => {
             data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
             let Some(selected) = slice_utf16_units(&units, start as usize, end as usize) else {
+                data.push(("stage", jstr("value_surrogate_split")));
                 return Answer::captured(
                     Outcome::Ambiguous,
                     jobj(with_detail(
@@ -1077,6 +1188,19 @@ mod value_pattern_tests {
         // refused rather than replaced with a lossy scalar.
         assert_eq!(slice_utf16_units(&units, 6, 7), None);
     }
+
+    #[test]
+    fn classify_em_getsel_distinguishes_unanswered_sentinels_from_bounds() {
+        assert_eq!(classify_em_getsel(u32::MAX, u32::MAX), None);
+        assert_eq!(classify_em_getsel(0, 0), Some((0, 0)));
+        assert_eq!(classify_em_getsel(3, 7), Some((3, 7)));
+        let partial = classify_em_getsel(u32::MAX, 3).expect("partial sentinel keeps bounds");
+        assert_eq!(partial, (-1, 3));
+        assert!(matches!(
+            resolve_value_range(partial.0, partial.1, 11),
+            ValueRange::Ambiguous(_)
+        ));
+    }
 }
 
 /// `capture` (P2-SCOPE §4, §9.1).
@@ -1172,21 +1296,20 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
     let mut data = data;
     data.push(("supported_selection", jstr(selection_support_name(support))));
     if count <= 0 {
-        if support == SupportedTextSelection_None.0 {
+        if empty_selection_array_outcome(identity.control_type_id, support) == Outcome::Unsupported
+        {
             // Witness mode must exhaust the ValuePattern/EM_GETSEL route before
             // claiming unsupported: that route is the clipboard fallback's only
             // independent source of an exact range and a complete document.
             if args.witness {
                 return value_capture(&element, hwnd, args.pid, data);
             }
-            // No selection support and nothing selected: the contract's `unsupported`.
-            return Answer::captured(
-                Outcome::Unsupported,
-                jobj(with_detail(
-                    data,
-                    "UIA reports no selection support and no selected range",
-                )),
-            );
+            let detail = if support == SupportedTextSelection_None.0 {
+                "UIA reports no selection support and no selected range"
+            } else {
+                "Document or Window TextPattern returned zero selection ranges"
+            };
+            return Answer::captured(Outcome::Unsupported, jobj(with_detail(data, detail)));
         }
         data.push(("selection_ranges", jarr(Vec::new())));
         data.push(("text", jstr("")));
@@ -1275,20 +1398,38 @@ pub fn capture(automation: &IUIAutomation, args: &CaptureArgs) -> Answer {
     };
     data.push(("start_prefix_units", juint(start_prefix as u64)));
     data.push(("end_prefix_units", juint(end_prefix as u64)));
-    let (start, end) =
+    let (start, end, offsets_source) =
         match resolve_endpoint_offsets(&document_units, start_prefix, end_prefix, &selected) {
-            SelectionOffsets::Range { start, end } => (start, end),
+            SelectionOffsets::Range { start, end } => (start, end, "document_prefix"),
             SelectionOffsets::Ambiguous(reason) => {
-                return Answer::captured(
-                    Outcome::Ambiguous,
-                    jobj(with_detail(
-                        data,
-                        &format!("{reason} (offsets_source=document_prefix)"),
-                    )),
-                );
+                match classify_text_pattern_mismatch(
+                    &document_units,
+                    start_prefix,
+                    end_prefix,
+                    &selected,
+                    &reason,
+                ) {
+                    TextPatternMismatch::UniqueMatch { start, end } => {
+                        (start, end, "unique_document_match")
+                    }
+                    TextPatternMismatch::UnusablePattern { stage, detail } => {
+                        data.push(("stage", jstr(stage)));
+                        return Answer::captured(
+                            Outcome::Unsupported,
+                            jobj(with_detail(data, &detail)),
+                        );
+                    }
+                    TextPatternMismatch::Ambiguous { stage, detail } => {
+                        data.push(("stage", jstr(stage)));
+                        return Answer::captured(
+                            Outcome::Ambiguous,
+                            jobj(with_detail(data, &detail)),
+                        );
+                    }
+                }
             }
         };
-    data.push(("offsets_source", jstr("document_prefix")));
+    data.push(("offsets_source", jstr(offsets_source)));
     data.push(("selection_ranges", jarr(vec![range_json(start, end)])));
     data.push(("document_text", jstr(&document_text)));
     data.push(("document_complete", jbool(true)));
@@ -2110,5 +2251,89 @@ mod tests {
             with_capture_diagnostic(selected.clone(), "focused_element", focused),
             selected
         );
+    }
+
+    #[test]
+    fn empty_selection_array_routes_document_and_window_to_clipboard_fallback() {
+        let none = SupportedTextSelection_None.0;
+        assert_eq!(
+            empty_selection_array_outcome(50030, 1),
+            Outcome::Unsupported
+        );
+        assert_eq!(
+            empty_selection_array_outcome(50032, 1),
+            Outcome::Unsupported
+        );
+        assert_eq!(
+            empty_selection_array_outcome(50030, 2),
+            Outcome::Unsupported
+        );
+        assert_eq!(
+            empty_selection_array_outcome(50032, 2),
+            Outcome::Unsupported
+        );
+        // Edit controls with selection support still distinguish zero-range empty
+        // from unsupported controls without selection support.
+        assert_eq!(empty_selection_array_outcome(50004, 1), Outcome::Empty);
+        assert_eq!(
+            empty_selection_array_outcome(50004, none),
+            Outcome::Unsupported
+        );
+    }
+
+    #[test]
+    fn text_pattern_mismatch_classifies_unique_unusable_and_repeated_cases() {
+        let doc: Vec<u16> = "Hello world\nUnique phrase here".encode_utf16().collect();
+        let unique: Vec<u16> = "Unique phrase".encode_utf16().collect();
+        // Drifted prefix offsets (off by one from block/newline accounting) resolve uniquely.
+        assert_eq!(
+            classify_text_pattern_mismatch(&doc, 11, 24, &unique, "drifted"),
+            TextPatternMismatch::UniqueMatch { start: 12, end: 25 }
+        );
+        // Reversed prefix offsets still resolve when the selection occurs once.
+        assert_eq!(
+            classify_text_pattern_mismatch(&doc, 25, 12, &unique, "reversed"),
+            TextPatternMismatch::UniqueMatch { start: 12, end: 25 }
+        );
+
+        // Formatting divergence (e.g. \r\n in GetSelection vs \n or \u{FFFC} in DocumentRange)
+        // cannot be mapped in UIA and routes to Unsupported for clipboard fallback.
+        let crlf_selected: Vec<u16> = "world\r\nUnique".encode_utf16().collect();
+        assert!(matches!(
+            classify_text_pattern_mismatch(&doc, 6, 19, &crlf_selected, "mismatch"),
+            TextPatternMismatch::UnusablePattern {
+                stage: "text_pattern_document_mismatch",
+                ..
+            }
+        ));
+
+        // Repeated selection with collapsed (0, 0) endpoints routes to Unsupported.
+        let repeated_doc: Vec<u16> = "repeat and repeat".encode_utf16().collect();
+        let repeated: Vec<u16> = "repeat".encode_utf16().collect();
+        assert!(matches!(
+            classify_text_pattern_mismatch(&repeated_doc, 0, 0, &repeated, "collapsed"),
+            TextPatternMismatch::UnusablePattern {
+                stage: "text_pattern_endpoints_unusable",
+                ..
+            }
+        ));
+
+        // Repeated selection with non-zero mismatched endpoints remains Ambiguous.
+        assert!(matches!(
+            classify_text_pattern_mismatch(&repeated_doc, 1, 7, &repeated, "mismatch"),
+            TextPatternMismatch::Ambiguous {
+                stage: "text_pattern_ambiguous_repeated",
+                ..
+            }
+        ));
+
+        // Empty selection remains Ambiguous.
+        assert!(matches!(
+            classify_text_pattern_mismatch(&doc, 0, 0, &[], "empty"),
+            TextPatternMismatch::Ambiguous {
+                stage: "text_pattern_empty_selection",
+                ..
+            }
+        ));
     }
 }

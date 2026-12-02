@@ -55,6 +55,9 @@ struct Env {
     sel_end: i32,
     hang: bool,
     crash_after_ping: bool,
+    ping_delay_ms: Option<u64>,
+    ambiguous_first: bool,
+    read_range_error: Option<String>,
     /// A second candidate range reported beside the requested one, so a
     /// `selected` reply can name more than one range.
     multi_range: Option<(i32, i32)>,
@@ -68,6 +71,7 @@ struct Env {
 /// `ping`/`shutdown` are not counted: readiness and teardown are not provider
 /// work.
 static ANSWERED: AtomicU32 = AtomicU32::new(0);
+static PING_DELAYED: AtomicU32 = AtomicU32::new(0);
 
 static ENV: LazyLock<Env> = LazyLock::new(|| {
     let get = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
@@ -88,6 +92,15 @@ static ENV: LazyLock<Env> = LazyLock::new(|| {
         sel_end: get("STET_STANDIN_SELECTION_END", "5").parse().unwrap_or(5),
         hang: get("STET_STANDIN_HANG", "0") == "1",
         crash_after_ping: get("STET_STANDIN_CRASH_AFTER_PING", "0") == "1",
+        ping_delay_ms: get("STET_STANDIN_PING_DELAY_MS", "")
+            .parse()
+            .ok()
+            .filter(|ms| *ms > 0),
+        ambiguous_first: get("STET_STANDIN_AMBIGUOUS_FIRST", "0") == "1",
+        read_range_error: {
+            let v = get("STET_STANDIN_READ_RANGE_ERROR", "");
+            if v.is_empty() { None } else { Some(v) }
+        },
         multi_range: get("STET_STANDIN_SELECTION_RANGES", "")
             .split(';')
             .find_map(|pair| {
@@ -247,6 +260,20 @@ fn respond(id: i64, op: &str, start: i32, end: i32, witness: bool) -> String {
         // same selected payload, or the same refusal. A capture-only override
         // lets the clipboard fallback be reached while the witness succeeds.
         "read_range" | "capture" | "witness" | "select_range" => {
+            if matches!(op, "read_range" | "select_range")
+                && let Some(code) = &env.read_range_error
+            {
+                return format!(
+                    "{{\"id\":{id},\"ok\":false,\"outcome\":null,\"error\":\"{code}\"}}"
+                );
+            }
+            if op == "capture"
+                && !witness
+                && env.ambiguous_first
+                && ANSWERED.load(Ordering::SeqCst) == 1
+            {
+                return refusal(id, "ambiguous");
+            }
             let unsupported_capture = op == "capture"
                 && !witness
                 && std::env::var("STET_STANDIN_CAPTURE_UNSUPPORTED")
@@ -272,7 +299,15 @@ fn respond(id: i64, op: &str, start: i32, end: i32, witness: bool) -> String {
         "focused_signature" => format!(
             "{{\"id\":{id},\"ok\":true,\"data\":{{\"control_type\":\"Edit\",\"class_name\":\"Edit\",\"automation_id\":\"edit-main\",\"element_runtime_id\":[1,2]}}}}"
         ),
-        "ping" | "shutdown" => format!("{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\"}}"),
+        "ping" => {
+            if let Some(delay_ms) = env.ping_delay_ms
+                && PING_DELAYED.swap(1, Ordering::SeqCst) == 0
+            {
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            format!("{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\"}}")
+        }
+        "shutdown" => format!("{{\"id\":{id},\"ok\":true,\"outcome\":\"selected\"}}"),
         _ => format!("{{\"id\":{id},\"ok\":false,\"error\":\"E_BAD_REQUEST\"}}"),
     }
 }

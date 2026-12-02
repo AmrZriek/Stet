@@ -4,20 +4,27 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use stet_v2_engine::{BackendDevice, FlashAttention, LaunchHardware, LaunchRequest};
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+    Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM},
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            DBT_DEVNODES_CHANGED, PBT_APMRESUMEAUTOMATIC, WM_DEVICECHANGE, WM_NCDESTROY,
-            WM_POWERBROADCAST,
+            DBT_DEVNODES_CHANGED, DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMRESUMEAUTOMATIC,
+            PBT_APMRESUMESUSPEND, WM_DEVICECHANGE, WM_NCDESTROY, WM_POWERBROADCAST,
         },
     },
 };
 
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn RegisterSuspendResumeNotification(hrecipient: HANDLE, flags: u32) -> *mut core::ffi::c_void;
+    fn UnregisterSuspendResumeNotification(handle: *mut core::ffi::c_void) -> i32;
+}
+
 static DEVICE_CHANGE: AtomicBool = AtomicBool::new(false);
 
 fn needs_recheck(message: u32, event: WPARAM) -> bool {
-    (message == WM_POWERBROADCAST && event == PBT_APMRESUMEAUTOMATIC as WPARAM)
+    (message == WM_POWERBROADCAST
+        && (event == PBT_APMRESUMEAUTOMATIC as WPARAM || event == PBT_APMRESUMESUSPEND as WPARAM))
         || (message == WM_DEVICECHANGE && event == DBT_DEVNODES_CHANGED as WPARAM)
 }
 
@@ -27,7 +34,7 @@ unsafe extern "system" fn device_notifications(
     event: WPARAM,
     data: LPARAM,
     subclass: usize,
-    _: usize,
+    ref_data: usize,
 ) -> LRESULT {
     if needs_recheck(message, event) {
         DEVICE_CHANGE.store(true, Ordering::Relaxed);
@@ -35,6 +42,9 @@ unsafe extern "system" fn device_notifications(
     // The window thread owns this callback. Forward every message to the existing chain.
     unsafe {
         if message == WM_NCDESTROY {
+            if ref_data != 0 {
+                UnregisterSuspendResumeNotification(ref_data as *mut core::ffi::c_void);
+            }
             RemoveWindowSubclass(window, Some(device_notifications), subclass);
         }
         DefSubclassProc(window, message, event, data)
@@ -43,8 +53,18 @@ unsafe extern "system" fn device_notifications(
 
 pub fn watch_device_changes(window: &tauri::WebviewWindow) -> Result<(), String> {
     let handle = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
+    let power_notify =
+        unsafe { RegisterSuspendResumeNotification(handle as HANDLE, DEVICE_NOTIFY_WINDOW_HANDLE) };
+    if power_notify.is_null() {
+        return Err("Windows suspend/resume notifications could not be attached.".into());
+    }
     // Tauri setup runs on the window's thread. The callback has no borrowed data.
-    if unsafe { SetWindowSubclass(handle, Some(device_notifications), 1, 0) } == 0 {
+    if unsafe { SetWindowSubclass(handle, Some(device_notifications), 1, power_notify as usize) }
+        == 0
+    {
+        unsafe {
+            UnregisterSuspendResumeNotification(power_notify);
+        }
         return Err("Windows device change notifications could not be attached.".into());
     }
     Ok(())
@@ -129,6 +149,10 @@ mod tests {
         assert!(needs_recheck(
             WM_POWERBROADCAST,
             PBT_APMRESUMEAUTOMATIC as WPARAM
+        ));
+        assert!(needs_recheck(
+            WM_POWERBROADCAST,
+            PBT_APMRESUMESUSPEND as WPARAM
         ));
         assert!(needs_recheck(
             WM_DEVICECHANGE,

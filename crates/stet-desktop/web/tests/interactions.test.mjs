@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import * as actions from "../views/actions.mjs";
+import * as format from "../views/format.mjs";
 import * as settings from "../views/settings.mjs";
 import * as chat from "../views/chat.mjs";
 import * as review from "../views/review.mjs";
@@ -16,13 +17,24 @@ import { inspect } from "./fixtures.mjs";
 
 function harness(invoke = async () => {}) {
   const nodes = new Map();
+  function dataKey(attr) {
+    return attr.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+  }
+  function findDataChild(root, key, val) {
+    for (const child of root.children || []) {
+      if (child && child.dataset && String(child.dataset[key]) === val) return child;
+      const nested = findDataChild(child, key, val);
+      if (nested) return nested;
+    }
+    return null;
+  }
   function node(id) {
     if (!nodes.has(id)) {
       const handlers = new Map();
       const classes = new Set();
       const entry = {
         id, value: "", textContent: "", hidden: true, open: false,
-        returnValue: "", dataset: {}, children: [], disabled: false,
+        returnValue: "", dataset: {}, children: [], disabled: false, parentNode: null,
         classList: {
           toggle(name, force) {
             const on = force === undefined ? !classes.has(name) : Boolean(force);
@@ -32,6 +44,12 @@ function harness(invoke = async () => {}) {
           contains(name) { return classes.has(name); },
         },
         get lastChild() { return this.children[this.children.length - 1] || null; },
+        get lastElementChild() {
+          for (let i = this.children.length - 1; i >= 0; i -= 1) {
+            if (this.children[i] && this.children[i].nodeType !== 3) return this.children[i];
+          }
+          return null;
+        },
         addEventListener(name, handler) { handlers.set(name, handler); },
         async fire(name, event = {}) { return handlers.get(name)?.(event); },
         attributes: {},
@@ -44,16 +62,44 @@ function harness(invoke = async () => {}) {
         removeAttribute(name) { delete this.attributes[name]; },
         showModal() { this.open = true; },
         close(value) { this.open = false; if (value !== undefined) this.returnValue = value; return this.fire("close"); },
-        click() {
-          let prevented = false;
-          const result = handlers.get("click")?.({ preventDefault() { prevented = true; } });
-          if (!prevented && id === "save") node("editor").close("save");
-          return result;
+        append(...values) {
+          for (const child of values) {
+            if (child && typeof child === "object") child.parentNode = this;
+            this.children.push(child);
+          }
         },
-        append(...values) { this.children.push(...values); },
-        replaceChildren(...values) { this.children = values; },
+        insertBefore(newNode, refNode) {
+          if (newNode && typeof newNode === "object") newNode.parentNode = this;
+          const idx = this.children.indexOf(refNode);
+          if (idx === -1) this.children.push(newNode);
+          else this.children.splice(idx, 0, newNode);
+        },
+        remove() {
+          if (!this.parentNode) return;
+          this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+          this.parentNode = null;
+        },
+        contains(target) {
+          return target === this || this.children.some((child) => child === target
+            || (child && typeof child.contains === "function" && child.contains(target)));
+        },
+        replaceChildren(...values) {
+          for (const child of this.children) if (child && typeof child === "object") child.parentNode = null;
+          for (const child of values) if (child && typeof child === "object") child.parentNode = this;
+          this.children = values;
+        },
         querySelectorAll() { return []; },
-        querySelector(selector) { return this.queries?.[selector] || null; },
+        querySelector(selector) {
+          if (this.queries && this.queries[selector]) return this.queries[selector];
+          const match = /^\[(data-[a-z-]+)="([^"]+)"\]$/.exec(selector);
+          return match ? findDataChild(this, dataKey(match[1]), match[2]) : null;
+        },
+      };
+      entry.click = function () {
+        let prevented = false;
+        const result = handlers.get("click")?.({ preventDefault() { prevented = true; } });
+        if (!prevented && id === "save") node("editor").close("save");
+        return result;
       };
       nodes.set(id, entry);
     }
@@ -66,7 +112,7 @@ function harness(invoke = async () => {}) {
   const documentHandlers = new Map();
   let windowFocusCount = 0;
   const context = vm.createContext({
-    ...actions, ...settings, ...chat, ...review, ...history, ...navigation, ...welcome, ...shortcutRecorder,
+    ...actions, ...format, ...settings, ...chat, ...review, ...history, ...navigation, ...welcome, ...shortcutRecorder,
     console, URL, setInterval() {}, setTimeout() {}, clearTimeout() {},
     window: {
       innerWidth: 760,
@@ -1532,4 +1578,233 @@ test("streaming on Review skips off-screen renders and flushes on view switch or
     modelRequests: { writing: [], chat: [] },
   }));
   assert.match(node("requests-writing").children[0].textContent, /No request/);
+});
+
+test("load phase skips offscreenStale deferral, stays on idle poll delay, and blocks Enter armAccept", async () => {
+  const { api, node, documentHandlers } = harness();
+  const loadingOnCapture = inspect({
+    job: 23,
+    revision: 1,
+    busy: true,
+    corrected: null,
+    original: "Captured text",
+    availability: "Loading",
+    operationName: "load_on_capture",
+    operationPhase: "Loading model",
+    operationStartedAt: 1000,
+    settings: { backend: { device: "auto" }, models: { correction: { path: "C:/models/a.gguf" } } },
+  });
+  api.render(loadingOnCapture);
+  assert.equal(api.pollDelay(loadingOnCapture), 400);
+  assert.equal(node("about-mount").dataset.built, "1", "offscreen settings/about still render during model load");
+  assert.equal(node("review").textContent, "Loading the local model\u2026");
+
+  await documentHandlers.get("keydown")({
+    key: "Enter",
+    target: node("review"),
+    preventDefault() {},
+  });
+  assert.doesNotMatch(node("status").textContent, /will replace automatically/i);
+});
+
+test("requestListKey distinguishes equal-length requests and sets dir=auto on request text", () => {
+  const { api, node } = harness();
+  api.renderRequests("requests-writing", [{
+    endpoint: "/v1/chat/completions",
+    body: { messages: [{ role: "user", content: "alpha" }] },
+    rendered_prompt: "prompt-1",
+  }]);
+  const firstChild = node("requests-writing").children[0];
+  assert.equal(firstChild.children[2].dir, "auto");
+
+  api.renderRequests("requests-writing", [{
+    endpoint: "/v1/chat/completions",
+    body: { messages: [{ role: "user", content: "omega" }] },
+    rendered_prompt: "prompt-2",
+  }]);
+  assert.notEqual(node("requests-writing").children[0], firstChild, "equal-length mutation must repaint requests");
+});
+
+test("applyStreamEvent preserves monotonic pending-source tail across interleaved polls without flicker", () => {
+  const { api, node } = harness();
+  const original = "the package arrived.";
+  const initial = inspect({
+    job: 22,
+    revision: 3,
+    busy: true,
+    corrected: null,
+    original,
+    stream: "the ",
+    streamSequence: 1,
+    streamSegments: [{ text: "the " }, { text: "package arrived.", pending: true }],
+  });
+  api.render(initial);
+  const review = node("review");
+  assert.equal(review.children[0].children[1].className, "pending-source");
+  assert.equal(review.children[0].children[1].textContent, "package arrived.");
+
+  api.applyStreamEvent({
+    job: 22,
+    revision: 3,
+    streamSequence: 2,
+    stream: "the package ",
+    streamSegments: [{ text: "the package " }, { text: "arrived.", pending: true }],
+  });
+  assert.equal(review.children[0].children[0].textContent, "the package ");
+  assert.equal(review.children[0].children[1].className, "pending-source");
+  assert.equal(review.children[0].children[1].textContent, "arrived.");
+
+  // Stale poll with older streamSequence must not flash the longer tail back.
+  api.render(inspect({
+    job: 22,
+    revision: 3,
+    busy: true,
+    corrected: null,
+    original,
+    stream: "the ",
+    streamSequence: 1,
+    streamSegments: [{ text: "the " }, { text: "package arrived.", pending: true }],
+  }));
+  assert.equal(review.children[0].children[0].textContent, "the package ");
+  assert.equal(review.children[0].children[1].textContent, "arrived.");
+
+  // Newer poll and next stream event continue monotonically without dropping pending-source.
+  api.render(inspect({
+    job: 22,
+    revision: 3,
+    busy: true,
+    corrected: null,
+    original,
+    stream: "the package arr",
+    streamSequence: 3,
+    streamSegments: [{ text: "the package arr" }, { text: "ived.", pending: true }],
+  }));
+  assert.equal(review.children[0].children[1].textContent, "ived.");
+});
+
+test("applyStreamEvent syncs newer rerun revision before poll clears prior corrected diff", () => {
+  const { api, node } = harness();
+  api.render(readyReview({ job: 30, revision: 5, busy: true, corrected: "old result", stream: "", operationPhase: "Correcting" }));
+  api.applyStreamEvent({ job: 30, revision: 6, streamSequence: 1, stream: "new stream" });
+  assert.equal(api.getState().revision, 6);
+  assert.equal(api.getState().corrected, null);
+  assert.equal(node("review").children[0].children[0].textContent, "new stream");
+});
+
+test("History preserves focused row button across selection changes and Chat updates stream in place with dir=auto", () => {
+  const { api, node, document } = harness();
+  const baseHistory = {
+    enabled: true,
+    count: 2,
+    cap: 200,
+    entries: [
+      { id: "h1", ts: 1000, taskId: "full", strengthId: "full", delivery: "verified", preview: "First", undone: false },
+      { id: "h2", ts: 2000, taskId: "full", strengthId: "full", delivery: "verified", preview: "Second", undone: false },
+    ],
+  };
+  api.renderHistory(inspect({ history: baseHistory }));
+  const firstRow = node("history-list").children[0];
+  firstRow.focus();
+  api.selectHistory("h1");
+  api.renderHistory(inspect({ history: baseHistory }));
+  assert.equal(document.activeElement, firstRow);
+  assert.equal(firstRow.getAttribute("aria-current"), "true");
+
+  const chatBase = inspect({
+    chat: { available: true, busy: true, messages: [{ role: "user", text: "Hello?" }], stream: "One", modelState: "Ready" },
+  });
+  api.renderChat(chatBase);
+  const surface = node("chat-surface");
+  const committedTurn = surface.children[0];
+  assert.equal(committedTurn.children[1].dir, "auto");
+  const streamingTurn = surface.querySelector('[data-streaming="1"]');
+  assert.ok(streamingTurn);
+  assert.equal(streamingTurn.children[1].dir, "auto");
+
+  api.renderChat({ ...chatBase, chat: { ...chatBase.chat, stream: "One two" } });
+  assert.equal(surface.children[0], committedTurn, "committed turns are not rebuilt while streaming");
+  assert.equal(streamingTurn.children[1].textContent, "One two");
+});
+
+test("Tab on actions context menu restores focus and CPU-degraded Ready renders amber Ready (CPU)", () => {
+  const { api, node, document } = harness();
+  const anchor = node("menu-anchor");
+  anchor.focus();
+  node("actions").hidden = false;
+  api.setMenu({ id: 1, original: "teh", returnFocus: anchor });
+  node("actions").fire("keydown", { key: "Tab", preventDefault() {} });
+  assert.equal(document.activeElement, anchor);
+
+  const degraded = readyReview({
+    availability: "Ready",
+    availabilityReason: null,
+    settings: {
+      backend: { device: "auto", executable: { path: "C:/llama/llama-server.exe" } },
+      models: { correction: { path: "C:/models/qwen.gguf" } },
+    },
+    hardware: {
+      requested: { device: "auto" },
+      observed: { status: "observed", placement: "cpu", fell_back_to_cpu: true, live_gpu_active: false },
+    },
+  });
+  api.renderReview(degraded);
+  api.renderSettings(degraded);
+  assert.equal(node("model-lamp").className, "lamp lamp-warn");
+  assert.equal(node("model-state-text").textContent, "Ready (CPU)");
+  assert.equal(node("review-model-lamp").className, "lamp lamp-warn");
+  assert.match(node("review-model-name").textContent, /ready \(CPU\)/);
+  assert.equal(node("model-availability-lamp").className, "lamp lamp-warn");
+  assert.equal(node("model-availability-text").textContent, "Ready (CPU)");
+  assert.equal(node("model-operation-failure").hidden, false);
+  assert.match(node("model-operation-failure").textContent, /CPU instead of your GPU/);
+});
+
+test("template chips remain enabled during active correction and rerun immediately on click", async () => {
+  const { api, node, calls, documentHandlers } = harness();
+  const correcting = readyReview({
+    job: 12,
+    revision: 3,
+    busy: true,
+    availability: "Ready",
+    modelState: "Ready",
+    corrected: null,
+    original: "Teh quick brown fox",
+    stream: "The quick",
+    operationName: "capture",
+    operationPhase: "Correcting",
+    capturedStrength: "full",
+    capturedTemplate: null,
+    delivery: null,
+  });
+  api.render(correcting);
+  assert.equal(node("strength-select").disabled, true);
+  const chips = node("template-chips").children;
+  assert.ok(chips.length > 0);
+  assert.ok(chips.every((chip) => chip.disabled === false));
+
+  // Arm Enter accept while busy, then switch template; clicking a template clears armedAccept and sends rerun.
+  documentHandlers.get("keydown")({
+    key: "Enter",
+    target: node("review"),
+    preventDefault() {},
+  });
+  await api.click["apply-template"]({ dataset: { id: "professional" } });
+  assert.equal(calls.at(-1).payload.name, "rerun");
+  assert.equal(calls.at(-1).payload.job, 12);
+  assert.deepEqual(calls.at(-1).payload.args, { templateId: "professional" });
+  assert.match(node("notice").textContent, /Stopping and applying the selected template/);
+
+  // Even if job 12 finished in the meantime, switching templates cleared armedAccept so replace is not fired automatically.
+  api.render(readyReview({ job: 12, revision: 4, busy: false, corrected: "The quick brown fox.", eligible: true, delivery: null }));
+  assert.equal(calls.filter((call) => call.payload?.name === "replace").length, 0);
+
+  // During model loading phase or before capture (job 0), template chips stay locked.
+  api.render(readyReview({
+    job: 0,
+    busy: true,
+    operationName: "load_on_capture",
+    operationPhase: "Loading model",
+    original: "",
+  }));
+  assert.ok(node("template-chips").children.every((chip) => chip.disabled === true));
 });

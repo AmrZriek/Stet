@@ -203,6 +203,7 @@ pub struct SnapshotFormatHeader {
 pub struct SnapshotHeader {
     pub id: u64,
     pub seq: u32,
+    pub initial_seq: Option<u32>,
     pub empty: bool,
     pub total: usize,
     pub formats: Vec<SnapshotFormatHeader>,
@@ -236,6 +237,7 @@ impl SnapshotHeader {
         }
         Ok(Snapshot {
             seq: self.seq,
+            initial_seq: self.initial_seq,
             blobs,
             synthesised: self.synthesised,
             empty: self.empty,
@@ -277,7 +279,7 @@ pub fn snapshot_response_ok(id: u64, snapshot: &Snapshot) -> String {
             ])
         })
         .collect();
-    crate::json::Json::object(vec![
+    let mut fields = vec![
         ("id", crate::json::Json::UInt(id)),
         ("ok", crate::json::Json::Bool(true)),
         ("empty", crate::json::Json::Bool(snapshot.empty)),
@@ -288,8 +290,14 @@ pub fn snapshot_response_ok(id: u64, snapshot: &Snapshot) -> String {
         ),
         ("formats", crate::json::Json::Array(formats)),
         ("synthesised", crate::json::Json::Array(synthesised)),
-    ])
-    .to_line()
+    ];
+    if snapshot.initial_sequence() != snapshot.seq {
+        fields.push((
+            "initial_seq",
+            crate::json::Json::Int(i64::from(snapshot.initial_sequence())),
+        ));
+    }
+    crate::json::Json::object(fields).to_line()
 }
 
 /// Typed helper outcomes. `Reported` keeps the structured fields so the
@@ -785,6 +793,21 @@ pub fn parse_snapshot_header(line: &str, expected_id: u64) -> Result<SnapshotHea
     let seq = value
         .require_u32("seq")
         .map_err(|err| HelperError::Protocol(format!("protocol violation: {err}")))?;
+    let initial_seq = match value.get("initial_seq") {
+        Some(raw) => Some(
+            u32::try_from(raw.as_i64().ok_or_else(|| {
+                HelperError::Protocol(
+                    "protocol violation: field `initial_seq` is not an integer".to_string(),
+                )
+            })?)
+            .map_err(|_| {
+                HelperError::Protocol(
+                    "protocol violation: field `initial_seq` is out of u32 range".to_string(),
+                )
+            })?,
+        ),
+        None => None,
+    };
     let total = usize::try_from(
         value
             .require_u64("total")
@@ -869,6 +892,7 @@ pub fn parse_snapshot_header(line: &str, expected_id: u64) -> Result<SnapshotHea
     Ok(SnapshotHeader {
         id,
         seq,
+        initial_seq,
         empty,
         total,
         formats,
@@ -1291,8 +1315,9 @@ mod tests {
 
     #[test]
     fn snapshot_header_round_trip_verifies_payload() {
-        let snapshot = Snapshot {
+        let mut snapshot = Snapshot {
             seq: 42,
+            initial_seq: None,
             empty: false,
             synthesised: vec![(2, "Bitmap".to_string())],
             blobs: vec![
@@ -1317,9 +1342,23 @@ mod tests {
         let parsed = parse_snapshot_header(&header, 7).expect("header parses");
         assert_eq!(parsed.total, payload.len());
         assert_eq!(parsed.seq, 42);
+        assert_eq!(parsed.initial_seq, None);
         assert_eq!(parsed.formats.len(), 2);
         assert_eq!(parsed.synthesised, vec![(2, "Bitmap".to_string())]);
         assert_eq!(parsed.into_snapshot(&payload), Ok(snapshot.clone()));
+
+        // A delayed-render snapshot records the pre-render initial_seq when it
+        // differs from settled seq, and round-trips it cleanly.
+        snapshot.initial_seq = Some(40);
+        let delayed_header = snapshot_response_ok(8, &snapshot);
+        assert!(
+            delayed_header.contains("\"initial_seq\":40"),
+            "{delayed_header}"
+        );
+        let delayed_parsed = parse_snapshot_header(&delayed_header, 8).expect("delayed header");
+        assert_eq!(delayed_parsed.initial_seq, Some(40));
+        assert_eq!(delayed_parsed.into_snapshot(&payload), Ok(snapshot.clone()));
+        snapshot.initial_seq = None;
 
         // The same frame read off a stream round-trips through the reader.
         let mut stream =
@@ -1337,6 +1376,7 @@ mod tests {
     fn snapshot_header_tampering_is_refused() {
         let snapshot = Snapshot {
             seq: 1,
+            initial_seq: None,
             empty: false,
             synthesised: Vec::new(),
             blobs: vec![FormatBlob {
@@ -1432,6 +1472,7 @@ mod tests {
     fn snapshot_header_rejects_caps_and_inconsistent_sizes_before_reading() {
         let snapshot = Snapshot {
             seq: 1,
+            initial_seq: None,
             empty: false,
             synthesised: Vec::new(),
             blobs: vec![FormatBlob {
