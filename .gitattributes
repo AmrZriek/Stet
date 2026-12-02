@@ -1,3 +1,13 @@
+# Source and documentation files normalize to LF; byte-pinned overrides below take precedence.
+*.rs text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.ps1 text eol=crlf
+
 # These fixtures and prompt bodies are byte-pinned. Preserve their bytes even
 # in Windows checkouts with core.autocrlf=true; otherwise their hashes drift.
 fixtures/eval-*/** -text

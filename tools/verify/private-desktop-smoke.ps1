@@ -137,8 +137,24 @@ try {
     $eventsFile = Join-Path $root 'logs/events.jsonl'
     function Get-SmokeEvents {
       if (Test-Path -LiteralPath $eventsFile) {
-        Get-Content -LiteralPath $eventsFile -Encoding UTF8 | ForEach-Object {
-          try { $_ | ConvertFrom-Json } catch [System.ArgumentException] { }
+        $stream = [System.IO.File]::Open(
+          $eventsFile,
+          [System.IO.FileMode]::Open,
+          [System.IO.FileAccess]::Read,
+          ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+        )
+        try {
+          $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8, $true)
+          try {
+            while ($null -ne ($line = $reader.ReadLine())) {
+              if ([string]::IsNullOrWhiteSpace($line)) { continue }
+              try { $line | ConvertFrom-Json } catch [System.ArgumentException] { }
+            }
+          } finally {
+            $reader.Dispose()
+          }
+        } finally {
+          $stream.Dispose()
         }
       }
     }

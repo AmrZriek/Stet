@@ -1,6 +1,6 @@
 # Document map — every Markdown file in this workspace
 
-Updated 2026-11-27. This map routes readers to the documents that own
+Updated 2026-12-02. This map routes readers to the documents that own
 requirements, decisions, gates, plans and evidence.
 
 Start implementation at the [engineering guide](README.md). The latest staged
@@ -89,6 +89,7 @@ Everything here is current. Nothing here is superseded.
 |---|---|---|
 | [README.md](README.md) | **The only implementation entry point.** Startup, continuation, authority, document maintenance, completion and external prerequisites | Every session, first |
 | [STATUS.md](STATUS.md) | Latest known evidence, limitations and the next action | Every session, second |
+| [STATUS-ARCHIVE-2026-11.md](STATUS-ARCHIVE-2026-11.md) | Verbatim status checkpoints from 2026-10-18 through 2026-11-27 | Tracing older historical builds or fixes |
 | [TODO.md](TODO.md) | Task list, open gates, carried debt | Every session, third |
 | [OWNER-VERIFICATION.md](OWNER-VERIFICATION.md) | **The only owner-check list**: remaining owner-only checks grouped by surface, with steps, expected observation and the automated evidence that exists; nothing in it is claimed as passed | Before asking the owner to test anything |
 | [superpowers/plans/2026-10-17-package-6-product-surfaces.md](superpowers/plans/2026-10-17-package-6-product-surfaces.md) | Execution plan for the Package 6 product-surfaces push | Historical plan, **not a task list** (tasks live in TODO) |

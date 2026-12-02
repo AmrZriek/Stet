@@ -1,0 +1,10 @@
+spikes/
+assets/
+docs/archive/
+.agents/teamwork/
+archive/
+dist/
+.runtime/
+.planning/
+.semantic-index/
+crates/stet-desktop/gen/

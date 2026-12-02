@@ -1,0 +1,16 @@
+{
+  "stet-build-and-vram-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py -3 -I -B \"./scripts/pre-tool-guard.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

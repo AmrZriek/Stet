@@ -1,6 +1,6 @@
 # Semantic index — find the document you need instead of reading the workspace
 
-Updated 2026-11-27. Use the indexes to locate material, then read the matching
+Updated 2026-12-02. Use the indexes to locate material, then read the matching
 source or owning document in the checkout. The [document map](DOCUMENT-MAP.md)
 records which generation governs.
 
@@ -66,8 +66,8 @@ result should be checked against the checkout.
 |---|---|
 | Registry entry | `stet` → `D:/Projects/Software/Stet`, `E:\AI\eg2-index\indexes\stet.sqlite` |
 | Historical corpus, 2026-10-11 | 179 files / 2,439 chunks; retained at `E:\AI\eg2-index\indexes\stet-v2.sqlite` |
-| Current build includes | Source, docs, tools, fixtures, `spikes/` and `docs/evidence/`, subject to the registry excludes |
-| Current build excludes | `archive/`, `target/`, `.runtime/`, `.semantic-index/`, `dist/` |
+| Current build includes | Source, docs, tools, fixtures and `docs/evidence/`, subject to the registry excludes |
+| Current build excludes | `archive/`, `target/`, `.runtime/`, `.semantic-index/`, `dist/`, `spikes/`, `assets/`, `crates/stet-desktop/gen/` |
 | Model | EmbeddingGemma 2 (768-d, local, Apache 2.0) via llama.cpp |
 | Rebuild | Incremental through the shared registry. Check `egindex.stats` for live counts and build time. |
 
