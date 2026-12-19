@@ -125,6 +125,7 @@ task list or permission.
 
 | File | What it records |
 |---|---|
+| [evidence/release-2.0.0-2026-12-19.md](evidence/release-2.0.0-2026-12-19.md) | Stet 2.0.0 review, OSD/README changes, all verification gates, unsigned installer/update-archive hashes, staged build identity and open release steps |
 | [evidence/stet-desktop-reliability-2026-11-27.md](evidence/stet-desktop-reliability-2026-11-27.md) | Runtime incident, why the suite stayed green, recovery repairs, exact build verification and open native checks |
 | [evidence/audit-2026-11-22-independent-review.md](evidence/audit-2026-11-22-independent-review.md) and [remediation plan](evidence/audit-2026-11-22-remediation-plan.md) | Adjudicated findings and tested acceptance criteria from the prior audit |
 | [evidence/review-2026-09-28.md](evidence/review-2026-09-28.md) | Owner-level documentation review and handoff revision |

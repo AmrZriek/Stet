@@ -1,6 +1,15 @@
 # Stet task list
 
-Updated 2026-11-27. Follow [STATUS](STATUS.md).
+Updated 2026-12-19. Follow [STATUS](STATUS.md).
+
+## Current release follow-up - 2026-12-19
+
+- [ ] Sign the 2.0.0 setup with Authenticode and re-run packaging verification.
+- [ ] Run a clean Windows 10/11 x64 install, update, rollback and uninstall rehearsal.
+- [ ] Run the private native smoke and a real-editor pass against
+      `build-95044fc-20261219T101455` once the owner's live instance is stopped.
+- [ ] Capture fresh native screenshots and promo footage from the current build,
+      without the blue automation cursor, for the README and marketing pages.
 
 ## Current desktop follow-up
 

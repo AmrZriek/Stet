@@ -1,6 +1,17 @@
 # Current decisions and amendments
 
-Updated 2026-10-24. The [approved baseline](contracts/DECISION-BRIEF.md) retains the detailed product/native/engine/data contracts. Amendments below supersede conflicting clauses. The [current plan](IMPLEMENTATION-PLAN.md) owns execution. Earlier engineering attempts/provider stories are preserved in the [pre-edit ledger](archive/2026-09-30-consolidation/pre-edit/docs/DECISIONS.md); they are not current implementation instructions.
+Updated 2026-12-19. The [approved baseline](contracts/DECISION-BRIEF.md) retains the detailed product/native/engine/data contracts. Amendments below supersede conflicting clauses. The [current plan](IMPLEMENTATION-PLAN.md) owns execution. Earlier engineering attempts/provider stories are preserved in the [pre-edit ledger](archive/2026-09-30-consolidation/pre-edit/docs/DECISIONS.md); they are not current implementation instructions.
+
+## OSD uses the app chrome, not decorative AI styling, 2026-12-19
+
+- The on-screen status card is part of the product chrome, not a separate marketing
+  surface: it uses `stet-lockup.svg`, regular-weight Segoe UI, the same `#181b20` panel
+  and `#383e46` rule as the app bar, and a flat 7 px square status lamp.
+- No colored edge stripe, glassy gradient, halo/glow, monospace `STET` label or
+  fixed-width empty panel. The card hugs its content; the frameless window only supplies
+  the transparent shadow gutter and the 720 px ellipsis cap.
+- `crates/stet-desktop/web/osd.css`, `osd.html`, `src/osd.rs`, the OSD tests and
+  `UI-CONTRACT.md` are the single source for this surface. Keep them aligned.
 
 ## Keyboard accept is one command with the Replace control, 2026-11-02
 
