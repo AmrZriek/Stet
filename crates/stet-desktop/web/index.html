@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stet V2</title>
+<title>Stet</title>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 </head>
@@ -152,8 +152,8 @@
         </div>
 
         <div class="setting-page" id="settings-shortcuts" aria-label="Shortcut settings">
-          <h2>Shortcuts</h2><p class="page-lead">Each shortcut pairs a key with a correction mode: open the review, or copy the corrected text silently.</p>
-          <p class="helper" id="silent-note">Silent mode copies the corrected text to the clipboard and never changes the text in the app you are in. It is not semantic screening: it can still reword text, so check the clipboard before pasting.</p>
+          <h2>Shortcuts</h2><p class="page-lead">Each shortcut pairs a key with a correction mode: open the review, or apply the corrected text silently.</p>
+          <p class="helper" id="silent-note">Silent mode applies the corrected text in place, in the app you are in, without opening Stet. If the replacement is refused before pasting, it copies the text to the clipboard instead. It is not semantic screening: it can still reword text, so check the result.</p>
           <div class="shortcut-head" aria-hidden="true"><span>Shortcut</span><span>Action</span><span>Correction</span><span></span></div>
           <div id="shortcut-rows" class="shortcut-rows"></div>
           <p class="error-line" id="shortcut-conflict" role="alert" hidden></p>
@@ -161,7 +161,7 @@
             <h3 id="shortcut-editor-title">Edit shortcut</h3>
             <div class="param-grid">
               <label class="param" for="shortcut-key">Press shortcut<input class="field" id="shortcut-key" readonly spellcheck="false" aria-describedby="shortcut-recording-status" placeholder="Press a key combination"></label>
-              <label class="param" for="shortcut-mode">Action<select class="field" id="shortcut-mode"><option value="panel">Open review</option><option value="silent">Copy corrected text silently</option></select></label>
+              <label class="param" for="shortcut-mode">Action<select class="field" id="shortcut-mode"><option value="panel">Open review</option><option value="silent">Apply corrected text silently</option></select></label>
               <label class="param" for="shortcut-task">Correction<select class="field" id="shortcut-task"></select></label>
             </div>
             <p class="helper" id="shortcut-recording-status" role="status">Focus the shortcut field and press your key combination. Save applies it.</p>
@@ -327,7 +327,7 @@
       <div class="welcome-grid">
         <div class="welcome-intro">
           <h1>Make the next sentence yours.</h1>
-          <p>Select text in any app, press a shortcut, then review each proposed change or copy the corrected text silently.</p>
+          <p>Select text in any app, press a shortcut, then review each proposed change or apply the corrected text silently.</p>
           <ol class="welcome-steps">
             <li><strong>1. Choose a local model</strong><p>Choose a local server and a GGUF model, then press Load model. Ling 3.0 Tiny is recommended for first-time setup. LFM3 1.7B (for lower VRAM) and Qwen models are also available in Model settings, or choose your own compatible GGUF.</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></li>
             <li><strong>2. Check your shortcuts</strong><p id="welcome-shortcuts"></p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="shortcuts">Customize shortcuts</button></li>

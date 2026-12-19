@@ -206,7 +206,7 @@ Steps:
 3. Quit and relaunch the app.
 
 Pass: the app's preference reads on after relaunch, the explanation next to it says the side-by-side trial
-does not register startup, and **no** new Windows startup entry for Stet V2 appears. Any existing V1 startup
+does not register startup, and **no** new Windows startup entry for Stet appears. Any existing V1 startup
 entry is untouched.
 Automated evidence: the check reflects only the persisted preference (`crates/stet-desktop/src/tray.rs:685`), and
 the leaf is a published setting written through `stet-store` (`settings_store.rs:775`). The V1 side of this
@@ -320,9 +320,10 @@ Steps:
 2. While a correction is generating, press F10 again.
 3. Watch the target document and the direct on-screen status surface (not a Windows notification).
 
-Pass: nothing is replaced while loading or generating; there is no queued stale replacement; after
-generation settles the reported delivery is honest (copied / attempted / uncertain / verified — never a
-claim of verified without the app having observed it).
+Pass: nothing is replaced or copied while loading or generating — a silent-binding press while busy is the
+cancellation gesture, not a queued correction; after a press that is admitted and settles, the reported
+delivery is honest (applied-and-verified / refused-then-copied / unverified / no changes — never a claim
+of verified without the app having observed it). Cross-check OV-SET-KEY-04 for the settled-delivery cases.
 Automated evidence: engine lifecycle/finish-reason coverage in
 [P4–P9 report](evidence/p4-p9-backlog-2026-10-17.md); the physical silence of the target document is not.
 Only you can observe: that your document did not change.
@@ -558,23 +559,32 @@ Steps:
 3. Repeat on text where the correction cannot be verified, and once while a correction is still generating.
 
 Pass: the page says outright that silent mode is not semantic screening and explains what it does; the custom
-task is what runs. On a **verified** result the corrected text is copied once, the direct overlay shows a
-completion state, and **nothing is replaced in the document**. On a **refused or uncertain** delivery nothing
-is copied — or if
-something was already placed on the clipboard the app says the delivery was uncertain and why — and a refusal or
-an unchanged result is never reported as a successful silent correction. Nothing is replaced in any case, and a
-hotkey pressed during generation replaces nothing (cross-check OV-REV-04). The overlay must remain
-non-activating; whether it actually paints and stays non-activating is your observation, and this check does
-not claim that paint/focus behaviour passed. No Windows toast is expected.
-Automated evidence: silent mode is implemented and tested on the same capture/gates path —
-`crates/stet-desktop/src/main.rs:2704`, `:2746`, `:2802`, `:2843`, `:2860`, `:2918` (verified-only copy once, nothing
-replaced, refusal reasons, no replacement retry); it has no replacement authority. The product rule is brief 19 and
-`UI-CONTRACT.md` §8/§11.
+task is what runs. On a **verified** result the corrected text is applied in place in the document through
+the same guarded native replacement as Review's Replace, and the direct overlay shows a completion state
+only after read-back verification. On a result **refused before any paste** the corrected text is copied to
+the clipboard once instead, and the overlay says so; on an **unverified** paste the app says it could not
+verify the result and asks you to check the editor. An **unchanged** result reports "No changes found."
+and touches neither the document nor the clipboard. A refusal, an unverified paste, or an unchanged result
+is never reported as a successful silent correction, and silent mode never offers Undo. A hotkey pressed
+during loading or generation replaces and copies nothing (it is the cancellation gesture; cross-check
+OV-REV-04). The overlay must remain non-activating; whether it actually paints and stays non-activating is
+your observation, and this check does not claim that paint/focus behaviour passed. No Windows toast is
+expected.
+Automated evidence: silent delivery is implemented on the same capture/gates path —
+`crates/stet-desktop/src/main.rs` `silent_finish` (`session.replace(...)`, verified → applied in place,
+refused-before-paste → one clipboard copy, pasted-but-unverified → reported, `clear_undo` so no Undo is
+kept; results that pass no gate apply nothing and state the reason) with unit coverage
+`a_verified_silent_result_is_applied_exactly_once_and_never_copied`,
+`a_silent_replacement_refused_before_paste_reports_the_clipboard_fallback`,
+`an_unverified_silent_paste_asks_the_owner_to_check_the_editor`, and
+`an_unchanged_silent_result_leaves_the_document_alone_and_releases_the_proof` in the same file. The
+product rule is brief 19 and `UI-CONTRACT.md` §8/§11. (Supersedes the pre-2026-12-10 copy-only silent
+behaviour recorded in older evidence.)
 Only you can observe: what the clipboard holds and what the document shows after each of the three runs.
 
 ### OV-SET-KEY-05 — A real conflict with another running application
 Steps: start an application that owns a global hotkey you can spare (or run Stet V1, which owns F9/F10 by
-default), then try to bind Stet V2 to the same combination.
+default), then try to bind Stet to the same combination.
 
 Pass: V2 reports the conflict visibly, does not apply the binding, does not kill or reconfigure the other
 process (V1 keeps working), and the rest of V2 keeps working.
@@ -1003,8 +1013,8 @@ staging action is implemented (`crates/stet-desktop/src/update_ui.rs`, `main.rs:
 report) and its state renders in `web/tests/settings.test.mjs:187`. The equivalent CLI once a version is installed:
 ```powershell
 $root = Join-Path $env:LOCALAPPDATA "Programs\StetV2"
-& "$root\versions\0.1.0\stet-v2-update.exe" install $root .\stet-v2-0.2.0.zip 0.2.0 --development-unsigned
-& "$root\versions\0.2.0\stet-v2-update.exe" status $root
+& "$root\versions\1.5.0\stet-v2-update.exe" install $root .\stet-v2-2.0.0.zip 2.0.0 --development-unsigned
+& "$root\versions\2.0.0\stet-v2-update.exe" status $root
 ```
 Only you can observe: which version is actually running after relaunch.
 
@@ -1204,7 +1214,7 @@ and Windows shows **no** new startup entry for V2. (Cross-check OV-BOOT-05.)
 Automated evidence: the startup check mapping is unit-tested; Windows' lists are yours.
 
 ### OV-TRAY-10 — Quit shuts down cleanly and the app relaunches
-Steps: quit from the tray; check Task Manager for leftover Stet V2 processes or a helper/backend child;
+Steps: quit from the tray; check Task Manager for leftover Stet processes or a helper/backend child;
 relaunch; press the hotkeys.
 
 Pass: the app exits without leftover processes or orphaned backend children, hotkeys are released while it is

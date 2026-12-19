@@ -856,7 +856,7 @@ pub fn status_with_approval(
             Ok(ApprovalEntry::TypeMismatch { .. } | ApprovalEntry::Binary(_)) => (
                 None,
                 "conflict",
-                "The Stet V2 Windows Startup Apps approval entry cannot be safely changed; it was preserved.".to_owned(),
+                "The Stet Windows Startup Apps approval entry cannot be safely changed; it was preserved.".to_owned(),
                 false,
                 None,
             ),
@@ -892,7 +892,7 @@ pub fn status_with_approval(
         Ok(RegistryEntry::TypeMismatch { .. } | RegistryEntry::InvalidString { .. }) => (
             None,
             "conflict",
-            "The Stet V2 startup entry cannot be safely changed; it was preserved.".into(),
+            "The Stet startup entry cannot be safely changed; it was preserved.".into(),
             false,
             None,
         ),
@@ -1068,19 +1068,20 @@ pub fn apply_and_save(
     } else {
         None
     };
-    let expected = match &before {
-        RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent => ExpectedCurrent::Absent,
-        RegistryEntry::String(value) if command.accepts(value) => {
-            ExpectedCurrent::Exact(value.clone())
-        }
-        RegistryEntry::String(value) if enabled && is_previous_stet_command(value) => {
-            ExpectedCurrent::Exact(value.clone())
-        }
-        _ => return Err(
-            "The existing Stet V2 startup entry conflicts with this build; nothing was changed."
-                .into(),
-        ),
-    };
+    let expected =
+        match &before {
+            RegistryEntry::KeyAbsent | RegistryEntry::ValueAbsent => ExpectedCurrent::Absent,
+            RegistryEntry::String(value) if command.accepts(value) => {
+                ExpectedCurrent::Exact(value.clone())
+            }
+            RegistryEntry::String(value) if enabled && is_previous_stet_command(value) => {
+                ExpectedCurrent::Exact(value.clone())
+            }
+            _ => return Err(
+                "The existing Stet startup entry conflicts with this build; nothing was changed."
+                    .into(),
+            ),
+        };
     let action = if enabled {
         StartupAction::Enable
     } else {
@@ -1109,7 +1110,7 @@ pub fn replace_and_save(
     let before_approval = snapshot_approval(registry).map_err(|e| e.to_string())?;
     if !matches!(&before, RegistryEntry::String(value) if value == expected_existing) {
         return Err(
-            "The Stet V2 startup entry changed before replacement; nothing was changed.".into(),
+            "The Stet startup entry changed before replacement; nothing was changed.".into(),
         );
     }
     run_startup_transaction(

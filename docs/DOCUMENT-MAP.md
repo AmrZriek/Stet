@@ -418,8 +418,9 @@ The approved Proof Workbench **did** survive and now lives in `docs/design/`:
 `ui-draft-proof-workbench.html`, `ui-draft-proof-workbench.js` and five
 `proof-workbench-*.png` screenshots. The original V1 copy remains at
 `archive/stet-v1/rewrite/design/ui-draft-proof-workbench.html` after the
-2026-10-24 workspace consolidation (local-only retained V1 reference). `logo.svg` at the root and
-`archive/2026-09-30-consolidation/reference/logo.svg` are identical copies made to
+2026-10-24 workspace consolidation (local-only retained V1 reference). `logo.svg` at the root is the current light-blue framed-caret mark (blue
+`#dce5ee`), not the earlier amber caret; the older gold
+`archive/2026-09-30-consolidation/reference/logo.svg` remains a historical copy made to
 satisfy the HTML's relative asset URL.
 
 ### 7.5 V1 reference — local workspace archive

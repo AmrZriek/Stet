@@ -42,7 +42,6 @@ def mark(im, d, x=96, y=65):
     with Image.open(ROOT / 'source' / 'stet-lockup.png') as source:
         logo = source.convert('RGBA').resize((180*S, 48*S), Image.Resampling.LANCZOS)
     im.paste(logo, (x*S,y*S), logo)
-    text(d,(x+200,y+8),'2',SANS,18,SUB)
 
 def make_canvas():
     im=Image.new('RGB',(W*S,H*S),PAPER)
@@ -80,8 +79,8 @@ def draw_before_after():
     line(d,(95,798,1824,798),INK,2)
     text(d,(98,832),'Review in context.',SERIF,36)
     text(d,(607,834),'Keep an original word, edit a suggestion, or copy the result.',SANS,25,SUB)
-    text(d,(98,979),'REAL CORRECTION',SANS_BOLD,15,SUB)
-    text(d,(1514,977),'STET 2   /   REVIEW',SANS_BOLD,15,SUB)
+    text(d,(98,979),'ILLUSTRATIVE CORRECTION',SANS_BOLD,15,SUB)
+    text(d,(1514,977),'STET   /   REVIEW',SANS_BOLD,15,SUB)
     export(im,'stet-v2-before-after.png')
 
 def draw_modes():
@@ -136,7 +135,7 @@ def draw_hero():
     d=ImageDraw.Draw(im)
     d.rectangle(xy((x,y,x+width,y+height)),outline=RULE,width=1*S)
     line(d,(98,1000,1824,1000),RULE,1)
-    text(d,(98,1017),'STET 2  /  LOCAL WRITING FOR WINDOWS',SANS_BOLD,15,SUB)
+    text(d,(98,1017),'STET  /  LOCAL WRITING FOR WINDOWS',SANS_BOLD,15,SUB)
     export(im,'stet-v2-hero.png')
 
 if __name__=='__main__':

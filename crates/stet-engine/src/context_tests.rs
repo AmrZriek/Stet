@@ -709,6 +709,48 @@ async fn lfm3_spelling_skips_confirmation_when_no_independent_word_changes() {
     backend.stop();
 }
 
+#[tokio::test]
+async fn ling_spelling_uses_single_pass_contextual_review_route() {
+    let server = Server::start(8192, Tokens::Quarter, structured_review, None, None);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::LING_TEMPLATE.into();
+    let mut job = CorrectionJob::with_task(
+        Identity {
+            job: 1,
+            model: 1,
+            config: 1,
+        },
+        stet_v2_core::protection::full_correction("They was recieved; im sure.", &[]).unwrap(),
+        stet_v2_core::correction::Task::Spelling,
+    );
+    let id = job.identity();
+    backend
+        .correct_cancelable(&mut job, id, CancellationToken::new(), |_| true)
+        .await
+        .unwrap();
+    assert_eq!(job.corrected(), Some("They was received; im sure."));
+    let requests = backend.requests.lock().unwrap();
+    let completions: Vec<_> = requests
+        .iter()
+        .filter(|r| r["endpoint"] == "/v1/chat/completions")
+        .collect();
+    assert_eq!(completions.len(), 1);
+    let system = completions[0]["body"]["messages"][0]["content"]
+        .as_str()
+        .unwrap();
+    assert!(system.contains("missing apostrophes in contractions"));
+    let payload: Value = serde_json::from_str(
+        completions[0]["body"]["messages"][1]["content"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(payload, json!({"draft": "They was recieved; im sure."}));
+    drop(requests);
+    assert_eq!(server.stop().1, 1);
+    backend.stop();
+}
+
 fn breaks_layout_multiline(user: &str) -> String {
     let value: Value = serde_json::from_str(user).unwrap();
     let text = value["draft"].as_str().unwrap();
@@ -780,6 +822,76 @@ async fn lfm3_fallback_resets_preview_to_admitted_prefix() {
     assert_eq!(
         job.corrected(),
         Some("First line received.\nSecond line received.")
+    );
+    server.stop();
+    backend.stop();
+}
+
+fn collapses_blank_line_density(user: &str) -> String {
+    let value: Value = serde_json::from_str(user).unwrap();
+    let text = value["draft"].as_str().unwrap();
+    json!({"corrected":text.replace("recieved", "received").replace("\n\n\n\n", "\n\n")})
+        .to_string()
+}
+
+#[tokio::test]
+async fn lfm3_model_merging_paragraphs_fallback_preserves_blank_lines() {
+    // Regression: a model that merges paragraphs (all breaks -> spaces) must
+    // not strip the source blank lines from the admitted correction; the
+    // layout refusal falls back per-line and restores the \n\n separators.
+    {
+        let server = Server::start_split(9, 8192, Tokens::Quarter, breaks_layout_multiline);
+        let mut backend = backend(server.address());
+        backend.template_sha256 = lfm3::TEMPLATE.into();
+        let mut job = job(1, "First paragraph recieved.\n\nSecond paragraph recieved.");
+        let id = job.identity();
+        let mut display = |_frame: &str| true;
+        let mut reset = |_prefix: &str| true;
+        backend
+            .correct_cancelable_sampled_with_reset(
+                &mut job,
+                id,
+                Sampling::default(),
+                CancellationToken::new(),
+                &mut display,
+                &mut reset,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            job.corrected(),
+            Some("First paragraph received.\n\nSecond paragraph received.")
+        );
+        server.stop();
+        backend.stop();
+    }
+
+    // Density drift (\n\n\n\n -> \n\n) must restore the source run exactly
+    // instead of admitting the collapsed blank lines.
+    let server = Server::start_split(9, 8192, Tokens::Quarter, collapses_blank_line_density);
+    let mut backend = backend(server.address());
+    backend.template_sha256 = lfm3::TEMPLATE.into();
+    let mut job2 = job(
+        1,
+        "First paragraph recieved.\n\n\n\nSecond paragraph recieved.",
+    );
+    let id = job2.identity();
+    let mut display = |_frame: &str| true;
+    let mut reset = |_prefix: &str| true;
+    backend
+        .correct_cancelable_sampled_with_reset(
+            &mut job2,
+            id,
+            Sampling::default(),
+            CancellationToken::new(),
+            &mut display,
+            &mut reset,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        job2.corrected(),
+        Some("First paragraph received.\n\n\n\nSecond paragraph received.")
     );
     server.stop();
     backend.stop();

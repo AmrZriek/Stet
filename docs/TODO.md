@@ -1,4 +1,4 @@
-# Stet V2 task list
+# Stet task list
 
 Updated 2026-11-27. Follow [STATUS](STATUS.md).
 
@@ -597,6 +597,10 @@ observation. The tray popup itself now has rendered evidence (`.runtime/verify/t
       authority is minted; non-verified outcomes copy nothing and state the reason. Feedback uses the
       owner-chosen V1-style direct bottom-center on-screen overlay, not a Windows notification.
       **Owner test required on a live editor**; paint/focus and native OSD behavior remain unclaimed.
+      Superseded 2026-12-10 (owner-confirmed): a verified silent result now applies in place
+      through the same guarded native replacement as Review's Replace; the clipboard copy above
+      is now only the fallback when a replacement is refused before any paste. See STATUS
+      2026-12-10. The dated 2026-10-17 description above is kept as that day's record.
 - [x] Custom strengths/templates, additional instructions and per-run sampling (2026-10-17): runnable
       through the same protection/reconstruction path (core Options + engine Sampling; host wiring;
       sampling validated, never clamped; default request byte-identical). **Owner test required** for

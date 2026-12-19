@@ -587,39 +587,146 @@ fn is_benign_break_insertion(
     align_runs(orig_body, res_body, orig_runs, res_runs)
 }
 
+fn adjacent_words_before(text: &str, byte_index: usize) -> Option<String> {
+    let mut chars: Vec<char> = text[..byte_index]
+        .chars()
+        .rev()
+        .skip_while(|c| !c.is_alphanumeric())
+        .take_while(|c| c.is_alphanumeric())
+        .collect();
+    if chars.is_empty() {
+        return None;
+    }
+    chars.reverse();
+    Some(
+        chars
+            .into_iter()
+            .flat_map(char::to_lowercase)
+            .collect::<String>(),
+    )
+}
+
+fn adjacent_words_after(text: &str, byte_index: usize) -> Option<String> {
+    let chars: Vec<char> = text[byte_index..]
+        .chars()
+        .skip_while(|c| !c.is_alphanumeric())
+        .take_while(|c| c.is_alphanumeric())
+        .collect();
+    if chars.is_empty() {
+        return None;
+    }
+    Some(
+        chars
+            .into_iter()
+            .flat_map(char::to_lowercase)
+            .collect::<String>(),
+    )
+}
+
+fn edit_distance_within(a: &str, b: &str, tolerance: usize) -> bool {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.len().abs_diff(b.len()) > tolerance {
+        return false;
+    }
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    let mut current = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        current[0] = i + 1;
+        let mut row_min = current[0];
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            current[j + 1] = (previous[j] + cost)
+                .min(previous[j + 1] + 1)
+                .min(current[j] + 1);
+            row_min = row_min.min(current[j + 1]);
+        }
+        if row_min > tolerance {
+            return false;
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[b.len()] <= tolerance
+}
+
+fn boundary_words_match(original: Option<String>, result: Option<String>) -> bool {
+    match (original, result) {
+        (None, None) => true,
+        (Some(original), Some(result)) => {
+            if original == result {
+                return true;
+            }
+            let longest = original.chars().count().max(result.chars().count());
+            if longest < 3 {
+                return false;
+            }
+            let tolerance = if longest <= 4 {
+                2
+            } else {
+                (longest / 3).max(1)
+            };
+            edit_distance_within(&original, &result, tolerance)
+        }
+        _ => false,
+    }
+}
+
+/// A paragraph break is only matched when the words on both sides still identify the same
+/// boundary. Equal counts alone cannot tell a preserved paragraph from a model that moved
+/// break runs (e.g. swapped blank lines between paragraphs without changing the total).
+fn boundary_anchors_match(
+    orig_body: &str,
+    res_body: &str,
+    orig_run: (usize, usize, usize),
+    res_run: (usize, usize, usize),
+) -> bool {
+    let (orig_start, orig_end, orig_count) = orig_run;
+    let (res_start, res_end, _) = res_run;
+    if orig_count < 2 {
+        return true;
+    }
+    boundary_words_match(
+        adjacent_words_before(orig_body, orig_start),
+        adjacent_words_before(res_body, res_start),
+    ) && boundary_words_match(
+        adjacent_words_after(orig_body, orig_end),
+        adjacent_words_after(res_body, res_end),
+    )
+}
+
 fn reconcile_matched_runs(
     orig_body: &str,
     res_body: &str,
     orig_runs: &[(usize, usize, usize)],
     res_runs: &[(usize, usize, usize)],
     mapping: &[Option<usize>],
-    keep_matching_break_runs: bool,
+    keep_single_style: bool,
 ) -> Result<String, ProtectionError> {
-    let mut all_clean = keep_matching_break_runs;
     for (res_idx, &(_, _, res_count)) in res_runs.iter().enumerate() {
         let Some(orig_idx) = mapping[res_idx] else {
-            all_clean = false;
             continue;
         };
-        let orig_count = orig_runs[orig_idx].2;
+        let (_, _, orig_count) = orig_runs[orig_idx];
         if res_count > orig_count.max(2) {
             return Err(ProtectionError::LayoutMismatch);
         }
-        if !(res_count == orig_count
-            || (orig_count >= 2 && res_count >= 2 && res_count <= orig_count))
-        {
-            all_clean = false;
+        if !boundary_anchors_match(orig_body, res_body, orig_runs[orig_idx], res_runs[res_idx]) {
+            return Err(ProtectionError::LayoutMismatch);
         }
     }
     let nl = dominant_newline(orig_body);
     let mut out = String::with_capacity(res_body.len() + 16);
     let mut cursor = 0;
-    for (res_idx, &(res_start, res_end, _)) in res_runs.iter().enumerate() {
+    for (res_idx, &(res_start, res_end, res_count)) in res_runs.iter().enumerate() {
         out.push_str(&res_body[cursor..res_start]);
         match mapping[res_idx] {
             Some(orig_idx) => {
-                let (orig_start, orig_end, _) = orig_runs[orig_idx];
-                if all_clean {
+                let (orig_start, orig_end, orig_count) = orig_runs[orig_idx];
+                // Document admission allows a single style-normalized line ending to follow
+                // the model's reply, as the delivery layer owns applied style. Chunk and
+                // engine restoration always use the source slice, including CRLF and
+                // whitespace inside blank-line runs or after a paragraph.
+                if keep_single_style && orig_count == res_count && orig_count < 2 {
                     out.push_str(&res_body[res_start..res_end]);
                 } else {
                     out.push_str(&orig_body[orig_start..orig_end]);

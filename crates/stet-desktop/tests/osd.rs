@@ -23,8 +23,8 @@ fn short_messages_are_centered_above_the_bottom_gap() {
     assert_eq!(
         placement,
         osd::Placement {
-            position: PhysicalPosition::new(950, 1034),
-            size: LogicalSize::new(220.0, 44.0),
+            position: PhysicalPosition::new(962, 1024),
+            size: LogicalSize::new(196.0, 54.0),
         }
     );
 }
@@ -33,9 +33,9 @@ fn short_messages_are_centered_above_the_bottom_gap() {
 fn long_messages_stop_growing_before_they_leave_the_work_area() {
     let message = "x".repeat(400);
     let placement = osd::placement(work_area(100, 50, 1920, 1080), 1.0, &message);
-    assert_eq!(placement.size, LogicalSize::new(720.0, 44.0));
+    assert_eq!(placement.size, LogicalSize::new(720.0, 54.0));
     assert_eq!(placement.position.x, 700);
-    assert_eq!(placement.position.y, 1034);
+    assert_eq!(placement.position.y, 1024);
     assert!(placement.position.x >= 100);
     assert!(placement.position.x + placement.size.width as i32 <= 2020);
 }
@@ -43,10 +43,10 @@ fn long_messages_stop_growing_before_they_leave_the_work_area() {
 #[test]
 fn the_card_keeps_its_size_and_only_the_position_follows_the_monitor_scale() {
     let placement = osd::placement(work_area(100, 50, 1920, 1080), 1.5, "Done");
-    // 330 and 66 are this card's *physical* px on that display; the window keeps 220 x 44.
-    assert_eq!(placement.size, LogicalSize::new(220.0, 44.0));
-    assert_eq!(placement.position.x, 895);
-    assert_eq!(placement.position.y, 986);
+    // 294 and 81 are this card's *physical* px on that display; the window keeps 196 x 54.
+    assert_eq!(placement.size, LogicalSize::new(196.0, 54.0));
+    assert_eq!(placement.position.x, 913);
+    assert_eq!(placement.position.y, 971);
 }
 
 #[test]
@@ -54,44 +54,48 @@ fn one_notice_keeps_one_size_on_every_display_scale() {
     // The owner's desktop pairs a 100% display with a 150% one. A notice that crossed over
     // grew 1.5x because a physical size was scaled again by the DPI change; the logical size
     // is the invariant that survives that move.
-    // "Corrected text copied." is 22 monospace characters: 100 + 22 * 7.4.
+    // Conservative per-glyph advances for "Corrected text copied." give 162 + 136.7.
     let message = "Corrected text copied.";
     for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
         let placement = osd::placement(work_area(0, 0, 3840, 2160), scale, message);
-        assert_eq!(placement.size.height, 44.0, "scale {scale}");
+        assert_eq!(placement.size.height, 54.0, "scale {scale}");
         assert!(
-            (placement.size.width - 262.8).abs() < 0.01,
+            (placement.size.width - 298.7).abs() < 0.01,
             "scale {scale} gave {}",
             placement.size.width
         );
     }
+    assert!(
+        osd::estimated_width(message) > 263.14 + 20.0,
+        "the frameless window must have room for the measured 263.14 px card plus its gutter"
+    );
 }
 
 #[test]
 fn negative_monitor_origins_are_preserved() {
     let placement = osd::placement(work_area(-1920, -100, 1920, 1040), 1.0, "Done");
-    assert_eq!(placement.position.x, -1070);
-    assert_eq!(placement.position.y, 844);
+    assert_eq!(placement.position.x, -1058);
+    assert_eq!(placement.position.y, 834);
 }
 
 #[test]
 fn a_work_area_smaller_than_the_card_still_gets_an_on_screen_origin() {
-    let placement = osd::placement(work_area(0, 0, 200, 60), 1.0, "Done");
+    let placement = osd::placement(work_area(0, 0, 170, 50), 1.0, "Done");
     assert_eq!(placement.position.x, 0);
     assert_eq!(placement.position.y, 0);
-    assert!(placement.size.width <= 200.0);
-    assert!(placement.size.height <= 60.0);
+    assert!(placement.size.width <= 170.0);
+    assert!(placement.size.height <= 50.0);
 }
 
 #[test]
 fn the_work_area_clamps_the_card_in_logical_units_on_a_scaled_display() {
-    // 300 x 66 physical at 150% is 200 x 44 logical: the card is clamped by what the display
+    // 300 x 81 physical at 150% is 200 x 54 logical: the card is clamped by what the display
     // can show, not by the physical pixels the other direction would have compared against.
-    let placement = osd::placement(work_area(0, 0, 300, 66), 1.5, &"x".repeat(400));
-    assert_eq!(placement.size, LogicalSize::new(200.0, 44.0));
+    let placement = osd::placement(work_area(0, 0, 300, 81), 1.5, &"x".repeat(400));
+    assert_eq!(placement.size, LogicalSize::new(200.0, 54.0));
     assert_eq!(placement.position.x, 0);
     assert_eq!(placement.position.y, 0);
-    // The card still occupies the whole work area at that factor: 300 x 66 physical.
+    // The card still occupies the whole work area at that factor: 300 x 81 physical.
     assert_eq!((placement.size.width * 1.5).round() as i32, 300);
 }
 

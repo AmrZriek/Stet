@@ -18,6 +18,20 @@ mod telemetry;
 pub use hardware::{BackendDevice, BackendLauncher, LaunchRequest, ResolvedLaunch};
 #[cfg(windows)]
 pub use hardware::{Capability, probe_backend};
+
+/// Why the engine asks the presentation layer to replace its provisional preview.
+/// Layout recoveries are not output-limit regenerations and must never be labeled as such.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetReason {
+    /// A length-limited attempt is regenerated with a larger token budget.
+    OutputBudget,
+    /// One multiline paragraph chunk failed layout admission and is retried line by line.
+    ChunkLayout,
+    /// Whole-document layout admission failed and the document is retried line by line.
+    WholeLayout,
+    /// The streamed preview diverged from the admitted chunk and was reconciled.
+    PreviewReconciled,
+}
 use reqwest::{Client, Response};
 use serde_json::{Value, json};
 use std::net::TcpListener;
@@ -516,8 +530,11 @@ impl OwnedBackend {
             return Err(EngineError::HardwareConflict);
         }
         // Every owned launch proves the executable advertises the flags this host emits.
-        // Auto keeps the previous arguments, but it does not bypass the compatibility check.
-        let capability = hardware::probe_backend_async(&config.executable, true, deadline).await?;
+        // Auto keeps the previous arguments and does not need a CUDA device ID, so it skips
+        // the expensive `--list-devices` probe; its GPU evidence comes from the child itself.
+        let probe_devices = request.device == BackendDevice::Cuda;
+        let capability =
+            hardware::probe_backend_async(&config.executable, probe_devices, deadline).await?;
         let host_has_cuda = capability.cuda_device.is_some();
         let backend_help = capability.help.clone();
         let resolved = hardware::resolve(request, capability)?;
@@ -661,10 +678,16 @@ impl OwnedBackend {
                     .devices
                     .iter()
                     .any(|device| device.starts_with("CUDA"));
+            let device = process.device_request();
+            if observed_gpu && device != BackendDevice::Cpu {
+                // Auto launches skip `--list-devices`; the child's own GPU placement is
+                // stronger evidence than a separate probe and keeps residency checks active.
+                process.set_hardware_context(true, device);
+            }
             if process.host_has_cuda()
-                && process.device_request() != BackendDevice::Cpu
+                && device != BackendDevice::Cpu
                 && (observed_gpu
-                    || process.device_request() == BackendDevice::Cuda
+                    || device == BackendDevice::Cuda
                     || process.probe_gpu_compute() == Some(true))
             {
                 process.mark_gpu_compute();
@@ -1401,7 +1424,29 @@ impl OwnedBackend {
         sampling: Sampling,
         cancel: CancellationToken,
         display: impl FnMut(&str) -> bool,
-        reset: impl FnMut(&str) -> bool,
+        mut reset: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        self.correct_cancelable_sampled_with_reset_reason(
+            job,
+            identity,
+            sampling,
+            cancel,
+            display,
+            move |prefix, _reason| reset(prefix),
+        )
+        .await
+    }
+
+    /// Reason-aware presentation variant: the reset callback receives the actual cause so
+    /// layout recoveries never borrow the output-limit status text.
+    pub async fn correct_cancelable_sampled_with_reset_reason(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        sampling: Sampling,
+        cancel: CancellationToken,
+        display: impl FnMut(&str) -> bool,
+        reset: impl FnMut(&str, ResetReason) -> bool,
     ) -> Result<Value, EngineError> {
         self.correct_routed(job, identity, sampling, cancel, (display, reset), false)
             .await
@@ -1415,7 +1460,29 @@ impl OwnedBackend {
         sampling: Sampling,
         cancel: CancellationToken,
         display: impl FnMut(&str) -> bool,
-        reset: impl FnMut(&str) -> bool,
+        mut reset: impl FnMut(&str) -> bool,
+    ) -> Result<Value, EngineError> {
+        self.correct_each_line_cancelable_sampled_with_reset_reason(
+            job,
+            identity,
+            sampling,
+            cancel,
+            display,
+            move |prefix, _reason| reset(prefix),
+        )
+        .await
+    }
+
+    /// Reason-aware explicit line-layout recovery.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn correct_each_line_cancelable_sampled_with_reset_reason(
+        &mut self,
+        job: &mut CorrectionJob,
+        identity: Identity,
+        sampling: Sampling,
+        cancel: CancellationToken,
+        display: impl FnMut(&str) -> bool,
+        reset: impl FnMut(&str, ResetReason) -> bool,
     ) -> Result<Value, EngineError> {
         self.correct_routed(job, identity, sampling, cancel, (display, reset), true)
             .await
@@ -1427,7 +1494,10 @@ impl OwnedBackend {
         identity: Identity,
         sampling: Sampling,
         cancel: CancellationToken,
-        presentation: (impl FnMut(&str) -> bool, impl FnMut(&str) -> bool),
+        presentation: (
+            impl FnMut(&str) -> bool,
+            impl FnMut(&str, ResetReason) -> bool,
+        ),
         each_line: bool,
     ) -> Result<Value, EngineError> {
         // A caller-supplied value is validated before any state change: an invalid sampler
@@ -1475,7 +1545,7 @@ impl OwnedBackend {
         identity: Identity,
         sampling: Sampling,
         display: &mut impl FnMut(&str) -> bool,
-        reset: &mut impl FnMut(&str) -> bool,
+        reset: &mut impl FnMut(&str, ResetReason) -> bool,
         each_line: bool,
     ) -> Result<Value, EngineError> {
         let streamed = std::cell::Cell::new(false);
@@ -1488,9 +1558,9 @@ impl OwnedBackend {
                     streamed.set(true);
                     display(chunk)
                 },
-                &mut |prefix| {
+                &mut |prefix, reason| {
                     streamed.set(true);
-                    reset(prefix)
+                    reset(prefix, reason)
                 },
                 each_line,
             )
@@ -1527,7 +1597,7 @@ impl OwnedBackend {
         retried: &mut bool,
         prefix: &str,
         display: &mut impl FnMut(&str) -> bool,
-        reset: &mut impl FnMut(&str) -> bool,
+        reset: &mut impl FnMut(&str, ResetReason) -> bool,
     ) -> Result<(stream::Output, usize, Value), EngineError> {
         let (measured, mut capacity) = admission;
         let mut budget = measured.output_tokens;
@@ -1558,7 +1628,7 @@ impl OwnedBackend {
                 return Err(EngineError::Admission(CorrectionError::IncompleteOutput));
             }
             *retried = true;
-            if !reset(prefix) {
+            if !reset(prefix, ResetReason::OutputBudget) {
                 return Err(EngineError::Cancelled);
             }
             budget = larger;
@@ -1570,7 +1640,7 @@ impl OwnedBackend {
         identity: Identity,
         sampling: Sampling,
         mut display: impl FnMut(&str) -> bool,
-        reset: &mut impl FnMut(&str) -> bool,
+        reset: &mut impl FnMut(&str, ResetReason) -> bool,
         each_line: bool,
     ) -> Result<Value, EngineError> {
         let messages = job
@@ -1628,7 +1698,7 @@ impl OwnedBackend {
             Err(EngineError::Admission(CorrectionError::Protection(
                 stet_v2_core::protection::ProtectionError::LayoutMismatch,
             ))) if !job.structured_notes() && job.original().contains(['\r', '\n']) => {
-                if !reset("") {
+                if !reset("", ResetReason::WholeLayout) {
                     return Err(EngineError::Cancelled);
                 }
                 self.correct_chunked(
@@ -1656,7 +1726,7 @@ impl OwnedBackend {
         messages: &Messages,
         admission: (Measured, usize, bool),
         mut display: impl FnMut(&str) -> bool,
-        reset: &mut impl FnMut(&str) -> bool,
+        reset: &mut impl FnMut(&str, ResetReason) -> bool,
     ) -> Result<Value, EngineError> {
         let (whole, capacity, each_line) = admission;
         // The identity was checked by `job.begin_generation` in the calling path, so the job

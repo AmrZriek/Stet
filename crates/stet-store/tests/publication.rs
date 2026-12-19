@@ -53,10 +53,10 @@ mod windows {
     }
 
     fn set_mount_point(target: &Path, junction_target: &Path) -> io::Result<()> {
-        let substitute: Vec<u16> = format!(r"\??\{}", junction_target.display())
-            .encode_utf16()
-            .collect();
-        let print: Vec<u16> = junction_target.to_string_lossy().encode_utf16().collect();
+        // `CARGO_TARGET_TMPDIR` can mix separators when `--target-dir` is relative.
+        let junction_target = junction_target.to_string_lossy().replace('/', "\\");
+        let substitute: Vec<u16> = format!(r"\??\{}", junction_target).encode_utf16().collect();
+        let print: Vec<u16> = junction_target.encode_utf16().collect();
         let names: Vec<u16> = substitute
             .iter()
             .copied()

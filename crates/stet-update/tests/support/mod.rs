@@ -18,6 +18,13 @@ use stet_v2_update::version::Version;
 
 static SCRATCH_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(windows)]
+pub fn cmd_path(path: &Path) -> String {
+    // Cargo can embed a relative `--target-dir` with mixed separators in
+    // `CARGO_TARGET_TMPDIR`; `cmd /c mklink` treats forward slashes as switches.
+    path.to_string_lossy().replace('/', "\\")
+}
+
 /// A fresh, unique scratch folder under cargo's target temp folder.
 pub fn scratch(label: &str) -> PathBuf {
     let counter = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);

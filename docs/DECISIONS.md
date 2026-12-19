@@ -190,5 +190,7 @@ fidelity still requires independent evaluation and human judgment.
 The owner requested the same directly-on-screen status surface as V1, rather than a
 Windows notification. Use the V1 bottom-center, non-activating floating status pattern
 with loading and completion/error states. Feedback must describe V2's actual result:
-silent mode currently copies a complete correction, and must not claim a paste or
-mint an Undo action. The V1 source remains read-only.
+silent mode applies a changed, admitted correction in place through the same guarded
+native replacement as Review's Replace (clipboard fallback only when a replacement is
+refused before any paste), must not claim a verified paste it did not observe, and
+must not mint an Undo action. The V1 source remains read-only.

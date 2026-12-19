@@ -94,11 +94,11 @@ fn break_runs_rejects_internal_line_break_deletion_in_multiline_paragraph() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn extreme_newline_counts_10_plus_normalized_to_2_is_admitted() {
+fn extreme_newline_counts_10_plus_reduced_to_2_restores_original_separator() {
     let source = "Paragraph one.\n\n\n\n\n\n\n\n\n\n\n\nParagraph two."; // 12 newlines
     let document = full_correction(source, &[]).unwrap();
     let reply = "Paragraph one.\n\nParagraph two."; // 2 newlines
-    assert_eq!(document.reconstruct(reply), Ok(reply.to_string()));
+    assert_eq!(document.reconstruct(reply), Ok(source.to_string()));
 }
 
 #[test]
@@ -109,11 +109,11 @@ fn extreme_newline_counts_10_plus_retained_verbatim_is_admitted() {
 }
 
 #[test]
-fn extreme_newline_counts_10_plus_reduced_to_3_is_admitted() {
+fn extreme_newline_counts_10_plus_reduced_to_3_restores_original_separator() {
     let source = "Paragraph one.\n\n\n\n\n\n\n\n\n\nParagraph two."; // 10 newlines
     let document = full_correction(source, &[]).unwrap();
-    let reply = "Paragraph one.\n\n\nParagraph two."; // 3 newlines -> clamped to 2
-    assert_eq!(document.reconstruct(reply), Ok(reply.to_string()));
+    let reply = "Paragraph one.\n\n\nParagraph two."; // 3 newlines -> drift restores source run
+    assert_eq!(document.reconstruct(reply), Ok(source.to_string()));
 }
 
 #[test]
@@ -298,9 +298,10 @@ fn break_runs_handles_crlf_and_whitespace_only_blank_lines() {
     // Blank lines containing spaces or tabs should still be recognized as blank lines
     let source = "Paragraph one.\r\n   \r\n\t  \r\nParagraph two.";
     let document = full_correction(source, &[]).unwrap();
-    // Model normalizes to standard double LF
+    // Model normalizes to standard double LF; drift restores the source's
+    // exact CRLF separator run (whitespace-only blank lines included).
     let reply = "Paragraph one.\n\nParagraph two.";
-    assert_eq!(document.reconstruct(reply), Ok(reply.to_string()));
+    assert_eq!(document.reconstruct(reply), Ok(source.to_string()));
 }
 
 #[test]
@@ -308,9 +309,10 @@ fn break_runs_preserves_multi_paragraph_structure_when_middle_normalizes() {
     // P1 (3 lines) -> P2 (4 lines) -> P3 (2 lines) -> P4 (5 lines)
     let source = "P1\n\n\nP2\n\n\n\nP3\n\nP4\n\n\n\n\nP5";
     let document = full_correction(source, &[]).unwrap();
-    // Model normalizes all >2 blank lines to exactly 2 blank lines
+    // Model normalizes all >2 blank lines to exactly 2 blank lines; drift
+    // restores each source run exactly.
     let normalized = "P1\n\nP2\n\nP3\n\nP4\n\nP5";
-    assert_eq!(document.reconstruct(normalized), Ok(normalized.to_string()));
+    assert_eq!(document.reconstruct(normalized), Ok(source.to_string()));
 
     // Model tries to drop P3 in the middle:
     let dropped_p3 = "P1\n\nP2\n\nP4\n\nP5";
@@ -405,7 +407,7 @@ fn break_runs_rejects_dropping_leading_paragraph_when_boundary_is_empty_or_bom_o
     let doc = full_correction("First\n\n\nSecond", &[]).unwrap();
     assert_eq!(
         doc.reconstruct("First\n\nSecond"),
-        Ok("First\n\nSecond".into())
+        Ok("First\n\n\nSecond".into())
     );
     refused_layout(&doc, "\n\nSecond");
     refused_layout(&doc, "   \n\nSecond");

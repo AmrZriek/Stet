@@ -41,14 +41,16 @@ installer assembled by `tools/packaging/build-installer.ps1`:
 
 | File | Role |
 |---|---|
-| `dist/release-<version>/stet-v2-<version>-x64-unsigned.exe` | per-user installer — the file to publish |
-| `dist/release-<version>/stet-v2-<version>.zip` | updater payload for `stet-v2-update.exe install` |
-| `dist/release-<version>/SHA256SUMS.txt` | digests for both |
-| `dist/release-<version>/RELEASE-NOTES.md` | what changed and what is still missing |
+| `target\packaging\stage-<version>\stet-v2-<version>-x64-unsigned.exe` | per-user installer - the file to publish (when Inno Setup/ISCC is present) |
+| `target\packaging\stage-<version>\stet-v2-<version>.zip` | updater payload for `stet-v2-update.exe install` |
+| `target\packaging\stage-<version>\payload\` | the staged payload tree the zip and installer are built from |
 
-`release-*` folders are git-ignored; the tracked identity is the digest recorded in
-`docs/evidence/`. An unsigned setup is not a release: sign it, re-run
-`build-installer.ps1 -VerifyOnly`, and publish the signed file with its new digest.
+`build-installer.ps1` prints the SHA-256 of the archive and installer to the console; it does
+not write a `SHA256SUMS.txt` or `RELEASE-NOTES.md` — record the digests (and author the
+release notes) as part of the release act. `target\packaging\` is git-ignored; the tracked
+identity is the digest recorded in `docs/evidence/`. An unsigned setup is not a release:
+sign it, re-run `build-installer.ps1 -VerifyOnly`, and publish the signed file with its new
+digest.
 
 ## Shortcuts
 
@@ -113,7 +115,7 @@ behind, and `current.json` stays the one pointer to read.
 The [staging script](../tools/release/publish-build.ps1) advances `current.json`
 and leaves earlier `build-*` directories in place. Keep any directory still
 used by a running process or referenced by evidence you need. Installer
-artifacts live under `release-<version>/`.
+artifacts live under `target\packaging\stage-<version>\`.
 
 ## Verification state
 

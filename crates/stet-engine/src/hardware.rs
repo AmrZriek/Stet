@@ -1,8 +1,9 @@
 //! Explicit backend-device selection and finite capability proof.
 //!
-//! The selected executable is probed only with `--help` and `--list-devices`: no model is
-//! loaded, no network request is made, and no secret is passed to the probe. A missing,
-//! malformed or timed-out device list never grants CUDA capability.
+//! The selected executable is probed only with `--help` and, when an explicit CUDA device is
+//! requested, `--list-devices`: no model is loaded, no network request is made, and no secret
+//! is passed to the probe. A missing, malformed or timed-out device list never grants CUDA
+//! capability; an Auto launch takes its GPU evidence from the owned child's own startup log.
 
 #[cfg(windows)]
 use crate::process::OwnedProcess;

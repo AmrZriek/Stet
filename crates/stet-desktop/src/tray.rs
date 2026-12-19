@@ -391,7 +391,7 @@ pub fn build(app: &AppHandle, view: &Value) -> tauri::Result<TrayHandles> {
         .ok_or_else(|| tauri::Error::AssetNotFound("tray icon".into()))?;
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
-        .tooltip("Stet V2")
+        .tooltip("Stet")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| super::tray_click(app, event.id().as_ref()))

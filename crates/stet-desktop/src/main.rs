@@ -27,7 +27,8 @@ use stet_v2_desktop::{
     state::{Deferred, Host},
 };
 use stet_v2_engine::{
-    BackendConfig, BackendState, EngineError, LaunchRequest, OwnedBackend, Sampling, SamplingError,
+    BackendConfig, BackendState, EngineError, LaunchRequest, OwnedBackend, ResetReason, Sampling,
+    SamplingError,
 };
 use stet_v2_native::{Cancellation, CapturedTarget, NativeSession};
 use stet_v2_store::diagnostics::RoutineOutcome;
@@ -1115,6 +1116,23 @@ fn binding_instruction(view: &Value, text: &str) -> String {
     )
 }
 
+/// The one wire shape for a `Delivery` verdict, shared by replace and undo.
+/// `proofConsumed` is always present: the webview must never infer proof
+/// consumption from `events == 0` when a pasted copy-paste of this JSON at a
+/// second site omits it again.
+fn delivery_view(delivery: &stet_v2_native::Delivery) -> Value {
+    json!({
+        "outcome": delivery.outcome,
+        "clipboard": delivery.clipboard,
+        "events": delivery.inserted_events,
+        "proofConsumed": delivery.proof_consumed,
+        "receipt": delivery.receipt,
+        "undoAvailable": delivery.undo_available,
+        "undoCopyOriginal": delivery.undo_copy_original,
+        "partialClipboardRestore": delivery.partial_clipboard_restore,
+    })
+}
+
 fn delivery_reason(outcome: &str) -> &'static str {
     if outcome.starts_with("refused(stale_job)") {
         "Nothing was replaced because the saved editor target is no longer valid. Choose Retry replacement or Discard."
@@ -1128,6 +1146,8 @@ fn delivery_reason(outcome: &str) -> &'static str {
         "Stet could not verify the original text control. Nothing was replaced. Choose Retry replacement, then reselect the original in your editor and press F9."
     } else if outcome.starts_with("refused(unsupported)") {
         "The editor's selection could not be read again. Nothing was replaced. Copy corrected remains available."
+    } else if outcome.starts_with("refused(helper_protocol)") {
+        "Replacement was refused before any paste because the editor helper stopped responding. The helper restarts on the next capture. Copy corrected remains available for recovery."
     } else if outcome.starts_with("refused(") || outcome.starts_with("sidecar ") {
         "Replacement was refused before any paste. Copy corrected remains available for recovery."
     } else if outcome == "verified" {
@@ -1174,9 +1194,9 @@ fn publish_clipboard_text(text: &str) -> Result<usize, String> {
     Ok(text.chars().count())
 }
 
-/// Silent mode's verification gate. It copies only the same complete, eligible, uncancelled
-/// proof that Review would let the owner copy explicitly; silent mode never replaces text, so
-/// "verified" here is the admission/eligibility verdict, never a paste receipt.
+/// Silent mode's verification gate. It delivers only the same complete, eligible, uncancelled
+/// proof that Review would let the owner replace or copy; `Ok(None)` means the admitted text is
+/// unchanged and nothing needs delivering.
 fn silent_admitted_text(view: &Value) -> Result<Option<String>, String> {
     if view["cancelled"] == true {
         return Err("the capture was cancelled".into());
@@ -1200,32 +1220,64 @@ fn silent_admitted_text(view: &Value) -> Result<Option<String>, String> {
 
 const SILENT_NO_CHANGES: &str = "No changes found.";
 
-fn silent_copied_notice(characters: usize) -> String {
+/// How silent mode delivered an admitted change.
+#[derive(Debug, PartialEq, Eq)]
+enum SilentDelivery {
+    /// Replaced in the source editor and verified by read-back.
+    Applied(usize),
+    /// The replacement was refused before any paste, so the text was copied instead.
+    Copied(usize, String),
+    /// A paste was attempted but could not be verified; the editor must be checked.
+    Unverified(String),
+}
+
+fn silent_applied_notice(characters: usize) -> String {
     format!(
-        "Silent mode copied {characters} characters to the clipboard. Nothing was replaced or pasted. Silent mode is not semantic screening: it can still reword text, so check the clipboard before pasting."
+        "Silent mode applied the correction ({characters} characters) in place. Silent mode is not semantic screening: it can still reword text, so check the result in your editor."
+    )
+}
+
+fn silent_copied_notice(characters: usize, reason: &str) -> String {
+    format!(
+        "Silent mode could not apply the correction ({reason}); it copied {characters} characters to the clipboard instead. Nothing was replaced or pasted."
+    )
+}
+
+fn silent_unverified_notice(outcome: &str) -> String {
+    format!(
+        "Silent mode pasted the correction but could not verify it ({outcome}). Check your editor before continuing."
     )
 }
 
 fn silent_copy_failed_notice(reason: &str) -> String {
     format!(
-        "Silent mode could not copy the corrected text: {reason}. Nothing was replaced or pasted; the correction stays in Review so Copy corrected can be retried."
+        "Silent mode could not deliver the corrected text: {reason}. Nothing was replaced or pasted; the correction stays in Review so Copy corrected can be retried."
     )
 }
 
 fn silent_nothing_notice(reason: &str) -> String {
-    format!("Silent mode copied nothing: {reason}. Nothing was replaced or pasted.")
+    format!("Silent mode applied nothing: {reason}. Nothing was replaced or pasted.")
 }
 
 fn silent_osd_summary(notice: &str) -> &str {
-    if notice.starts_with("Silent mode copied nothing") {
-        "Nothing copied. Open Stet for details."
-    } else if notice.starts_with("Silent mode copied ") {
-        "Corrected text copied."
-    } else if notice.starts_with("Silent mode could not copy") {
-        "Could not copy corrected text. Open Stet for details."
+    if notice.starts_with("Silent mode applied nothing") {
+        "Nothing applied. Open Stet for details."
+    } else if notice.starts_with("Silent mode applied ") {
+        "Correction applied."
+    } else if notice.starts_with("Silent mode could not apply") {
+        "Could not apply. Copied corrected text instead."
+    } else if notice.starts_with("Silent mode pasted") {
+        "Applied but unverified. Check your editor."
+    } else if notice.starts_with("Silent mode could not deliver") {
+        "Could not apply corrected text. Open Stet for details."
     } else {
         notice
     }
+}
+
+/// Whether a settled silent notice is a clean success rather than a fallback or warning.
+fn silent_notice_is_success(notice: &str) -> bool {
+    notice.starts_with("Silent mode applied the correction")
 }
 
 fn show_silent_status(app: &tauri::AppHandle, notice: &str, kind: osd::OsdKind) {
@@ -1285,8 +1337,10 @@ fn mark_history_copied(shared: &Arc<Mutex<Shared>>, id: &Option<String>) {
 }
 
 /// Silent mode's entire behaviour once its capture settled. Returns the notice to surface.
-/// A verified change is copied once. A verified no-op settles without touching the clipboard.
-/// Both release the proof; a failed correction or copy keeps its recovery state.
+/// A verified change is applied in place through the same guarded native replacement as
+/// Review's Replace. A verified no-op settles without touching the document or clipboard.
+/// A replacement refused before any paste falls back to one clipboard copy. A failed
+/// correction or delivery keeps its recovery state.
 fn silent_finish(
     shared: &Arc<Mutex<Shared>>,
     success: bool,
@@ -1294,7 +1348,10 @@ fn silent_finish(
     captured: &mut Option<CapturedTarget>,
     review: &mut Option<review::Review>,
     last_history: &Option<String>,
+    native: (&mut Option<NativeSession>, &Cancellation),
 ) -> String {
+    let (native, native_cancel) = native;
+    let job_id = job.as_ref().map(|job| job.identity().job);
     silent_finish_with(
         shared,
         success,
@@ -1302,7 +1359,30 @@ fn silent_finish(
         captured,
         review,
         last_history,
-        publish_clipboard_text,
+        |text, target| {
+            let job_id = job_id.ok_or("no completed correction")?;
+            let session = native.as_mut().ok_or("native helper unavailable")?;
+            let target = target.as_mut().ok_or("no native target authority")?;
+            let delivery = session.replace(target, job_id, text, native_cancel);
+            // Silent mode never offers undo, so any grant the paste minted is released.
+            session.clear_undo();
+            let checks = session.replacement_check();
+            let events = shared
+                .lock()
+                .ok()
+                .and_then(|state| state.host.as_ref().map(|host| host.events.clone()));
+            if let Some(events) = events {
+                let _ = events.record_delivery(&delivery.outcome, &checks);
+            }
+            if delivery.outcome == "verified" {
+                Ok(SilentDelivery::Applied(text.chars().count()))
+            } else if !delivery.proof_consumed {
+                let characters = publish_clipboard_text(text)?;
+                Ok(SilentDelivery::Copied(characters, delivery.outcome))
+            } else {
+                Ok(SilentDelivery::Unverified(delivery.outcome))
+            }
+        },
     )
 }
 
@@ -1313,7 +1393,7 @@ fn silent_finish_with(
     captured: &mut Option<CapturedTarget>,
     review: &mut Option<review::Review>,
     last_history: &Option<String>,
-    copy: impl FnOnce(&str) -> Result<usize, String>,
+    deliver: impl FnOnce(&str, &mut Option<CapturedTarget>) -> Result<SilentDelivery, String>,
 ) -> String {
     if !success {
         return shared
@@ -1338,16 +1418,29 @@ fn silent_finish_with(
             return notice;
         }
     };
-    match text.as_deref().map(copy).transpose() {
-        Ok(characters) => {
+    let delivered = text
+        .as_deref()
+        .map(|text| deliver(text, captured))
+        .transpose();
+    match delivered {
+        Ok(delivery) => {
             *job = None;
             *captured = None;
             *review = None;
-            let notice = if let Some(characters) = characters {
-                mark_history_copied(shared, last_history);
-                silent_copied_notice(characters)
-            } else {
-                SILENT_NO_CHANGES.to_owned()
+            let notice = match delivery {
+                Some(SilentDelivery::Applied(characters)) => {
+                    transition_history(shared, last_history, "verified");
+                    silent_applied_notice(characters)
+                }
+                Some(SilentDelivery::Copied(characters, reason)) => {
+                    mark_history_copied(shared, last_history);
+                    silent_copied_notice(characters, &reason)
+                }
+                Some(SilentDelivery::Unverified(outcome)) => {
+                    transition_history(shared, last_history, &outcome);
+                    silent_unverified_notice(&outcome)
+                }
+                None => SILENT_NO_CHANGES.to_owned(),
             };
             set(shared, |view| release_silent_proof(view, &notice));
             notice
@@ -1487,6 +1580,20 @@ fn enqueue_checked(
     if shared.view["busy"].as_bool() == Some(true) {
         if request.name == "rerun" {
             return try_queue_rerun_while_busy(&mut shared, request);
+        }
+        // A Load press while a model load is already running is coalesced, not
+        // refused as generic busy: the running load uses the current settings,
+        // and a genuinely different configuration can be loaded once it settles
+        // (the worker's already-ready path makes a same-config press a no-op).
+        if request.name == "load"
+            && shared.view["availability"] == "Loading"
+            && matches!(
+                shared.view["operationName"].as_str(),
+                Some("load" | "load_on_capture" | "model_restart")
+            )
+        {
+            shared.view["status"] = "Model is already loading. No new load was started.".into();
+            return Ok(());
         }
         return Err("Busy. The next selection is not queued.".into());
     }
@@ -4704,7 +4811,9 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                         set(&shared, |view| view["routineLogError"] = error.into());
                     }
                     set(&shared, |view| {
-                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "proofConsumed":delivery.proof_consumed, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original, "partialClipboardRestore":delivery.partial_clipboard_restore, "checks": checks});
+                        let mut verdict = delivery_view(&delivery);
+                        verdict["checks"] = checks;
+                        view["delivery"] = verdict;
                         view["undoAvailable"] = delivery.undo_available.into();
                         view["undoCopyOriginal"] = delivery.undo_copy_original.into();
                         view["status"] =
@@ -4716,6 +4825,13 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                             .map(Value::from)
                             .unwrap_or(Value::Null)
                     });
+                    // A helper-protocol refusal means the native session is
+                    // desynced: drop it so the next capture starts a fresh
+                    // helper instead of retrying every replace against the
+                    // same dead session.
+                    if delivery.outcome.starts_with("refused(helper_protocol)") {
+                        native = None;
+                    }
                     proof_view(&shared, proof, &review, !attempted);
                     transition_history(&shared, &last_history, &delivery.outcome);
                 }
@@ -4728,11 +4844,14 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                     let target = captured.as_mut().ok_or("No native target authority")?;
                     let delivery = session.undo(target, &native_cancel);
                     set(&shared, |view| {
-                        view["delivery"] = json!({"outcome":delivery.outcome, "clipboard":delivery.clipboard, "events":delivery.inserted_events, "receipt":delivery.receipt, "undoAvailable":delivery.undo_available, "undoCopyOriginal":delivery.undo_copy_original, "partialClipboardRestore":delivery.partial_clipboard_restore});
+                        view["delivery"] = delivery_view(&delivery);
                         view["undoAvailable"] = delivery.undo_available.into();
                         view["undoCopyOriginal"] = delivery.undo_copy_original.into();
                         view["status"] = undo_reason(&delivery.outcome).into();
                     });
+                    if delivery.outcome.starts_with("refused(helper_protocol)") {
+                        native = None;
+                    }
                     proof_view(&shared, proof, &review, false);
                     if delivery.outcome == "verified"
                         && let Some(id) = &last_history
@@ -4967,10 +5086,11 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 None => json!({"count": 0, "reason": null}),
             };
         });
-        // Silent mode's whole delivery: copy only a verified (admitted, still-eligible)
-        // correction through the explicit clipboard path, release its proof, and surface an
-        // honest notice. It never replaces text, never injects input and never touches undo
-        // authority; any other outcome copies nothing and says why.
+        // Silent mode's whole delivery: apply only a verified (admitted, still-eligible)
+        // correction through the same guarded native replacement as Review's Replace, fall back
+        // to one clipboard copy when that replacement is refused before any paste, release the
+        // proof, and surface an honest notice. It never mints undo authority; any other outcome
+        // changes nothing and says why.
         let silent_notice = if silent && matches!(operation.as_str(), "capture" | "load_on_capture")
         {
             Some(silent_finish(
@@ -4980,6 +5100,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
                 &mut captured,
                 &mut review,
                 &last_history,
+                (&mut native, &native_cancel),
             ))
         } else {
             None
@@ -4998,7 +5119,7 @@ fn worker(app: tauri::AppHandle, shared: Arc<Mutex<Shared>>, receiver: mpsc::Rec
         } else if let Some(notice) = &silent_notice {
             let kind = if cancel.is_cancelled() || notice == SILENT_NO_CHANGES {
                 osd::OsdKind::Info
-            } else if success && job.is_none() {
+            } else if success && job.is_none() && silent_notice_is_success(notice) {
                 osd::OsdKind::Success
             } else {
                 osd::OsdKind::Warning
@@ -5495,14 +5616,20 @@ fn hotkey_action(
         }
         let request = capture_request(job, retry, binding, event_id);
         return match operation_name {
-            Some("load" | "model_restart" | "model_unload") => HotkeyAction::QueueCapture(request),
-            Some(
-                "capture" | "retry_capture" | "rerun" | "correct_each_line" | "load_on_capture",
-            ) => HotkeyAction::CancelAndCapture {
-                job,
-                operation,
-                request,
-            },
+            // A press during any model load queues the capture instead of
+            // cancelling the load: cancel-and-restart discards a ~19s load on
+            // every press (the load_on_capture livelock). The queued capture
+            // runs against the ready model once the load settles.
+            Some("load" | "load_on_capture" | "model_restart" | "model_unload") => {
+                HotkeyAction::QueueCapture(request)
+            }
+            Some("capture" | "retry_capture" | "rerun" | "correct_each_line") => {
+                HotkeyAction::CancelAndCapture {
+                    job,
+                    operation,
+                    request,
+                }
+            }
             _ => HotkeyAction::ShowBusy,
         };
     }
@@ -5652,14 +5779,26 @@ fn correct(
         flush_stream(false);
         true
     };
-    let mut reset = |prefix: &str| {
+    let mut reset = |prefix: &str, reason: ResetReason| {
         if cancel.is_cancelled() {
             return false;
         }
         reset_count.set(reset_count.get() + 1);
         *raw_stream.borrow_mut() = prefix.to_owned();
+        let status = match reason {
+            ResetReason::OutputBudget => {
+                "Output limit reached. Regenerating with a larger budget; review actions remain unavailable."
+            }
+            ResetReason::ChunkLayout => {
+                "Rechecking this paragraph line by line; earlier correct text is kept."
+            }
+            ResetReason::WholeLayout => {
+                "Rechecking line layout; regenerating from the start so blank lines and paragraphs are preserved."
+            }
+            ResetReason::PreviewReconciled => "Finalizing the corrected text…",
+        };
         set(shared, |view| {
-            view["status"] = "Output limit reached. Regenerating with a larger budget; review actions remain unavailable.".into();
+            view["status"] = status.into();
         });
         flush_stream(true);
         true
@@ -5667,7 +5806,7 @@ fn correct(
     let result = runtime.block_on(async {
         if each_line {
             backend
-                .correct_each_line_cancelable_sampled_with_reset(
+                .correct_each_line_cancelable_sampled_with_reset_reason(
                     job,
                     identity,
                     sampling,
@@ -5678,7 +5817,7 @@ fn correct(
                 .await
         } else {
             backend
-                .correct_cancelable_sampled_with_reset(
+                .correct_cancelable_sampled_with_reset_reason(
                     job,
                     identity,
                     sampling,
@@ -8878,6 +9017,21 @@ mod silent_tests {
             ),
             HotkeyAction::QueueCapture(_)
         ));
+        // Regression: during load_on_capture (the F9 path), a panel press queues
+        // the capture instead of cancelling the in-flight load and restarting
+        // it from zero on every press.
+        assert!(matches!(
+            hotkey_action(
+                9,
+                true,
+                json!(3),
+                Some("load_on_capture"),
+                false,
+                Some(&review),
+                "review"
+            ),
+            HotkeyAction::QueueCapture(_)
+        ));
         // During download or other non-correction operations, F9 returns ShowBusy.
         assert!(matches!(
             hotkey_action(
@@ -8960,6 +9114,59 @@ mod silent_tests {
     }
 
     #[test]
+    fn load_press_during_load_is_coalesced_not_refused_as_busy() {
+        // Regression: pressing Load in Settings while a capture-triggered load
+        // is still running used to fail with the generic busy refusal even
+        // though the requested load was already in flight.
+        let (controller, receiver) = fixture(json!({
+            "job": 0, "busy": true, "workerAlive": true, "eligible": false,
+            "cancelled": false, "availability": "Loading",
+            "operationName": "load_on_capture", "modelState": "Loading",
+            "status": "Loading model."
+        }));
+        let result = enqueue_checked(
+            &controller,
+            Request {
+                name: "load".into(),
+                job: 0,
+                args: json!({}),
+            },
+            None,
+        );
+        assert_eq!(result, Ok(()));
+        assert!(
+            receiver.try_recv().is_err(),
+            "a coalesced load must not enqueue a second operation"
+        );
+        let state = controller.shared.lock().unwrap();
+        assert_eq!(
+            state.view["status"],
+            "Model is already loading. No new load was started."
+        );
+
+        // A Load press during a non-load operation is still refused as busy.
+        let (controller, _receiver) = fixture(json!({
+            "job": 1, "busy": true, "workerAlive": true, "eligible": true,
+            "cancelled": false, "availability": "Ready",
+            "operationName": "capture", "modelState": "Ready",
+            "status": "Correcting."
+        }));
+        let result = enqueue_checked(
+            &controller,
+            Request {
+                name: "load".into(),
+                job: 1,
+                args: json!({}),
+            },
+            None,
+        );
+        assert_eq!(
+            result,
+            Err("Busy. The next selection is not queued.".to_string())
+        );
+    }
+
+    #[test]
     fn busy_notice_does_not_raise_window() {
         let (notice, kind) = busy_notice();
         assert!(!notice.is_empty());
@@ -8967,10 +9174,10 @@ mod silent_tests {
     }
 
     #[test]
-    fn a_verified_silent_result_is_copied_exactly_once_and_never_replaced() {
+    fn a_verified_silent_result_is_applied_exactly_once_and_never_copied() {
         let shared = shared(verified_view());
         let (mut job, mut captured, mut review) = (None, None, None);
-        let copies = std::cell::Cell::new(0);
+        let applies = std::cell::Cell::new(0);
         let notice = silent_finish_with(
             &shared,
             true,
@@ -8978,28 +9185,26 @@ mod silent_tests {
             &mut captured,
             &mut review,
             &None,
-            |text| {
-                copies.set(copies.get() + 1);
+            |text, _| {
+                applies.set(applies.get() + 1);
                 assert_eq!(text, "The corrected text.");
-                Ok(text.chars().count())
+                Ok(SilentDelivery::Applied(text.chars().count()))
             },
         );
-        assert_eq!(copies.get(), 1, "silent delivery copies exactly once");
-        assert_eq!(notice, silent_copied_notice(19));
-        assert!(notice.contains("Nothing was replaced or pasted"));
+        assert_eq!(applies.get(), 1, "silent delivery applies exactly once");
+        assert_eq!(notice, silent_applied_notice(19));
+        assert!(silent_notice_is_success(&notice));
+        assert_eq!(silent_osd_summary(&notice), "Correction applied.");
         assert!(notice.contains("not semantic screening"));
         let view = shared.lock().unwrap().view.clone();
         assert_eq!(
             view["job"].as_u64(),
             Some(0),
-            "the copied proof is released"
+            "the applied proof is released"
         );
         assert_eq!(view["revision"].as_u64(), Some(10));
         assert!(view["corrected"].is_null());
-        assert!(
-            view["delivery"].is_null(),
-            "nothing was replaced, so no delivery verdict exists"
-        );
+        assert!(view["delivery"].is_null());
         assert!(view["undoExpiresAt"].is_null());
         assert_eq!(view["undoAvailable"], false);
         assert_eq!(view["undoCopyOriginal"], false);
@@ -9009,7 +9214,61 @@ mod silent_tests {
     }
 
     #[test]
-    fn an_unchanged_silent_result_leaves_the_clipboard_alone_and_releases_the_proof() {
+    fn a_silent_replacement_refused_before_paste_reports_the_clipboard_fallback() {
+        let shared = shared(verified_view());
+        let (mut job, mut captured, mut review) = (None, None, None);
+        let notice = silent_finish_with(
+            &shared,
+            true,
+            &mut job,
+            &mut captured,
+            &mut review,
+            &None,
+            |_, _| {
+                Ok(SilentDelivery::Copied(
+                    19,
+                    "refused(target_mismatch)".into(),
+                ))
+            },
+        );
+        assert!(notice.contains("could not apply the correction"));
+        assert!(notice.contains("refused(target_mismatch)"));
+        assert!(notice.contains("copied 19 characters to the clipboard instead"));
+        assert!(!silent_notice_is_success(&notice));
+        assert_eq!(
+            silent_osd_summary(&notice),
+            "Could not apply. Copied corrected text instead."
+        );
+        assert_eq!(shared.lock().unwrap().view["job"].as_u64(), Some(0));
+    }
+
+    #[test]
+    fn an_unverified_silent_paste_asks_the_owner_to_check_the_editor() {
+        let shared = shared(verified_view());
+        let (mut job, mut captured, mut review) = (None, None, None);
+        let notice = silent_finish_with(
+            &shared,
+            true,
+            &mut job,
+            &mut captured,
+            &mut review,
+            &None,
+            |_, _| {
+                Ok(SilentDelivery::Unverified(
+                    "uncertain(readback_mismatch)".into(),
+                ))
+            },
+        );
+        assert!(notice.contains("pasted the correction but could not verify it"));
+        assert!(!silent_notice_is_success(&notice));
+        assert_eq!(
+            silent_osd_summary(&notice),
+            "Applied but unverified. Check your editor."
+        );
+    }
+
+    #[test]
+    fn an_unchanged_silent_result_leaves_the_document_alone_and_releases_the_proof() {
         let mut view = verified_view();
         view["corrected"] = view["original"].clone();
         let shared = shared(view);
@@ -9021,7 +9280,7 @@ mod silent_tests {
             &mut captured,
             &mut review,
             &None,
-            |_| panic!("unchanged text must not write to the clipboard"),
+            |_, _| panic!("unchanged text must not be applied or copied"),
         );
         assert_eq!(silent_osd_summary(&notice), SILENT_NO_CHANGES);
         let view = &shared.lock().unwrap().view;
@@ -9031,7 +9290,7 @@ mod silent_tests {
     }
 
     #[test]
-    fn a_non_verified_silent_outcome_copies_nothing_and_reports_the_reason() {
+    fn a_non_verified_silent_outcome_applies_nothing_and_reports_the_reason() {
         let cases = [
             ("result gates", {
                 let mut view = verified_view();
@@ -9057,7 +9316,7 @@ mod silent_tests {
         for (reason, view) in cases {
             let shared = shared(view);
             let (mut job, mut captured, mut review) = (None, None, None);
-            let copies = std::cell::Cell::new(0);
+            let applies = std::cell::Cell::new(0);
             let notice = silent_finish_with(
                 &shared,
                 true,
@@ -9065,12 +9324,12 @@ mod silent_tests {
                 &mut captured,
                 &mut review,
                 &None,
-                |_| -> Result<usize, String> {
-                    copies.set(copies.get() + 1);
-                    Ok(0)
+                |_, _| -> Result<SilentDelivery, String> {
+                    applies.set(applies.get() + 1);
+                    Ok(SilentDelivery::Applied(0))
                 },
             );
-            assert_eq!(copies.get(), 0, "nothing is copied on {reason}");
+            assert_eq!(applies.get(), 0, "nothing is applied on {reason}");
             assert!(
                 notice.contains(reason),
                 "the notice names the real reason: {notice}"
@@ -9087,7 +9346,7 @@ mod silent_tests {
     }
 
     #[test]
-    fn a_failed_silent_copy_reports_the_reason_and_keeps_the_proof_for_recovery() {
+    fn a_failed_silent_delivery_reports_the_reason_and_keeps_the_proof_for_recovery() {
         let shared = shared(verified_view());
         let (mut job, mut captured, mut review) = (None, None, None);
         let notice = silent_finish_with(
@@ -9097,12 +9356,11 @@ mod silent_tests {
             &mut captured,
             &mut review,
             &None,
-            |_| Err("clipboard unavailable".into()),
+            |_, _| Err("clipboard unavailable".into()),
         );
-        assert!(notice.contains("could not copy the corrected text"));
+        assert!(notice.contains("could not deliver the corrected text"));
         assert!(notice.contains("clipboard unavailable"));
         assert!(notice.contains("Nothing was replaced or pasted"));
-        assert!(!notice.contains("copied 19 characters"));
         let view = shared.lock().unwrap().view.clone();
         assert_eq!(
             view["job"].as_u64(),
@@ -9545,6 +9803,31 @@ mod silent_tests {
             delivery_reason("sidecar unresponsive")
                 .contains("Replacement was refused before any paste")
         );
+        assert!(
+            delivery_reason("refused(helper_protocol) during replace")
+                .contains("editor helper stopped responding")
+        );
+    }
+
+    #[test]
+    fn delivery_view_always_carries_proof_consumed() {
+        // Regression: the undo site's hand-copied delivery JSON omitted
+        // proofConsumed, forcing the webview to infer it from events == 0.
+        // Both sites now build the verdict through delivery_view.
+        let delivery = stet_v2_native::Delivery {
+            outcome: "refused(helper_protocol)".into(),
+            clipboard: "untouched".into(),
+            inserted_events: 0,
+            receipt: false,
+            proof_consumed: false,
+            undo_available: false,
+            undo_copy_original: false,
+            partial_clipboard_restore: false,
+        };
+        let verdict = delivery_view(&delivery);
+        assert_eq!(verdict["proofConsumed"], false);
+        assert_eq!(verdict["outcome"], "refused(helper_protocol)");
+        assert_eq!(verdict["events"], 0);
     }
 
     #[test]

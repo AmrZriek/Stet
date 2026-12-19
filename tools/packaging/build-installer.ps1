@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build the Stet V2 per-user installer and the staged-update archive, and refuse to
+    Build the Stet per-user installer and the staged-update archive, and refuse to
     pretend when a piece of the release chain is missing.
 
 .DESCRIPTION
@@ -330,7 +330,7 @@ foreach ($named in @("OutputRoot", "InstallRoot", "IssPath", "IsccPath", "Python
     }
 }
 
-Write-Host "Stet V2 installer build"
+Write-Host "Stet installer build"
 Write-Host ("repository:   " + $RepoRoot)
 Write-Host ("install root: " + $InstallRoot)
 Write-Host ("output root:  " + $OutputRoot)

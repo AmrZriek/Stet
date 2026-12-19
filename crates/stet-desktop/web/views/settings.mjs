@@ -201,7 +201,7 @@ export function shortcutRows(state) {
       id: String(row.id || ""),
       binding: String(row.binding || ""),
       mode: mode,
-      modeLabel: mode === "silent" ? "Copy corrected text silently" : "Open review",
+      modeLabel: mode === "silent" ? "Apply corrected text silently" : "Open review",
       taskId: taskId,
       taskName: taskName,
       taskKind: typeof row.taskKind === "string" ? row.taskKind : "",

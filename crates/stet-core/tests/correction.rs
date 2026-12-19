@@ -540,6 +540,33 @@ fn retry_requires_new_job_same_configuration_and_retains_review_once() {
 }
 
 #[test]
+fn relocated_paragraph_breaks_are_refused_and_blank_run_bytes_are_restored() {
+    let doc = full_correction("Alpha one Alpha two.\n\nBeta.\n\nGamma.", &[]).unwrap();
+    // Same total newlines (4) and the same run counts (2, 2), but a blank line was moved from
+    // between Beta/Gamma into the first paragraph. Equal counts alone must not admit this.
+    assert_eq!(
+        doc.reconstruct("Alpha one.\n\nAlpha two.\n\nBeta Gamma."),
+        Err(ProtectionError::LayoutMismatch)
+    );
+    // A model that genuinely keeps the paragraph boundaries gets its collapsed density fixed.
+    assert_eq!(
+        doc.reconstruct("Alpha one Alpha two.\nBeta.\n\nGamma."),
+        Ok("Alpha one Alpha two.\n\nBeta.\n\nGamma.".to_owned())
+    );
+    // Whitespace inside a blank line is part of the source separator and cannot be normalized.
+    let spaced = full_correction("A\n  \nB", &[]).unwrap();
+    assert_eq!(spaced.reconstruct("A\n\nB").unwrap(), "A\n  \nB");
+    // CRLF blank runs come back byte-exact even when the model replies with LF.
+    let crlf_source = "Alpha one Alpha two.\r\n\r\nBeta.\r\n\r\nGamma.";
+    let crlf = full_correction(crlf_source, &[]).unwrap();
+    assert_eq!(
+        crlf.reconstruct("Alpha one Alpha two.\n\nBeta.\n\nGamma.")
+            .unwrap(),
+        crlf_source
+    );
+}
+
+#[test]
 fn logical_breaks_and_paragraph_separator_order_are_preserved() {
     // Extra CR/CRLF density drift between existing blocks restores the original separator.
     let doc = full_correction("first line.\nsecond line.", &[]).unwrap();

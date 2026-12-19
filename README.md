@@ -16,6 +16,8 @@ Stet is useful for messages, emails, drafts, dictated text and Markdown notes. I
 
 ![Original and corrected writing side by side, with individual changes highlighted](assets/fresh/stet-v2-before-after.png)
 
+*Illustrative before/after example with individual changes highlighted.*
+
 | Mode or template | Intended result |
 | --- | --- |
 | **Spelling Only** | Correct typos and misspellings while keeping grammar and phrasing. Real-word mistakes can remain. |
@@ -34,6 +36,12 @@ Stet is useful for messages, emails, drafts, dictated text and Markdown notes. I
 
 *An animated tour of the interface preview using synthetic data. [Capture details](assets/fresh/README.md).*
 
+## See it in motion
+
+[![Stet promo film title card](assets/promo-v2-integrated/stet-promo-v2-integrated-poster.webp)](assets/promo-v2-integrated/stet-promo-v2-integrated.mp4)
+
+*37-second product film in Stet's dark palette ([MP4](assets/promo-v2-integrated/stet-promo-v2-integrated.mp4) · [WebM](assets/promo-v2-integrated/stet-promo-v2-integrated.webm)). Interface sequences are motion graphics built around two real, cursor-free captures from an earlier build. A [cream editorial cut](assets/promo-paper-v3/stet-promo-paper-v3.mp4) is also available.*
+
 ## Get started
 
 1. Install the Windows x64 build from [Releases](https://github.com/AmrZriek/Stet/releases). Read the notes for that particular build: public downloads can predate the source shown here. Unsigned development installers may prompt Windows SmartScreen.
@@ -46,10 +54,10 @@ If the model stops during a correction, choose **Load model** in **Settings → 
 | Default shortcut | Action |
 | --- | --- |
 | **F9** | Full Correction in Review. |
-| **F10** | Spelling Only in silent mode; copy an accepted result to the clipboard. |
+| **F10** | Spelling Only in silent mode; applies the correction in place when verified (clipboard fallback only if replacement is refused before pasting). |
 | **Shift + F9** | Rewrite & Polish in Review. |
 
-Change shortcuts in **Settings → Shortcuts** if another app uses them. Silent mode copies the result; it does not replace the original selection. Inspect the copied text before sending or publishing it.
+Change shortcuts in **Settings → Shortcuts** if another app uses them. Silent mode applies a changed, admitted result in place through the same guarded replacement as Review's Replace selection, and reports success only after read-back verification. If the replacement is refused before anything is pasted, it copies the corrected text to the clipboard instead and says so; if a paste cannot be verified, it asks you to check the editor. An unchanged result reports "No changes found." and touches neither the document nor the clipboard. Silent mode is not semantic screening — it can still reword text — so check the result before sending or publishing it. Silent mode never offers Undo.
 
 You can also ask questions about selected text in Chat. Chat is separate from correction and has no replace-selection action.
 

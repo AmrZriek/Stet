@@ -1,5 +1,5 @@
 {
-  "productName": "Stet V2",
+  "productName": "Stet",
   "version": "2.0.0",
   "identifier": "local.stet.v2.development",
   "build": {
@@ -10,7 +10,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Stet V2",
+        "title": "Stet",
         "width": 760,
         "height": 560,
         "minWidth": 620,

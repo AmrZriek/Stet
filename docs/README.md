@@ -1,4 +1,4 @@
-# Start here — Stet V2
+# Start here - Stet
 
 Updated 2026-11-27. This guide routes Stet engineering work to the owning
 documents. Work within the current assignment and use the package plan for
@@ -49,7 +49,7 @@ paths and retired artifacts.
 | [CODEX-COMPUTER-USE-HANDOFF](CODEX-COMPUTER-USE-HANDOFF.md) | Completed GPT-6 Luna GUI-testing assignment and its dispatch receipt; do not rerun by default |
 | [Detailed contracts](contracts/README.md) | Product requirements, settings map, prompts/evaluation and V1 reuse; read by task |
 | [Design HTML](design/ui-draft-proof-workbench.html) | Owner-liked visual direction; approved behavior overrides draft-only controls |
-| [Logo reference](../logo.svg) and [design draft](design/ui-draft-proof-workbench.html) | Selected mark and approved warm palette; earlier logo exploration was retired |
+| [Logo reference](../logo.svg) and [design draft](design/ui-draft-proof-workbench.html) | Current light-blue framed-caret mark and approved warm palette; the older amber caret logo was retired |
 | [Workspace archive](../archive/README.md), [document archive](archive/README.md) and dated evidence | V1/reference files, superseded documents or a specific prior result; never a competing task list |
 | [Document map §7](DOCUMENT-MAP.md#7-archive--docsarchive) | File-by-file index of all three archive collections, including the original rewrite plan |
 

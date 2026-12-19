@@ -730,8 +730,9 @@ the remaining release gates.
   tray's Correct Text items) selects Review when the worker accepts the press, not when the work
   settles. The press's answer — a correction, a refusal, a retry, or the result of a model load it
   started — is on Review whenever the window comes forward, never on the settings page the owner
-  left open. Silent mode still changes nothing, and a navigation the owner makes after the press
-  is not overridden.
+  left open. Silent mode does not navigate (it may still apply its correction in place in the
+  target document — see the silent-correction paragraph below), and a navigation the owner
+  makes after the press is not overridden.
 - A refused capture that produced no correction states its reason in the Review refusal banner
   ("Nothing was applied") as well as the status line, because that surface is where the press
   arrives.
@@ -756,13 +757,18 @@ the remaining release gates.
 - Shortcut task IDs may name built-ins or exact stored custom strength/template
   rows. Inspection adds `taskName`, `taskKind`, `taskAvailable` and `taskReason`.
   Missing, ambiguous, disabled, empty and unsupported rows refuse before capture.
-- Silent corrections report through the V1-style non-activating on-screen status
-  window, with the label, dot and message centered as a group. A changed, admitted
-  result is copied. An unchanged result reports “No changes found.” and releases
-  the proof without writing to the clipboard. Failure to create or render the status
-  window falls back to the visible main status path. DOM acknowledgment is not physical
-  display/focus acceptance. The card keeps its logical size and is positioned at the
-  bottom center of the physical work area under the pointer.
+- Silent corrections report through the Proof Workbench non-activating on-screen status
+  window (the same `stet-lockup.svg` wordmark, rule divider, flat 7 px square status lamp and
+  regular-weight Segoe UI message as the app chrome, inside a content-hugging framed card;
+  no colored edge stripe, gradient or halo). A changed, admitted result is applied in place through the
+  same guarded native replacement as Review's Replace, and the card reports success only
+  after read-back verification. A replacement refused before any paste falls back to one
+  clipboard copy and says so; an unverified paste asks the owner to check the editor. An
+  unchanged result reports “No changes found.” and releases the proof without touching the
+  document or clipboard. Silent mode never mints undo authority. Failure to create or
+  render the status window falls back to the visible main status path.
+  DOM acknowledgment is not physical display/focus acceptance. The card keeps its logical
+  size and is positioned at the bottom center of the physical work area under the pointer.
 - GPU layers accepts `null` for Auto or an unsigned 32-bit number; flash attention
   accepts `"auto"`, `true` (On), or `false` (Off). Dedicated hardware actions require
   an unloaded backend and no active proof or chat operation. Stored V1 sentinel

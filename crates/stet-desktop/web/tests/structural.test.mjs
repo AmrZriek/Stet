@@ -102,7 +102,7 @@ test("dev harness cannot leak into the shipped page", () => {
   assert.ok(!html.includes("dev-mock.js"), "index.html must not reference the mock");
   const normalized = dev.replace(/\r\n/g, "\n")
     .replace('<script src="dev-mock.js"></script>\n', "")
-    .replace("<title>Stet V2 \u2014 design preview</title>", "<title>Stet V2</title>");
+    .replace("<title>Stet \u2014 design preview</title>", "<title>Stet</title>");
   assert.equal(normalized, html.replace(/\r\n/g, "\n"), "dev.html drifted from index.html; regenerate it");
 });
 

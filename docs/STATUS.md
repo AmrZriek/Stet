@@ -1,4 +1,33 @@
-# Stet V2 status
+# Stet status
+
+## 2026-12-10 - F10 silent-apply confirmed as shipped behaviour; docs aligned
+
+The owner confirmed on 2026-12-10 that the F10 silent-mode fix is the intended shipped behaviour: a changed, admitted silent result is applied in place through the same guarded native replacement as Review's Replace (`crates/stet-desktop/src/main.rs` `silent_finish`, verified by read-back before success is reported); a replacement refused before any paste falls back to one clipboard copy and says so; an unverified paste asks the owner to check the editor; an unchanged result reports "No changes found." and touches neither document nor clipboard; silent mode never mints or keeps an Undo grant. This entry supersedes every earlier copy-only description of silent mode (including the 2026-12-03 entry's "not exercised against a real editor" caveat below, which it leaves as the dated record of that day's verification state). Documentation was aligned to this behaviour on 2026-12-10 (root README, DECISIONS, TODO, OWNER-VERIFICATION, UI-CONTRACT §17) and left uncommitted in the working tree for owner review; no build, test run, commit or release accompanied the doc alignment.
+
+Still open (unchanged by this entry): the macOS decision (this tree is Windows 10/11 x64 only — see README "Models and hardware"), Authenticode signing for a public release (packaging currently produces unsigned artifacts), and reconciliation of the diverged `main` branch (ahead/behind origin) plus the uncommitted working-tree changes before any v2.0.0 tag or release.
+
+## 2026-12-03 - Silent mode applies in place
+
+Silent mode (F10) copied the corrected text to the clipboard, so it looked like nothing happened. A changed, admitted result is now applied in place through the same guarded native replacement as Review's Replace, and the on-screen card reports success only after read-back verification. A replacement refused before any paste falls back to one clipboard copy and says so; an unverified paste asks the owner to check the editor. Unchanged results still report “No changes found.” Silent mode never keeps an undo grant. The Shortcuts page text, the “Apply corrected text silently” label and `UI-CONTRACT.md` were updated.
+
+Verification: `cargo clippy` clean, `cargo test --workspace --locked` 1,234 passed / 20 ignored, web suite 289 passed. Candidate `.runtime/candidate-target/release/stet-v2-desktop.exe` SHA-256 `8afb23264048ffe00946842df06b15b7bb1e85a3f9d96e14ed58afea47173244`; `private-desktop-smoke.ps1 -StatusOnly` passed. The live process (PID 9340) still runs the earlier build; the in-place apply was not exercised against a real editor.
+
+## 2026-12-03 — Ling silent spelling fix & Proof Workbench OSD redesign
+
+- **Live incident diagnosis (`%LOCALAPPDATA%\Stet\V2\logs\corrections.jsonl`, `Ling-3.0-tiny-UD-Q4_K_XL.gguf`)**:
+  - Live `F10` (`mode: "silent"`, `task: "spelling"`) record `#254` (`19:27:59`, `3,470 ms`, `3` chunks) ran `Route::Spelling` (the 2-pass 24-word isolated bag-of-words protocol built for LFM3-1.7B). Without sentence context, Pass 1 fixed only `presentaion` -> `presentation` and echoed `"im":"im"`, skipping Pass 2 for contractions (`im`), fused/split words, and wrong-word keyboard typos (`or rubric or now?`, `advice me`), while `Full Correction` on the identical selection completed in `1,117 ms` (`1` chunk).
+- **Pipeline & prompt fix (`crates/stet-engine/src/lfm3.rs`, `crates/stet-engine/src/context_tests.rs`)**:
+  - Scoped `Route::Spelling` strictly to `TEMPLATE` (LFM3-1.7B) so `LING_TEMPLATE` (`Ling-3.0-tiny`) `Task::Spelling` routes through single-pass contextual `Route::Review(Some(Task::Spelling))` (`400`-byte chunks, `{"draft": ...}` -> `{"corrected": ...}`, `WireText` protection, streaming preview, and length/layout admission).
+  - Added an explicit `Some(Task::Spelling)` prompt arm in `review_system` targeting misspellings, swapped/extra/missing letters, fused/split words, missing apostrophes in contractions (`dont` -> `don't`, `im` -> `I'm`, `cant` -> `can't`), and obvious wrong-word typos while keeping grammar, punctuation, fragments, regional spellings, and original language unchanged; added unit and `context_tests.rs` integration coverage (`ling_spelling_routes_to_contextual_review_while_lfm3_keeps_word_map`, `spelling_review_system_covers_typos_contractions_fused_words_and_preserves_grammar`, `ling_spelling_uses_single_pass_contextual_review_route`).
+- **OSD redesign & centering (`crates/stet-desktop/web/osd.html`, `osd.css`, `src/osd.rs`, `tests/osd.rs`, `web/tests/osd.test.mjs`, `crates/stet-desktop/UI-CONTRACT.md`)**:
+  - Aligned the OSD card with the Proof Workbench shell: `stet-mark.svg` lockup, monospace `STET` label, `1 px` rule divider, `7×7` square status `.lamp` with semantic tint halo and `2 px` left accent stripe, `"Segoe UI"` message typography, and a `40 px` framed card inside a `54 px` logical window (`4 px / 10 px / 10 px` transparent shadow gutter). Updated `MIN_WIDTH = 240.0`, `FIXED_CHROME_WIDTH = 148.0`, `ASCII_ADVANCE = 6.8`, `WIDE_ADVANCE = 12.5`, and OSD unit/DOM tests.
+- **Verification (live `PID 9340` in `target/release` left running untouched)**:
+  - `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings`: exit `0` (`0` warnings)
+  - `cargo test --workspace --locked`: **1,232 passed, 0 failed, 20 ignored** across 57 suites
+  - `cargo test -p stet-native-tests --locked -- --test-threads=1`: **37 passed, 0 failed, 2 ignored** across 12 suites
+  - `node crates/stet-desktop/web/tests/run.mjs`: **289 passed, 0 failed, 0 skipped**
+  - Headless Chromium OSD probe (`.runtime/osd-probe-2026-12-03.png`): `5/5` states (`loading`, `success`, `info`, `warning`, clipped `720×54`), `0` console/page errors, `stet-mark.svg` loaded, `40 px` card height, horizontal center delta `0.00–0.02 px` across unclipped states, vertical center delta `0 px` on all elements.
+  - Isolated candidate release build (`.runtime/candidate-target/release/`): `stet-v2-desktop.exe` SHA-256 `70f4aacd867ba619980595b4893305a4df2b9bbf6798791fb89fcfc616d556f7`, `stet-v2-uia.exe` SHA-256 `f25956f745f82cd3b0277730f486594ba16bc5bfbf67d9c32dc6cdd94cd561cd`; `tools/verify/private-desktop-smoke.ps1 -StatusOnly`: **PASS** (`X` hid native window after non-activating reveal, evidence `%LOCALAPPDATA%\Temp\stet-native-smoke-d0dbf5c889d2448ea22e4722cf2acf90`).
 
 ## 2026-12-02 — Release rebuild, UIA 50004 fix, ModelRecovery smoke & workflow overhaul
 

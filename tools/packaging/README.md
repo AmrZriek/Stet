@@ -1,4 +1,4 @@
-# Stet V2 packaging and release steps
+# Stet packaging and release steps
 
 This folder builds the per-user Windows installer and its staged-update archive.
 The default path produces unsigned development artifacts. Pass `-Release` to
@@ -153,10 +153,12 @@ pwsh -File tools/packaging/build-installer.ps1 -VerifyOnly
 pwsh -File tools/packaging/test-packaging-guards.ps1
 
 # 3. Build the release artifacts, the staged payload and the update archive.
-pwsh -File tools/packaging/build-installer.ps1 -Version 0.1.0
+#    (-Version defaults to the version in tauri.conf.json / Cargo.toml — currently 2.0.0;
+#    pass it explicitly only to name the artefact set.)
+pwsh -File tools/packaging/build-installer.ps1 -Version 2.0.0
 
 # 4. Same, but reuse the existing target\release binaries.
-pwsh -File tools/packaging/build-installer.ps1 -Version 0.1.0 -SkipBuild
+pwsh -File tools/packaging/build-installer.ps1 -Version 2.0.0 -SkipBuild
 ```
 
 Outputs default to `target\packaging\` (gitignored): `stage-<version>\payload\`,
@@ -232,20 +234,20 @@ $root = Join-Path $env:LOCALAPPDATA "Programs\StetV2"
 
 # A staged update: verifies the archive (hashes, sizes, no traversal/symlink/bomb entries)
 # and moves the current pointer only after verification. A previous version stays on disk.
-& "$root\versions\0.1.0\stet-v2-update.exe" install $root .\stet-v2-0.2.0.zip 0.2.0 --development-unsigned
+& "$root\versions\1.5.0\stet-v2-update.exe" install $root .\stet-v2-2.0.0.zip 2.0.0 --development-unsigned
 
 # What is installed now, and the honest signing status.
-& "$root\versions\0.2.0\stet-v2-update.exe" status $root
+& "$root\versions\2.0.0\stet-v2-update.exe" status $root
 
 # Development rehearsal only: return to the newest older unsigned version.
 # Normal rollback omits this flag and requires release signature verification.
-& "$root\versions\0.2.0\stet-v2-update.exe" rollback $root --development-unsigned
+& "$root\versions\2.0.0\stet-v2-update.exe" rollback $root --development-unsigned
 
 # Launch whichever version current now selects (the Start-menu shortcut does this).
-& "$root\versions\0.1.0\stet-v2-update.exe" launch $root
+& "$root\versions\1.5.0\stet-v2-update.exe" launch $root
 
 # After an interrupted update: report leftovers. Nothing is deleted.
-& "$root\versions\0.1.0\stet-v2-update.exe" recover $root
+& "$root\versions\1.5.0\stet-v2-update.exe" recover $root
 ```
 
 When `recover` prints `retained pointer partial: ...\current.new`, a pointer
@@ -299,13 +301,13 @@ no V1 installed. Paste the observations into the release record.
 
 | # | Surface | Exact steps | Expected observation that means pass |
 |---|---|---|---|
-| 1 | Clean install | Run the signed `stet-v2-<version>-x64-unsigned.exe` as a normal user, accept the default location | Completes without an elevation prompt; `%LOCALAPPDATA%\Programs\StetV2\current` exists and its second line is `version <version>`; `versions\<version>\` holds the host and both helpers; Start-menu entry `Stet V2` exists |
-| 2 | First launch | Start Stet V2 from the Start menu | The window opens titled with the product name; no crash; the app reads and writes data under `%LOCALAPPDATA%\Stet\V2`, not a path on the build machine |
+| 1 | Clean install | Run the signed `stet-v2-<version>-x64-unsigned.exe` as a normal user, accept the default location | Completes without an elevation prompt; `%LOCALAPPDATA%\Programs\StetV2\current` exists and its second line is `version <version>`; `versions\<version>\` holds the host and both helpers; Start-menu entry `Stet` exists |
+| 2 | First launch | Start Stet from the Start menu | The window opens titled with the product name; no crash; the app reads and writes data under `%LOCALAPPDATA%\Stet\V2`, not a path on the build machine |
 | 3 | Profile untouched by install | Before install, note whether `%LOCALAPPDATA%\Stet\V2` exists; after install, compare | The installer neither creates nor changes `%LOCALAPPDATA%\Stet\V2` |
 | 4 | Update keeps the old version | With version A installed, run `stet-v2-update.exe install <root> stet-v2-B.zip B --development-unsigned` from the installed A folder | `current` names B; `versions\A` is still present with its files; `status` lists both |
 | 5 | Rollback | `stet-v2-update.exe rollback <root>` with a correctly pinned signed A; use `--development-unsigned` only for the explicitly unsigned development rehearsal | `current` names A again after verification; `versions\B` is still on disk; the app starts from A; forged/missing signatures refuse without moving `current` |
 | 6 | Interrupted update | Start an install, then kill the process between staging and switch (or point the archive at a truncated file) | `current` still names the old version; `recover <root>` reports the leftover staging folder; nothing is deleted |
-| 7 | Uninstall leaves user data | Uninstall Stet V2 from Settings > Apps | The installed binaries are removed, `%LOCALAPPDATA%\Stet\V2` (profiles, settings, models) is untouched, and no `current` pointer is left pointing at a removed version. If (and only if) the `StetV2` Run value was the exact launch command for the removed version, it now targets a still-installed `current` version or is absent; any other value is unchanged |
+| 7 | Uninstall leaves user data | Uninstall Stet from Settings > Apps | The installed binaries are removed, `%LOCALAPPDATA%\Stet\V2` (profiles, settings, models) is untouched, and no `current` pointer is left pointing at a removed version. If (and only if) the `StetV2` Run value was the exact launch command for the removed version, it now targets a still-installed `current` version or is absent; any other value is unchanged |
 | 8 | Downgrade refusal | Try installing an older archive over a newer current version | Refused with a "not newer than the installed version" message; `current` unchanged |
 | 9 | Signature | Right-click the setup, Properties, Digital Signatures, after signing | The publisher signature is present and valid. **An agent cannot verify this**; it needs the owner's certificate and a clean machine |
 | 10 | Windows 10 and 11 | Repeat 1-8 on both Windows 10 and Windows 11 x64 | Same observations on both; record the OS builds. **An agent cannot run this** |

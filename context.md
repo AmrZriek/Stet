@@ -1,38 +1,110 @@
-# Stet V2 Context & State
+---
+type: context
+project: stet
+status: active
+source: D:\Projects\Software\Stet\docs\README.md
+source_sha256: 92b6775e53d6287b81325054be8589aa6903b6ced831d2cdd4614decba843a24
+copied: 2026-12-17T15:05:00Z
+renderer: sync-projects/2
+tags: [stet, context]
+---
 
-Stet is a Windows desktop application for local text correction and refinement. Model quality, latency, and application compatibility depend on the selected model, hardware, and target editor.
+# Start here - Stet
 
-Start at [current status](docs/STATUS.md) for the active build/verification pointer, [engineering guide](docs/README.md) for work rules, and [retrieval guide](docs/SEMANTIC-INDEX.md) for code-graph and semantic index lookups.
+Updated 2026-11-27. This guide routes Stet engineering work to the owning
+documents. Work within the current assignment and use the package plan for
+implementation scope and exits.
 
-## Crate Architecture
+Looking for a specific file? The [document map](file:///D:/Projects/Software/Stet/docs/DOCUMENT-MAP.md) catalogues every
+Markdown file in the workspace — active, evidence, code-level, archived and
+local-only — with what it is and when to open it.
 
-- `crates/stet-core`: Pure protection, Markdown/prose chunking, syntax/XML signatures, layout invariance (`break_runs`), and `reconcile_chunk_breaks`.
-- `crates/stet-engine`: `llama.exe` process lifecycle, constrained JSON adapter (`lfm3.rs` for LFM3 and Ling-3.0-tiny), streaming preview, NVML GPU residency checks, and CPU fallback.
-- `crates/stet-native`: Windows UIA capture/replace transaction state machine, double-read verification (`MAX_VERIFY_CHECKS = 4`), clipboard snapshot/restore, and `WindowOnly` fallback.
-- `crates/stet-native-tests`: Deterministic simulated sidecar (`standin_sidecar`), Gate 1–9 suites, and `challenger_stress_fallback`.
-- `crates/stet-uia`: Out-of-process MTA UIA COM helper (`stet-v2-uia.exe`) for `capture`, `focused_signature`, `read_range`, and `select_range`.
-- `crates/stet-desktop`: Tauri 2 / WebView2 host (`stet-v2-desktop.exe`), `ProfileLease` single-instance activation, Win32 hotkey pump, tray, telemetry (`events.jsonl`), and `web/` vanilla ES-module UI.
-- `crates/stet-store`, `crates/stet-update`, `crates/stet-wire`: Settings/history/diagnostic JSONL store, signed update manifests, and wire framing.
+The [retrieval guide](file:///D:/Projects/Software/Stet/docs/SEMANTIC-INDEX.md) covers the shared `stet` corpus,
+Codebase Memory, refresh commands and document precedence.
+The snapshots in `docs/archive/` remain hash-locked provenance and must not be edited.
 
-## Active Operational Invariants (2026-12-02)
+## Resume the current work
 
-- **Pipeline & Admission (`stet-core`, `stet-engine`)**: Constrained JSON (`lfm3::supports`) serves both LFM3 and Ling-3.0-tiny; multiline prose tries whole-paragraph first and falls back automatically to `each_line` on layout mismatch while keeping `structured_notes` whole-document. Spelling (`Route::Spelling`) merges independent + contextual passes capped at `SPELLING_MAX_WORDS = 24`. Cancel keeps a healthy `llama.exe` child `Ready` rather than stopping the server.
-- **GPU/NVML Residency (`stet-engine`, `stet-desktop`)**: `OwnedProcess`/`OwnedBackend` track `placement` (`hybrid`/`gpu`/`cpu`), `layers_on_gpu`, `cpu_model_bytes`, `gpu_model_bytes`, NVML `process_uses_gpu`, and `is_cpu_degraded()`. `RegisterSuspendResumeNotification` triggers live CUDA rechecks; silent GPU loss transitions `Error(DeviceUnavailable)` while CPU fallback keeps `Ready (CPU)` warnings visible with `Load` enabled.
-- **UIA Capture & Clipboard Fallback (`stet-uia`, `stet-native`)**: `uia::capture` recovers `TextPattern` drift on unique UTF-16 matches (`offsets_source: "unique_document_match"`), routes unusable `DocumentRange` / zero-prefix collapsed patterns and unanswered `EM_GETSEL` (`u32::MAX, u32::MAX`) on `Edit` (`50004`) controls to `Outcome::Unsupported` for guarded `capture_via_clipboard`, and preserves `Outcome::Ambiguous` for genuinely repeated selections. `Delivery::proof_consumed` mirrors `captured.consumed`, `observe`/`undo` use a `2500 ms` budget, and content-free `stage` codes flow through `require_selection` -> `parse_refusal` -> `events.jsonl` (`stage_<stage>: 1`).
-- **Desktop Lifecycle & Streaming (`stet-desktop`, `web/`)**: `"stet://stream"` emits `streamSegments` in lockstep with `inspect_snapshot` and atomic `reset(&(prefix + corrected))` to avoid flicker; template chips remain switchable during `"Correcting"` via `pending_rerun`; `WindowEvent::CloseRequested` checks `SM_SHUTTINGDOWN != 0` to avoid `tao` line-371 panics; `RuntimeEvents` and `panic.log` redact all user paths and text payloads.
+Read [STATUS](file:///D:/Projects/Software/Stet/docs/STATUS.md) for the staged build and latest evidence, then
+[TODO](file:///D:/Projects/Software/Stet/docs/TODO.md) for open work. Select the matching [implementation plan](architecture.md)
+section and [reuse strategy](file:///D:/Projects/Software/Stet/docs/REUSE-STRATEGY.md) for changes to a delivery package.
+Inspect actual source and preserve concurrent changes.
 
-## Hot-File Navigation Map (use `codebase-memory-mcp` or `rg -n`, read `<=150` lines)
+Phases 0–2 closed under the 2026-10-02 owner amendment after useful library substitutions and a practical text/clipboard check. Earlier remaining-manual-matrix instructions are historical. Keep known limitations visible in production work without restarting the probe campaign.
 
-| File | Key Symbols / Sections |
+Run desktop tests with owned fixtures and one desktop owner at a time. Read
+detailed P2 repairs and earlier handoffs when investigating those changes.
+
+The implementation root is `D:/Projects/Software/Stet/`, consolidated from the former
+`Stet v2` workspace on 2026-10-24. V1 source and retained profile files are read-only
+reference under `archive/stet-v1/`. Historical `std v2/` write paths map to the current
+implementation, never to that V1 archive. See the [workspace archive](file:///D:/Projects/Software/Stet/archive/README.md)
+and [consolidation record](file:///D:/Projects/Software/Stet/docs/evidence/workspace-consolidation-2026-10-24.md) for retained
+paths and retired artifacts.
+
+## Document ownership
+
+| Document | Owns / when to read |
 |---|---|
-| `crates/stet-desktop/src/main.rs` | `parse_refusal`, `explain_capture_failure`, `capture_and_protect`, `inspect_snapshot`, `main`, `mod operation_tests`, `mod silent_tests` |
-| `crates/stet-native/src/clip.rs` | `classify_format`, `Snapshot`, `live_publish_text`, `PasteSession`, `mod tests` |
-| `crates/stet-engine/src/lfm3.rs` | `supports`, `Preview`, `flush_preview`, `plan_chunks`, `correct_lfm3`, `mod tests` |
-| `crates/stet-native/src/transaction.rs` | `NativeSession`, `capture_from`, `capture_via_clipboard`, `observe`, `observe_window_only`, `replace_authorized`, `require_selection` |
-| `crates/stet-desktop/web/app.js` | `showView`, `renderReview`, `renderSettings`, `render`, `applyStreamEvent`, `enterOwnedByControl`, `acceptReplacement` |
-| `crates/stet-uia/src/uia.rs` | `classify_text_pattern_mismatch`, `classify_em_getsel`, `resolve_capture_element`, `value_capture`, `capture`, `focused_signature`, `read_range` |
+| This page | Startup, continuation, authority and document maintenance |
+| [DOCUMENT-MAP](file:///D:/Projects/Software/Stet/docs/DOCUMENT-MAP.md) | Where every other Markdown file lives, what it is and when to open it |
+| [SEMANTIC-INDEX](file:///D:/Projects/Software/Stet/docs/SEMANTIC-INDEX.md) | Local semantic search over code and documents, document precedence when several generations match, and the duplicate findings |
+| [STATUS](file:///D:/Projects/Software/Stet/docs/STATUS.md) | Latest known evidence and technical-checkpoint pointer |
+| [TODO](file:///D:/Projects/Software/Stet/docs/TODO.md) | Task IDs, open gates and carried debt |
+| [OWNER-VERIFICATION](file:///D:/Projects/Software/Stet/docs/OWNER-VERIFICATION.md) | **The only owner-check list**: every remaining owner-only check by surface, with steps, the observation that means pass, the automated evidence behind it and what only a human can observe. Nothing in it is claimed as passed |
+| [IMPLEMENTATION-PLAN](architecture.md) | All package deliverables, dependencies, exits and release checks |
+| [DECISIONS](decisions.md) | Current amendments and unresolved choices |
+| [REUSE-STRATEGY](file:///D:/Projects/Software/Stet/docs/REUSE-STRATEGY.md) | Component selection, provenance, compatibility and adoption |
+| [DESIGN](file:///D:/Projects/Software/Stet/docs/DESIGN.md) | Desktop surface, colour and interaction rules; read before changing UI appearance or Review behavior |
+| [P2-SCOPE](file:///D:/Projects/Software/Stet/docs/P2-SCOPE.md), [repair plan](file:///D:/Projects/Software/Stet/docs/P2-CORRECTNESS-PLAN.md), [checkpoint](file:///D:/Projects/Software/Stet/docs/P2-CORRECTNESS-CHECKPOINT.md) | Technical resumption, correctness design and bounded native fixture contract |
+| [CODEX-COMPUTER-USE-HANDOFF](file:///D:/Projects/Software/Stet/docs/CODEX-COMPUTER-USE-HANDOFF.md) | Completed GPT-6 Luna GUI-testing assignment and its dispatch receipt; do not rerun by default |
+| [Detailed contracts](file:///D:/Projects/Software/Stet/docs/contracts/README.md) | Product requirements, settings map, prompts/evaluation and V1 reuse; read by task |
+| [Design HTML](file:///D:/Projects/Software/Stet/docs/design/ui-draft-proof-workbench.html) | Owner-liked visual direction; approved behavior overrides draft-only controls |
+| [Logo reference](file:///D:/Projects/Software/Stet/logo.svg) and [design draft](file:///D:/Projects/Software/Stet/docs/design/ui-draft-proof-workbench.html) | Current light-blue framed-caret mark and approved warm palette; the older amber caret logo was retired |
+| [Workspace archive](file:///D:/Projects/Software/Stet/archive/README.md), [document archive](file:///D:/Projects/Software/Stet/docs/archive/README.md) and dated evidence | V1/reference files, superseded documents or a specific prior result; never a competing task list |
+| [Document map §7](file:///D:/Projects/Software/Stet/docs/DOCUMENT-MAP.md#7-archive--docsarchive) | File-by-file index of all three archive collections, including the original rewrite plan |
 
-## Permanent Adversarial Test Suites & Canonical Docs
+## Authority
 
-- **Adversarial Suites**: `crates/stet-core/tests/challenger_stress.rs`, `crates/stet-desktop/tests/adversarial_challenge.rs`, `crates/stet-native-tests/tests/challenger_stress_fallback.rs`
-- **Canonical Docs**: [README.md](README.md), [crates/stet-core/README.md](crates/stet-core/README.md), [crates/stet-native/README.md](crates/stet-native/README.md), [crates/stet-desktop/README.md](crates/stet-desktop/README.md), [docs/STATUS.md](docs/STATUS.md), [docs/STATUS-ARCHIVE-2026-11.md](docs/STATUS-ARCHIVE-2026-11.md)
+Current explicit owner instructions and safety rules come first. DECISIONS amends the [approved product baseline](file:///D:/Projects/Software/Stet/docs/contracts/DECISION-BRIEF.md). IMPLEMENTATION-PLAN governs execution; detailed task contracts retain requirements except where explicitly amended. STATUS/TODO/reports describe evidence, not permission to weaken requirements.
+
+Old rewrite plans, session prompts, model routing and alternative designs are archived, not
+lost. All forty survive byte-identically at
+[archive/2026-09-30-consolidation/reference/rewrite/](file:///D:/Projects/Software/Stet/docs/archive/2026-09-30-consolidation/reference/rewrite);
+start from its [INDEX](file:///D:/Projects/Software/Stet/docs/archive/2026-09-30-consolidation/reference/rewrite/INDEX.md) if you
+need the original reasoning. Their phase numbering, Rust-only frontend interpretation,
+in-place migration/deletion, old guard rules and stale provider/model availability do not
+govern. The five detailed contracts retain their original text; [their index](file:///D:/Projects/Software/Stet/docs/contracts/README.md)
+explains historical paths and superseded clauses.
+
+## Continue implementation across gates
+
+Implement and verify the next scoped task, record evidence, then continue to the next unblocked task after lead acceptance. Package boundaries do not require the owner to say “continue.” One integrator owns composition/manifests; delegate only when currently authorized. Preserve other sessions' work and do not commit it as your own.
+
+Ask the owner only for unavailable artifacts/environment, required physical/human judgment, an unresolved consequential product choice, or an action requiring separate permission. Prepare the build, exact short steps and expected observations first; bundle shared setup. Continue useful independent work inside the current package while waiting. An unanswered request is neither approval nor a pass. Routine reading, coding and tests stay with the agent.
+
+After three failed hypotheses, stop code changes and reassess evidence. Read-only diagnosis may continue; ask for context only if it blocks a useful next step. Stop an injected-input route when its visible control fails. Do not reset failure counts by changing models or rewriting the plan.
+
+A pause report states reached outcome/evidence, exact owner action, why the owner is needed, prepared artifacts, and the next action after the reply. Preserve the implementation objective across compaction; checkpoint honestly when a hard limit prevents further work.
+
+## Keep documents small and current
+
+Update STATUS for a changed checkpoint, TODO for a changed gate, and DECISIONS for a material choice with explicit supersession. Put detailed attempts in one dated report. Read progressively; do not ingest the archive each session or repeat checks without changed inputs, failure or unresolved concern.
+
+After a package closes, archive its execution-only scope/repair/checkpoint documents after transferring surviving requirements into active contracts and linking final evidence. Preserve identities/results; no deletion. Add a document only if an existing owner cannot hold the information clearly. Retired handoffs and provider/session narratives stay retired.
+
+Update [DOCUMENT-MAP](file:///D:/Projects/Software/Stet/docs/DOCUMENT-MAP.md) in the same edit whenever a document is added,
+removed, promoted, archived or renamed, or a link target moves. It stays navigation only.
+Byte-identical snapshots and pre-edit copies are hash-locked in the archive manifests: never
+edit one to repair a link. Record the defect in the map and give the current location there.
+
+Use `docs/evidence/` for portable run reports, `.runtime/` for raw local output, and
+`.planning/` for local task checkpoints. The former root `evidence/` and obsolete
+runtime/spike artifacts were retired during workspace cleanup. Historical reports
+retain the paths they observed at the time of the run.
+
+## Completion and external prerequisites
+
+Done means all mandatory Windows gates pass: product journeys, native safety/compatibility, engine/model/prompt qualification, installation/update/rollback and provenance. Missing mandatory evidence means incomplete. Publishing/cutover/system changes require separate authorization; Mac release has its hardware gate.
+
+Transfer does not bundle V1 source, personal profiles, backend/model artifacts or the build/desktop environment. Obtain read-only V1 source for reuse, identified backend/GGUF artifacts for engine tests, and real Windows/display/IME setup for desktop gates. Maps/screenshots do not replace these inputs. Mac requires hardware.

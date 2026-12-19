@@ -115,7 +115,7 @@ test("shortcut rows surface conflicts and mode labels", () => {
   assert.equal(rows.length, 2);
   assert.equal(rows[0].conflict, null);
   assert.equal(rows[0].modeLabel, "Open review");
-  assert.equal(rows[1].modeLabel, "Copy corrected text silently");
+  assert.equal(rows[1].modeLabel, "Apply corrected text silently");
   assert.equal(rows[1].conflict, "F9 is already used by review");
   assert.match(rows[0].taskName, /Full Correction/);
 });

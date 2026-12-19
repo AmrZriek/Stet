@@ -379,8 +379,8 @@ fn refuses_a_destination_that_is_a_file() {
 fn junction(link: &std::path::Path, target: &std::path::Path) {
     let status = std::process::Command::new("cmd")
         .args(["/c", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
+        .arg(support::cmd_path(link))
+        .arg(support::cmd_path(target))
         .output()
         .expect("mklink runs");
     assert!(

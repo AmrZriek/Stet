@@ -614,13 +614,13 @@ fn every_breadth_case_reaches_the_model_as_markers_in_the_user_role() {
 }
 
 #[test]
-fn paragraph_blank_line_normalization_is_admitted() {
-    // Consecutive blank lines > 2 clamped to 2 (run.min(2)) allows LLM blank line normalization
-    // between paragraphs (e.g. 3 newlines normalized to 2) without triggering LayoutMismatch.
+fn paragraph_blank_line_density_drift_restores_original_runs() {
+    // Blank-line density drift (source 3/4 newlines, model 2) restores the
+    // source's exact separator runs instead of admitting the collapsed form.
     let source = "First paragraph.\n\n\nSecond paragraph.\n\n\n\nThird paragraph.";
     let document = full_correction(source, &[]).unwrap();
     let normalized = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.";
-    assert_eq!(document.reconstruct(normalized), Ok(normalized.into()));
+    assert_eq!(document.reconstruct(normalized), Ok(source.into()));
 
     // Single-newline density drift restores the original's exact paragraph breaks.
     assert_eq!(

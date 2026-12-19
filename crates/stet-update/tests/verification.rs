@@ -593,8 +593,8 @@ fn refuses_a_reparse_point_signature_sidecar() {
     if std::os::windows::fs::symlink_file(&target_sidecar, &link).is_err() {
         let output = std::process::Command::new("cmd")
             .args(["/c", "mklink"])
-            .arg(&link)
-            .arg(&target_sidecar)
+            .arg(support::cmd_path(&link))
+            .arg(support::cmd_path(&target_sidecar))
             .output()
             .expect("mklink runs");
         assert!(
@@ -625,8 +625,8 @@ fn refuses_a_junction_inside_the_payload_tree() {
     let link = folder.join("linked-assets");
     let status = std::process::Command::new("cmd")
         .args(["/c", "mklink", "/J"])
-        .arg(&link)
-        .arg(&outside)
+        .arg(support::cmd_path(&link))
+        .arg(support::cmd_path(&outside))
         .output()
         .expect("mklink runs");
     assert!(

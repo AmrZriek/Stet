@@ -285,8 +285,8 @@ fn update_layout_refuses_junction_directories_before_writing_payloads() {
         let outside = support::scratch("layout-junction-outside");
         let output = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
-            .arg(root.root().join(child))
-            .arg(&outside)
+            .arg(support::cmd_path(&root.root().join(child)))
+            .arg(support::cmd_path(&outside))
             .output()
             .expect("junction fixture");
         assert!(
@@ -331,8 +331,8 @@ fn switching_refuses_layout_ancestors_redirected_after_verification() {
         std::fs::rename(&original, &retained).expect("retain original fixture directory");
         let output = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
-            .arg(&original)
-            .arg(&retained)
+            .arg(support::cmd_path(&original))
+            .arg(support::cmd_path(&retained))
             .output()
             .expect("junction fixture");
         assert!(
@@ -401,8 +401,8 @@ fn rollback_refuses_redirected_previous_version_or_versions_directory() {
         std::fs::rename(&redirected, &outside).expect("retain fixture outside install tree");
         let output = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
-            .arg(&redirected)
-            .arg(&outside)
+            .arg(support::cmd_path(&redirected))
+            .arg(support::cmd_path(&outside))
             .output()
             .expect("junction fixture");
         assert!(

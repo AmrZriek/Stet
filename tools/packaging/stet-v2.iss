@@ -26,7 +26,7 @@
 ;     authority and artifact digests are owner steps documented in
 ;     tools/packaging/README.md. Never label the produced setup "signed".
 
-#define AppName "Stet V2"
+#define AppName "Stet"
 #define AppPublisher "Stet"
 #define PointerHeader "stet-update-pointer 1"
 
@@ -50,7 +50,7 @@ AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 VersionInfoVersion={#VersionInfoVersion}
 VersionInfoProductName={#AppName}
-VersionInfoDescription=Stet V2 per-user installer
+VersionInfoDescription=Stet per-user installer
 DefaultDirName={localappdata}\Programs\StetV2
 DisableDirPage=yes
 DisableProgramGroupPage=yes

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Build a staged-update archive for Stet V2 from a built payload folder.
+    Build a staged-update archive for Stet from a built payload folder.
 
 .DESCRIPTION
     Generate and verify the payload manifest before archiving. With -Release,

@@ -1,13 +1,17 @@
-//! V1-style on-screen status display.
+//! Proof Workbench on-screen status display.
 //!
 //! A small, frameless, always-on-top tool window at the bottom-center of the work area
 //! holding the pointer. It never takes focus, never appears in the taskbar and has no
 //! editing, clipboard or undo authority: the page only renders the text it is given.
 //!
-//! Visual contract (from V1 `stet/ui/osd.py`): dark card, `STET` label, colored dot and
-//! one short message; 160 ms fade in, 2.5 s hold, 400 ms fade out. A `Loading` message
-//! stays visible until replaced. A replacement bumps a sequence number, so a dismissal
-//! timer started by an older message can never hide a newer one.
+//! Visual contract: the same flat `#181b20` app-bar surface, `#383e46` rule and
+//! `stet-lockup.svg` wordmark used across the rest of the desktop UI, followed by a quiet
+//! rule divider, a flat 7 px square status lamp and one regular-weight sans-serif message.
+//! No colored edge stripe, glassy gradient or halo. The 40 px card is hugging its content
+//! inside a 54 px logical window (`4 px / 10 px / 10 px` transparent shadow gutter); 160 ms
+//! fade in, 2.5 s hold, 400 ms fade out. A `Loading` message stays visible until replaced.
+//! A replacement bumps a sequence number, so a dismissal timer started by an older message
+//! can never hide a newer one.
 //!
 //! The host declares this module and gives the `osd` window event capability.
 //! Its local page loads external scripts/styles under the existing self-only CSP.
@@ -45,19 +49,19 @@ const DISMISS_AFTER_MS: u64 = FADE_IN_MS + HOLD_MS + FADE_OUT_MS;
 /// A loading message with no page to render it must not leave an invisible topmost window.
 const PAGE_LOAD_WATCHDOG_MS: u64 = 5000;
 
-const WINDOW_HEIGHT: f64 = 44.0;
+/// 40 px card matching `#app-bar` plus 4 px top / 10 px bottom transparent shadow gutter.
+const WINDOW_HEIGHT: f64 = 54.0;
 const BOTTOM_GAP: f64 = 52.0;
-const MIN_WIDTH: f64 = 220.0;
+const MIN_WIDTH: f64 = 196.0;
 const MAX_WIDTH: f64 = 720.0;
-/// Left/right padding, label and dot, at 1x.
-const FIXED_CHROME_WIDTH: f64 = 100.0;
-const MONO_ADVANCE: f64 = 7.4;
-const WIDE_ADVANCE: f64 = 12.0;
+/// Transparent shadow gutter (20 px) plus card borders, padding, lockup, divider,
+/// gaps and status lamp at 1x: 161.27 px measured in Chromium; keep 0.73 px headroom.
+const FIXED_CHROME_WIDTH: f64 = 162.0;
 
 /// The three V1 states plus `Info` for guidance and empty-selection hints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OsdKind {
-    /// Amber dot, pulsing; remains until replaced.
+    /// Amber dot; remains until replaced.
     ///
     /// Only a progress card owned by the worker may use this kind: the settle that ends its
     /// operation replaces it, and that settle's tidy-up clears it. A state report such as
@@ -452,18 +456,35 @@ pub(crate) fn placement(
     }
 }
 
-/// Conservative monospace estimate so the frameless window hugs short messages and
-/// stops growing on long ones. The page ellipsizes anything that still does not fit.
+/// Conservative sans-serif estimate so the frameless window hugs short messages and
+/// stops growing on long ones. The card itself hugs its content; the page ellipsizes
+/// anything that still does not fit.
 pub(crate) fn estimated_width(message: &str) -> f64 {
-    let text: f64 = message
-        .chars()
-        .map(|character| match character {
-            '\t' => MONO_ADVANCE * 4.0,
-            character if character.is_ascii() => MONO_ADVANCE,
-            _ => WIDE_ADVANCE,
-        })
-        .sum();
+    let text: f64 = message.chars().map(estimated_advance).sum();
     (FIXED_CHROME_WIDTH + text).clamp(MIN_WIDTH, MAX_WIDTH)
+}
+
+/// Upper-bound Segoe UI 12.5 px advances measured in Chromium, rounded up so the
+/// frameless window never clips a message before its own ellipsis at `MAX_WIDTH`.
+/// The card itself hugs its content, so any small overestimate is invisible gutter.
+fn estimated_advance(character: char) -> f64 {
+    match character {
+        '\t' => 28.0,
+        ' ' => 3.8,
+        'i' | 'j' | 'l' | 'I' | '.' | ',' | ':' | ';' | '\'' => 3.6,
+        'f' | 'r' | 't' | 'J' => 4.8,
+        's' => 5.7,
+        'c' | 'x' | 'v' | 'y' | 'z' => 6.5,
+        'm' => 11.2,
+        'w' => 9.5,
+        'M' | 'W' | '@' | '%' | '&' => 12.3,
+        'A' | 'B' | 'D' | 'E' | 'F' | 'G' | 'H' | 'K' | 'N' | 'O' | 'P' | 'Q' | 'R' | 'U' => 9.8,
+        'C' | 'L' | 'S' | 'T' | 'V' | 'X' | 'Y' | 'Z' => 8.2,
+        '0'..='9' | '+' | '=' | '<' | '>' | '^' | '~' => 9.0,
+        'a'..='z' => 7.8,
+        character if character.is_ascii() => 9.0,
+        _ => 15.0,
+    }
 }
 
 pub(crate) fn payload(sequence: u64, message: &str, kind: OsdKind) -> Value {

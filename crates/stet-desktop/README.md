@@ -1,6 +1,6 @@
 # Stet desktop application host
 
-The single 40 px app bar uses `web/stet-lockup.svg`: the framed-caret mark and constructed STET caps at 22 px tall, both in the main text colour `#f0f1f3`, separated by the ordinary border rule `#383e46`. `web/stet-mark.svg` is the same mark alone. The reference mark is [logo.svg](../../logo.svg), and the warm palette follows the approved [Proof Workbench draft](../../docs/design/ui-draft-proof-workbench.html). The Windows executable uses `icons/stet.ico` at 16, 24, 32, 48, 64, 128 and 256 px. Build a fresh candidate before evaluating the rendered app.
+The single 40 px app bar uses `web/stet-lockup.svg`: the framed-caret mark and constructed STET caps at 22 px tall, both in the main text colour `#f0f1f3`, separated by the ordinary border rule `#383e46`. `web/stet-mark.svg` is the same mark alone. The reference mark is [logo.svg](../../logo.svg), which carries the current light-blue (`#dce5ee`) framed caret from the icon raster; `web/stet-mark.svg` and `web/stet-lockup.svg` render the same geometry in the main text colour. The warm palette follows the approved [Proof Workbench draft](../../docs/design/ui-draft-proof-workbench.html). The Windows executable uses `icons/stet.ico` at 16, 24, 32, 48, 64, 128 and 256 px. Build a fresh candidate before evaluating the rendered app.
 
 Stet runs on Tauri/WebView2 and uses the approved Proof Workbench appearance.
 The [UI contract](UI-CONTRACT.md) owns interactions and the native bridge.
