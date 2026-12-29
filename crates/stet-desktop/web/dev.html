@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stet — design preview</title>
+<link rel="stylesheet" href="style.css">
+<script src="dev-mock.js"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body data-boot="loading">
+<a class="skip-link" href="#main-content">Skip to main content</a>
+<header class="app-bar" data-tauri-drag-region>
+  <img class="brand-lockup" src="stet-lockup.svg" alt="Stet" draggable="false" data-tauri-drag-region>
+  <span class="app-view" id="app-view-label" data-tauri-drag-region>Review</span>
+  <span class="app-status" id="model-state" data-tauri-drag-region>
+    <i class="lamp lamp-info" id="model-lamp" aria-hidden="true"></i>
+    <span id="model-state-text">Connecting…</span>
+  </span>
+  <div class="app-controls">
+    <button class="app-control" type="button" id="app-back" data-view-target="review" aria-label="Back to review" title="Back to review" hidden>←</button>
+    <button class="app-control" type="button" id="app-settings" data-view-target="settings" data-settings-page="general" aria-label="Settings" title="Settings"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3.9"/><circle cx="8" cy="8" r="1.4"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg></button>
+    <button class="app-control" type="button" data-action="open-help" aria-label="Help: About and Diagnostics" title="Help">?</button>
+    <button class="app-control" type="button" id="app-minimize" aria-label="Minimize Stet" title="Minimize">–</button>
+    <button class="app-control app-close" type="button" id="app-close" aria-label="Close Stet to the tray" title="Close to tray">×</button>
+  </div>
+</header>
+<main id="main-content" tabindex="-1">
+  <p class="boot-state" id="boot-state" role="status">Connecting to Stet…</p>
+  <div class="banner banner-boot" id="boot-error" role="alert" hidden>
+    <p id="boot-error-text"></p>
+    <button class="btn compact" type="button" data-action="boot-retry">Retry connection</button>
+  </div>
+  <p class="notice" id="notice" role="status" aria-live="polite" hidden></p>
+  <div class="banner banner-stop" id="worker-stopped" role="alert" hidden>
+    <p id="worker-stopped-text"></p>
+  </div>
+
+  <section class="view" id="view-review" aria-label="Review correction">
+    <div class="window">
+      <div class="review-toolbar">
+        <label class="label inline" for="strength-select">Correction</label>
+        <select class="field" id="strength-select" aria-label="Correction strength for the next capture"></select>
+        <span class="grow"></span>
+        <button class="btn quiet compact model-chip" type="button" id="review-model" data-view-target="settings" data-settings-page="models" title="Which model is in use — open model settings">
+          <i class="lamp lamp-warn" id="review-model-lamp" aria-hidden="true"></i><span id="review-model-name">No model selected</span>
+        </button>
+      </div>
+      <div class="template-strip" id="template-strip" aria-label="Templates for the next capture">
+        <span class="strip-label">Templates</span>
+        <span id="template-chips"></span>
+        <button class="btn quiet compact" type="button" data-view-target="settings" data-settings-page="writing">Manage…</button>
+      </div>
+      <p class="unavailable-line" id="surface-unavailable" role="note" hidden></p>
+      <div class="document-heading">
+        <span id="document-label">Selected text</span>
+        <span class="diff-key" id="diff-key" hidden>
+          <span><i class="swatch swatch-red"></i>Removed</span>
+          <span><i class="swatch swatch-green"></i>Correction</span>
+          <span><i class="swatch swatch-blue"></i>Edited</span>
+        </span>
+        <span class="grow"></span>
+        <span id="changes">No correction yet</span>
+        <span id="applied-instructions"></span>
+      </div>
+      <div class="refusal" id="review-refusal" role="alert" hidden>
+        <p class="refusal-title" id="review-refusal-title"></p>
+        <p class="refusal-reason" id="review-refusal-reason"></p>
+        <button class="btn compact" type="button" id="review-refusal-lines" data-action="correct-each-line" hidden>Correct each line</button>
+        <p class="helper" id="review-line-note" hidden>Keeps your line breaks. Each line is corrected separately (long lines at sentence breaks), so grammar across lines is not checked.</p>
+      </div>
+      <div class="review-document" id="review" tabindex="0" aria-label="Selectable inline changes" dir="auto"></div>
+      <div class="review-meta"><span id="chunk-note"></span><span class="grow"></span><span id="size"></span></div>
+      <p class="action-reason" id="action-reason" role="status" hidden></p>
+      <details class="model-requests review-checks" id="replacement-checks" hidden><summary>Replacement target checks</summary><pre class="request-text" id="replacement-checks-text"></pre></details>
+      <div class="review-actions" id="review-actions">
+        <button class="btn quiet compact" type="button" id="ask-about-text" data-action="ask">Ask about this text</button>
+        <span class="grow"></span>
+        <button class="btn compact" type="button" id="retry" data-action="retry" hidden>Retry replacement</button>
+        <button class="btn compact" type="button" id="undo" data-action="undo" hidden>Undo replacement</button>
+        <button class="btn compact danger" type="button" id="cancel" data-action="cancel" hidden>Cancel</button>
+        <button class="btn compact" type="button" id="copy-original" data-action="copy-original">Copy original</button>
+        <button class="btn compact" type="button" id="copy-all" data-action="copy-corrected">Copy corrected</button>
+        <button class="btn primary" type="button" id="replace" data-action="replace">Replace selection</button>
+      </div>
+      <div class="clipboard-recovery" id="clipboard-recovery" hidden>
+        <span class="clipboard-recovery-copy" id="clipboard-recovery-copy" title="Paste consumption is uncertain. The corrected text stays on the clipboard and the prior clipboard is held in memory. Restoring now can affect a delayed paste."><i class="lamp lamp-warn" aria-hidden="true"></i><span id="clipboard-recovery-text">Paste unverified - clipboard held for recovery.</span></span>
+        <span class="grow"></span>
+        <button class="btn compact" id="clipboard-restore" type="button" data-action="clipboard-restore">Restore prior clipboard</button>
+        <button class="btn compact" id="clipboard-keep" type="button" data-action="clipboard-keep">Keep current clipboard</button>
+      </div>
+      <div class="window-foot">
+        <button class="foot-link" type="button" id="original-toggle" aria-expanded="false" aria-controls="original-panel">Captured original</button>
+        <button class="foot-link" type="button" id="edit-correction" data-action="edit-correction">Edit correction</button>
+        <button class="foot-link" type="button" id="keep-all" data-action="keep-all" disabled>Keep all original</button>
+        <button class="foot-link" type="button" id="rerun" data-action="rerun">Rerun</button>
+        <button class="foot-link" type="button" id="discard" data-action="discard">Discard</button>
+        <span class="grow"></span>
+        <span class="foot-delivery" id="delivery"></span>
+      </div>
+      <pre class="original-panel" id="original-panel" dir="auto" hidden></pre>
+    </div>
+    <p class="status-line" id="status-bar"><span id="status" role="status" aria-live="polite">Starting…</span><span id="native-state" hidden></span></p>
+    <p class="error-line" id="diagnostic-error" role="status" hidden></p>
+  </section>
+
+  <section class="view" id="view-history" aria-label="Correction history">
+    <div class="window">
+      <div class="history-consent">
+        <div class="history-consent-head">
+          <label class="toggle-line"><input type="checkbox" id="history-enabled"> <span id="history-consent-label">Store corrections locally</span></label>
+          <span id="history-total">Recording off</span>
+        </div>
+        <p class="helper" id="history-consent-text">History stores the original and corrected text locally on this device.</p>
+        <p class="helper" id="history-disable-note">Turning history off stops new recordings; existing records are kept.</p>
+      </div>
+      <div class="history-tools">
+        <input class="field" id="history-search" type="search" placeholder="Search stored corrections" aria-label="Search stored corrections">
+        <span class="grow"></span>
+        <span id="history-summary"></span>
+        <button class="btn compact danger" type="button" id="history-clear" data-action="history-clear">Clear history…</button>
+      </div>
+      <div class="history-grid">
+        <div class="history-list" id="history-list" aria-label="Stored corrections"></div>
+        <div class="history-detail" id="history-detail"></div>
+      </div>
+      <div class="window-foot"><span id="history-note"></span></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-settings" aria-label="Settings">
+    <div class="settings-grid">
+      <nav class="setting-nav" id="settings-nav" aria-label="Settings sections">
+        <button class="setting-link" type="button" data-settings="general" aria-current="page">General</button>
+        <button class="setting-link" type="button" data-settings="shortcuts">Shortcuts</button>
+        <button class="setting-link" type="button" data-settings="writing">Writing</button>
+        <button class="setting-link" type="button" data-settings="models">Models</button>
+        <button class="setting-link" type="button" data-settings="chat">Chat</button>
+        <button class="setting-link" type="button" data-settings="about">About &amp; Diagnostics</button>
+      </nav>
+      <div class="setting-panel">
+        <div class="setting-page active" id="settings-general" aria-label="General settings">
+          <h2>General</h2><p class="page-lead">Startup, history and the behaviour of this window.</p>
+          <h3>Startup</h3>
+          <div class="setting-row"><span class="label">Welcome on launch</span><div><label class="toggle-line"><input type="checkbox" id="general-show-welcome" data-setting="general.show_welcome"> Show the startup screen every time Stet opens</label><p class="helper">Keep this checked to open on the Welcome startup screen every launch, or uncheck to open directly in Review.</p><button class="btn compact" type="button" data-view-target="welcome">Open startup screen</button></div></div>
+          <div class="setting-row"><span class="label">Model on launch</span><div><label class="toggle-line"><input type="checkbox" id="general-autoload-model" data-setting="models.correction.autoload"> Load correction model automatically on startup</label><p class="helper">Uncheck to pause startup model loading until you press Load model or your Review shortcut.</p></div></div>
+          <div class="setting-row"><span class="label">Start at login</span><div><label class="toggle-line"><input type="checkbox" id="general-startup" data-setting="general.startup_requested"> <span id="general-startup-label">Start Stet with Windows</span></label><p class="helper" id="general-startup-status">Checking startup registration…</p><button class="btn compact" type="button" id="general-startup-replace" data-action="startup-replace" hidden>Replace existing startup entry</button></div></div>
+          <h3>History</h3>
+          <div class="setting-row"><span class="label">Stored corrections</span><div><p id="general-history-summary"></p><button class="btn compact" type="button" data-view-target="history">Open History</button></div></div>
+          <h3>Language and formatting</h3>
+          <p class="helper">Stet corrects the text you give it and does not change language, encoding or file formatting.</p>
+          <div class="btn-row"><button class="btn compact" type="button" data-action="reset-section" data-section="general">Reset General to defaults</button></div>
+        </div>
+
+        <div class="setting-page" id="settings-shortcuts" aria-label="Shortcut settings">
+          <h2>Shortcuts</h2><p class="page-lead">Each shortcut pairs a key with a correction mode: open the review, or apply the corrected text silently.</p>
+          <p class="helper" id="shortcuts-mac-fn-note" hidden>On a Mac keyboard, hold fn while pressing F9, F10, or another function-key shortcut — or turn on “Use F1, F2, etc. keys as standard function keys” in System Settings → Keyboard.</p>
+          <p class="helper" id="shortcuts-mac-permission-note" hidden>Stet needs macOS Accessibility access for selected text and global shortcuts. On macOS 26 and later, enable Stet in System Settings → Privacy &amp; Security → Device Control and Data Access; on older releases, in Privacy &amp; Security → Accessibility. After an update, macOS asks you to enable the new version again.</p>
+          <p class="helper" id="silent-note">Silent mode applies the corrected text in place, in the app you are in, without opening Stet. If the replacement is refused before pasting, it copies the text to the clipboard instead. It is not semantic screening: it can still reword text, so check the result.</p>
+          <div class="shortcut-head" aria-hidden="true"><span>Shortcut</span><span>Action</span><span>Correction</span><span></span></div>
+          <div id="shortcut-rows" class="shortcut-rows"></div>
+          <p class="error-line" id="shortcut-conflict" role="alert" hidden></p>
+          <div class="inline-editor" id="shortcut-editor" hidden>
+            <h3 id="shortcut-editor-title">Edit shortcut</h3>
+            <div class="param-grid">
+              <label class="param" for="shortcut-key">Press shortcut<input class="field" id="shortcut-key" readonly spellcheck="false" aria-describedby="shortcut-recording-status" placeholder="Press a key combination"></label>
+              <label class="param" for="shortcut-mode">Action<select class="field" id="shortcut-mode"><option value="panel">Open review</option><option value="silent">Apply corrected text silently</option></select></label>
+              <label class="param" for="shortcut-task">Correction<select class="field" id="shortcut-task"></select></label>
+            </div>
+            <p class="helper" id="shortcut-recording-status" role="status">Focus the shortcut field and press your key combination. Save applies it.</p>
+            <div class="btn-row"><button class="btn compact primary" type="button" data-action="shortcut-save">Save shortcut</button><button class="btn compact" type="button" data-action="shortcut-cancel">Cancel</button></div>
+          </div>
+          <div class="btn-row section-actions"><button class="btn compact primary" type="button" data-action="shortcut-add">Add shortcut</button><button class="btn compact" type="button" data-action="reset-section" data-section="shortcuts">Reset built-in shortcuts</button></div>
+        </div>
+
+        <div class="setting-page" id="settings-writing" aria-label="Writing settings">
+          <h2>Writing</h2><p class="page-lead">Correction strengths, reusable templates, protected terms and sampling.</p>
+          <h3>Correction strengths</h3>
+          <p class="helper">Edit names and instructions for your profile. Reset to default restores the shipped text in the editor; Save applies it.</p>
+          <div id="strength-list" class="row-list"></div>
+          <div class="btn-row"><button class="btn compact" type="button" data-action="strength-new">Add custom strength</button></div>
+          <div class="inline-editor" id="strength-editor" hidden>
+            <h3 id="strength-editor-title">Custom strength</h3>
+            <label class="param" for="strength-name">Name<input class="field" id="strength-name"></label>
+            <label class="param" for="strength-task">Base task<select class="field" id="strength-task"></select></label>
+            <label class="param" for="strength-instructions">Instructions<textarea class="field" id="strength-instructions" rows="4"></textarea></label>
+            <div class="btn-row"><button class="btn compact primary" type="button" data-action="strength-save">Save strength</button><button class="btn compact" type="button" id="strength-default" data-action="strength-default" hidden>Reset to default</button><button class="btn compact" type="button" data-action="strength-cancel">Cancel</button></div>
+          </div>
+          <h3>Templates</h3>
+          <p class="helper">Templates appear in Review and the tray. Built-in instructions can be edited in your profile and reset to the shipped default.</p>
+          <div id="template-list" class="row-list"></div>
+          <div class="btn-row"><button class="btn compact" type="button" data-action="template-new">Add custom template</button></div>
+          <div class="inline-editor" id="template-editor" hidden>
+            <h3 id="template-editor-title">Custom template</h3>
+            <label class="param" for="template-name">Name<input class="field" id="template-name"></label>
+            <label class="param" for="template-instructions">Instructions<textarea class="field" id="template-instructions" rows="4"></textarea></label>
+            <div class="btn-row"><button class="btn compact primary" type="button" data-action="template-save">Save template</button><button class="btn compact" type="button" id="template-default" data-action="template-default" hidden>Reset to default</button><button class="btn compact" type="button" data-action="template-cancel">Cancel</button></div>
+          </div>
+          <h3>Protected terms</h3>
+          <p class="helper">Names and phrases Stet should leave unchanged. Matching ignores capitalization and preserves each occurrence's original spelling. One term per entry.</p>
+          <ul class="term-list" id="term-list"></ul>
+          <div class="field-row"><input class="field" id="term-input" aria-label="New protected term" placeholder="Add a term"><button class="btn compact" type="button" data-action="protected-term-add">Add term</button></div>
+          <h3>Additional instructions</h3>
+          <label class="param" for="additional-instructions">Extra instruction appended to every correction</label>
+          <textarea class="field" id="additional-instructions" rows="3" placeholder="Optional"></textarea>
+          <div class="btn-row"><button class="btn compact" type="button" data-action="additional-instructions-save">Save instructions</button></div>
+          <h3>Sampling</h3>
+          <p class="helper">Leave any field blank to use the loaded model's default. Requested values and the last sent values are shown below.</p>
+          <div class="param-grid" id="sampling-writing"></div>
+          <p class="helper" id="sampling-writing-note" hidden></p>
+          <h3>Preserved read-only settings</h3>
+          <p class="helper">Values stored by an earlier profile are kept and displayed, never changed here.</p>
+          <div class="readonly-groups" id="readonly-writing"></div>
+        </div>
+
+        <div class="setting-page" id="settings-models" aria-label="Model settings">
+          <h2>Models</h2><p class="page-lead">The GGUF model and the local server that run on this machine.</p>
+          <p class="availability" id="model-availability"><i class="lamp lamp-info" id="model-availability-lamp" aria-hidden="true"></i><span id="model-availability-text">Unknown</span><span id="model-availability-reason"></span></p>
+          <p class="helper" id="model-operation-status" role="status" aria-live="polite"></p>
+          <p class="error-line" id="model-operation-failure" role="alert" hidden></p>
+          <button class="btn compact danger" type="button" id="model-operation-cancel" data-action="cancel" hidden>Cancel model operation</button>
+          <h3>Model in use</h3>
+          <div class="setting-row"><label class="label" for="model-active-select">Selected model</label><div><select class="field" id="model-active-select"></select><p class="helper" id="model-active-note"></p></div></div>
+          <div class="setting-row"><label class="label" for="model-path">GGUF model</label><div><div class="field-row"><input class="field" id="model-path" spellcheck="false" placeholder="Select a local GGUF"><button class="btn compact" type="button" data-action="choose-model">Browse…</button></div><p class="helper" id="model-path-state"></p></div></div>
+          <div class="setting-row"><label class="label" for="model-server">Local server</label><div><div class="field-row"><input class="field" id="model-server" spellcheck="false" placeholder="Select llama-server.exe"><button class="btn compact" type="button" data-action="choose-server">Browse…</button></div><p class="helper" id="model-server-state"></p></div></div>
+          <div class="btn-row"><button class="btn compact" type="button" data-action="paths-save">Save paths</button><button class="btn compact" type="button" data-action="load">Load model</button><button class="btn compact" type="button" data-action="model-unload">Unload</button><button class="btn compact" type="button" data-action="model-restart">Restart local server</button><button class="btn compact" type="button" id="model-keep-loaded-btn" data-action="toggle-keep-loaded" aria-pressed="false">Keep loaded: Off</button></div>
+          <h3>Loading and idle</h3>
+          <div class="setting-row"><span class="label">At startup</span><div>
+            <label class="toggle-line"><input type="radio" name="correction-autoload" value="startup" data-setting-radio="models.correction.autoload"> Load the model</label>
+            <label class="toggle-line"><input type="radio" name="correction-autoload" value="first" data-setting-radio="models.correction.autoload"> Wait for my first shortcut</label>
+            <p class="helper">Waiting keeps memory free until your first capture, which loads the model then.</p>
+          </div></div>
+          <div class="setting-row"><span class="label">While idle</span><div>
+            <label class="toggle-line"><input type="checkbox" id="correction-keep-loaded" data-setting="models.correction.keep_loaded"> Keep the correction model loaded (do not auto-release)</label>
+            <div class="field-row"><label class="helper" for="correction-idle">Release after</label><input class="field" id="correction-idle" type="number" inputmode="numeric" min="30" max="86400" step="1" data-setting-number="models.correction.idle_seconds"><span class="helper">seconds (30 to 86400)</span></div>
+            <p class="helper" id="correction-idle-note">Used only while Keep the correction model loaded is off. An open review keeps the model available; Manual Unload always stops it.</p>
+          </div></div>
+          <h3>Requested hardware</h3>
+          <p class="helper">Requested values only; the effective hardware state is reported by the running local server.</p>
+          <p class="helper" id="backend-device-state"></p>
+          <div class="param-grid" id="hardware-fields"></div>
+          <details class="model-requests"><summary>Actual launch, measured state and server defaults</summary><pre class="request-text" id="model-runtime"></pre><h3>All options advertised by this server</h3><pre class="request-text" id="model-runtime-options"></pre></details>
+          <details class="model-downloads-section" id="model-downloads"><summary>Download models and local server</summary>
+            <p class="helper">Downloads are saved in Stet’s data folder. After verification, the file is selected; use Load model to check compatibility. Existing files and cancelled downloads are kept.</p>
+            <div class="setting-row"><label class="label" for="download-backend">Local server</label><div><div class="field-row"><select class="field" id="download-backend"></select><button class="btn compact" type="button" id="download-backend-start" data-action="download-backend">Download and use</button></div><p class="helper" id="download-backend-licenses"></p></div></div>
+            <div class="setting-row"><label class="label" for="download-model">Model</label><div><div class="field-row"><select class="field" id="download-model"></select><button class="btn compact" type="button" id="download-model-start" data-action="download-model">Download and use</button></div><p class="helper" id="download-model-note"></p><button class="btn compact" type="button" id="download-model-preset" data-action="model-sampling-preset">Use this model's settings</button><p class="helper" id="download-model-license"></p></div></div>
+            <p class="helper" id="download-status" role="status" aria-live="polite"></p>
+            <progress class="download-progress" id="download-progress" max="1" value="0" aria-label="Downloaded bytes" hidden></progress>
+            <div class="btn-row"><button class="btn compact" type="button" id="download-cancel" data-action="cancel" hidden>Cancel download</button></div>
+            <div class="setting-row"><span class="label">Server preference</span><div><p id="backend-preference"></p></div></div>
+          </details>
+          <h3>Preserved read-only settings</h3>
+          <p class="helper">Advanced values stored by an earlier profile are kept and displayed, never changed here.</p>
+          <div class="readonly-groups" id="readonly-models"></div>
+        </div>
+
+        <div class="setting-page" id="settings-chat" aria-label="Chat settings">
+          <h2>Chat</h2><p class="page-lead">Chat reads the text you are reviewing. It never pastes or replaces text in another app.</p>
+          <p class="helper" id="chat-settings-state"></p>
+          <div class="setting-row"><label class="label" for="chat-settings-mode">Session mode</label><div><select class="field" id="chat-settings-mode"><option value="conversation">Conversation · remembers earlier messages</option><option value="single">Single response · starts fresh each message</option></select></div></div>
+          <div class="setting-row"><label class="label" for="chat-settings-model">Chat model</label><div><div class="field-row"><input class="field" id="chat-settings-model" spellcheck="false" placeholder="Inherits correction"><button class="btn compact" type="button" data-action="choose-chat-model">Browse…</button><button class="btn compact" type="button" data-action="chat-model-save">Save</button><button class="btn compact" type="button" data-action="chat-model-inherit">Inherit correction model</button></div><p class="helper" id="chat-settings-model-state"></p></div></div>
+          <div id="chat-lifecycle" hidden>
+            <h3>Loading and idle</h3>
+            <p class="helper">A separate Chat model always loads on your first message and keeps its own idle clock.</p>
+            <div class="setting-row"><span class="label">While idle</span><div>
+              <label class="toggle-line"><input type="checkbox" id="chat-keep-loaded" data-setting="models.chat.keep_loaded"> Keep the chat model loaded</label>
+              <div class="field-row"><label class="helper" for="chat-idle">Release after</label><input class="field" id="chat-idle" type="number" inputmode="numeric" min="30" max="86400" step="1" data-setting-number="models.chat.idle_seconds"><span class="helper">seconds (30 to 86400)</span></div>
+              <p class="helper">Used only while Keep the chat model loaded is off. Manual Unload stops it too.</p>
+            </div></div>
+          </div>
+          <h3>Requested sampling for chat</h3>
+          <p class="helper">Independent of correction sampling. Leave any field blank to use the loaded model's default.</p>
+          <div class="param-grid" id="sampling-chat"></div>
+          <p class="helper" id="sampling-chat-note" hidden></p>
+          <h3>Shared model and context settings</h3>
+          <p class="helper">Chat uses these shared launch settings too. The shipped context request is 8192 tokens. The summary below keeps the saved request, the resolved launch, what the server reported at startup, and the capacity Stet measured from /slots on the last run separate; no value is inferred from another.</p>
+          <div class="param-grid" id="chat-hardware-fields"></div>
+          <p class="helper" id="chat-context-source"></p>
+          <dl class="context-summary" id="chat-context-summary"></dl>
+          <p class="helper">Other server options use the server's defaults unless the actual launch or JSON payload below sets them.</p>
+          <details class="model-requests"><summary>Actual launch, measured state and server defaults</summary><pre class="request-text" id="chat-runtime"></pre><h3>All options advertised by this server</h3><pre class="request-text" id="chat-runtime-options"></pre></details>
+          <h3>Preserved advanced values</h3>
+          <div class="readonly-groups" id="readonly-chat-model"></div>
+          <details class="model-requests"><summary>All stored model and inference settings</summary><pre class="request-text" id="chat-stored-model-settings"></pre></details>
+          <p class="helper">Chat never pastes or replaces text; Copy is the only way an answer leaves this window.</p>
+        </div>
+
+        <div class="setting-page" id="settings-about" aria-label="About and diagnostics settings">
+          <h2>About &amp; Diagnostics</h2>
+          <p class="page-lead">Version, updates, diagnostics and the known limitations.</p>
+          <div class="about-mount" id="settings-about-mount"></div>
+          <details class="model-requests request-diagnostics"><summary>Model request inspection</summary><p class="helper">Requests can include selected text and chat messages. They stay in memory until the review or conversation is cleared.</p><h3>Writing requests</h3><div id="settings-requests-writing"></div><h3>Chat requests</h3><div id="settings-requests-chat"></div></details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-chat" aria-label="Chat">
+    <div class="window">
+      <div class="chat-surface" id="chat-surface" aria-live="polite" aria-label="Chat messages"></div>
+      <div class="chat-meta"><span id="chat-state"></span><span id="chat-mode"></span><span class="grow"></span><button class="btn quiet compact" type="button" id="chat-clear" data-action="chat-clear">Clear conversation</button><button class="btn compact" type="button" id="chat-cancel" data-action="chat-cancel" hidden>Cancel</button></div>
+      <form class="chat-compose" id="chat-form">
+        <label class="sr-only" for="chat-input">Message about the selected text</label>
+        <textarea class="field chat-input" id="chat-input" rows="1" autocomplete="off" spellcheck="false" placeholder="Ask about the selected text"></textarea>
+        <button class="btn primary" type="button" id="chat-send" data-action="chat-send">Send</button>
+      </form>
+      <p class="helper" id="chat-help">Enter sends; Shift+Enter adds a line. Chat never pastes into another app.</p>
+      <div class="window-foot"><span class="grow"></span><span id="chat-model"></span></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-about" aria-label="About and diagnostics">
+    <div class="window">
+      <div class="page-head">
+        <div>
+          <h2>About &amp; Diagnostics</h2>
+          <p class="page-lead">Version, updates, diagnostics and the known limitations.</p>
+        </div>
+        <button class="btn compact" type="button" data-view-target="settings" data-settings-page="general">Open Settings</button>
+      </div>
+      <div class="about-mount" id="about-mount"></div>
+      <details class="model-requests request-diagnostics"><summary>Model request inspection</summary><p class="helper">Requests can include selected text and chat messages. They stay in memory until the review or conversation is cleared.</p><h3>Writing requests</h3><div id="requests-writing"></div><h3>Chat requests</h3><div id="requests-chat"></div></details>
+    </div>
+  </section>
+
+  <section class="view" id="view-welcome" aria-label="Welcome to Stet">
+    <div class="window">
+      <p class="helper" id="welcome-model-status" role="status" aria-live="polite"></p>
+      <p class="error-line" id="welcome-model-failure" role="alert" hidden></p>
+      <button class="btn compact danger" type="button" id="welcome-model-cancel" data-action="cancel" hidden>Pause startup load</button>
+      <div class="welcome-grid">
+        <div class="welcome-intro">
+          <h1>Make the next sentence yours.</h1>
+          <p>Select text in any app, press a shortcut, then review each proposed change or apply the corrected text silently.</p>
+          <ol class="welcome-steps">
+            <li><strong>1. Set up a local model</strong><p>Choose a local server and a GGUF model, then press Load model. Download the local server and StetLM 1.7B right here, or pick existing files in Model settings.</p><div class="btn-row"><button class="btn compact primary" type="button" data-action="open-setup">Set up model…</button><button class="btn compact" type="button" data-view-target="settings" data-settings-page="models">Open Model settings</button></div></li>
+            <li><strong>2. Check your shortcuts</strong><p id="welcome-shortcuts"></p><p class="helper" id="welcome-mac-note" hidden>On a Mac, hold fn with F9/F10/Shift+F9. Before using selected text or global shortcuts, enable Stet in System Settings → Privacy &amp; Security → Device Control and Data Access (called Accessibility on older macOS).</p><button class="btn compact" type="button" data-view-target="settings" data-settings-page="shortcuts">Customize shortcuts</button></li>
+            <li><strong>3. Open Review</strong><p>Review is reachable from the tray and from this window; this welcome never blocks it.</p><button class="btn compact" type="button" data-view-target="review">Go to Review</button></li>
+          </ol>
+        </div>
+        <div class="welcome-demo">
+          <p class="rule-label">Illustrative sample — not your text</p>
+          <div class="sample-proof" id="welcome-sample" dir="auto"></div>
+          <div class="diff-key"><span><i class="swatch swatch-red"></i>Removed</span><span><i class="swatch swatch-green"></i>Correction</span></div>
+          <h2 class="welcome-consent-title">Keep your corrections?</h2>
+          <label class="toggle-line"><input type="checkbox" id="welcome-history"> Store corrections locally (history)</label>
+          <p class="helper" id="welcome-history-note">History can contain your selected and corrected text; check this choice and change it any time in History.</p>
+          <label class="toggle-line"><input type="checkbox" id="welcome-show-every-time" data-setting="general.show_welcome"> Show this startup screen every time Stet opens</label>
+          <label class="toggle-line"><input type="checkbox" id="welcome-autoload-model" data-setting="models.correction.autoload"> Load model automatically on startup</label>
+          <div class="btn-row welcome-actions"><button class="btn compact" type="button" data-action="welcome-dismiss">Dismiss</button><button class="btn primary" type="button" data-view-target="review" id="welcome-review">Start reviewing</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="menu" id="actions" role="menu" aria-label="Change actions" hidden>
+  <button type="button" role="menuitem" id="keep" data-action="keep-original">Keep original</button>
+  <button type="button" role="menuitem" id="edit" data-action="edit-replacement">Edit replacement</button>
+  <button type="button" role="menuitem" id="copy-change" data-action="copy-change">Copy change</button>
+  <button type="button" role="menuitem" id="protect-term" data-action="protect-term">Never change this term</button>
+</div>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <form method="dialog">
+    <h2 id="editor-title">Edit replacement</h2>
+    <p class="dialog-help">Protected text stays exact. Enter saves; Shift+Enter adds a line; Esc cancels.</p>
+    <label class="label" for="replacement">Replacement text</label>
+    <textarea class="field" id="replacement" dir="auto" spellcheck="false"></textarea>
+    <p class="error-line" id="editor-error" role="alert" hidden>Replacement cannot be empty. Keep the original instead.</p>
+    <div class="dialog-actions"><button id="editor-cancel" class="btn compact" value="cancel">Cancel</button><button id="save" value="save" class="btn primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+  <form method="dialog">
+    <h2 id="confirm-title">Confirm</h2>
+    <p id="confirm-text"></p>
+    <div class="dialog-actions"><button class="btn compact" value="cancel">Cancel</button><button id="confirm-accept" value="confirm" class="btn primary">Confirm</button></div>
+  </form>
+</dialog>
+
+<dialog id="setup-dialog" class="setup-dialog" aria-labelledby="setup-title" aria-describedby="setup-lead">
+  <div class="setup-head">
+    <h2 id="setup-title">Set up local model</h2>
+    <p class="dialog-help" id="setup-lead">Stet runs 100% locally. Download the local server and StetLM 1.7B to start correcting text.</p>
+  </div>
+  <div class="setup-steps">
+    <div class="setup-step" id="setup-backend-step">
+      <div class="setup-step-head">
+        <label class="setup-step-label" for="setup-backend">1. Local server</label>
+        <span class="setup-step-state" id="setup-backend-state"><i class="lamp lamp-bad" id="setup-backend-lamp" aria-hidden="true"></i><span id="setup-backend-state-text">Not installed</span></span>
+      </div>
+      <select class="field" id="setup-backend"></select>
+      <div class="setup-step-foot">
+        <button class="btn compact primary" type="button" id="setup-backend-start" data-action="setup-download-backend">Download server</button>
+        <span class="helper setup-licenses" id="setup-backend-licenses"></span>
+      </div>
+    </div>
+    <div class="setup-step" id="setup-model-step">
+      <div class="setup-step-head">
+        <label class="setup-step-label" for="setup-model">2. Correction model</label>
+        <span class="setup-step-state" id="setup-model-state"><i class="lamp lamp-bad" id="setup-model-lamp" aria-hidden="true"></i><span id="setup-model-state-text">Not installed</span></span>
+      </div>
+      <select class="field" id="setup-model"></select>
+      <p class="helper setup-note" id="setup-model-note"></p>
+      <div class="setup-step-foot">
+        <button class="btn compact" type="button" id="setup-model-start" data-action="setup-download-model">Download model</button>
+        <span class="helper setup-licenses" id="setup-model-license"></span>
+      </div>
+    </div>
+  </div>
+  <div class="setup-transfer" id="setup-transfer">
+    <p class="helper" id="setup-download-status" role="status" aria-live="polite"></p>
+    <progress class="download-progress" id="setup-download-progress" max="1" value="0" aria-label="Downloaded bytes" hidden></progress>
+  </div>
+  <div class="setup-actions">
+    <button class="foot-link" type="button" id="setup-existing" data-action="setup-open-models">I already have files…</button>
+    <span class="grow"></span>
+    <button class="btn compact danger" type="button" id="setup-download-cancel" data-action="cancel" hidden>Cancel download</button>
+    <button class="btn compact" type="button" id="setup-close" data-action="setup-close">Not now</button>
+    <button class="btn compact primary" type="button" id="setup-load" data-action="setup-load" hidden>Load model</button>
+  </div>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,1 @@
+Edit the ordinary prose in these existing notes for clarity and errors. Keep the current organization and Markdown or XML structure. Preserve metadata, identifiers, links, tasks, code, tags, attributes, and protected text exactly. Keep every fact, qualification, action, owner, deadline, and technical detail. Do not add or remove sections or tasks.

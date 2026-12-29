@@ -1,0 +1,72 @@
+{
+  "productName": "Stet",
+  "version": "2.0.0",
+  "identifier": "local.stet.v2.development",
+  "build": {
+    "frontendDist": "web"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Stet",
+        "width": 760,
+        "height": 560,
+        "minWidth": 620,
+        "minHeight": 480,
+        "decorations": false,
+        "shadow": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'",
+      "capabilities": [
+        {
+          "identifier": "main-window",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:event:default",
+            "core:window:allow-start-dragging",
+            "core:window:allow-internal-toggle-maximize",
+            "core:window:allow-minimize",
+            "core:window:allow-close"
+          ]
+        },
+        {
+          "identifier": "osd-window",
+          "windows": [
+            "osd"
+          ],
+          "permissions": [
+            "core:event:default"
+          ]
+        }
+      ]
+    },
+    "macOSPrivateApi": true
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Productivity",
+    "shortDescription": "Local text correction and refinement.",
+    "longDescription": "Stet revises selected text locally with a language model, highlights proposed edits, and lets you review or apply them.",
+    "copyright": "Copyright © 2026 Amr Zriek",
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    }
+  }
+}

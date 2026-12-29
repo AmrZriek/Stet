@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 984 192" width="984" height="192" role="img" aria-labelledby="stet-keys-title stet-keys-desc">
+  <title id="stet-keys-title">Stet Default Global Shortcuts for Windows and macOS</title>
+  <desc id="stet-keys-desc">Three default keyboard shortcuts: F9 (macOS fn+F9) opens Full Correction in Review, F10 (macOS fn+F10) runs Spelling Only in Silent mode, and Shift+F9 (macOS fn+Shift+F9) opens Rewrite and Polish in Review.</desc>
+  <style>
+    .eyebrow { font-family: Consolas, "SF Mono", ui-monospace, monospace; font-size: 10.5px; font-weight: 600; letter-spacing: 1.3px; fill: #b9c0ca; }
+    .key-text { font-family: Consolas, "SF Mono", ui-monospace, monospace; font-size: 15px; font-weight: 700; fill: #f4f5f7; }
+    .key-small { font-family: Consolas, "SF Mono", ui-monospace, monospace; font-size: 12.5px; font-weight: 700; fill: #f4f5f7; }
+    .plus { font-family: Consolas, "SF Mono", ui-monospace, monospace; font-size: 13px; fill: #b9c0ca; }
+    .card-title { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-size: 15px; font-weight: 600; fill: #f4f5f7; }
+    .card-desc { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #d2d6dc; }
+    .card-sub { font-family: Consolas, "SF Mono", ui-monospace, monospace; font-size: 10.5px; fill: #b9c0ca; }
+    .badge { font-family: Consolas, "SF Mono", ui-monospace, monospace; font-size: 9px; font-weight: 600; letter-spacing: 0.8px; fill: #e0ad78; }
+  </style>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="984" height="192" rx="6" fill="#0a0b0d"/>
+  <rect x="0.5" y="0.5" width="983" height="191" rx="6" fill="none" stroke="#2b3037" stroke-width="1"/>
+
+  <text x="24" y="30" class="eyebrow">DEFAULT GLOBAL SHORTCUTS · REBINDABLE IN SETTINGS</text>
+
+  <!-- Card 1: Review (Focal, wider: 332px) -->
+  <rect x="24" y="48" width="332" height="120" rx="6" fill="#181b20" stroke="#e0ad78" stroke-width="1.25"/>
+  <!-- F9 Keycap -->
+  <rect x="40" y="68" width="56" height="44" rx="6" fill="#22262c" stroke="#d9d2c4" stroke-width="1.5"/>
+  <line x1="46" y1="106" x2="90" y2="106" stroke="#383e46" stroke-width="1.5"/>
+  <text x="68" y="95" text-anchor="middle" class="key-text">F9</text>
+  <!-- Copy -->
+  <text x="112" y="84" class="card-title">Review</text>
+  <rect x="172" y="71" width="58" height="16" rx="2" fill="#2b241c" stroke="#e0ad78" stroke-width="0.75"/>
+  <text x="201" y="82.5" text-anchor="middle" class="badge">PRIMARY</text>
+  <text x="112" y="104" class="card-desc">Full Correction with inline diff</text>
+  <line x1="40" y1="128" x2="340" y2="128" stroke="#2b3037" stroke-width="1"/>
+  <text x="40" y="149" class="card-sub">macOS: fn + F9  ·  Keep words, edit, replace</text>
+
+  <!-- Card 2: Silent (276px) -->
+  <rect x="372" y="48" width="276" height="120" rx="6" fill="#111317" stroke="#383e46" stroke-width="1"/>
+  <!-- F10 Keycap -->
+  <rect x="388" y="68" width="56" height="44" rx="6" fill="#181b20" stroke="#383e46" stroke-width="1.25"/>
+  <line x1="394" y1="106" x2="438" y2="106" stroke="#2b3037" stroke-width="1.5"/>
+  <text x="416" y="95" text-anchor="middle" class="key-text">F10</text>
+  <!-- Copy -->
+  <text x="460" y="84" class="card-title">Silent</text>
+  <text x="460" y="104" class="card-desc">Spelling Only, verified in place</text>
+  <line x1="388" y1="128" x2="632" y2="128" stroke="#2b3037" stroke-width="1"/>
+  <text x="388" y="149" class="card-sub">macOS: fn + F10  ·  No popup window</text>
+
+  <!-- Card 3: Rewrite (296px) -->
+  <rect x="664" y="48" width="296" height="120" rx="6" fill="#111317" stroke="#383e46" stroke-width="1"/>
+  <!-- Shift + F9 Keycaps -->
+  <rect x="680" y="68" width="52" height="44" rx="6" fill="#181b20" stroke="#383e46" stroke-width="1.25"/>
+  <line x1="686" y1="106" x2="726" y2="106" stroke="#2b3037" stroke-width="1.5"/>
+  <text x="706" y="94.5" text-anchor="middle" class="key-small">Shift</text>
+  <text x="742" y="94.5" text-anchor="middle" class="plus">+</text>
+  <rect x="752" y="68" width="44" height="44" rx="6" fill="#181b20" stroke="#383e46" stroke-width="1.25"/>
+  <line x1="758" y1="106" x2="790" y2="106" stroke="#2b3037" stroke-width="1.5"/>
+  <text x="774" y="95" text-anchor="middle" class="key-text">F9</text>
+  <!-- Copy -->
+  <text x="812" y="84" class="card-title">Rewrite</text>
+  <text x="812" y="104" class="card-desc">Clarity &amp; flow in Review</text>
+  <line x1="680" y1="128" x2="944" y2="128" stroke="#2b3037" stroke-width="1"/>
+  <text x="680" y="149" class="card-sub">macOS: fn + Shift + F9</text>
+</svg>

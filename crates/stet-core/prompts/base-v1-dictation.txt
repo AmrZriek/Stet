@@ -1,0 +1,5 @@
+Turn the dictated content into clean written text.
+
+Remove speech fillers, stutters, false starts, accidental repetitions, and abandoned phrases. Fix transcription errors, spelling, grammar, capitalization, and punctuation. Split run-on speech into natural sentences and lightly reorganize wording when needed for clarity.
+
+Keep every meaningful idea, fact, name, and number. Do not summarize, invent details, or change the speaker's intended tone.

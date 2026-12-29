@@ -1,82 +1,41 @@
-# Python
-venv/
-venv_old/
-.coverage
-__pycache__/
-.vscode/
-.ruff_cache/
-*.pyc
-*.log
-
-# App state
-app_debug.log
-server_log.txt
-config.json
-.claude/settings.local.json
-.qwen/
-
-# AI agent files (not for GitHub)
-CLAUDE.md
-context.md
-NEXT_BATCH_ROADMAP.md
-NEXT_BATCH.md
-AGENTS.md
-archive/
-.tmp/
-.opencode/
-.gemini/
-.codex/
-GEMINI.md
-
-# AI agent worktrees
-.claude/worktrees/
-
-# Model files — too large for git
-/.stet-runtime/
-/Models/
-/backends/
-/downloads/
-/logs/
-/config.json
-llama_cpp/
-llama-*/
-*.gguf
-*.onnx
-*.safetensors
-
-
-# Build artifacts
-build/
+# Build outputs
+target/
 dist/
-Stet_Release/
-.graphify/
-graphify-out/
-*.spec
-*.zip
-artifacts/
-out/
+/crates/stet-desktop/gen/
 
-# Tests — centralized cache dir (pytest.ini sets cache_dir = .pytest_cache)
-.pytest
-.pytest_cache/
-tests/.artifacts/
-tests/temp_e2e_launch/
-scripts/ci_checks/temp_e2e_launch/
+# Dependencies and caches
+node_modules/
+__pycache__/
+*.pyc
+.ruff_cache/
 
-# AI agent files (local development workflows)
-.agents/
-.superpowers/
-.learned/
-.opencodeignore
+# Local tooling, docs, research, planning, and runtime artifacts (not needed to build)
+/.agents/
+/.cbmignore
+/.firecrawl/
+/.planning/
+/.runtime/
+/.semantic-index/
+/.todo_base.md
+/AGENTS.md
+/CLAUDE.md
+/context.md
+/archive/
+/docs/
+/evidence/
+/fixtures/
+/spikes/
+/assets/*
+!/assets/readme/
+/tools/*
+!/tools/packaging/
+/tools/packaging/README.md
+/crates/stet-core/README.md
+/crates/stet-desktop/README.md
+/crates/stet-desktop/UI-CONTRACT.md
+/crates/stet-native/README.md
+/crates/stet-native-tests/README.md
 
-# Documentation and markdown files (local-only)
-docs/
-*.md
-!README.md
-!docs/platforms/
-!docs/platforms/macos.md
-marketing/
-
-# Deepwork session state
-.slim/deepwork/
-
+# OS files
+.DS_Store
+Thumbs.db

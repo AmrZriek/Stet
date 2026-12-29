@@ -1,0 +1,44 @@
+[package]
+name = "stet-v2-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.6.3"
+# Match the qualified shell graph: newer caret-compatible internals fail with 2.11.5.
+tauri-codegen = "=2.6.3"
+
+[dependencies]
+tauri = { version = "=2.11.5", features = ["custom-protocol", "tray-icon", "macos-private-api"] }
+tauri-macros = "=2.6.3"
+tauri-runtime = "=2.11.3"
+tauri-runtime-wry = "=2.11.4"
+tauri-utils = "=2.9.3"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+stet-v2-core = { path = "../stet-core" }
+stet-v2-engine = { path = "../stet-engine" }
+stet-v2-native = { path = "../stet-native" }
+stet-v2-store = { path = "../stet-store" }
+stet-v2-update = { path = "../stet-update" }
+similar = { version = "=3.2.0", features = ["unicode"] }
+reqwest = { workspace = true, features = ["native-tls", "blocking"] }
+rfd = "=0.17.2"
+
+[dev-dependencies]
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_Registry"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
+

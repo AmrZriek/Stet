@@ -1,0 +1,6 @@
+# Compile-time update manifest trust anchor (public key only; the matching
+# private key is kept outside the repository by the release owner).
+# This is the Ed25519 public key whose fingerprint is printed by:
+#   cargo run -p stet-v2-update -- keygen <seed-hex-file> <pem-file>
+[env]
+STET_UPDATE_PUBLIC_KEY_HEX = "14ffa903e97bf83d8eec4ef774b1f32b1434ce2f2d06dcdf1be410866736ded9"

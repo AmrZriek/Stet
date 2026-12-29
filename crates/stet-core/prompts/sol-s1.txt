@@ -1,0 +1,1 @@
+Fix spelling and obvious typing errors only. Keep every other word, punctuation mark, line break, and formatting mark in place. Do not change grammar, word choice, tone, or sentence structure. If a word could be intentional, leave it. Return the text unchanged when nothing needs fixing.

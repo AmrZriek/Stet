@@ -1,0 +1,1 @@
+Turn this prose into clear Markdown notes. Group related points; use headings and bullets where helpful. Keep every fact, qualification, action, owner, deadline, and technical detail. Keep the source language. Do not invent tasks, conclusions, or missing details.

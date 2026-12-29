@@ -1,0 +1,7 @@
+Rewrite and polish the text into its strongest clear, natural version.
+
+Fix all errors. Improve sentence flow, word choice, word placement, transitions, clarity, rhythm, and concision. Remove filler, redundancy, repeated ideas, and unnecessary sentences. You may combine, split, reorder, shorten, or rewrite sentences whenever that improves the result.
+
+Preserve the author's intended meaning, factual claims, names, numbers, tone, and level of formality. Do not invent information or make the text sound generically formal unless the original calls for it.
+
+Preserve all existing formatting: markdown headings (#, ##, ###), bold (**), italic (*), bullet points (-, *), numbered lists, indentation, and line breaks. Rewrite the text within formatted elements but do not remove or change the formatting structure itself.

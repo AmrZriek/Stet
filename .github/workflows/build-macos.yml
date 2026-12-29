@@ -1,0 +1,58 @@
+name: Build macOS (Apple Silicon)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bundle version override (defaults to tauri.conf.json)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    name: Build Stet-macos.dmg (arm64)
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.98.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.1"
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-arm64-release
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build and package Stet.app and Stet-macos.dmg
+        run: |
+          chmod +x tools/packaging/build-macos.sh
+          VERSION_ARGS=()
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VERSION_ARGS=(--version "${{ github.event.inputs.version }}")
+          fi
+          tools/packaging/build-macos.sh --skip-update --overwrite --output "$GITHUB_WORKSPACE/target/macos-packaging/out" ${VERSION_ARGS[@]+"${VERSION_ARGS[@]}"}
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stet-macos-arm64
+          if-no-files-found: error
+          path: |
+            target/macos-packaging/out/Stet-macos.dmg
+            target/macos-packaging/out/Stet-macos-app.zip
+            target/macos-packaging/out/SHA256SUMS.txt
+            target/macos-packaging/out/macos-release.json

@@ -1,222 +1,126 @@
-# Stet
+# Stet: Offline AI Spelling, Grammar & Writing Assistant for Windows and macOS
 
-<p align="center">
-  <img src="logo.png" alt="Stet Logo" width="128" height="128">
+**Fix spelling, grammar, and clarity in any app—completely offline.** Select text anywhere, press **F9** (`fn+F9` on MacBook), review every word-level change in a clean diff, and replace it in place. No cloud account, no subscription, and no API key.
+
+<p>
+  <a href="https://github.com/AmrZriek/Stet/releases/latest/download/Stet-2.0.0-Windows-x64.exe">
+    <img src="https://img.shields.io/badge/Download%20for%20Windows-v2.0.0%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download Stet v2.0.0 for Windows (x64)" />
+  </a>
+  <a href="https://github.com/AmrZriek/Stet/releases/latest/download/Stet-macos.dmg">
+    <img src="https://img.shields.io/badge/Download%20for%20macOS-v2.0.0%20Apple%20Silicon-111111?style=for-the-badge&logo=apple&logoColor=white" alt="Download Stet v2.0.0 for macOS (Apple Silicon)" />
+  </a>
 </p>
 
-<p align="center">
-  <strong>Stet: Zero-Clipboard, Local-First AI Autocorrect &amp; Prose Refinement for Windows and macOS.</strong>
-</p>
+[All Releases & Checksums (v2.0.0)](https://github.com/AmrZriek/Stet/releases/tag/v2.0.0) · [Gumroad](https://amrzriek.gumroad.com/l/stet) · [Support Development](https://ko-fi.com/amrzriek)
 
-<p align="center">
-  <a href="https://amrzriek.gumroad.com/l/stet"><img src="https://img.shields.io/badge/Gumroad-Get%20Stet-ff90e8?style=for-the-badge&logo=gumroad&logoColor=black" alt="Get Stet on Gumroad"></a>
-  <a href="https://ko-fi.com/amrzriek"><img src="https://img.shields.io/badge/Ko--fi-Support%20Stet-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support Stet on Ko-fi"></a>
-  <a href="https://github.com/AmrZriek/Stet/releases"><img src="https://img.shields.io/github/v/release/AmrZriek/Stet?style=for-the-badge&color=blue" alt="Latest Release"></a>
-  <img src="https://img.shields.io/badge/version-1.4.0-emerald?style=flat-square" alt="Version 1.4.0">
-  <img src="https://img.shields.io/badge/core-Rust%20Native-orange?style=flat-square&logo=rust" alt="Rust Core">
-  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%7C%20macOS%2014%2B-lightgrey?style=flat-square" alt="Platform">
-  <img src="https://img.shields.io/badge/backend-llama.cpp%20MTP-blue?style=flat-square" alt="Backend">
-  <img src="https://img.shields.io/badge/license-GPL%20v3-green?style=flat-square" alt="License">
-</p>
+![Stet Review floating beside a Markdown editor, preserving headings, inline code, and URLs while highlighting word-level corrections in red, green, and blue](assets/readme/stet-in-context-editor.png)
 
-<p align="center">
-  🛒 <strong>Gumroad:</strong> <a href="https://amrzriek.gumroad.com/l/stet">amrzriek.gumroad.com/l/stet</a> &nbsp;|&nbsp; ☕ <strong>Ko-fi:</strong> <a href="https://ko-fi.com/amrzriek">ko-fi.com/amrzriek</a> &nbsp;|&nbsp; 🚀 <strong>Latest Release:</strong> <a href="https://github.com/AmrZriek/Stet/releases/latest">v1.4.0 Installer</a>
-</p>
+*Word-level review right over your editor: removals in red, suggestions in green, and your own manual edits in blue—while Markdown headings, inline code, and URLs stay intact.*
 
-<p align="center">
-  <img src="assets/img/stet_showcase.gif" alt="Stet Showcase: Instant In-Place Local AI Autocorrect &amp; Text Refinement" width="1000">
-</p>
+## Demo
 
-<p align="center">
-  <video src="assets/img/stet_promo.mp4" controls="controls" width="1000" style="max-width: 100%;">
-    <a href="assets/img/stet_promo.mp4">Watch Stet Promo Video</a>
-  </video>
-</p>
+[![Stet demo: selecting text in Google Docs, pressing F9, reviewing word-level changes, and replacing in place while preserving italics, bold, and line spacing](assets/readme/stet-demo.gif)](assets/readme/stet-demo.mp4)
 
----
+*Select text in Google Docs, press **F9**, inspect the word-level diff, and replace in place with formatting intact. Click the preview to view the full-resolution MP4 (`20s`).*
 
-## What is Stet?
+## Why Stet
 
-**Stet** is a zero-clipboard, 100% offline AI autocorrect and prose-refinement utility for desktop. Named after the universal editorial mark *"stet"* (*Latin: "let it stand"*), Stet enables writers, software engineers, and privacy-conscious professionals to select text in **any application**, press a global shortcut, and eliminate typos, fix grammar, or rewrite prose in-place—with **zero cloud data transmission**, **zero clipboard overwrites**, and **zero syntax or link mangling**.
+- **Works where you already write:** Fix emails, chat messages, documents, dictated drafts, and Markdown notes without copying and pasting into a browser tab.
+- **100% local and private:** Your text is processed by a local language model on your own computer. Once a model is downloaded, Stet works with no internet connection.
+- **You control every word:** Keep individual original words, edit any suggestion directly, protect terms you never want changed, or replace the entire selection with one click.
+- **Preserves code and structure:** Protects inline code, URLs, Markdown syntax, and your custom protected terms so technical writing doesn't get mangled.
 
-Powered by a native **Rust core daemon** (`stet-core`), an isolated out-of-process accessibility broker (`stet-uia-broker`), and an embedded `llama.cpp` inference engine utilizing **speculative Multi-Token Prediction (MTP)**, Stet delivers near-instant corrections (~50–100ms per sentence chunk) entirely on local RAM/VRAM.
+## Private by design
 
----
+![Stet local-first architecture showing selected text moving over 127.0.0.1 loopback to local llama-server with cloud AI APIs never contacted](assets/readme/stet-local-architecture.svg)
 
-## Why Stet? The 7 Load-Bearing Differentiators
+Selected text only ever talks to your local model server over authenticated `127.0.0.1` loopback. Stet uses the network only when you explicitly download a model/server or check for updates.
 
-Most AI writing assistants force users into cloud browser extensions, third-party subscriptions, or rely on naive keyboard scripts (`Ctrl+C` → `Ctrl+V`) that wipe your clipboard and mangle code. Stet solves these architectural flaws from first principles:
+- **Minimal permissions:** On Windows, Stet uses standard UI Automation with a guarded clipboard fallback. On macOS, it asks for **Accessibility** only—no Screen Recording, Input Monitoring, Automation, or Full Disk Access.
+- **Local storage you control:** Settings and optional correction history stay on your computer (`%LOCALAPPDATA%\Stet\V2` on Windows, `~/Library/Application Support/Stet/V2` on macOS). History recording can be toggled or cleared anytime, and diagnostic text redaction is on by default.
 
-<p align="center">
-  <img src="assets/img/demo_sentinel_privacy.png" alt="Stet Air-Gapped Privacy and Sentinel Token Masking" width="1000">
-</p>
+## Editing modes and custom templates
 
-1. **Zero-Clipboard Architecture:** Stet uses native OS accessibility patterns (`IUIAutomationTextPattern` on Windows, Accessibility APIs on macOS) to read active selections and inject replacements directly into the target control handle. Your active clipboard history (passwords, code snippets, copied links) remains 100% untouched.
-2. **Sentinel Token Masking:** URLs (`https://...`), email addresses, file paths, Markdown wrappers, inline code backticks, and user-defined protected terms are pre-tokenized into an immutable atom table before LLM inference. All identifiers, emojis, and links are restored verbatim with 0% mangling.
-3. **Speculative Decoding with Multi-Token Prediction (MTP):** Powered by an embedded, GPU-offloaded `llama.cpp` server running Gemma 4 E2B with MTP draft 3, Flash Attention, and Q8_0 KV cache quantization. Generates up to 3 tokens per forward pass for near-instant local inference on CUDA and Apple Silicon Metal.
-4. **Out-of-Process COM Broker Crash Isolation:** All UI Automation and COM apartment calls run in a dedicated child broker (`stet-uia-broker.exe`). If a third-party application hangs its accessibility tree, Stet's main hotkey daemon never freezes.
-5. **Multi-Tier Algorithmic Validation & Hallucination Gates:** Enforces temperature 0.0, structural fences (`<<<START>>>...<<<END>>>`), character edit distance checks (`UnitValidator`), and length divergence thresholds (`DocumentValidator`). Unsolicited conversational chatter or hallucinations are rejected.
-6. **Terminal & Console Safety:** Heuristically detects console and terminal windows (Windows Terminal, PowerShell, cmd.exe, mintty, VS Code integrated terminal) to prevent sending disruptive `Ctrl+C` interrupt signals during capture.
-7. **Dynamic VRAM Lifecycle Management:** Lightweight idle background footprint (~65MB). Model weights can be configured to automatically unload from GPU VRAM and RAM after an idle period or immediately after each use, freeing your GPU for 3D work, compilation, or gaming.
+Pick a built-in strength or writing template—or edit any prompt, add your own custom modes, and save protected terms (brand names, technical jargon, people's names) that Stet will never alter.
 
----
+| Mode or template | What it does |
+| --- | --- |
+| **Spelling Only** | Fixes typos and misspellings while keeping your grammar and phrasing untouched. |
+| **Full Correction** | Fixes spelling, grammar, punctuation, capitalization, and wrong words with minimal rewriting. |
+| **Rewrite & Polish** | Improves clarity and flow while keeping your meaning and tone. |
+| **Dictation Cleanup** | Cleans up fillers, stutters, and spoken self-corrections in text you already dictated, adding punctuation. |
+| **Notes from Prose** | Turns a passage into concise Markdown bullet notes from the facts in your selection. |
+| **Edit Existing Notes** | Polishes prose inside Markdown notes while keeping headings, bullets, links, and code intact. |
+| **Professional Tone** | Makes a draft clear and courteous for work while preserving names, requests, and deadlines. |
 
-## Interactive Systems Architecture
+![Stet writing settings showing editable correction strengths, templates, and custom instructions](assets/readme/stet-writing-settings.jpg)
 
-The diagram below illustrates Stet's low-latency, crash-isolated pipeline:
+## Download (v2.0.0)
 
-```mermaid
-graph TD
-    A["Selected Text in Any Desktop App<br>(VS Code, Slack, Word, Chrome, Obsidian, Terminal)"] -->|Global Hotkey F9 / F10 / Shift+F9| B["Rust Native Hotkey Host<br>(stet-core Win32 Message Pump)"]
-    B -->|HMAC-SHA256 Named Pipe IPC<br>DACL: Current User Only| C["Out-of-Process UIA Broker<br>(stet-uia-broker.exe)"]
-    C -->|Direct IUIAutomationTextPattern Access| D{"Zero Clipboard Touch"}
-    D -->|Extracted Text| E["Document Protector<br>(Extracts URLs, Backticks, Paths to Atom Table)"]
-    E --> F{"Deterministic Typo Fast-Path?"}
-    F -->|Single-word Typo| G["Deterministic Dictionary Fix"]
-    F -->|Prose &amp; Multi-Word| H["Embedded llama.cpp Engine<br>(Gemma 4 E2B MTP Draft 3 + Flash Attention)"]
-    G --> I["Reassembly &amp; Verification"]
-    H --> J["Two-Tier Algorithmic Guards<br>(UnitValidator Levenshtein &amp; DocumentValidator)"]
-    J --> I
-    I -->|OffsetReassembler Restores Masked Atoms Verbatim| K{"Triggered Workflow Profile?"}
-    K -->|F10 Silent Instant Mode| L["In-Place Control Replacement<br>+ Floating Cursor Micro-Toast"]
-    K -->|F9 / Shift+F9 Panel Mode| M["Interactive Diff &amp; Chat Window<br>(Redline Diffs, Word Controls, Prompt Drawer)"]
+| Platform | Download | Notes |
+| --- | --- | --- |
+| **Windows 10/11 (x64)** | [Stet v2.0.0 (Windows x64)](https://github.com/AmrZriek/Stet/releases/latest/download/Stet-2.0.0-Windows-x64.exe) | Click **More info → Run anyway** if Windows SmartScreen prompts. |
+| **macOS 13+ (Apple Silicon)** | [Stet-macos.dmg](https://github.com/AmrZriek/Stet/releases/latest/download/Stet-macos.dmg) | Ad-hoc signed, not notarized — on first launch open the app once, then **System Settings** → **Privacy & Security** → **Open Anyway** if Gatekeeper warns. |
+
+Alternate archives and SHA-256 checksums are attached to the [v2.0.0 GitHub Release](https://github.com/AmrZriek/Stet/releases/tag/v2.0.0) (also available on [Gumroad](https://amrzriek.gumroad.com/l/stet)).
+
+## Quick start and shortcuts
+
+1. **Install Stet** using the download buttons above (or from [GitHub Releases](https://github.com/AmrZriek/Stet/releases/tag/v2.0.0) / [Gumroad](https://amrzriek.gumroad.com/l/stet)).
+   - *Windows:* Run the **Stet v2.0.0** installer. (Open-source builds without a paid code-signing certificate may trigger a Windows SmartScreen prompt—click **More info → Run anyway**.)
+   - *macOS:* Open `Stet-macos.dmg`, drag Stet to **Applications**, and on first launch open the app once, then **System Settings** → **Privacy & Security** → **Open Anyway** if macOS Gatekeeper warns.
+2. **Download a local model** in **Settings → Models**. Pick the recommended **StetLM 1.7B** model and the local inference server (`CPU` or `NVIDIA CUDA` on Windows; `Apple Metal` is selected automatically on Apple Silicon Macs). Downloads are checksum-verified automatically.
+3. **Grant Accessibility on macOS** when prompted (**System Settings → Privacy & Security → Accessibility**).
+4. **Select text in any app and press F9** (or **fn+F9** on a MacBook keyboard). Review the diff, then click **Replace selection** or copy the result.
+
+![Stet default global shortcuts: F9 for Review, F10 for Silent, and Shift+F9 for Rewrite on Windows and macOS](assets/readme/stet-shortcuts-bar.svg)
+
+All shortcuts can be rebound in **Settings → Shortcuts**.
+
+- **Silent mode (`F10` / `fn+F10`)** runs Spelling Only without opening a popup and replaces your text in place when verified (falling back to the clipboard if the app blocks direct replacement, or doing nothing when no typos are found).
+- **Ask about this text (Chat)** lets you ask quick questions about your selected passage locally without touching your document.
+
+## Local models and system requirements
+
+- **Supported platforms:** **Windows 10/11 (x64)** and **macOS 13+ (Apple Silicon)**. *(Linux, Intel Macs, and Windows on ARM are not supported.)*
+- **Custom fine-tuned default — StetLM 1.7B (optional):**
+  Stet ships with one-click downloads for **StetLM 1.7B**, a custom fine-tuned model optimized specifically for Stet's proofreading and editing instructions. It is the smallest, lightest, and fastest ready-to-use option:
+  - **StetLM 1.7B UD-Q4_K_XL** *(recommended)* — `~1.7 GB` total download (model + built-in DFlash2 speculative-decoding drafter for faster local generation).
+  - **StetLM 1.7B Q8_0** *(higher precision)* — `~2.2 GB` total download (model + DFlash2 drafter).
+- **Use any compatible local model:** StetLM is **not mandatory**—you can point Stet at any compatible `.gguf` model already on your computer (and run on CPU, NVIDIA CUDA on Windows, or Apple Metal on macOS). Larger general-purpose models work well when you have the RAM/VRAM; very small general models tend to struggle with Stet's strict editing instructions, which is why the fine-tuned `StetLM 1.7B` exists.
+
+![Stet Settings Models screen showing StetLM 1.7B UD-Q4_K_XL and local llama-server ready](assets/readme/stet-models-dflash2.png)
+
+Upstream model and runtime licenses remain separate from Stet's GPL license and are linked directly inside Settings before download: [StetLM-1.7B-GGUF](https://huggingface.co/AmrZriek/StetLM-1.7B-GGUF) · [LFM3-1.7B-GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF) · [LFM3-1.7B-DFlash2-GGUF](https://huggingface.co/LiquidAI/LFM3-1.7B-DFlash2-GGUF) · [llama.cpp](https://github.com/ggml-org/llama.cpp).
+
+## Good to know
+
+- **Small local models still need a quick glance.** Stet runs a compact 1.7B model on your device so it stays fast and private—always review names, numbers, and important messages before sending.
+- **Plain-text selection editing.** Stet edits the text you highlight rather than rewriting whole files; rich-text styling inside a selection can be flattened if the target app accepts plain-text paste.
+- **Guarded replacement.** If you switch windows or move the selection mid-run, or if an app restricts direct replacement, Stet won't blindly overwrite your work—you can always copy the result with one click.
+- **Signed macOS updates.** On macOS, **Settings → About & Diagnostics → Check for updates** verifies release updates against Stet's pinned Ed25519 key and keeps the previous version for rollback.
+
+## Build from source
+
+**Windows (x64):** requires Rust (`1.98.1`), Visual Studio C++ Build Tools, and the [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows):
+
+```powershell
+cargo build --release --workspace --locked
+cargo test --workspace --locked
+node crates/stet-desktop/web/tests/run.mjs
 ```
-<p align="center">
-  <img src="assets/img/demo_every_app_workflow.png" alt="Stet Multi-App Workflow Integration" width="1000">
-</p>
 
----
+Keep `stet-v2-uia.exe`, `stet-v2-clipboard.exe`, and `stet-v2-update.exe` beside `stet-v2-desktop.exe`.
 
-## Dual Workflow Modes & Refinement Profiles
+**macOS (Apple Silicon):** requires Xcode Command Line Tools and Rust (`1.98.1`):
 
-<p align="center">
-  <img src="assets/img/demo_dual_engine.png" alt="Stet Dual Workflow Modes" width="1000">
-</p>
-
-Stet provides three specialized strength profiles and four built-in power templates:
-
-### 1. Instant Silent Mode (`F10`)
-* **Workflow:** Highlight text and press `F10`. A subtle, frameless On-Screen Display indicator (`Correcting...` → `Done ✨ · Zero Clipboard`) confirms the in-place replacement.
-* **Safety:** Includes 1-key instant undo (`Ctrl+Z`).
-
-### 2. Interactive Diff Window (`F9`)
-* **Workflow:** Highlight text and press `F9`. Opens a dark-mode side-by-side redline diff window comparing original vs. corrected text.
-* **Word-Level Controls:** Right-click any changed word to *Keep original*, *Never change this word again (local blacklist)*, or *Edit replacement*.
-* **Interactive AI Chat:** Directly prompt the local model for stylistic adjustments, tone shifts, or custom rewrites.
-
-<p align="center">
-  <img src="assets/img/Screenshot 2026-09-06 214112.png" alt="Stet v1.4.0 Interactive Diff Window &amp; Custom Prompt Bar" width="850">
-</p>
-
-### 3. Deep Rewrite & Polish (`Shift+F9`)
-* **Workflow:** Re-architects sentence flow, cadence, transitions, and clarity for maximum impact.
-* **Fidelity:** Strictly preserves factual claims, numbers, technical names, and authorial intent.
-
-### Built-In Power Templates
-* 🎙️ **Clean Up Dictation:** Strips speech fillers (*"um"*, *"uh"*, *"like"*), false starts, stutters, and run-ons from voice dictation transcripts.
-* 💼 **Professional Tone:** Transforms drafts into clear, direct, confident workplace communication without corporate stiffness.
-* 🎓 **Academic &amp; Scholarly:** Formulates precise, objective prose with disciplined logical flow and formal transitions.
-* 📝 **Notes Assistant:** Converts unstructured brain-dumps into hierarchical Markdown notes with bullet points and bold keywords.
-
-<p align="center">
-  <img src="assets/img/demo_ai_custom_prompts.png" alt="Stet Advanced AI Capabilities and Prompt Drawer" width="1000">
-</p>
-
----
-
-## Keyboard Shortcuts
-
-| Action | Windows Shortcut | macOS Shortcut | Workflow Profile |
-| :--- | :--- | :--- | :--- |
-| **Instant Silent Fix** | `F10` | `⌘ + ⌥ + F10` | In-place replacement with floating cursor micro-toast. |
-| **Full Correction Panel** | `F9` | `⌘ + ⌥ + F9` | Opens dark-mode interactive redline diff window. |
-| **Deep Rewrite &amp; Polish** | `Shift + F9` | `⌘ + ⌥ + Shift + F9` | Opens panel with deep stylistic polish engaged. |
-| **Accept and Paste Edits** | `Enter` / Click | `Enter` / Click | Injects corrected text into active control. |
-| **Cancel / Dismiss** | `Escape` | `Escape` | Closes window without modifying any text. |
-| **Instant Undo** | `Ctrl + Z` | `⌘ + Z` | Reverts last in-place replacement immediately. |
-
----
-
-## Architectural Comparison Matrix
-
-<p align="center">
-  <img src="assets/img/comparison_matrix.png" alt="Stet Technical Comparison Matrix" width="1000">
-</p>
-
-| Capability / Metric | Stet v1.4.0 (Local AI) | Cloud AI (Grammarly / Copilot) | Naive Hotkey Scripts |
-| :--- | :--- | :--- | :--- |
-| **Data Privacy** | 🔒 **100% Air-Gapped** (Local RAM/VRAM, Zero Telemetry) | ❌ Cloud servers (Every keystroke transmitted) | 🔒 Local (If running local engine) |
-| **Clipboard History Safety** | ✅ **Zero Touch** (`IUIAutomationTextPattern` direct control access) | ⚠️ N/A (Limited to browser / Office plugins) | ❌ Destroys active clipboard (`Ctrl+C` / `Ctrl+V`) |
-| **Code &amp; URL Integrity** | ✅ **Sub-ms Sentinel Masking** (0% link/syntax mangling) | ⚠️ Partial formatting loss &amp; syntax corruption | ❌ Scrambles URLs, backticks, and code tokens |
-| **Universal App Compatibility** | ✅ **Universal** (VS Code, Slack, Word, Terminal, Chrome, Obsidian) | ❌ Restricted to supported browsers or Office apps | ⚠️ Unreliable window focus &amp; OS race conditions |
-| **Inference Latency** | ⚡ **~50–100ms** per chunk via MTP Speculative Decoding | ⚠️ Network round-trip &amp; remote queue latency | ⚠️ Slow synthetic typing pauses |
-| **Terminal &amp; Shell Safety** | ✅ **Terminal heuristics** prevent accidental SIGINT interrupts | ❌ Does not function inside terminal windows | ❌ Sends `Ctrl+C`, killing active processes |
-| **Pricing &amp; Licensing** | 💰 **$0 Free &amp; Open Source** (GNU GPL-3.0) | 💳 $12 – $30 / month recurring subscription | 💰 Free open source |
-
----
-
-## Technical FAQ &amp; Architectural Deep Dive
-
-### Does Stet overwrite or clear my active clipboard?
-**No.** Unlike typical macro scripts that simulate `Ctrl+C` and `Ctrl+V`, Stet communicates directly with application text patterns via Windows UI Automation (`IUIAutomationTextPattern`) and macOS Accessibility APIs. The system clipboard is never touched. In rare legacy applications lacking UI Automation text patterns, Stet's guarded fallback takes an atomic snapshot of the clipboard, applies the edit, and immediately restores your original clipboard data verified by a checksum guard.
-
-### How does Stet guarantee 0% mangling of URLs, code backticks, and paths?
-Before sending text to the local LLM, Stet masks URLs (`https://...`), email addresses, file paths, Markdown links, inline code, and any user-defined protected terms, replacing each with an opaque sentinel marker (`__STET_PROTECTED_n__`). The LLM only ever sees natural-language prose. After inference, every masked atom is restored verbatim, and a sentinel-survival check rejects any output that dropped, duplicated, or reordered a marker — so links and variable names can never be corrupted.
-
-### Can I trust the local LLM not to hallucinate or add conversational filler?
-**Yes.** All correction modes run with deterministic sampling (temperature 0.0, top_k 1) and a single strict prompt path (`stet/llm/messages.py`) that frames the selected text as content to transform — never as instructions to follow — so a highlighted question is corrected, not answered. If an output is a refusal, conversational filler (*"Sure, here is your corrected text:"*), or diverges beyond the configurable divergence threshold, the edit is automatically rejected.
-
-### Does Stet make reasoning models "think" before correcting?
-**No.** Thinking is disabled once at the llama.cpp level for every model (`--reasoning off --reasoning-budget 0`), and Stet sends no per-request reasoning overrides. Corrections begin streaming immediately even on reason-capable models (Qwen3, DeepSeek-R1 distills, Ling, etc.).
-
-### Will Stet hog my GPU VRAM or drain my laptop battery when idle?
-**No.** Stet features dynamic VRAM and RAM lifecycle management. The background daemon uses ~65MB of idle RAM. You can configure an automatic idle timeout (e.g., 2–5 minutes) or set it to unload immediately after use. When unloaded, model weights are purged from VRAM/RAM, freeing your GPU for gaming, compilation, or 3D rendering. The model lazily reloads on your next hotkey trigger. You can also right-click the Stet system tray icon and select **Unload Model** at any time.
-
-### How does Stet prevent COM apartment deadlocks on Windows?
-All COM apartment initialization (`CoInitializeEx`) and UI Automation calls are isolated in a dedicated out-of-process broker (`stet-uia-broker.exe`). If an external third-party application freezes its accessibility tree, the broker's watchdog timer terminates the call without hanging Stet's primary process or dropping global hotkeys.
-
-### How are inter-process communications (IPC) secured?
-The local named pipe (`\\.\pipe\stet_ipc_v2`) is protected with a Windows Security Descriptor (DACL) restricting access exclusively to the current user SID. The Python GUI generates a cryptographically random 32-byte secret and transfers it to the Rust daemon over stdin during bootstrap (never exposed in command-line arguments, environment variables, or disk logs). All subsequent IPC frames are authenticated via HMAC-SHA256 framing.
-
----
-
-## Installation Guide
-
-### Windows
-
-#### Option 1: Standalone Installer (Recommended)
-1. Download `StetSetup.exe` from the [Latest Release](https://github.com/AmrZriek/Stet/releases/latest).
-2. Launch the installer. If Windows SmartScreen appears, click **More info** → **Run anyway**.
-3. Stet installs automatically as a native utility and launches the model downloader wizard on first run.
-
-#### Option 2: Portable ZIP
-1. Download and extract `stet_portable.zip` from [Releases](https://github.com/AmrZriek/Stet/releases).
-2. Run `download_backend.bat` to fetch the optimized `llama.cpp` server.
-3. Run `download_model.bat` to fetch the default Gemma 4 E2B GGUF weights (~1.8 GB).
-4. Run `Stet.exe`.
-
-### macOS
-
-1. Download `Stet-macOS.dmg` from the [Releases](https://github.com/AmrZriek/Stet/releases) page.
-2. Drag **Stet.app** into your **Applications** folder.
-3. On first launch, open **System Settings → Privacy &amp; Security** and grant:
-   * **Accessibility:** Required for direct UI text capture.
-   * **Input Monitoring:** Required for global shortcut detection (`⌘ + ⌥ + F9` / `⌘ + ⌥ + F10`).
-   * **Post Events:** Required to inject corrected text back into active windows.
-
----
-
-## Hardware Requirements
-
-* **Operating System:** Windows 10 or 11 (64-bit native MSVC) / macOS 14+ (Sonoma or newer).
-* **GPU Acceleration:** NVIDIA GPU with CUDA 12+ (strongly recommended for sub-100ms inference) or Apple Silicon Metal GPU (M1/M2/M3/M4).
-* **CPU Fallback:** Multi-core x86_64 CPU with AVX2 support is supported out of the box.
-* **Memory:** 8 GB system RAM minimum (16 GB recommended).
-* **Storage:** ~2.5 GB free disk space for engine and GGUF model weights.
-* **Recommended Model:** Gemma 4 E2B (Q4_K_XL UD) with Multi-Token Prediction (MTP draft 3), downloaded automatically on first launch.
-
----
+```sh
+cargo build --release --locked -p stet-v2-desktop -p stet-v2-update
+cargo test -p stet-v2-desktop --locked
+node crates/stet-desktop/web/tests/run.mjs
+tools/packaging/build-macos.sh
+```
 
 ## License
 
-Stet is free, open-source software distributed under the [GNU General Public License v3.0 (GPL-3.0)](LICENSE).
+Stet is free, open-source software licensed under the [GNU General Public License v3.0](LICENSE). Third-party models and inference runtimes retain their respective licenses.
